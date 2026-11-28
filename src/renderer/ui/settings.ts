@@ -5,7 +5,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
@@ -147,9 +147,11 @@ export function AgentSettingsSection(): VNode {
   const catalog = app?.catalog.value;
   const keyed = app?.keyed.value;
   const defaultRef = settings?.defaultModel ?? '';
-  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, current: defaultRef, query: '' }) : []), [catalog, keyed, defaultRef]);
+  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, query: '' }) : []), [catalog, keyed]);
   const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const defModel = app?.model(settings?.defaultModel);
+  // The saved default may belong to a provider without a key: shown as a disabled entry, never replaced silently.
+  const offered = groups.some((g) => g.models.some((m) => m.ref === defaultRef));
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
   const p = st?.values;
   const sourceText = catalog ? (catalog.source === 'live' ? L('загружен сейчас', 'fetched now') : catalog.source === 'cache' ? L('из сохранённой копии', 'from the saved copy') : L('встроенный в pi', 'built into pi')) : '';
@@ -157,7 +159,8 @@ export function AgentSettingsSection(): VNode {
     <section class="set-sec">
       <h4 class="set-h">${L('Модель', 'Model')}</h4>
       <${Field} id="def-model" label=${L('Модель по умолчанию', 'Default model')} setting="defaultModel">
-        <select id="def-model" class="sel" value=${settings?.defaultModel ?? ''} onChange=${(e: Event) => void app?.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
+        <select id="def-model" class="sel" value=${defaultRef} onChange=${(e: Event) => void app?.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
+          ${!offered && html`<option value=${defaultRef} disabled>${`${defModel?.name ?? parseModelRef(defaultRef).id} — ${L('провайдер не подключён', 'provider not connected')}`}</option>`}
           ${groups.map((g) => html`<optgroup label=${g.name}>${g.models.map((m) => html`<option value=${m.ref}>${m.name}</option>`)}</optgroup>`)}</select><//>
       <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultThinkingLevel">
         <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app?.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>

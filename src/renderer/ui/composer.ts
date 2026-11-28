@@ -279,7 +279,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   // Built only while the popover is open; a feature's group (Favorites) comes first.
   const groups = useMemo(() => {
     if (!open || !keyed || !app) return [];
-    const filter = { keyed, current: cur, query };
+    const filter = { keyed, query };
     const head = extra?.group(app.model, filter);
     return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter)];
   }, [open, catalog, keyed, cur, query, extra, extraVersion, locale.value]);
@@ -335,7 +335,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
               onClick=${() => choose(m.ref)}>
               <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
           })}`)}
-        ${flat.length === 0 && html`<div class="mp-empty">${L('Ничего не найдено', 'Nothing found')}</div>`}
+        ${flat.length === 0 && html`<div class="mp-empty">${keyed?.size ? L('Ничего не найдено', 'Nothing found') : L('Нет подключённых провайдеров: добавьте ключ в настройках', 'No connected providers: add a key in Settings')}</div>`}
       </div>
     </div>`}
   </div>`;

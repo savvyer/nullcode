@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -560,10 +560,22 @@ export class SessionService extends Emitter<EventMap> {
     return out;
   }
 
+  /**
+   * The model a session runs on when it starts again: its own while it is still available (nullcode
+   * offers the provider, the provider has a key and its list has the model), else the default model
+   * from the settings (an old chat, a removed key). Never another model of the user's choosing.
+   */
+  #runnable(model: { provider: string; id: string } | null | undefined, level: ThinkingLevel): LaunchModel {
+    if (model && providerById(model.provider) && this.#d.secrets.hasKey(model.provider) && this.#d.catalog.find(modelRef(model.provider, model.id))) {
+      return { provider: model.provider, id: model.id, level };
+    }
+    return { ...parseModelRef(this.#d.settings.get().defaultModel), level };
+  }
+
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): LaunchSpec {
     const state = proc.state;
-    const model = state?.model && providerById(state.model.provider) ? { provider: state.model.provider, id: state.model.id, level: state.thinkingLevel } : rec.spec.model;
+    const model = this.#runnable(state?.model ?? rec.spec.model, state?.thinkingLevel ?? rec.spec.model.level);
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session };
   }
@@ -596,14 +608,10 @@ export class SessionService extends Emitter<EventMap> {
       if (parked) {
         // Launch flags (trust, codemode, extensions) follow the current settings, as on any restart.
         const session: LaunchSpec['session'] = saved ? { file: saved.file } : parked.session;
-        return this.#spawn(this.#spec(parked.kind, parked.cwd, parked.model, session));
+        return this.#spawn(this.#spec(parked.kind, parked.cwd, this.#runnable(parked.model, parked.model.level), session));
       }
       const settings = this.#d.settings.get();
-      const model: LaunchModel = {
-        // A session saved with a provider nullcode does not offer resumes on the default model.
-        ...(saved!.model && providerById(saved!.model.provider) ? saved!.model : parseModelRef(settings.defaultModel)),
-        level: saved!.thinkingLevel ?? settings.defaultEffort,
-      };
+      const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
       return this.#spawn(this.#spec(saved!.kind, saved!.cwd, model, { file: saved!.file }));
     })();
     this.#starting.set(sessionId, start);

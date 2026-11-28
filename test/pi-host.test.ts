@@ -138,6 +138,14 @@ test('a crashed pi is reported and the next call starts it again', async () => {
   assert.equal(service.status(keylessId), 'stopped');
 });
 
+test('a session whose model is no longer available starts again on the default model', async () => {
+  // glm-5.3 was picked without an OpenCode key, so the model cannot run: the next start uses the settings default.
+  const state = await service.state(keylessId);
+  assert.equal(state.model?.provider, 'opencode-go');
+  assert.equal(state.model?.id, 'kimi-k3.1-pro');
+  assert.equal(state.sessionId, keylessId);
+});
+
 let editId = '';
 
 test('a turn with tools writes files and records checkpoints', async () => {
