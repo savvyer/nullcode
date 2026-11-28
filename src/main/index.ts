@@ -4,7 +4,7 @@
  * the dev reload hook and smoke mode.
  *
  * Environment:
- * - `NULLCODE_SMOKE=1`: open the window, wait for the renderer ready signal, check the
+ * - `NULLCODE_SMOKE=1`: open the window minimized (as e2e does, so a check never takes focus), wait for the renderer ready signal, check the
  *   security posture and a few real bridge calls from inside the page, print one line and exit
  *   (0 ok, 1 failure). The startup model list fetch is skipped, so smoke runs stay offline.
  * - `NULLCODE_E2E=<keyless|turn|real>` with `NULLCODE_E2E_PROJECT=<folder>`: drive the window
@@ -161,7 +161,10 @@ function deferQuitUntilShutdown(): void {
     event.preventDefault();
     void backend.shutdown().finally(() => {
       shutDown = true;
-      app.quit();
+      // A macrotask, not this microtask: when Electron starts the quit from native code (SIGTERM,
+      // SIGINT), microtasks run inside its before-quit dispatch, and a nested app.quit() there is
+      // undone when the outer one records the prevented before-quit; the app then stays running.
+      setImmediate(() => app.quit());
     });
   });
 }
@@ -274,12 +277,18 @@ function createWindow(): void {
       webviewTag: false,
       navigateOnDragDrop: false,
       spellcheck: false,
+      // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
+      backgroundThrottling: !MODE.check,
     },
   });
   mainWindow = win;
   win.once('ready-to-show', () => {
+    // Smoke and e2e runs open minimized so they never take focus from whoever runs them.
+    if (MODE.check) return win.minimize();
     if (!restored || restored.maximized) win.maximize();
     win.show();
+    // A macOS app started from a terminal (pnpm start, pnpm dev) is not activated by show().
+    if (process.platform === 'darwin') app.focus({ steal: true });
   });
   win.on('close', () => saveWindowState(stateFile, { bounds: win.getNormalBounds(), maximized: win.isMaximized() || win.isFullScreen() }));
   win.on('closed', () => {
@@ -316,7 +325,9 @@ function listenForDevReload(): void {
 }
 
 if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
-  app.quit();
+  // One instance per userData folder: a second launch only says so and exits.
+  console.log(`nullcode: already running with this profile (${app.getPath('userData')}); not starting another instance`);
+  app.exit(0);
 } else {
   app.on('second-instance', () => {
     if (!mainWindow) return;
