@@ -259,7 +259,7 @@ export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel |
     maxTokens: model.maxTokens,
     input: model.input,
     cost: { input: model.cost.input, output: model.cost.output, cacheRead: model.cost.cacheRead, cacheWrite: model.cost.cacheWrite },
-    free: !providerById(provider)?.subscription && model.cost.input === 0 && model.cost.output === 0,
+    free: !providerById(provider)?.noFreeTier && model.cost.input === 0 && model.cost.output === 0,
   };
 }
 

@@ -171,7 +171,7 @@ test('catalog: every offered provider has bundled models, and pi\'s default mode
   assert.equal(catalog.find('anthropic/claude-x'), undefined, 'providers nullcode does not offer are not listed');
   assert.ok(catalog.state.models.filter((m) => m.provider === 'openrouter').every((m) => !/image|classifier/i.test(m.api)), 'OpenRouter image and classifier models are dropped');
   assert.ok(catalog.state.models.every((m) => MODEL_REF.test(m.ref)), 'every ref passes the bridge validator');
-  assert.equal(catalog.find('opencode/big-pickle')?.free, true, 'Zen free models are marked free');
+  assert.equal(catalog.find('opencode/big-pickle')?.free, false, 'Zen serves price-0 models only to the OpenCode app');
 });
 
 test('model refs split at the first slash; ids may contain slashes and colons', () => {

@@ -24,8 +24,12 @@ export interface ProviderDef {
   env: string;
   /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
   defaultModel: string;
-  /** Billed as a subscription: a price of 0 in its list does not make a model free to use. */
-  subscription?: boolean;
+  /**
+   * A price of 0 in its list does not make a model free to use from nullcode: Go needs its
+   * subscription for every model, and Zen serves its free models only to the OpenCode app
+   * (429 `FreeUsageLimitError` from pi).
+   */
+  noFreeTier?: boolean;
 }
 
 /**
@@ -33,8 +37,8 @@ export interface ProviderDef {
  * `defaultModel` with pi.
  */
 export const PROVIDERS: ReadonlyArray<ProviderDef> = [
-  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro', subscription: true },
-  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code' },
+  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro', noFreeTier: true },
+  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code', noFreeTier: true },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
