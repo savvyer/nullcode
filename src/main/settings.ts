@@ -1,5 +1,5 @@
 /**
- * App settings (`<userData>/settings.json`: language, defaults, projects, trust, idle timeout of pi processes) and the pi settings writer (`<agent dir>/settings.json`).
+ * App settings (`<userData>/settings.json`: language, defaults, trust, idle timeout of pi processes) and the pi settings writer (`<agent dir>/settings.json`).
  *
  * The app file is the source of truth for everything the UI edits, including the Agent section.
  * `piSettingsPatch` renders the pi keys nullcode manages; `writePiSettings` merges them into pi's
@@ -7,8 +7,6 @@
  * created (startup, new_session, switch_session, fork, clone; src/main/pi/pi-rpc.md §10), so after a
  * change the owner restarts idle pi processes and restarts busy ones once they settle.
  */
-import { realpath } from 'node:fs/promises';
-import path from 'node:path';
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
@@ -22,9 +20,7 @@ interface StoredSettings extends AppSettings {
 }
 
 /** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart, idle timer). */
-export type SettingsPart = keyof SettingsPatch | 'agent' | 'trust' | 'projects';
-
-const MAX_PROJECTS = 200;
+export type SettingsPart = keyof SettingsPatch | 'agent' | 'trust';
 
 /** Loads, validates and saves the app settings file; emits `changed` after a save that changed something. */
 export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[] } }> {
@@ -38,7 +34,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   constructor(file: string, language: Language) {
     super();
     this.#file = file;
-    this.#data = { version: 1, language, defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, projects: [], trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
+    this.#data = { version: 1, language, defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
   }
 
   /** Reads the file; invalid fields keep their defaults. */
@@ -49,7 +45,6 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     // Files written before other providers existed hold a bare OpenCode Go id.
     if (typeof raw['defaultModel'] === 'string' && !raw['defaultModel'].includes('/')) raw['defaultModel'] = modelRef(OPENCODE_GO, raw['defaultModel']);
     Object.assign(d, validFields(SETTINGS_FIELDS, raw));
-    if (Array.isArray(raw['projects'])) d.projects = raw['projects'].filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_PROJECTS);
     if (isRecord(raw['trust'])) {
       d.trust = Object.fromEntries(Object.entries(raw['trust']).filter((e): e is [string, 'trusted' | 'denied'] => e[1] === 'trusted' || e[1] === 'denied'));
     }
@@ -58,8 +53,8 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
 
   /** Public settings. */
   get(): AppSettings {
-    const { language, defaultModel, defaultEffort, projects, trust, idleStopMinutes } = this.#data;
-    return { language, defaultModel, defaultEffort, projects: [...projects], trust: { ...trust }, idleStopMinutes };
+    const { language, defaultModel, defaultEffort, trust, idleStopMinutes } = this.#data;
+    return { language, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes };
   }
 
   /** Effective Agent values. */
@@ -91,21 +86,6 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     this.#data.agent = next;
     await this.#save(JSON.stringify(this.agent()) === before ? [] : ['agent']);
     return this.agent();
-  }
-
-  /**
-   * Moves a project to the front of the known list. The folder is stored as its realpath, the
-   * path pi runs in and trust decisions are keyed by, so a folder picked through a symlink is one
-   * project.
-   * @param folder Absolute project path.
-   * @returns The path as stored.
-   */
-  async touchProject(folder: string): Promise<string> {
-    const resolved = await realpath(folder).catch(() => path.resolve(folder));
-    const key = pathKey(resolved);
-    this.#data.projects = [resolved, ...this.#data.projects.filter((p) => pathKey(p) !== key)].slice(0, MAX_PROJECTS);
-    await this.#save(['projects']);
-    return resolved;
   }
 
   /**

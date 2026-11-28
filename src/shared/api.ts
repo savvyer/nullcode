@@ -240,8 +240,6 @@ export interface AppSettings {
   /** `provider/id` (`modelRef`). */
   defaultModel: string;
   defaultEffort: ThinkingLevel;
-  /** Known project folders, most recently used first. */
-  projects: string[];
   /** Trust decisions for projects with `.pi/`. */
   trust: Record<string, 'trusted' | 'denied'>;
   /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */

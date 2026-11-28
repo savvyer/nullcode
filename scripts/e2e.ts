@@ -55,7 +55,7 @@ async function runScenario(scenario: string): Promise<boolean> {
   const home = path.join(tmp, 'home');
   await Promise.all([mkdir(userData, { recursive: true }), mkdir(project, { recursive: true }), mkdir(home, { recursive: true })]);
   await writeFile(path.join(project, 'README.md'), '# e2e project\n');
-  const settings: Record<string, unknown> = { version: 1, language: 'ru', projects: [project] };
+  const settings: Record<string, unknown> = { version: 1, language: 'ru' };
   const env = baseEnv(home);
   let server: Awaited<ReturnType<typeof startFakeOpenAI>> | null = null;
   if (scenario === 'turn') {

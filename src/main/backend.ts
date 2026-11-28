@@ -35,6 +35,8 @@ export interface BackendOptions {
   fetchCatalogAtStart: boolean;
   /** Accept `http://127.0.0.1` model base URLs from the catalog cache (e2e runs against a local fake server). */
   allowLoopbackHttp: boolean;
+  /** Replaces the folder dialog (e2e runs); null shows the dialog. */
+  pickFolder: (() => Promise<string | null>) | null;
 }
 
 /** Running backend. */
@@ -162,7 +164,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     systemInfo,
-    pickFolder: async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null,
+    pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),
     revealDataFolder: async () => {
       const error = await shell.openPath(paths.userData);

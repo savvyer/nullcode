@@ -6,17 +6,18 @@
  * `e2e: FAIL` line; index.ts exits 0 or 1.
  *
  * Scenarios:
- * - `keyless`: no key. New session opens an empty chat in the project, a prompt shows the
+ * Both start with an empty "Just chat" and put the draft in the project through "Another folder…".
+ * - `keyless`: no key. New session opens an empty "Just chat", a prompt shows the
  *   first-run key card, settings (keys, the idle setting, language switch), the changes panel,
  *   search, the title shows only the breadcrumb.
  * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
  *   catalog cache). A real pi turn with write and edit tool calls, tool cards, the file on disk,
  *   the context meter, copy, the changes panel and revert from the checkpoint, branching (clone and
- *   fork with prefill), search.
+ *   fork with prefill), search, the group + button, rename and delete from the menus.
  * - `real`: the user's `OPENCODE_API_KEY` and the default model; one short real turn.
  *
- * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; it must be in the
- * app settings' project list) and `NULLCODE_USER_DATA` (a temporary profile).
+ * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; the folder dialog
+ * answers with it) and `NULLCODE_USER_DATA` (a temporary profile).
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -124,8 +125,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   };
   const projectName = path.basename(options.project);
 
-  await page('the window shows the sidebar and the composer in the seeded project', `
+  await page('the window starts with an empty "Just chat"; the picker lists no folder without sessions', `
     await until(() => $('aside.side .sess-list') && prompt(), 'the shell');
+    await until(() => text($('.c-below')).includes('Просто чат'), 'the picker showing Просто чат');
+    const values = [...$('select#project').options].map((o) => o.value);
+    if (values.join(',') !== '__chat,__pick') throw new Error('picker options ' + values);
+    return true;`);
+  // "Another folder…" answers with the e2e project (the run replaces the system dialog).
+  await page('Another folder… puts the draft in the project', `
+    const select = $('select#project');
+    select.value = '__pick';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
     await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the project picker showing ${projectName}');
     return true;`);
 
@@ -135,7 +145,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
       if (top.textContent.includes('/')) throw new Error('a path in the title: ' + top.textContent);
       const pick = $('.c-below .pick[title]');
-      if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
+      // The picked folder is stored as its realpath (the temp dir may sit behind /var → /private/var).
+      if (!pick || !pick.title.endsWith(${JSON.stringify('/' + projectName)})) throw new Error('picker tooltip is ' + (pick && pick.title));
       return true;`);
     await page('New session opens an empty "Just chat" without creating a session', `
       click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');

@@ -165,7 +165,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'projects.pick': on(none, async () => {
       const folder = await d.pickFolder();
       if (!folder) return null;
-      return projects.info(projects.resolve(await d.settings.touchProject(folder)));
+      return projects.info(await projects.remember(folder));
     }),
     'projects.setTrust': on(obj({ path: knownProject, trusted: bool }), async (a) => {
       await d.settings.setTrust(a.path, a.trusted);

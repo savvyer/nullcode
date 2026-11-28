@@ -244,7 +244,6 @@ export class SessionService extends Emitter<EventMap> {
    */
   async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
-    await this.#d.settings.touchProject(cwd);
     const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
     return this.#opened(proc);
   }

@@ -75,7 +75,7 @@ const catalog: CatalogState = params.has('offline')
   ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
   : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
 
-let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, projects: [NOTES, SITE], trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
+let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
 let agent: AgentSettings = { ...AGENT_DEFAULTS };
 /** Saved keys by provider (`?nokey`: none; otherwise OpenCode Go and OpenRouter). */
 const keys = new Map<string, { last4: string; savedAt: string }>(params.has('nokey') ? [] : [[OPENCODE_GO, { last4: 'a1b2', savedAt: iso(60 * 24 * 3) }], ['openrouter', { last4: 'or77', savedAt: iso(60 * 5) }]]);
@@ -139,7 +139,9 @@ const projectInfo = (p: string): ProjectInfo => {
   const decision = settings.trust[p];
   return { path: p, name: p.split('/').pop() ?? p, exists: true, hasPiDir, trust: hasPiDir ? (decision ?? 'unset') : 'not-needed' };
 };
-const projects = () => [...new Set([...settings.projects, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.cwd)])].map(projectInfo);
+/** Folders picked in this run (the main process keeps them in memory too). */
+let picked: string[] = [];
+const projects = () => [...new Set([...picked, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.cwd)])].map(projectInfo);
 
 function piState(s: MockSession, streaming = false): PiState {
   const m = catalogModels.find((x) => x.ref === s.model) ?? catalogModels[0]!;
@@ -306,7 +308,6 @@ const handlers: { [K in CallName]: Handler<K> } = {
   },
   'sessions.create': async ({ projectPath }) => {
     await sleep(200);
-    if (!settings.projects.includes(projectPath)) settings = { ...settings, projects: [projectPath, ...settings.projects] };
     return ok(opened(create(projectPath, 'project')));
   },
   'sessions.createChat': async () => {
@@ -437,7 +438,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'projects.list': () => ok(projects()),
   'projects.pick': () => {
     const p = '/home/demo/new-project';
-    if (!settings.projects.includes(p)) settings = { ...settings, projects: [p, ...settings.projects] };
+    if (!picked.includes(p)) picked = [p, ...picked];
     return ok(projectInfo(p));
   },
   'projects.setTrust': ({ path, trusted }) => {
