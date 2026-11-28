@@ -16,6 +16,7 @@ import type { FeatureDef } from '../kernel.ts';
 import { baseName, mentionedPaths, parentOf, visibleEntries } from '../logic/completer.ts';
 import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
+import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/favorites.ts';
 import type { Item } from '../logic/transcript.ts';
 import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
@@ -25,6 +26,7 @@ import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from 
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
 import { MOD, searchOpen, toast } from '../ui/state.ts';
+import { store } from '../store.ts';
 import { CopyButton } from '../ui/widgets.ts';
 import { G } from './groups.ts';
 
@@ -294,5 +296,37 @@ export const extensionDialogs: FeatureDef = {
   desc: T('Запросы расширений pi (выбор, подтверждение, ввод текста) прямо в чате; ответ уходит в pi.', 'pi extension requests (select, confirm, text input) right in the chat; the answer goes back to pi.'),
   apply(ctx) {
     ctx.register('ui.items', 'ext-ui', ExtUiItemView);
+  },
+};
+
+const USAGE_KEY = 'nc.modelUsage.v1';
+
+export const modelFavorites: FeatureDef = {
+  id: 'model-favorites',
+  name: T('Избранные модели', 'Favorite models'),
+  group: G.ui,
+  deps: ['agent-loop'],
+  desc: T('Группа «Избранное» в выборе модели: самые используемые модели за последние 30 дней, по числу отправленных сообщений. Счётчики хранятся только в этом приложении.',
+    'A Favorites group in the model picker: the models used most over the last 30 days, by messages sent. The counts stay in this app.'),
+  apply(ctx) {
+    const agent = ctx.need('agent');
+    const usage = signal<ModelUsage>(loadUsage(store.get<unknown>(USAGE_KEY, {}), Date.now()));
+    ctx.provide('favorites', {
+      version: usage,
+      group(lookup, filter) {
+        const models = favoriteModels(usage.value, lookup, Date.now(), filter);
+        return models.length > 0 ? { key: 'favorites', name: L('Избранное', 'Favorites'), models } : null;
+      },
+    });
+    // Counts a message only once pi took it, under the model the session runs.
+    ctx.hook('prompt/send', async (value, next) => {
+      const sent = await next(value);
+      const ref = agent.effectiveModel(value.view);
+      if (sent && ref) {
+        usage.value = recordUse(usage.value, ref, Date.now());
+        store.set(USAGE_KEY, usage.value);
+      }
+      return sent;
+    });
   },
 };
