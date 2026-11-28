@@ -115,7 +115,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       const r = el.getBoundingClientRect();
       const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
       const hit = document.elementFromPoint(x, y);
-      if (hit !== el && !el.contains(hit)) throw new Error('the point ' + x + ',' + y + ' hits ' + (hit ? hit.tagName + '.' + hit.className : 'nothing') + ', not the element');
+      if (hit !== el && !el.contains(hit)) throw new Error('the point ' + x + ',' + y + ' hits ' + (hit ? hit.tagName + '.' + hit.getAttribute('class') : 'nothing') + ', not the element');
       return { x, y };`);
     if (!rect) throw new StepError(`${name}: element not found`);
     contents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });

@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build, ICON_DIR, ROOT } from './build.mjs';
@@ -31,18 +31,26 @@ export async function devElectron() {
   if (process.platform !== 'darwin') return binary;
   const bundle = path.join(ROOT, 'dist', 'dev', await electronVersion(), 'nullcode.app');
   const executable = path.join(bundle, 'Contents', 'MacOS', 'Electron');
-  // Every input of the branding: a change to any of them rebuilds the copy.
+  // NULLCODE_SIGN_IDENTITY as in scripts/package.mjs: a stable signature keeps the Keychain's
+  // "Always Allow" across rebuilds of the copy; an ad-hoc one asks again after each.
+  const identity = process.env['NULLCODE_SIGN_IDENTITY'] || '-';
+  // Every input of the copy: a change to any of them rebuilds it.
   const stampFile = path.join(path.dirname(bundle), 'stamp');
-  const stamp = sha256Hex(Buffer.concat([await readFile(path.join(ICON_DIR, 'icon.icns')), Buffer.from(JSON.stringify(DEV_PLIST) + brandMacBundle.toString())]));
+  const stamp = sha256Hex(Buffer.concat([await readFile(path.join(ICON_DIR, 'icon.icns')), Buffer.from(JSON.stringify(DEV_PLIST) + identity + brandMacBundle.toString())]));
   if (existsSync(executable) && existsSync(stampFile) && (await readFile(stampFile, 'utf8')) === stamp) return executable;
 
-  await rm(path.dirname(path.dirname(bundle)), { recursive: true, force: true });
-  await mkdir(path.dirname(bundle), { recursive: true });
+  // Built beside and swapped in, so a concurrent run never sees a half-made copy.
+  const parent = path.join(ROOT, 'dist', 'dev');
+  await mkdir(parent, { recursive: true });
+  const work = await mkdtemp(path.join(parent, '.new-'));
+  const fresh = path.join(work, 'nullcode.app');
   // -c clones on APFS (no extra disk space); -R keeps the frameworks' symlinks.
-  execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), bundle]);
-  await brandMacBundle(path.join(bundle, 'Contents'), DEV_PLIST);
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle], { stdio: 'ignore' });
-  await writeFile(stampFile, stamp);
+  execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), fresh]);
+  await brandMacBundle(path.join(fresh, 'Contents'), DEV_PLIST);
+  execFileSync('codesign', ['--force', '--deep', '--sign', identity, fresh], { stdio: ['ignore', 'ignore', 'inherit'] });
+  await writeFile(path.join(work, 'stamp'), stamp);
+  await rm(path.dirname(bundle), { recursive: true, force: true });
+  await rename(work, path.dirname(bundle));
   console.log(`dev-app: ${path.relative(ROOT, bundle)}`);
   return executable;
 }
@@ -50,5 +58,6 @@ export async function devElectron() {
 if (import.meta.main) {
   await build();
   const result = spawnSync(await devElectron(), ['.', ...process.argv.slice(2)], { cwd: ROOT, stdio: 'inherit' });
+  if (result.error) console.error(`dev-app: ${result.error.message}`);
   process.exitCode = result.status ?? 1;
 }

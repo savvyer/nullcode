@@ -17,6 +17,9 @@ import { devElectron } from './dev-app.mjs';
 
 /** The Electron binary (on macOS a copy named nullcode, see scripts/dev-app.mjs), prepared while the first build runs. */
 const electronReady = devElectron();
+// Handled where it is awaited; this only keeps an early rejection from aborting the process.
+electronReady.catch(() => {});
+/** Empty until electronReady settles; restarts wait for it (the first start comes after it anyway). */
 let electronBinary = '';
 
 const outDir = DEFAULT_OUT_DIR;
@@ -47,6 +50,7 @@ function startElectron() {
 function scheduleRestart() {
   clearTimeout(restartTimer);
   restartTimer = setTimeout(() => {
+    if (!electronBinary) return;
     const old = child;
     if (!old) return startElectron();
     console.log('[dev] main/preload changed: restarting electron');
@@ -135,6 +139,11 @@ watch(path.join(ROOT, 'src', 'renderer'), (_event, file) => {
 
 process.on('SIGINT', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
-electronBinary = await electronReady;
+try {
+  electronBinary = await electronReady;
+} catch (error) {
+  console.error('[dev] could not prepare Electron:', error);
+  await shutdown(1);
+}
 startElectron();
 console.log('[dev] watching src/; quit the app or press Ctrl+C to stop');

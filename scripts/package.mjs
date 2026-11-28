@@ -86,15 +86,19 @@ export async function electronVersion() {
 }
 
 /**
- * Returns `dist/cache/<name>` holding the verified download, fetching it when missing or changed.
+ * Returns a verified copy of a download: `dist/cache/<name>`, else the first matching `elsewhere`
+ * file, else a fresh download into `dist/cache/`.
  * @param {string} name
  * @param {string} url
  * @param {string} sha256
+ * @param {string[]} [elsewhere] Other caches' copies, checked after dist/cache/.
  * @returns {Promise<string>}
  */
-async function cachedDownload(name, url, sha256) {
+async function cachedDownload(name, url, sha256, elsewhere = []) {
   const cached = path.join(CACHE, name);
-  if (existsSync(cached) && sha256Hex(await readFile(cached)) === sha256) return cached;
+  for (const file of [cached, ...elsewhere]) {
+    if (existsSync(file) && sha256Hex(await readFile(file)) === sha256) return file;
+  }
   console.log(`package: downloading ${url}`);
   const data = await downloadVerified(url, sha256, DOWNLOAD_TIMEOUT_MS);
   await mkdir(CACHE, { recursive: true });
@@ -179,13 +183,8 @@ async function electronZip(version, target) {
   const shared = process.platform === 'darwin' ? path.join(home, 'Library', 'Caches', 'electron')
     : process.platform === 'win32' ? path.join(process.env['LOCALAPPDATA'] ?? home, 'electron', 'Cache')
     : path.join(process.env['XDG_CACHE_HOME'] ?? path.join(home, '.cache'), 'electron');
-  if (existsSync(shared)) {
-    for (const sub of await readdir(shared)) {
-      const candidate = path.join(shared, sub, name);
-      if (existsSync(candidate) && sha256Hex(await readFile(candidate)) === expected) return candidate;
-    }
-  }
-  return cachedDownload(name, `https://github.com/electron/electron/releases/download/v${version}/${name}`, expected);
+  const candidates = existsSync(shared) ? (await readdir(shared)).map((sub) => path.join(shared, sub, name)) : [];
+  return cachedDownload(name, `https://github.com/electron/electron/releases/download/v${version}/${name}`, expected, candidates);
 }
 
 /**
@@ -267,19 +266,24 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
     return;
   }
   const rcedit = await cachedDownload('rcedit-v2.0.0-x64.exe', RCEDIT.url, RCEDIT.sha256);
+  const copyright = /^Copyright .*$/m.exec(await readFile(path.join(ROOT, 'LICENSE'), 'utf8'));
+  if (!copyright) throw new Error('LICENSE has no Copyright line for the .exe');
   const strings = {
     ProductName: productName,
     FileDescription: productName,
+    ProductVersion: version,
     InternalName: NAME,
     OriginalFilename: `${NAME}.exe`,
     CompanyName: author,
-    LegalCopyright: `Copyright (c) ${new Date().getFullYear()} ${author}`,
+    LegalCopyright: copyright[0],
   };
+  // The numeric version fields take digits only: a prerelease suffix stays in the ProductVersion string.
+  const numeric = version.replace(/[-+].*$/, '');
   run(rcedit, [
     exe,
     '--set-icon', path.join(ICON_DIR, 'icon.ico'),
-    '--set-file-version', version,
-    '--set-product-version', version,
+    '--set-file-version', numeric,
+    '--set-product-version', numeric,
     ...Object.entries(strings).flatMap(([key, value]) => ['--set-version-string', key, value]),
   ]);
 }

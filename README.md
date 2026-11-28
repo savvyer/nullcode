@@ -10,7 +10,8 @@ Requirements: Node 24 (`>=24.9`) and pnpm 12. On Windows the agent's shell is Gi
 pnpm install          # exact versions, 3-day minimum release age, no dependency build scripts
 pnpm fetch-tools      # fd and rg for this platform into resources/bin/ (pinned versions, SHA256-checked); --all for every target
 pnpm dev              # esbuild watch + Electron; renderer edits reload the window, main/preload edits restart it
-                      # (on macOS both dev and start run a copy of Electron.app named nullcode in dist/dev/, so the menu bar and Cmd+Tab say nullcode)
+                      # (on macOS both dev and start run a copy of Electron.app named nullcode in dist/dev/, so the menu bar and Cmd+Tab say nullcode;
+                      #  it is signed with NULLCODE_SIGN_IDENTITY when set, else ad-hoc, which makes the Keychain ask again after each rebuild of the copy)
 pnpm start            # build once and launch
 pnpm build            # bundle into out/
 pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
