@@ -274,8 +274,15 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const cur = agent?.effectiveModel(s) ?? '';
   const info = app?.model(cur);
   const keyed = app?.keyed.value;
-  // Built only while the popover is open.
-  const groups = useMemo(() => (open && keyed ? modelGroups(catalog?.models ?? [], keyed, cur, query) : []), [open, catalog, keyed, cur, query]);
+  const extra = svc('favorites');
+  const extraVersion = extra?.version.value;
+  // Built only while the popover is open; a feature's group (Favorites) comes first.
+  const groups = useMemo(() => {
+    if (!open || !keyed || !app) return [];
+    const filter = { keyed, current: cur, query };
+    const head = extra?.group(app.model, filter);
+    return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter)];
+  }, [open, catalog, keyed, cur, query, extra, extraVersion, locale.value]);
   const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
   useEffect(() => {
     if (!open) return;
@@ -320,11 +327,11 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
       <input class="mp-q" type="search" placeholder=${L('Поиск модели', 'Search models')} aria-label=${L('Поиск модели', 'Search models')} ref=${queryRef}
         value=${query} onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)} onKeyDown=${onKey} />
       <div class="mp-list" role="listbox" ref=${listRef}>
-        ${groups.map((g) => html`<div class="pop-h" key=${'h:' + g.provider}>${g.name}</div>
+        ${groups.map((g) => html`<div class="pop-h" key=${'h:' + g.key}>${g.name}</div>
           ${g.models.map((m) => {
             n += 1;
             const i = n;
-            return html`<button key=${m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
+            return html`<button key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
               onClick=${() => choose(m.ref)}>
               <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
           })}`)}

@@ -44,10 +44,7 @@ export async function readJson(file: string): Promise<unknown> {
   }
 }
 
-/** Plain-object check for parsed JSON. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isRecord } from '../shared/guards.ts';
 
 /**
  * Comparison key of a path: resolved, and case-folded on Windows like pi's `pathsEqual`.
