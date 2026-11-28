@@ -112,7 +112,10 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       el.scrollIntoView({ block: 'center' });
       await sleep(50);
       const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };`);
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== el && !el.contains(hit)) throw new Error('the point ' + x + ',' + y + ' hits ' + (hit ? hit.tagName + '.' + hit.className : 'nothing') + ', not the element');
+      return { x, y };`);
     if (!rect) throw new StepError(`${name}: element not found`);
     contents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
     contents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
@@ -209,7 +212,15 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     try {
       await options.clipboard.write('before copy');
       await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
-      await page('the copy button confirms', `await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), 'Скопировано'); return true;`);
+      await page('the copy button confirms', `
+        try {
+          await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), 'Скопировано');
+        } catch (error) {
+          // What the click met, for a failure that only shows on a CI runner.
+          const acts = $$('.msg-wrap.text .msg-act').map(text).join(' | ');
+          throw new Error(error.message + '; buttons: ' + acts + '; focus: ' + document.hasFocus() + '; visibility: ' + document.visibilityState);
+        }
+        return true;`);
       copied = await options.clipboard.read();
     } finally {
       await options.clipboard.write(saved);
