@@ -57,11 +57,12 @@ const WINDOWS_TAR = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'Syste
 /**
  * Electron's resource editor, which rewrites the version strings and icon of nullcode.exe (Electron
  * ships them as "Electron" / GitHub). It runs on Windows only, so win32 packages built elsewhere keep
- * Electron's. The release publishes no checksums: the SHA256 is pinned from the first CI download.
+ * Electron's. The release publishes no checksums: the SHA256 was pinned from the first CI download
+ * (2026-11-28, trust on first use).
  */
 const RCEDIT = {
   url: 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe',
-  sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+  sha256: '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a',
 };
 
 /**
