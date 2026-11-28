@@ -9,7 +9,7 @@
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -61,6 +61,8 @@ const otherModel = (provider: string, id: string, name: string, contextWindow: n
 });
 const catalogModels = [
   ...buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models,
+  otherModel('opencode', 'big-pickle', 'Big Pickle', 200_000),
+  otherModel('opencode', 'kimi-k2.7-code', 'Kimi K2.7 Code', 262_144),
   otherModel('kimi-coding', 'kimi-for-coding', 'Kimi For Coding', 262_144),
   otherModel('kimi-coding', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
   otherModel('zai', 'glm-5.3', 'GLM-5.3', 200_000),
@@ -351,7 +353,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
     const { provider } = parseModelRef(s.model);
-    if (!keys.has(provider)) return fail('no-api-key', `No API key for ${provider}`, { provider });
+    if (!keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
     if (s.abort) return ok({ disposition: 'queued' as const });
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
     void replay(s, blocks + text);
@@ -466,9 +468,9 @@ const handlers: { [K in CallName]: Handler<K> } = {
 function secretsStatus(): SecretsStatus {
   return {
     backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
-    providers: PROVIDERS.map((p) => {
+    providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
-      return { id: p.id, name: p.name, env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
     }),
   };
 }

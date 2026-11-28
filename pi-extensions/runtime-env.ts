@@ -38,11 +38,12 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
   delete process.env['ELECTRON_RUN_AS_NODE'];
   const stash = globalThis as KeyStash;
   const keys = (stash[KEYS] ??= new Map<string, string>());
+  // Keyed by variable: providers that share one (OpenCode Go and Zen) get the same key.
   for (const provider of PROVIDERS) {
     const value = process.env[provider.env];
-    if (value) keys.set(provider.id, value);
+    if (value) keys.set(provider.env, value);
     delete process.env[provider.env];
-    const key = keys.get(provider.id);
+    const key = keys.get(provider.env);
     if (key) pi.registerProvider(provider.id, { apiKey: literalConfigValue(key) });
   }
 }

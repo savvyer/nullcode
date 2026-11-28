@@ -14,7 +14,7 @@
  *   `thinkingLevelMap`, which pi tunes per API. New ids get full `models[]` entries.
  */
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
-import { modelRef, OPENCODE_GO, type ModelInfo } from '../../shared/api.ts';
+import { modelRef, OPENCODE_GO, providerById, type ModelInfo } from '../../shared/api.ts';
 
 /** The fields of one OpenCode list entry nullcode reads. */
 export interface OpenCodeModel {
@@ -259,7 +259,7 @@ export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel |
     maxTokens: model.maxTokens,
     input: model.input,
     cost: { input: model.cost.input, output: model.cost.output, cacheRead: model.cost.cacheRead, cacheWrite: model.cost.cacheWrite },
-    free: model.cost.input === 0 && model.cost.output === 0,
+    free: !providerById(provider)?.noFreeTier && model.cost.input === 0 && model.cost.output === 0,
   };
 }
 

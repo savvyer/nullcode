@@ -13,16 +13,32 @@ export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
 /** The only URLs `system.openExternal` opens. */
 export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL] as const;
 
-/** OpenCode Go: its model list is fetched from OpenCode (src/main/catalog/); OPENCODE_API_KEY also unlocks OpenCode Zen, which nullcode does not offer. */
+/** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';
 
+/** A provider nullcode offers. */
+export interface ProviderDef {
+  id: string;
+  name: string;
+  /** Environment variable pi reads the key from (pi-ai `env-api-keys.js`). */
+  env: string;
+  /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
+  defaultModel: string;
+  /**
+   * A price of 0 in its list does not make a model free to use from nullcode: Go needs its
+   * subscription for every model, and Zen serves its free models only to the OpenCode app
+   * (429 `FreeUsageLimitError` from pi).
+   */
+  noFreeTier?: boolean;
+}
+
 /**
- * Providers nullcode offers, each authenticated by one API key that reaches pi as `env`
- * (pi-ai `env-api-keys.js`). `defaultModel` is pi's own default for the provider
- * (`defaultModelPerProvider`, core/model-resolver.js); test/catalog.test.ts compares both with pi.
+ * Providers nullcode offers, in picker order; test/catalog.test.ts compares `env` and
+ * `defaultModel` with pi.
  */
-export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; defaultModel: string }> = [
-  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
+export const PROVIDERS: ReadonlyArray<ProviderDef> = [
+  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro', noFreeTier: true },
+  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code', noFreeTier: true },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
@@ -30,8 +46,30 @@ export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; d
 ];
 
 /** The `PROVIDERS` entry of an id, if nullcode offers that provider. */
-export function providerById(id: string): (typeof PROVIDERS)[number] | undefined {
+export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
+}
+
+/**
+ * The provider whose saved key a provider uses: the first one reading the same variable (one
+ * OpenCode account key serves Go and Zen). Unknown ids own themselves.
+ */
+export function keyOwner(id: string): string {
+  const env = providerById(id)?.env;
+  return PROVIDERS.find((p) => p.env === env)?.id ?? id;
+}
+
+/** Providers that own a key (Settings → Providers rows and secrets.json entries). */
+export const KEY_OWNERS: ReadonlyArray<ProviderDef> = PROVIDERS.filter((p) => keyOwner(p.id) === p.id);
+
+/** Whether an id owns a key (a known provider that is its own `keyOwner`). */
+export function ownsKey(id: string): boolean {
+  return KEY_OWNERS.some((p) => p.id === id);
+}
+
+/** Name of a key row: every provider the key serves ("OpenCode Go · OpenCode Zen"). */
+export function keyName(ownerId: string): string {
+  return PROVIDERS.filter((p) => keyOwner(p.id) === ownerId).map((p) => p.name).join(' · ');
 }
 
 /** Display name of a provider id. */

@@ -2,7 +2,7 @@
  * Smoke checks run against the live renderer after its ready signal (`NULLCODE_SMOKE=1`).
  */
 import type { WebContents } from 'electron';
-import { DEFAULT_MODEL, PROVIDERS } from '../shared/api.ts';
+import { DEFAULT_MODEL, KEY_OWNERS } from '../shared/api.ts';
 import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
 
 /** Static facts about the running app for the summary line. */
@@ -138,7 +138,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!calls.models.ok) failures.push(`models.list failed: ${calls.models.error}`);
   else if (!calls.models.count || !calls.models.hasDefault) failures.push(`models.list has ${calls.models.count} models, default present: ${calls.models.hasDefault}`);
   if (!calls.secrets.ok) failures.push(`secrets.status failed: ${calls.secrets.error}`);
-  else if (calls.secrets.providers?.join(',') !== PROVIDERS.map((p) => p.id).join(',')) failures.push(`secrets.status lists ${calls.secrets.providers?.join(',')}`);
+  else if (calls.secrets.providers?.join(',') !== KEY_OWNERS.map((p) => p.id).join(',')) failures.push(`secrets.status lists ${calls.secrets.providers?.join(',')}`);
   if (calls.invalid.ok || calls.invalid.code !== 'invalid-argument') failures.push(`a malformed session id gave ${calls.invalid.code ?? 'success'}`);
   if (!calls.unknownRejected) failures.push('an unknown call name was not rejected');
   if (!calls.chat.ok) failures.push(`sessions.createChat failed: ${calls.chat.error}`);
