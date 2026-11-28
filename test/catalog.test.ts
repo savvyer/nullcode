@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { buildCatalog, mapCost, mapModel, parseBuiltins, supportedLevels, type OpenCodeModel, type PiModelEntry } from '../src/main/catalog/map.ts';
 import { findPackageFile, resolvePiEntry } from '../src/main/paths.ts';
+import { MODEL_REF, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS } from '../src/shared/api.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const PI_DIR = path.resolve(path.dirname(resolvePiEntry()), '..', '..');
@@ -121,7 +122,7 @@ function fakeFetch(response: () => Promise<Response>) {
 
 test('catalog: built-ins without cache, live fetch writes cache and models.json, failure keeps the cache', async () => {
   const dir = await mkdtemp(path.join(tmp, 'c-'));
-  const files = { cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsFile: BUILTINS_FILE };
+  const files = { cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null };
   const body = await readFile(FIXTURE, 'utf8');
   const ok = fakeFetch(async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
   const first = new ModelCatalog({ ...files, fetch: ok.fetch });
@@ -154,4 +155,39 @@ test('catalog: built-ins without cache, live fetch writes cache and models.json,
   const broken = new ModelCatalog({ ...files, cacheFile: path.join(dir, 'none.json'), fetch: fakeFetch(async () => new Response('{"data":[]}')).fetch });
   await broken.init();
   assert.equal((await broken.refresh()).state.error?.code, 'network');
+});
+
+test('catalog: every offered provider has bundled models, and pi\'s default model of each exists', async () => {
+  const dir = await mkdtemp(path.join(tmp, 'p-'));
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null, fetch: fakeFetch(async () => new Response('{}')).fetch });
+  await catalog.init();
+  for (const p of PROVIDERS) {
+    assert.ok(catalog.state.models.some((m) => m.provider === p.id), `${p.id} has models`);
+    const found = catalog.find(modelRef(p.id, p.defaultModel));
+    assert.equal(found?.provider, p.id, `${p.id} default ${p.defaultModel}`);
+    assert.equal(found?.ref, modelRef(p.id, p.defaultModel));
+  }
+  assert.equal(catalog.find('kimi-k3.1-pro'), undefined, 'a ref needs its provider');
+  assert.equal(catalog.find('anthropic/claude-x'), undefined, 'providers nullcode does not offer are not listed');
+  assert.ok(catalog.state.models.filter((m) => m.provider === 'openrouter').every((m) => !/image|classifier/i.test(m.api)), 'OpenRouter image and classifier models are dropped');
+  assert.ok(catalog.state.models.every((m) => MODEL_REF.test(m.ref)), 'every ref passes the bridge validator');
+});
+
+test('model refs split at the first slash; ids may contain slashes and colons', () => {
+  assert.deepEqual(parseModelRef('openrouter/moonshotai/kimi-k2.7-code:free'), { provider: 'openrouter', id: 'moonshotai/kimi-k2.7-code:free' });
+  assert.deepEqual(parseModelRef('glm-5.3'), { provider: '', id: 'glm-5.3' });
+  assert.ok(MODEL_REF.test('huggingface/moonshotai/Kimi-K2.7-Code'));
+  assert.ok(!MODEL_REF.test('opencode-go/../x'));
+  assert.ok(!MODEL_REF.test('Bad/x'));
+});
+
+test('PROVIDERS agree with pi: the key variable pi reads and pi\'s default model per provider', async () => {
+  const envKeysJs = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/env-api-keys.js');
+  assert.ok(envKeysJs, 'pi-ai env-api-keys.js not found');
+  const { getEnvApiKey } = (await import(pathToFileURL(envKeysJs).href)) as { getEnvApiKey: (provider: string, env: Record<string, string>) => string | undefined };
+  const { defaultModelPerProvider } = (await import(pathToFileURL(path.join(PI_DIR, 'dist', 'core', 'model-resolver.js')).href)) as { defaultModelPerProvider: Record<string, string> };
+  for (const p of PROVIDERS) {
+    assert.equal(getEnvApiKey(p.id, { [p.env]: 'k' }), 'k', `${p.id} reads ${p.env}`);
+    assert.equal(defaultModelPerProvider[p.id], p.defaultModel, `${p.id} default model`);
+  }
 });

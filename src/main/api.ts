@@ -15,7 +15,7 @@ import type { SecretStore } from './secrets.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
-import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, modelId, none, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
+import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, modelRef, none, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 /** Services and host actions the handlers use. */
 export interface ApiDeps {
@@ -58,7 +58,7 @@ const attachment = variant('kind', {
   chat: obj({ kind: oneOf(['chat'] as const), sessionId }),
 });
 
-const modelChoice = { modelId: optional(modelId), effort: optional(thinkingLevel) };
+const modelChoice = { model: optional(modelRef), effort: optional(thinkingLevel) };
 const agentPatch = patchOf(AGENT_FIELDS);
 
 /**
@@ -119,7 +119,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.sessions.compact(a.sessionId, a.instructions);
       return null;
     }),
-    'turn.setModel': on(obj({ sessionId, modelId }), async (a) => d.sessions.setModel(a.sessionId, a.modelId)),
+    'turn.setModel': on(obj({ sessionId, model: modelRef }), async (a) => d.sessions.setModel(a.sessionId, a.model)),
     'turn.setEffort': on(obj({ sessionId, level: thinkingLevel }), async (a) => d.sessions.setEffort(a.sessionId, a.level)),
     'turn.state': on(session, async (a) => d.sessions.state(a.sessionId)),
     'turn.stats': on(session, async (a) => d.sessions.stats(a.sessionId)),

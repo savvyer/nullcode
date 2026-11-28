@@ -8,7 +8,7 @@ import { app, clipboard, dialog, ipcMain, net, safeStorage, shell, type BrowserW
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { PROVIDER, type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
+import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
@@ -75,7 +75,7 @@ export function startBackend(options: BackendOptions): Backend {
   }
   return {
     ready: started.then(() => undefined),
-    hasKey: async () => (await started).secrets.hasKey(PROVIDER),
+    hasKey: async () => (await started).secrets.status().then((s) => s.hasKey),
     shutdown: async () => {
       const services = await started.catch(() => null);
       if (!services) return;
@@ -109,7 +109,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
     modelsJsonFile: path.join(paths.agentDir, 'models.json'),
-    builtinsFile: findPackageFile(resources.piPackageDir, '@earendil-works/pi-ai', 'dist/providers/data/opencode-go.json'),
+    builtinsDir: builtinsDir(findPackageFile(resources.piPackageDir, '@earendil-works/pi-ai', 'dist/providers/data/opencode-go.json')),
     fetch: (url, init) => net.fetch(url, init),
     allowLoopbackHttp: options.allowLoopbackHttp,
   });
@@ -199,4 +199,9 @@ function readPiVersion(packageDir: string): string {
     // Unusual install layout: the version is informational only.
     return 'unknown';
   }
+}
+
+/** The folder of pi-ai's bundled model data, found through its OpenCode Go file. */
+function builtinsDir(opencodeGoFile: string | null): string | null {
+  return opencodeGoFile ? path.dirname(opencodeGoFile) : null;
 }

@@ -13,7 +13,7 @@ const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earend
 const base: LaunchSpec = {
   kind: 'project',
   cwd: '/p',
-  model: { id: 'kimi-k3.1-pro', level: 'high' },
+  model: { provider: 'opencode-go', id: 'kimi-k3.1-pro', level: 'high' },
   session: null,
   sessionDir: '/u/pi/sessions/--p--',
   trust: 'none',
@@ -39,7 +39,8 @@ test('resume, fixed id, trust and codemode off', () => {
   assert.equal(resumed.at(-1), '--approve');
   const fixed = buildPiArgs({ ...base, session: { id: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, trust: 'deny' });
   assert.deepEqual(fixed.slice(4, 6), ['--session-id', '01a220c8-44c3-77b4-bf2f-af9327bb033c']);
-  assert.equal(fixed.at(-1), '--no-approve');
+  assert.equal(fixed.at(-1), '--no-approve');  const routed = buildPiArgs({ ...base, model: { provider: 'openrouter', id: 'moonshotai/kimi-k2.7-code', level: 'low' } });
+  assert.deepEqual(routed.slice(0, 2), ['--model', 'openrouter/moonshotai/kimi-k2.7-code:low'], 'pi matches the provider prefix and takes the effort after the last colon');
 });
 
 test('folderless chats get no tools, skills, context files or codemode', () => {

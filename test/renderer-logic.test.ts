@@ -20,6 +20,8 @@ import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/forma
 import { inlineText, parseGrowing, parseInline, parseMarkdown, type Block, type MarkdownPrefix } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
+import { modelGroups } from '../src/renderer/logic/models.ts';
+import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
   prompt: string;
@@ -326,4 +328,17 @@ test('every error code has Russian and English text', () => {
   assert.equal(errorText({ code: 'no-api-key', message: '' }).action, 'open-keys');
   locale.value = 'en';
   assert.equal(locale.value, 'en');
+});
+
+test('model picker: groups by provider in PROVIDERS order, only providers with a key, search by name or id', () => {
+  const m = (provider: string, id: string, name: string): ModelInfo => ({
+    ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
+    contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,
+  });
+  const models = [m('openrouter', 'z/glm', 'Z: GLM'), m('opencode-go', 'kimi', 'Kimi K3'), m('openrouter', 'a/kimi', 'A: Kimi'), m('zai', 'glm-5.3', 'GLM-5.3')];
+  const names = (groups: ReturnType<typeof modelGroups>) => groups.map((g) => `${g.provider}:${g.models.map((x) => x.id).join(',')}`);
+  assert.deepEqual(names(modelGroups(models, new Set(['openrouter', 'opencode-go']), '', '')), ['opencode-go:kimi', 'openrouter:a/kimi,z/glm']);
+  assert.deepEqual(names(modelGroups(models, new Set(['openrouter']), 'zai/glm-5.3', '')), ['zai:glm-5.3', 'openrouter:a/kimi,z/glm'], 'the current model\'s provider stays');
+  assert.deepEqual(names(modelGroups(models, new Set(), '', 'kimi')), ['opencode-go:kimi', 'openrouter:a/kimi'], 'no keys: everything is offered');
+  assert.deepEqual(names(modelGroups(models, new Set(['openrouter']), '', 'Z glm')), ['openrouter:z/glm'], 'every word must match');
 });

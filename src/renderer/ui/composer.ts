@@ -6,12 +6,14 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { parseModelRef, providerName } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
+import { modelGroups } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
@@ -255,22 +257,81 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
-/** Model of the session (OpenCode Go catalog); the choice also becomes the default. */
+/**
+ * Model of the session; the choice also becomes the default. A popover with a search field and the
+ * models of every provider with a key, grouped by provider (`modelGroups`).
+ */
 export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const queryRef = useRef<HTMLInputElement>(null);
   const catalog = app?.catalog.value;
   const cur = agent?.effectiveModel(s) ?? '';
   const info = app?.model(cur);
-  const lang = locale.value;
-  const models = useMemo(() => {
-    const sortedModels = [...(catalog?.models ?? [])].sort((a, b) => a.name.localeCompare(b.name));
-    return { ids: new Set(sortedModels.map((m) => m.id)), opts: sortedModels.map((m): [string, string] => [m.id, m.free ? `${m.name} · ${L('бесплатно', 'free')}` : m.name]) };
-  }, [catalog, lang]);
-  const opts = cur && !models.ids.has(cur) ? [[cur, cur] as [string, string], ...models.opts] : models.opts;
-  const offline = catalog?.error ? ` · ${L('список моделей не обновился, используется ', 'the model list was not updated; using the ')}${catalog.source === 'cache' ? L('сохранённый', 'saved one') : L('встроенный', 'built-in one')}` : '';
-  return html`<${Pick} id="model" label=${L('Модель', 'Model')} title=${`${cur}${info ? ` · ${fmtK(info.contextWindow)}` : ''}${offline}`} value=${cur} text=${info?.name ?? (cur || L('нет моделей', 'no models'))}
-    options=${[['OpenCode Go', opts, true]] as PickOption[]} onChange=${(v: string) => void agent?.setModel(s, v)} />`;
+  const keyed = app?.keyed.value;
+  // Built only while the popover is open.
+  const groups = useMemo(() => (open && keyed ? modelGroups(catalog?.models ?? [], keyed, cur, query) : []), [open, catalog, keyed, cur, query]);
+  const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  // On open the selected model is active; a new query starts at the top.
+  useEffect(() => { setActive(query ? 0 : Math.max(0, flat.findIndex((m) => m.ref === cur))); }, [open, query]);
+  useLayoutEffect(() => { listRef.current?.querySelector('.mp-i.on')?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
+  useLayoutEffect(() => { if (open) queryRef.current?.focus(); }, [open]);
+  const show = () => {
+    setQuery('');
+    setOpen(true);
+  };
+  const choose = (ref: string) => {
+    setOpen(false);
+    if (ref !== cur) void agent?.setModel(s, ref);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (flat.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : flat.length - 1)) % flat.length);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const m = flat[Math.min(active, flat.length - 1)];
+      if (m) choose(m.ref);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+  const offline = catalog?.error ? ` · ${L('список моделей OpenCode Go не обновился, используется ', 'the OpenCode Go model list was not updated; using the ')}${catalog.source === 'cache' ? L('сохранённый', 'saved one') : L('встроенный', 'built-in one')}` : '';
+  const title = `${info ? `${providerName(info.provider)} · ${info.id} · ${fmtK(info.contextWindow)}` : cur}${offline}`;
+  let n = -1;
+  return html`<div class="mp" ref=${boxRef}>
+    <button class="pick" title=${title} aria-label=${L('Модель', 'Model')} aria-haspopup="listbox" aria-expanded=${open} onClick=${() => (open ? setOpen(false) : show())}>
+      <span class="pick-t">${info?.name ?? (cur ? parseModelRef(cur).id : L('нет моделей', 'no models'))}</span><${I} d=${IC.chevDown} cls="chev" />
+    </button>
+    ${open && html`<div class="mp-pop">
+      <input class="mp-q" type="search" placeholder=${L('Поиск модели', 'Search models')} aria-label=${L('Поиск модели', 'Search models')} ref=${queryRef}
+        value=${query} onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)} onKeyDown=${onKey} />
+      <div class="mp-list" role="listbox" ref=${listRef}>
+        ${groups.map((g) => html`<div class="pop-h" key=${'h:' + g.provider}>${g.name}</div>
+          ${g.models.map((m) => {
+            n += 1;
+            const i = n;
+            return html`<button key=${m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
+              onClick=${() => choose(m.ref)}>
+              <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
+          })}`)}
+        ${flat.length === 0 && html`<div class="mp-empty">${L('Ничего не найдено', 'Nothing found')}</div>`}
+      </div>
+    </div>`}
+  </div>`;
 }
 
 /** Effort levels the model supports. */

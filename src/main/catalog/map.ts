@@ -14,7 +14,7 @@
  *   `thinkingLevelMap`, which pi tunes per API. New ids get full `models[]` entries.
  */
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
-import { PROVIDER, type ModelInfo } from '../../shared/api.ts';
+import { modelRef, OPENCODE_GO, type ModelInfo } from '../../shared/api.ts';
 
 /** The fields of one OpenCode list entry nullcode reads. */
 export interface OpenCodeModel {
@@ -61,7 +61,7 @@ export type PiModelOverride = Pick<PiModelEntry, 'name' | 'input' | 'contextWind
 
 /** `<agent dir>/models.json` as nullcode writes it. */
 export interface ModelsJson {
-  providers: { [PROVIDER]: { modelOverrides: Record<string, PiModelOverride>; models: PiModelEntry[] } };
+  providers: { [OPENCODE_GO]: { modelOverrides: Record<string, PiModelOverride>; models: PiModelEntry[] } };
 }
 
 const API_MAP: Record<string, { api: string; from: string[] }> = {
@@ -232,23 +232,25 @@ export function buildCatalog(list: OpenCodeModel[], builtins: ReadonlyMap<string
       added.push(mapped);
       effective = mapped;
     }
-    models.push(toModelInfo(effective, defaultEffort(entry)));
+    models.push(toModelInfo(effective, defaultEffort(entry), OPENCODE_GO));
   }
-  return { modelsJson: { providers: { [PROVIDER]: { modelOverrides: overrides, models: added } } }, models };
+  return { modelsJson: { providers: { [OPENCODE_GO]: { modelOverrides: overrides, models: added } } }, models };
 }
 
 /**
  * Picker entry for a pi model.
  * @param model Effective pi model.
  * @param catalogDefault Default effort from the catalog.
+ * @param provider pi provider id.
  * @returns The `ModelInfo`.
  */
-export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel | null = null): ModelInfo {
+export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel | null, provider: string): ModelInfo {
   const effortLevels = supportedLevels(model);
   return {
+    ref: modelRef(provider, model.id),
     id: model.id,
     name: model.name,
-    provider: PROVIDER,
+    provider,
     api: model.api,
     reasoning: model.reasoning,
     effortLevels,
@@ -262,8 +264,9 @@ export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel |
 }
 
 /**
- * Reads pi-ai's bundled opencode-go data (`{ [api]: { "chat:<id>": model } }`).
- * @param data Parsed `providers/data/opencode-go.json`.
+ * Reads one provider's bundled pi-ai model data (`{ [api]: { "chat:<id>": model } }`); image and
+ * classifier models are dropped.
+ * @param data Parsed `providers/data/<provider>.json`.
  * @returns Models by id.
  */
 export function parseBuiltins(data: unknown): Map<string, PiModelEntry> {

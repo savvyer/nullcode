@@ -9,7 +9,7 @@
  */
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, PROVIDER, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
 import { AGENT_FIELDS, SETTINGS_FIELDS, validFields } from './validate.ts';
@@ -46,6 +46,8 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     const raw = await readJson(this.#file);
     if (!isRecord(raw)) return;
     const d = this.#data;
+    // Files written before other providers existed hold a bare OpenCode Go id.
+    if (typeof raw['defaultModel'] === 'string' && !raw['defaultModel'].includes('/')) raw['defaultModel'] = modelRef(OPENCODE_GO, raw['defaultModel']);
     Object.assign(d, validFields(SETTINGS_FIELDS, raw));
     if (Array.isArray(raw['projects'])) d.projects = raw['projects'].filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_PROJECTS);
     if (isRecord(raw['trust'])) {
@@ -142,9 +144,10 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
  * @returns Keys to merge into pi's settings.json; `shellPath: undefined` means remove it.
  */
 export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'defaultEffort'>, agent: AgentSettings, detectedShell: string | null): Record<string, unknown> {
+  const model = parseModelRef(app.defaultModel);
   return {
-    defaultProvider: PROVIDER,
-    defaultModel: app.defaultModel,
+    defaultProvider: model.provider,
+    defaultModel: model.id,
     defaultThinkingLevel: app.defaultEffort,
     compaction: { enabled: agent.compactionEnabled, keepRecentTokens: agent.keepRecentTokens, reserveTokens: agent.reserveTokens },
     retry: { enabled: agent.retryEnabled, maxRetries: agent.maxRetries, baseDelayMs: agent.baseDelayMs },

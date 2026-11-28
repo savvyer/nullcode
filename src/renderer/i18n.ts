@@ -1,7 +1,7 @@
 /**
  * UI locale: Russian and English. `L(ru, en)` translates at render time; `T(ru, en)` declares a
- * translatable value once (plugin names, panel labels) and `tx` reads it in the current locale.
- * The i18n plugin owns switching (it persists the choice through `settings.set`).
+ * translatable value once (feature names, panel labels) and `tx` reads it in the current locale.
+ * The i18n feature owns switching (it persists the choice through `settings.set`).
  */
 import { signal } from '@preact/signals';
 import type { Language } from '../shared/api.ts';

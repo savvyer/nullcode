@@ -2,7 +2,7 @@
  * Smoke checks run against the live renderer after its ready signal (`NULLCODE_SMOKE=1`).
  */
 import type { WebContents } from 'electron';
-import { DEFAULT_MODEL, PROVIDER } from '../shared/api.ts';
+import { DEFAULT_MODEL, PROVIDERS } from '../shared/api.ts';
 import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
 
 /** Static facts about the running app for the summary line. */
@@ -85,7 +85,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   }
   const calls = {
     sessions: sessions.ok ? { ok: true, sessions: sessions.value.sessions.length, projects: sessions.value.projects.length } : { ok: false, error: err(sessions) },
-    models: models.ok ? { ok: true, count: models.value.models.length, source: models.value.source, hasDefault: models.value.models.some((m) => m.id === ${JSON.stringify(DEFAULT_MODEL)}) } : { ok: false, error: err(models) },
+    models: models.ok ? { ok: true, count: models.value.models.length, source: models.value.source, hasDefault: models.value.models.some((m) => m.ref === ${JSON.stringify(DEFAULT_MODEL)}) } : { ok: false, error: err(models) },
     secrets: secrets.ok ? { ok: true, backend: secrets.value.backend, providers: secrets.value.providers.map((p) => p.id), configured: secrets.value.providers.some((p) => p.configured) } : { ok: false, error: err(secrets) },
     invalid: invalid.ok ? { ok: true } : { ok: false, code: invalid.error.code },
     unknownRejected,
@@ -112,7 +112,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
  * @param contents The main window's web contents.
  * @param payload The validated ready payload.
  * @param info App name, version and runtime versions.
- * @param options `keyConfigured`: an OpenCode key exists, so the keyless prompt check is skipped.
+ * @param options `keyConfigured`: some provider has a key, so the keyless prompt check is skipped.
  *   `clipboard`: the system clipboard; the check writes a marker through the bridge, reads it back,
  *   then restores the previous text.
  * @returns A one-line summary on success; rejects with every failed check.
@@ -138,11 +138,11 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!calls.models.ok) failures.push(`models.list failed: ${calls.models.error}`);
   else if (!calls.models.count || !calls.models.hasDefault) failures.push(`models.list has ${calls.models.count} models, default present: ${calls.models.hasDefault}`);
   if (!calls.secrets.ok) failures.push(`secrets.status failed: ${calls.secrets.error}`);
-  else if (!calls.secrets.providers?.includes(PROVIDER)) failures.push(`secrets.status lacks ${PROVIDER}`);
+  else if (calls.secrets.providers?.join(',') !== PROVIDERS.map((p) => p.id).join(',')) failures.push(`secrets.status lists ${calls.secrets.providers?.join(',')}`);
   if (calls.invalid.ok || calls.invalid.code !== 'invalid-argument') failures.push(`a malformed session id gave ${calls.invalid.code ?? 'success'}`);
   if (!calls.unknownRejected) failures.push('an unknown call name was not rejected');
   if (!calls.chat.ok) failures.push(`sessions.createChat failed: ${calls.chat.error}`);
-  else if (calls.chat.model !== `${PROVIDER}/${DEFAULT_MODEL}`) failures.push(`new chat runs ${calls.chat.model}`);
+  else if (calls.chat.model !== DEFAULT_MODEL) failures.push(`new chat runs ${calls.chat.model}`);
   if (calls.prompt && calls.prompt.code !== 'no-api-key') failures.push(`a prompt without a key gave ${calls.prompt.code}`);
   if (!calls.clipboard.ok) failures.push(`clipboard.writeText failed: ${calls.clipboard.error}`);
   else if (copied !== marker) failures.push(`the clipboard holds "${copied.slice(0, 40)}" after clipboard.writeText`);

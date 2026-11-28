@@ -3,9 +3,11 @@
  * no filesystem access, so tests check the exact flags.
  */
 import path from 'node:path';
-import { PROVIDER } from '../../shared/api.ts';
 import { CHECKPOINT_DIR_ENV } from '../../shared/checkpoints.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
+
+/** A pi model and effort. */
+export interface LaunchModel { provider: string; id: string; level: ThinkingLevel }
 
 /** What a pi process should run. */
 export interface LaunchSpec {
@@ -13,8 +15,8 @@ export interface LaunchSpec {
   kind: 'project' | 'chat';
   /** Working directory: the project folder or the chat's empty folder. */
   cwd: string;
-  /** Model and effort for `--model opencode-go/<id>:<level>`. */
-  model: { id: string; level: ThinkingLevel };
+  /** Model and effort for `--model <provider>/<id>:<level>`. */
+  model: LaunchModel;
   /** Resume this file (`--session`), or start a new session with a fixed id (`--session-id`, used to restart an unsaved session), or a fresh one. */
   session: { file: string } | { id: string } | null;
   /**
@@ -36,7 +38,7 @@ export interface LaunchSpec {
  * @returns argv for `node rpc-entry.js ...`.
  */
 export function buildPiArgs(spec: LaunchSpec): string[] {
-  const args = ['--model', `${PROVIDER}/${spec.model.id}:${spec.model.level}`, '--session-dir', spec.sessionDir];
+  const args = ['--model', `${spec.model.provider}/${spec.model.id}:${spec.model.level}`, '--session-dir', spec.sessionDir];
   if (spec.session && 'file' in spec.session) args.push('--session', spec.session.file);
   else if (spec.session) args.push('--session-id', spec.session.id);
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,

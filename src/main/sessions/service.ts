@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { PROVIDER, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -23,7 +23,7 @@ import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isPathInside } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
-import { buildPiArgs, buildPiEnv, piSessionDir, type LaunchSpec } from '../pi/launch.ts';
+import { buildPiArgs, buildPiEnv, piSessionDir, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
@@ -70,6 +70,11 @@ const realClock: Clock = {
 
 /** Internal slash commands of our extensions; hidden from the UI. */
 const INTERNAL_COMMAND = /^nc-/;
+
+/** Model and effort of a new session; unset fields come from the settings. */
+interface ModelChoice { model?: string; effort?: ThinkingLevel }
+
+
 
 /** What the service keeps per running process. */
 interface ProcRecord {
@@ -216,7 +221,7 @@ export class SessionService extends Emitter<EventMap> {
       unsaved(state.sessionId, state.sessionName ?? null, rec.spec, state.model ? { provider: state.model.provider, id: state.model.id } : null, state.thinkingLevel);
     }
     for (const [id, spec] of this.#parked) {
-      if (!listed.has(id)) unsaved(id, null, spec, { provider: PROVIDER, id: spec.model.id }, spec.model.level);
+      if (!listed.has(id)) unsaved(id, null, spec, { provider: spec.model.provider, id: spec.model.id }, spec.model.level);
     }
     return out;
   }
@@ -234,10 +239,10 @@ export class SessionService extends Emitter<EventMap> {
   /**
    * Starts a new session in a project folder.
    * @param projectPath Absolute folder (must exist).
-   * @param model Optional model id and effort; defaults from settings.
+   * @param model Optional model (`provider/id`) and effort; defaults from settings.
    * @returns The new session (not on disk until the first message).
    */
-  async create(projectPath: string, model: { modelId?: string; effort?: ThinkingLevel } = {}): Promise<OpenedSession> {
+  async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
     await this.#d.settings.touchProject(cwd);
     const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
@@ -246,10 +251,10 @@ export class SessionService extends Emitter<EventMap> {
 
   /**
    * Starts a folderless chat in a new empty folder under userData (no tools, skills or context files).
-   * @param model Optional model id and effort.
+   * @param model Optional model (`provider/id`) and effort.
    * @returns The new session.
    */
-  async createChat(model: { modelId?: string; effort?: ThinkingLevel } = {}): Promise<OpenedSession> {
+  async createChat(model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = path.join(this.#d.paths.chatsDir, randomUUID());
     await mkdir(cwd, { recursive: true });
     const proc = await this.#spawn(this.#spec('chat', cwd, this.#model(model), null));
@@ -355,21 +360,23 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * Switches the model. With a key pi switches live (`set_model`); without one pi refuses
-   * (`Model not found`), so the process restarts with the new `--model`, which works keyless.
+   * Switches the model. With a key for its provider pi switches live (`set_model`); without one pi
+   * refuses (`Model not found`), so the process restarts with the new `--model`, which works keyless.
+   * @param ref `provider/id`.
    * @returns The new state.
    */
-  async setModel(sessionId: string, modelId: string): Promise<PiState> {
-    if (!this.#d.catalog.find(modelId)) throw new AppFailure('not-found', `unknown model ${modelId}`);
+  async setModel(sessionId: string, ref: string): Promise<PiState> {
+    const info = this.#d.catalog.find(ref);
+    if (!info) throw new AppFailure('not-found', `unknown model ${ref}`);
     const proc = await this.#ensure(sessionId);
-    if (this.#d.secrets.hasKey(PROVIDER)) {
-      const result = await proc.request('set_model', { provider: PROVIDER, modelId });
+    if (this.#d.secrets.hasKey(info.provider)) {
+      const result = await proc.request('set_model', { provider: info.provider, modelId: info.id });
       if (result.ok) return unwrap(await proc.refreshState());
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
     const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
-    const next = await this.#restart(proc, { id: modelId, level });
+    const next = await this.#restart(proc, { provider: info.provider, id: info.id, level });
     return next.state!;
   }
 
@@ -485,11 +492,10 @@ export class SessionService extends Emitter<EventMap> {
     return { sessionId: state.sessionId, state, entries, leafId };
   }
 
-  #model(choice: { modelId?: string; effort?: ThinkingLevel }): { id: string; level: ThinkingLevel } {
+  #model(choice: ModelChoice): LaunchModel {
     const settings = this.#d.settings.get();
-    const id = choice.modelId ?? settings.defaultModel;
-    if (choice.modelId && !this.#d.catalog.find(choice.modelId)) throw new AppFailure('not-found', `unknown model ${choice.modelId}`);
-    return { id, level: choice.effort ?? settings.defaultEffort };
+    if (choice.model && !this.#d.catalog.find(choice.model)) throw new AppFailure('not-found', `unknown model ${choice.model}`);
+    return { ...parseModelRef(choice.model ?? settings.defaultModel), level: choice.effort ?? settings.defaultEffort };
   }
 
   async #projectDir(projectPath: string): Promise<string> {
@@ -557,7 +563,7 @@ export class SessionService extends Emitter<EventMap> {
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): LaunchSpec {
     const state = proc.state;
-    const model = state?.model?.provider === PROVIDER ? { id: state.model.id, level: state.thinkingLevel } : rec.spec.model;
+    const model = state?.model && providerById(state.model.provider) ? { provider: state.model.provider, id: state.model.id, level: state.thinkingLevel } : rec.spec.model;
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session };
   }
@@ -593,8 +599,9 @@ export class SessionService extends Emitter<EventMap> {
         return this.#spawn(this.#spec(parked.kind, parked.cwd, parked.model, session));
       }
       const settings = this.#d.settings.get();
-      const model = {
-        id: saved!.model?.provider === PROVIDER ? saved!.model.id : settings.defaultModel,
+      const model: LaunchModel = {
+        // A session saved with a provider nullcode does not offer resumes on the default model.
+        ...(saved!.model && providerById(saved!.model.provider) ? saved!.model : parseModelRef(settings.defaultModel)),
         level: saved!.thinkingLevel ?? settings.defaultEffort,
       };
       return this.#spawn(this.#spec(saved!.kind, saved!.cwd, model, { file: saved!.file }));

@@ -1,7 +1,7 @@
 /**
- * Shell state shared by the shell plugins and components: right panel, sidebar, widths,
+ * Shell state shared by the shell features and components: right panel, sidebar, widths,
  * collapsed branches (each persisted to localStorage by one effect), dialogs and toasts.
- * Components and plugins read and write these signals directly.
+ * Components and features read and write these signals directly.
  */
 import { effect, signal, type Signal } from '@preact/signals';
 import type { AppError } from '../../shared/errors.ts';

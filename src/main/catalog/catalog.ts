@@ -1,11 +1,14 @@
 /**
- * The OpenCode Go model catalog: fetched at app start and on demand only (no polling), cached in
- * userData, mapped to pi's `<agent dir>/models.json`. Offline it falls back to the cache, then to
- * pi's bundled list. pi reads models.json when a runtime is created, so a refresh that changes it
- * emits `modelsJsonChanged` and the session service restarts pi processes.
+ * The model catalog. OpenCode Go's list is fetched at app start and on demand only (no polling),
+ * cached in userData, mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache,
+ * then to pi's bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is
+ * (pi-ai `providers/data/<id>.json`, no network). pi reads models.json when a runtime is created,
+ * so a refresh that changes it emits `modelsJsonChanged` and the session service restarts pi
+ * processes.
  */
 import { readFile } from 'node:fs/promises';
-import { PROVIDER, type CatalogState, type ModelInfo } from '../../shared/api.ts';
+import path from 'node:path';
+import { OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
 import { errorMessage, type AppError } from '../../shared/errors.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
@@ -29,8 +32,8 @@ interface CacheFile {
 export interface CatalogOptions {
   cacheFile: string;
   modelsJsonFile: string;
-  /** pi-ai's `providers/data/opencode-go.json`, or null when not found. */
-  builtinsFile: string | null;
+  /** pi-ai's `providers/data/` folder (one `<provider>.json` per provider), or null when not found. */
+  builtinsDir: string | null;
   fetch: FetchLike;
   url?: string;
   timeoutMs?: number;
@@ -49,7 +52,10 @@ export interface CatalogEvents {
 /** Catalog with cache and models.json writer. */
 export class ModelCatalog extends Emitter<CatalogEvents> {
   readonly #options: CatalogOptions;
-  #builtins = new Map<string, PiModelEntry>();
+  /** pi's bundled models by provider, then id. */
+  #builtins = new Map<string, Map<string, PiModelEntry>>();
+  /** Picker entries of every provider but OpenCode Go (whose list comes from OpenCode), in `PROVIDERS` order. */
+  #others: ModelInfo[] = [];
   #state: CatalogState = { models: [], source: 'builtin', fetchedAt: null, error: null };
   #inflight: Promise<{ state: CatalogState; changed: boolean }> | null = null;
 
@@ -65,11 +71,15 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
 
   /**
    * Looks up a model of the current list.
-   * @param id Model id.
-   * @returns The model, or undefined.
+   * @param ref `provider/id`.
+   * @returns The model (also one pi bundles but the fetched list lacks), or undefined.
    */
-  find(id: string): ModelInfo | undefined {
-    return this.#state.models.find((m) => m.id === id) ?? (this.#builtins.has(id) ? toModelInfo(this.#builtins.get(id)!) : undefined);
+  find(ref: string): ModelInfo | undefined {
+    const listed = this.#state.models.find((m) => m.ref === ref);
+    if (listed) return listed;
+    const { provider, id } = parseModelRef(ref);
+    const builtin = this.#builtins.get(provider)?.get(id);
+    return builtin ? toModelInfo(builtin, null, provider) : undefined;
   }
 
   /**
@@ -77,19 +87,18 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
    * @returns Whether models.json changed.
    */
   async init(): Promise<boolean> {
-    if (this.#options.builtinsFile) {
-      try {
-        this.#builtins = parseBuiltins(JSON.parse(await readFile(this.#options.builtinsFile, 'utf8')));
-      } catch (error) {
-        console.error(`nullcode: cannot read pi's built-in models: ${errorMessage(error)}`);
-      }
+    const dir = this.#options.builtinsDir;
+    if (dir) {
+      this.#builtins = new Map(await Promise.all(PROVIDERS.map(async (p) => [p.id, await readBuiltins(dir, p.id)] as const)));
+      this.#others = PROVIDERS.filter((p) => p.id !== OPENCODE_GO).flatMap((p) => [...(this.#builtins.get(p.id)?.values() ?? [])].map((m) => toModelInfo(m, null, p.id)));
     }
     const cache = await readJson(this.#options.cacheFile);
     if (isRecord(cache) && cache['version'] === 1 && Array.isArray(cache['list']) && typeof cache['fetchedAt'] === 'string') {
       return this.#apply((cache as unknown as CacheFile).list, 'cache', cache['fetchedAt'], null);
     }
-    this.#state = { models: [...this.#builtins.values()].map((m) => toModelInfo(m)), source: 'builtin', fetchedAt: null, error: null };
-    return this.#writeModelsJson({ providers: { [PROVIDER]: { modelOverrides: {}, models: [] } } });
+    const go = [...(this.#builtins.get(OPENCODE_GO)?.values() ?? [])].map((m) => toModelInfo(m, null, OPENCODE_GO));
+    this.#state = { models: [...go, ...this.#others], source: 'builtin', fetchedAt: null, error: null };
+    return this.#writeModelsJson({ providers: { [OPENCODE_GO]: { modelOverrides: {}, models: [] } } });
   }
 
   /**
@@ -145,8 +154,8 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #apply(list: OpenCodeModel[], source: CatalogState['source'], fetchedAt: string, error: AppError | null): Promise<boolean> {
-    const { modelsJson, models } = buildCatalog(list, this.#builtins, { allowLoopbackHttp: this.#options.allowLoopbackHttp === true });
-    this.#state = { models, source, fetchedAt, error };
+    const { modelsJson, models } = buildCatalog(list, this.#builtins.get(OPENCODE_GO) ?? new Map(), { allowLoopbackHttp: this.#options.allowLoopbackHttp === true });
+    this.#state = { models: [...models, ...this.#others], source, fetchedAt, error };
     return this.#writeModelsJson(modelsJson);
   }
 
@@ -161,5 +170,15 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     if (previous === text) return false;
     await writeFileAtomic(this.#options.modelsJsonFile, text);
     return true;
+  }
+}
+
+/** Reads one provider's bundled models; a missing or broken file yields none (logged). */
+async function readBuiltins(dir: string, provider: string): Promise<Map<string, PiModelEntry>> {
+  try {
+    return parseBuiltins(JSON.parse(await readFile(path.join(dir, `${provider}.json`), 'utf8')));
+  } catch (error) {
+    console.error(`nullcode: cannot read pi's built-in ${provider} models: ${errorMessage(error)}`);
+    return new Map();
   }
 }

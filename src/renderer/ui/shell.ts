@@ -92,22 +92,9 @@ function Transcript({ s }: ViewProps): VNode {
   </div></div>`;
 }
 
-/** Sidebar: new session (with a menu for recent projects and folderless chats), links, the session tree. */
+/** Sidebar: new session (opens the empty draft), links, the session tree. */
 function Sidebar(): VNode {
   const sessions = svc('sessions');
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMenu(false); } };
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc, true);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', esc, true);
-    };
-  }, [menu]);
   const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value) : []));
   if (!sessions) return html`<aside class="side"></aside>`;
   const byId = sessions.byId.value;
@@ -141,20 +128,10 @@ function Sidebar(): VNode {
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
   const links = sorted(reg('ui.sidebar'));
-  const recent = sessions.projects.value.filter((p) => p.exists).slice(0, 5);
   return html`<aside class="side">
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
-      <div class="side-split" ref=${menuRef}>
-        <button class="side-act" onClick=${() => void sessions.newSession()} title=${L('Выбрать папку проекта и начать сессию', 'Pick a project folder and start a session')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
-        <button class="side-more" aria-label=${L('Другие способы начать', 'More ways to start')} aria-expanded=${menu} onClick=${() => setMenu(!menu)}><${I} d=${IC.chevDown} /></button>
-        ${menu && html`<div class="menu" role="menu">
-          ${recent.length > 0 && html`<div class="pop-h">${L('Недавние проекты', 'Recent projects')}</div>`}
-          ${recent.map((p) => html`<button role="menuitem" class="pop-i" title=${p.path} onClick=${() => { setMenu(false); void sessions.startIn(p.path); }}><${I} d=${IC.folder} /><span class="pop-l">${p.name}</span></button>`)}
-          <button role="menuitem" class="pop-i" onClick=${() => { setMenu(false); void sessions.newSession(); }}><${I} d=${IC.folder} /><span class="pop-l">${L('Другая папка…', 'Another folder…')}</span></button>
-          <button role="menuitem" class="pop-i" onClick=${() => { setMenu(false); void sessions.startIn(null); }}><${I} d=${IC.chat} /><span class="pop-l">${L('Новый чат без папки', 'New folderless chat')}</span></button>
-        </div>`}
-      </div>
+      <button class="side-act" onClick=${() => sessions.select(null)} title=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
       ${links.filter(([, l]) => l.place === 'top').map(([k, l]) => html`<button key=${k} class="side-act" onClick=${l.run}><${I} d=${l.icon} />${tx(l.label)}${l.hint && html`<span class="side-hint">${l.hint}</span>`}</button>`)}
     </div>
     <nav class="sess-list" aria-label=${L('Сессии', 'Sessions')}>

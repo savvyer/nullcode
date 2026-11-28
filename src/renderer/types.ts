@@ -1,5 +1,5 @@
 /**
- * Types shared by the plugins and components: the per-session view model, the services plugins
+ * Types shared by the features and components: the per-session view model, the services features
  * provide, the values of the UI registries, and the kernel's service, event and hook names
  * (declaration-merged into `ServiceMap`, `KernelEventMap` and `HookMap` of src/renderer/kernel.ts).
  */
@@ -21,7 +21,7 @@ export type ComposerAttachment =
 
 /**
  * Renderer state of one session (or of the draft: the empty chat before a session exists).
- * Feature plugins keep their own per-view state with `viewState` (src/renderer/ctx.ts).
+ * Optional features keep their own per-view state with `viewState` (src/renderer/ctx.ts).
  */
 export interface SessionView {
   /** Session id; null for the draft. It changes when pi re-creates an unsaved session (`session.replaced`). */
@@ -63,13 +63,18 @@ export interface AppService {
   secrets: Signal<SecretsStatus | null>;
   catalog: Signal<CatalogState | null>;
   system: Signal<SystemInfo | null>;
-  /** An OpenCode Go key is saved or in the environment (`SecretsStatus.hasKey`). */
+  /** Some provider has a key, saved or in the environment. */
   hasKey: ReadonlySignal<boolean>;
+  /** Ids of the providers with a key (saved or in the environment). */
+  keyed: ReadonlySignal<ReadonlySet<string>>;
   load(): Promise<void>;
   setSettings(patch: SettingsPatch): Promise<void>;
   refreshSecrets(): Promise<void>;
   refreshModels(): Promise<AppError | null>;
-  model(id: string | undefined): ModelInfo | undefined;
+  /** A catalog model by `provider/id`. */
+  model(ref: string | undefined): ModelInfo | undefined;
+  /** Whether a provider has a key (saved or in the environment). */
+  keyFor(provider: string): boolean;
 }
 
 /** How `SessionsService.adopt` fills a view. */
@@ -122,7 +127,7 @@ export interface PromptSend { view: LiveView; text: string; attachments: PromptA
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
-  setModel(view: SessionView, modelId: string): Promise<void>;
+  setModel(view: SessionView, ref: string): Promise<void>;
   setEffort(view: SessionView, level: ThinkingLevel): Promise<void>;
   respondUi(view: LiveView, requestId: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): Promise<void>;
   /** The session's model, else the default model ('' when neither is known). */
@@ -219,7 +224,7 @@ export interface CommandDef { desc: Tx; run(s: SessionView, args: string): void 
 
 declare module './kernel.ts' {
   interface ServiceMap {
-    'plugin-host': Host;
+    'feature-host': Host;
     app: AppService;
     sessions: SessionsService;
     agent: AgentService;

@@ -38,7 +38,7 @@ try {
   await writeFile(path.join(project, 'test', 'notes.test.js'), "import test from 'node:test';\ntest('works', () => {});\n");
   const projectReal = await realpath(project);
 
-  const opened = await service.create(project, { modelId: 'kimi-k3.1-pro', effort: 'high' });
+  const opened = await service.create(project, { model: 'opencode-go/kimi-k3.1-pro', effort: 'high' });
   const sessionId = opened.sessionId;
   const events: PiEvent[] = [];
   service.on('pi.event', ({ sessionId: id, event }) => {

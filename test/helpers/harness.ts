@@ -7,7 +7,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from '../../scripts/build.mjs';
-import type { ModelInfo } from '../../src/shared/api.ts';
+import { parseModelRef, type ModelInfo } from '../../src/shared/api.ts';
 import { Emitter } from '../../src/shared/emitter.ts';
 import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
 import { CheckpointService } from '../../src/main/checkpoints.ts';
@@ -67,7 +67,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     },
     hasKey: () => options.apiKey() !== null,
   });
-  const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (id: string) => ({ id }) as ModelInfo });
+  const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
   const { piEntry, extensions } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
   const service = new SessionService({
     host,
