@@ -134,9 +134,9 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
 
-  # One stable status for the whole matrix: fails unless every target passed.
+  # One stable status for the whole matrix: fails unless every target passed (also after a failed build).
   ci:
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     needs: build
     runs-on: ubuntu-24.04
     steps:
