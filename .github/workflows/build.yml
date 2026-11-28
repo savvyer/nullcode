@@ -1,13 +1,22 @@
 # Builds, tests and packages nullcode for every target; smoke-tests and e2e-tests the packaged app.
-# A `v<version>` tag (matching package.json) also publishes the packages as a GitHub release;
-# a manual run only uploads them as workflow artifacts. Actions are pinned by commit SHA (tag in
+# Runs on pull requests into main that are ready for review (drafts are skipped until marked ready),
+# on `v<version>` tags and by hand. A tag (matching package.json) also publishes the packages as a
+# GitHub release; other runs only upload them as workflow artifacts. Actions are pinned by commit SHA (tag in
 # the comment).
 name: build
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
   push:
     tags: ['v*']
   workflow_dispatch:
+
+# A new push to a pull request cancels its still running checks; tag and manual runs finish.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,6 +28,7 @@ defaults:
 jobs:
   build:
     name: ${{ matrix.target }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
