@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build, ICON_DIR, ROOT } from './build.mjs';
@@ -29,19 +29,19 @@ const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev' };
 export async function devElectron() {
   const binary = /** @type {string} */ (require('electron'));
   if (process.platform !== 'darwin') return binary;
-  const bundle = path.join(ROOT, 'dist', 'dev', await electronVersion(), 'nullcode.app');
-  const executable = path.join(bundle, 'Contents', 'MacOS', 'Electron');
   // NULLCODE_SIGN_IDENTITY as in scripts/package.mjs: a stable signature keeps the Keychain's
   // "Always Allow" across rebuilds of the copy; an ad-hoc one asks again after each.
   const identity = process.env['NULLCODE_SIGN_IDENTITY'] || '-';
-  // Every input of the copy: a change to any of them rebuilds it.
-  const stampFile = path.join(path.dirname(bundle), 'stamp');
-  const stamp = sha256Hex(Buffer.concat([await readFile(path.join(ICON_DIR, 'icon.icns')), Buffer.from(JSON.stringify(DEV_PLIST) + identity + brandMacBundle.toString())]));
-  if (existsSync(executable) && existsSync(stampFile) && (await readFile(stampFile, 'utf8')) === stamp) return executable;
-
-  // Built beside and swapped in, so a concurrent run never sees a half-made copy.
+  // The copy's folder is named after every input, so a change builds a new copy beside the old
+  // one instead of replacing a copy that may be running.
+  const inputs = [await electronVersion(), identity, JSON.stringify(DEV_PLIST), brandMacBundle.toString()].join('\n');
+  const key = sha256Hex(Buffer.concat([Buffer.from(inputs), await readFile(path.join(ICON_DIR, 'icon.icns'))])).slice(0, 16);
   const parent = path.join(ROOT, 'dist', 'dev');
-  const target = path.dirname(bundle);
+  const target = path.join(parent, key);
+  const executable = path.join(target, 'nullcode.app', 'Contents', 'MacOS', 'Electron');
+  if (existsSync(executable)) return executable;
+
+  // Built in a work folder and renamed in whole, so no run sees a half-made copy.
   await mkdir(parent, { recursive: true });
   const work = await mkdtemp(path.join(parent, '.new-'));
   try {
@@ -50,22 +50,23 @@ export async function devElectron() {
     execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), fresh]);
     await brandMacBundle(path.join(fresh, 'Contents'), DEV_PLIST);
     execFileSync('codesign', ['--force', '--deep', '--sign', identity, fresh], { stdio: ['ignore', 'ignore', 'inherit'] });
-    await writeFile(path.join(work, 'stamp'), stamp);
-    await rm(target, { recursive: true, force: true });
     try {
       await rename(work, target);
     } catch (error) {
-      // Another run swapped in the same copy first.
-      if (!existsSync(stampFile) || (await readFile(stampFile, 'utf8')) !== stamp) throw error;
+      // Another run renamed the same copy in first.
+      if (!existsSync(executable)) throw error;
     }
   } finally {
     await rm(work, { recursive: true, force: true });
   }
-  // Copies for other Electron versions (.new-* may be another run's work in progress).
+  // Older copies, unless a process still runs from one (.new-* may be another run's work in progress).
   for (const entry of await readdir(parent)) {
-    if (entry !== path.basename(target) && !entry.startsWith('.new-')) await rm(path.join(parent, entry), { recursive: true, force: true });
+    const dir = path.join(parent, entry);
+    if (entry === key || entry.startsWith('.new-')) continue;
+    if (spawnSync('pgrep', ['-f', `${dir}/`], { stdio: 'ignore' }).status === 0) continue;
+    await rm(dir, { recursive: true, force: true });
   }
-  console.log(`dev-app: ${path.relative(ROOT, bundle)}`);
+  console.log(`dev-app: ${path.relative(ROOT, target)}/nullcode.app`);
   return executable;
 }
 
