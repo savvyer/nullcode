@@ -13,16 +13,28 @@ export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
 /** The only URLs `system.openExternal` opens. */
 export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL] as const;
 
-/** OpenCode Go: its model list is fetched from OpenCode (src/main/catalog/); OPENCODE_API_KEY also unlocks OpenCode Zen, which nullcode does not offer. */
+/** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';
 
+/** A provider nullcode offers. */
+export interface ProviderDef {
+  id: string;
+  name: string;
+  /** Environment variable pi reads the key from (pi-ai `env-api-keys.js`). */
+  env: string;
+  /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
+  defaultModel: string;
+  /** Uses the key saved for that provider (one OpenCode account key serves Go and Zen). */
+  keyFrom?: string;
+}
+
 /**
- * Providers nullcode offers, each authenticated by one API key that reaches pi as `env`
- * (pi-ai `env-api-keys.js`). `defaultModel` is pi's own default for the provider
- * (`defaultModelPerProvider`, core/model-resolver.js); test/catalog.test.ts compares both with pi.
+ * Providers nullcode offers, in picker order; test/catalog.test.ts compares `env` and
+ * `defaultModel` with pi.
  */
-export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; defaultModel: string }> = [
+export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
+  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code', keyFrom: OPENCODE_GO },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
@@ -30,8 +42,16 @@ export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; d
 ];
 
 /** The `PROVIDERS` entry of an id, if nullcode offers that provider. */
-export function providerById(id: string): (typeof PROVIDERS)[number] | undefined {
+export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
+}
+
+/** Providers that own a key (Settings → Providers rows and secrets.json entries). */
+export const KEY_OWNERS: ReadonlyArray<ProviderDef> = PROVIDERS.filter((p) => !p.keyFrom);
+
+/** The provider whose saved key a provider uses (itself unless it shares one). */
+export function keyOwner(id: string): string {
+  return providerById(id)?.keyFrom ?? id;
 }
 
 /** Display name of a provider id. */

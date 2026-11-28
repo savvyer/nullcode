@@ -5,7 +5,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once. The crypto backend is injected so tests run without Electron.
  */
-import { providerById, PROVIDERS, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { KEY_OWNERS, keyOwner, PROVIDERS, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -44,6 +44,11 @@ export function backendName(platform: NodeJS.Platform, linuxBackend?: string): S
   return 'unknown';
 }
 
+/** Whether an id owns a key (Zen uses OpenCode Go's). */
+function isOwner(id: string): boolean {
+  return KEY_OWNERS.some((p) => p.id === id);
+}
+
 /** Encrypted key file; emits `changed` after a key was saved or removed. */
 export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   readonly #file: string;
@@ -72,7 +77,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     this.#envKeys = null;
     if (!isRecord(raw) || !isRecord(raw['providers'])) return;
     for (const [id, value] of Object.entries(raw['providers'])) {
-      if (!providerById(id) || !isRecord(value)) continue;
+      if (!isOwner(id) || !isRecord(value)) continue;
       const { blob, last4, savedAt } = value;
       if (typeof blob === 'string' && typeof last4 === 'string' && typeof savedAt === 'string') this.#keys.set(id, { blob, last4: last4.slice(-4), savedAt });
     }
@@ -84,11 +89,12 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
    */
   async status(): Promise<SecretsStatus> {
     const backend = this.#crypto.backend();
-    const providers: ProviderKeyStatus[] = PROVIDERS.map((p) => {
+    const providers: ProviderKeyStatus[] = KEY_OWNERS.map((p) => {
       const stored = this.#keys.get(p.id);
       return {
         id: p.id,
-        name: p.name,
+        // A shared key is named after every provider it serves ("OpenCode Go · OpenCode Zen").
+        name: PROVIDERS.filter((x) => keyOwner(x.id) === p.id).map((x) => x.name).join(' · '),
         env: p.env,
         configured: stored !== undefined,
         last4: stored?.last4 ?? null,
@@ -96,16 +102,16 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
         fromEnvironment: typeof this.#env[p.env] === 'string' && this.#env[p.env] !== '',
       };
     });
-    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: PROVIDERS.some((p) => this.hasKey(p.id)), providers };
+    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: KEY_OWNERS.some((p) => this.hasKey(p.id)), providers };
   }
 
   /**
    * Encrypts and saves a key.
-   * @param provider A `PROVIDERS` id.
+   * @param provider A `KEY_OWNERS` id.
    * @param key The key text (trimmed by the caller's validator).
    */
   async set(provider: string, key: string): Promise<void> {
-    if (!providerById(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!isOwner(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
     if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
     const blob = (await this.#crypto.encryptString(key)).toString('base64');
@@ -115,18 +121,18 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
 
   /**
    * Deletes a saved key.
-   * @param provider A `PROVIDERS` id.
+   * @param provider A `KEY_OWNERS` id.
    */
   async remove(provider: string): Promise<void> {
-    if (!providerById(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!isOwner(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     this.#keys.delete(provider);
     await this.#changed();
   }
 
-  /** Whether a provider has a key (saved or in the environment). */
+  /** Whether a provider has a key (its own or the shared one; saved or in the environment). */
   hasKey(provider: string): boolean {
-    const p = providerById(provider);
-    return !!p && (this.#keys.has(provider) || (typeof this.#env[p.env] === 'string' && this.#env[p.env] !== ''));
+    const owner = KEY_OWNERS.find((p) => p.id === keyOwner(provider));
+    return !!owner && (this.#keys.has(owner.id) || (typeof this.#env[owner.env] === 'string' && this.#env[owner.env] !== ''));
   }
 
   /**
@@ -145,7 +151,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   async #decryptAll(): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     let rotated = false;
-    for (const p of PROVIDERS) {
+    for (const p of KEY_OWNERS) {
       const stored = this.#keys.get(p.id);
       if (!stored) continue;
       try {

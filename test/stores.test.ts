@@ -37,7 +37,10 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.equal(go?.last4, 'abcd');
   assert.doesNotMatch(JSON.stringify(status), /sk-test/);
   assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
-  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'openrouter', 'huggingface']);
+  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
+  assert.equal(status.providers[0]?.name, 'OpenCode Go · OpenCode Zen');
+  assert.equal(store.hasKey('opencode'), true, 'Zen uses the OpenCode Go key');
+  await assert.rejects(store.set('opencode', 'sk-zen-1234567890'), /unknown provider/);
   assert.equal(status.hasKey, true);
   const counting = fakeCrypto();
   let decrypted = 0;
