@@ -6,7 +6,7 @@
  * Search text is not kept in the index: `search` loads it per file on demand into a bounded LRU
  * cache.
  */
-import { realpathSync, watch, type FSWatcher } from 'node:fs';
+import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SearchHit } from '../../shared/api.ts';
@@ -278,20 +278,12 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     const byFile = new Map<string, string>();
     for (const [key, entry] of this.#files) if (entry.session) byFile.set(key, entry.session.id);
     const byId = new Map<string, IndexedSession>();
-    // pi records the realpath of its cwd, so chats count as such under either spelling of chatsDir.
-    let chatsReal = this.#chatsDir;
-    try {
-      chatsReal = realpathSync.native(this.#chatsDir);
-    } catch {
-      // No chats folder yet: no chat can live in it.
-    }
-    const isChat = (cwd: string) => isPathInside(this.#chatsDir, cwd) || isPathInside(chatsReal, cwd);
     for (const entry of this.#files.values()) {
       const s = entry.session;
       if (!s) continue;
       byId.set(s.id, {
         ...s,
-        kind: isChat(s.cwd) ? 'chat' : 'project',
+        kind: isPathInside(this.#chatsDir, s.cwd) ? 'chat' : 'project',
         parentId: s.parentFile ? (byFile.get(pathKey(s.parentFile)) ?? null) : null,
       });
     }

@@ -16,7 +16,7 @@
  * packaged app (dist/…/nullcode.app/Contents/MacOS/nullcode, dist/…/nullcode, nullcode.exe).
  */
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +49,8 @@ function baseEnv(home: string): NodeJS.ProcessEnv {
 }
 
 async function runScenario(scenario: string): Promise<boolean> {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), `nullcode-e2e-${scenario}-`));
+  // The realpath: the app keeps picked folders in that form (the temp dir may be /var → /private/var).
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), `nullcode-e2e-${scenario}-`)));
   const userData = path.join(tmp, 'userData');
   const project = path.join(tmp, 'e2e-project');
   const home = path.join(tmp, 'home');

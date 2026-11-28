@@ -4,7 +4,6 @@
  * `commands` (registry and the "/" completer), `feature-manager` (Features section).
  */
 import { effect } from '@preact/signals';
-import { call } from '../bridge.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { createRegistry, type FeatureDef } from '../kernel.ts';
 import { sorted } from '../ctx.ts';
@@ -12,8 +11,8 @@ import type { CommandDef, Completer, KeyBinding } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
-import { ConfirmModal, Menu } from '../ui/menu.ts';
-import { SettingsModal, Toasts } from '../ui/modals.ts';
+import { Menu } from '../ui/menu.ts';
+import { ConfirmModal, SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings, FeaturesPanel } from '../ui/settings.ts';
 import { panelMax, settingsOpen, toast } from '../ui/state.ts';
 import { G } from './groups.ts';
@@ -155,9 +154,7 @@ export const commandsFeature: FeatureDef = {
           toast(L('Укажите название: /name <название>', 'Give a title: /name <title>'));
           return;
         }
-        const r = await call('sessions.rename', { sessionId: s.id, name: args });
-        if (!r.ok) sessions().fail(s, r.error);
-        else await sessions().refresh();
+        await sessions().rename(s.id, args);
       },
     });
   },

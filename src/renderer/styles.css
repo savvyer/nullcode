@@ -64,10 +64,11 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .grp { display: flex; flex-direction: column; gap: 2px; }
 .grp-h { display: flex; align-items: center; gap: 2px; min-height: 24px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); padding: 0 2px 2px 8px; }
 .grp-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.grp-b { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); opacity: 0; }
-.grp-h:hover .grp-b, .grp-b:focus-visible { opacity: 1; }
-.grp-b:hover { background: var(--hover); color: var(--fg); }
-.grp-b .ic { width: 14px; height: 14px; }
+/* Small icon buttons that show on hover of their row (group + and …, session …). */
+.mini-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); opacity: 0; }
+.mini-btn:hover { background: var(--hover); color: var(--fg); }
+.mini-btn:focus-visible, .grp-h:hover .mini-btn, .sess-row:hover .mini-btn { opacity: 1; }
+.mini-btn .ic { width: 14px; height: 14px; }
 .sess { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; padding: 7px 8px; border-radius: 8px; color: var(--muted); }
 .sess:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--fg); }
 .sess.on { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
@@ -331,10 +332,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .sess-w { margin-top: 1px; }
 .sess-n { margin-top: 1px; font-size: 11px; color: var(--muted); padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-variant-numeric: tabular-nums; }
 .sess-row { position: relative; }
-.sess-more { position: absolute; right: 4px; top: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); opacity: 0; }
-.sess-more:hover { background: var(--hover); color: var(--fg); }
-.sess-more .ic { width: 14px; height: 14px; }
-.sess-row:hover .sess-more, .sess-more:focus-visible { opacity: 1; }
+.sess-more { position: absolute; right: 4px; top: 5px; }
 .sess-row:hover .sess-w, .sess-row:hover .sess-n, .sess-row:has(.sess-more:focus-visible) .sess-w, .sess-row:has(.sess-more:focus-visible) .sess-n { visibility: hidden; }
 .sess-row.editing .sess { grid-template-columns: 10px minmax(0, 1fr); }
 .sess-rename { min-width: 0; width: 100%; border: 0; outline: none; padding: 0; background: none; color: var(--fg); font: inherit; }

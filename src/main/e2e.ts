@@ -145,8 +145,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
       if (top.textContent.includes('/')) throw new Error('a path in the title: ' + top.textContent);
       const pick = $('.c-below .pick[title]');
-      // The picked folder is stored as its realpath (the temp dir may sit behind /var → /private/var).
-      if (!pick || !pick.title.endsWith(${JSON.stringify('/' + projectName)})) throw new Error('picker tooltip is ' + (pick && pick.title));
+      if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
       return true;`);
     await page('New session opens an empty "Just chat" without creating a session', `
       click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');

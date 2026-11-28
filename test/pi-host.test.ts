@@ -395,7 +395,7 @@ test('an Agent settings change restarts running pi processes; calls wait for the
   await service.state(id);
 });
 
-test('delete stops sessions and removes their files and a chat folder; unsaved ones just vanish', async () => {
+test('delete stops sessions and removes their files; a chat folder goes with its last session; unsaved ones just vanish', async () => {
   apiKey = 'test-key-not-real';
   const chat = await service.createChat({ model: 'opencode-go/nc-test', effort: 'off' });
   const chatId = chat.sessionId;
@@ -405,16 +405,26 @@ test('delete stops sessions and removes their files and a chat folder; unsaved o
   await index.refresh();
   const saved = index.get(chatId);
   assert.ok(saved && existsSync(saved.file), 'chat saved');
-  const pid = service.processOf(chatId)?.child.pid;
+  // A branch of the chat runs in the chat's folder.
+  const { entries } = await service.entries(chatId);
+  const reply = [...entries].reverse().find((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant')!;
+  const branchId = (await service.fork(chatId, reply.id)).sessionId;
+  await index.refresh();
+  const branchFile = index.get(branchId)?.file;
+  assert.ok(branchFile && index.get(branchId)?.cwd === saved.cwd, 'the branch shares the chat folder');
+  const pid = service.processOf(branchId)?.child.pid;
+  await service.delete([branchId]);
+  assert.equal(existsSync(branchFile), false, 'branch file deleted');
+  assert.equal(existsSync(saved.cwd), true, 'the folder stays while the chat still uses it');
+  assert.equal(alive(pid), false, 'pi stopped');
+
   const unsaved = (await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' })).sessionId;
   assert.ok(service.list().some((s) => s.id === unsaved && !s.persisted));
-
   await service.delete([chatId, unsaved, 'not-a-session']);
   assert.equal(existsSync(saved.file), false, 'session file deleted');
-  assert.equal(existsSync(saved.cwd), false, 'chat folder deleted');
-  assert.equal(alive(pid), false, 'pi stopped');
+  assert.equal(existsSync(saved.cwd), false, 'chat folder deleted with its last session');
   assert.equal(index.get(chatId), undefined);
-  assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved), []);
+  assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved || s.id === branchId), []);
   assert.ok(existsSync(project), 'a project folder is never touched');
 });
 

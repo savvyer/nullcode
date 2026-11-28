@@ -6,7 +6,7 @@
  */
 import { app, clipboard, dialog, ipcMain, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { errorMessage, fail } from '../shared/errors.ts';
@@ -88,7 +88,10 @@ export function startBackend(options: BackendOptions): Backend {
 }
 
 async function startServices(options: BackendOptions): Promise<Services> {
-  const paths = dataPaths(app.getPath('userData'));
+  // The realpath of userData: pi reports realpaths (cwd, session files), so every data path is
+  // compared in that form (a temp or symlinked profile such as /var → /private/var).
+  await mkdir(app.getPath('userData'), { recursive: true });
+  const paths = dataPaths(await realpath(app.getPath('userData')));
   await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.checkpointsDir].map((dir) => mkdir(dir, { recursive: true })));
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });

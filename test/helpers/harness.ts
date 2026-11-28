@@ -4,7 +4,7 @@
  * settings store, session index, pi host, session service and checkpoint service. Keys and the
  * model catalog are test doubles. Used by test/pi-host.test.ts and scripts/record-mock-session.ts.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from '../../scripts/build.mjs';
 import { parseModelRef, type ModelInfo } from '../../src/shared/api.ts';
@@ -53,7 +53,8 @@ export interface Harness {
 export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const outDir = path.join(options.root, 'out');
   await build({ outDir });
-  const paths = dataPaths(path.join(options.root, 'userData'));
+  // As in backend.ts: data paths in realpath form, as pi reports them.
+  const paths = dataPaths(path.join(await realpath(options.root), 'userData'));
   for (const dir of [paths.agentDir, paths.chatsDir, paths.checkpointsDir]) await mkdir(dir, { recursive: true });
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');

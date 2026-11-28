@@ -330,7 +330,8 @@ function listenForDevReload(): void {
 if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
   // One instance per userData folder: a second launch only says so and exits.
   console.log(`nullcode: already running with this profile (${app.getPath('userData')}); not starting another instance`);
-  app.exit(0);
+  // quit, not exit: the process ends normally, so the line above reaches a piped stdout.
+  app.quit();
 } else {
   app.on('second-instance', () => {
     if (!mainWindow) return;

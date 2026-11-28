@@ -16,7 +16,8 @@ import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.
 import { Composer } from './composer.ts';
 import { I, IC } from './icons.ts';
 import { ErrorCard, FallbackItemView } from './items.ts';
-import { confirmAsk, openMenu } from './menu.ts';
+import { openMenu } from './menu.ts';
+import { confirmAsk } from './modals.ts';
 import { closePanel, collapsed, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
 import { Resizer } from './widgets.ts';
 
@@ -93,7 +94,7 @@ function Transcript({ s }: ViewProps): VNode {
   </div></div>`;
 }
 
-/** Inline title editor of a sidebar row: Enter or leaving the field saves, Esc cancels. */
+/** Inline title editor of a sidebar row: Enter or leaving the field saves, Esc cancels; switching to another app keeps it open. */
 function RenameField({ id, title, done }: { id: string; title: string; done: () => void }): VNode {
   const sessions = svc('sessions');
   const ref = useRef<HTMLInputElement>(null);
@@ -117,7 +118,7 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
       e.preventDefault();
       e.stopPropagation();
     }}
-    onBlur=${() => finish(true)} />`;
+    onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
 }
 
 /** Sidebar: new session (opens the empty draft), links, the session tree. */
@@ -153,7 +154,7 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${(e: MouseEvent) => sessionMenu(e, n.id)}>
+    return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
         ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
         : html`<span class="sess-tog"></span>`}
@@ -167,25 +168,29 @@ function Sidebar(): VNode {
           ? html`<span class="sess-n" title=${L('Скрытых веток: ', 'Hidden branches: ') + n.descendants}>${n.descendants}</span>`
           : html`<span class="sess-w">${x.persisted ? fmtWhen(x.modifiedAt, now, locale.value) : ''}</span>`}
       </button>
-      <button class="sess-more" aria-label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)}><${I} d=${IC.more} /></button>`}
+      <button class="mini-btn sess-more" aria-label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)}><${I} d=${IC.more} /></button>`}
     </div>`;
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
   const group = (g: TreeGroup) => {
     const name = g.kind === 'chat' ? L('Просто чат', 'Just chat') : baseOf(g.key);
     const project = g.kind === 'chat' ? null : g.key;
-    const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.cwd === g.key)).map((x) => x.id);
     const newHere = () => sessions.newDraft(project);
+    const removeAll = () => {
+      const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.cwd === g.key)).map((x) => x.id);
+      removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
+        ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
+        : L(`Чатов: ${ids.length}. Их файлы будут удалены с диска. Это нельзя отменить.`, `Chats: ${ids.length}. Their files will be deleted from disk. This cannot be undone.`));
+    };
     const groupMenu = (e: MouseEvent) => openMenu(e, name, [
       { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },
-      { label: T('Удалить все сессии', 'Delete all sessions'), icon: IC.trash, danger: true, run: () => removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`),
-        L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)) },
+      { label: T('Удалить все сессии', 'Delete all sessions'), icon: IC.trash, danger: true, run: removeAll },
     ]);
     return html`<div class="grp" key=${g.key}>
       <div class="grp-h" title=${project ?? ''} onContextMenu=${groupMenu}>
         <span class="grp-n">${name}</span>
-        <button class="grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
-        <button class="grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
+        <button class="mini-btn grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
+        <button class="mini-btn grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
       </div>
       ${render(g.nodes)}
     </div>`;
