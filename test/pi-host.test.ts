@@ -123,7 +123,7 @@ test('a prompt without a key yields the typed no-api-key error', async () => {
 });
 
 test('switching models without a key restarts pi with the new --model', async () => {
-  const state = await service.setModel(keylessId, 'glm-5.3');
+  const state = await service.setModel(keylessId, 'opencode-go/glm-5.3');
   assert.equal(state.model?.id, 'glm-5.3');
   assert.equal(state.sessionId, keylessId, 'an unsaved session keeps its id across the restart');
 });
@@ -142,7 +142,7 @@ let editId = '';
 
 test('a turn with tools writes files and records checkpoints', async () => {
   apiKey = 'test-key-not-real';
-  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   editId = opened.sessionId;
   const settled = waitForEvent(editId, 'agent_settled');
   const stats = service.waitFor('session.stats', (p) => p.sessionId === editId, 30_000);
@@ -168,7 +168,7 @@ test('a turn with tools writes files and records checkpoints', async () => {
 });
 
 test('tool subprocesses get the bundled tools first on PATH and no ELECTRON_RUN_AS_NODE', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
-  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const done = waitForEvent(opened.sessionId, 'tool_execution_end');
   const settled = waitForEvent(opened.sessionId, 'agent_settled');
   await service.prompt(opened.sessionId, 'SCENARIO_ENV', []);
@@ -199,7 +199,7 @@ async function keyEnvTurn(sessionId: string): Promise<{ output: string; requests
 
 test('the OpenCode key authenticates model requests but never reaches tool subprocesses, also after a fork', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
   apiKey = 'test-key-not-real';
-  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const proc = service.processOf(opened.sessionId)!;
   assert.equal(proc.child.spawnargs.some((arg) => arg.includes(apiKey!)), false, 'the key is not on the command line');
   const turn = await keyEnvTurn(opened.sessionId);
@@ -233,7 +233,7 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   assert.notEqual(settings.trustOf(real), 'trusted');
   const expectedDir = path.join(harness.paths.sessionsDir, `--${real.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
 
-  const opened = await service.create(evil, { modelId: 'nc-test', effort: 'off' });
+  const opened = await service.create(evil, { model: 'opencode-go/nc-test', effort: 'off' });
   const args = service.processOf(opened.sessionId)!.child.spawnargs;
   assert.ok(args.includes('--no-approve'), 'trust is declined');
   assert.equal(args[args.indexOf('--session-dir') + 1], expectedDir);
@@ -321,8 +321,8 @@ test('an idle pi stops after the timeout and restarts transparently from its fil
 });
 
 test('the idle policy never stops a running turn, parks unsaved sessions, and can be switched off', async () => {
-  const held = await service.create(project, { modelId: 'nc-test', effort: 'off' });
-  const fresh = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const held = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  const fresh = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const settled = waitForEvent(held.sessionId, 'agent_settled');
   await service.prompt(held.sessionId, 'SCENARIO_HOLD a long turn', []);
   for (let i = 0; i < 200 && server.held === 0; i++) await sleep(25);

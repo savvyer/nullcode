@@ -1,6 +1,6 @@
 /**
  * The changes panel: files the agent changed in this session (from checkpoints, or from edit and
- * write tool calls when the checkpoints plugin is off), the diff of the selected file's last
+ * write tool calls when the checkpoints feature is off), the diff of the selected file's last
  * change, and revert through checkpoints with a forced retry on conflict.
  */
 import { html } from 'htm/preact';
@@ -113,7 +113,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     else toast(r.error);
   }
   const note = !cps
-    ? L('Плагин «Снимки файлов» выключен — откат недоступен.', 'The File checkpoints plugin is off — revert is unavailable.')
+    ? L('Функция «Снимки файлов» выключена — откат недоступен.', 'The File checkpoints feature is off — revert is unavailable.')
     : !cp
       ? L('Снимка этой правки нет.', 'There is no checkpoint for this edit.')
       : cp.skipped

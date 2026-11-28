@@ -5,7 +5,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once. The crypto backend is injected so tests run without Electron.
  */
-import { KEY_PROVIDERS, PROVIDER, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { PROVIDERS, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -72,7 +72,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     this.#envKeys = null;
     if (!isRecord(raw) || !isRecord(raw['providers'])) return;
     for (const [id, value] of Object.entries(raw['providers'])) {
-      if (!KEY_PROVIDERS.some((p) => p.id === id) || !isRecord(value)) continue;
+      if (!PROVIDERS.some((p) => p.id === id) || !isRecord(value)) continue;
       const { blob, last4, savedAt } = value;
       if (typeof blob === 'string' && typeof last4 === 'string' && typeof savedAt === 'string') this.#keys.set(id, { blob, last4: last4.slice(-4), savedAt });
     }
@@ -84,29 +84,28 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
    */
   async status(): Promise<SecretsStatus> {
     const backend = this.#crypto.backend();
-    const providers: ProviderKeyStatus[] = KEY_PROVIDERS.map((p) => {
+    const providers: ProviderKeyStatus[] = PROVIDERS.map((p) => {
       const stored = this.#keys.get(p.id);
       return {
         id: p.id,
         name: p.name,
         env: p.env,
-        supported: p.supported,
         configured: stored !== undefined,
         last4: stored?.last4 ?? null,
         savedAt: stored?.savedAt ?? null,
         fromEnvironment: typeof this.#env[p.env] === 'string' && this.#env[p.env] !== '',
       };
     });
-    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: this.hasKey(PROVIDER), providers };
+    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: PROVIDERS.some((p) => this.hasKey(p.id)), providers };
   }
 
   /**
    * Encrypts and saves a key.
-   * @param provider A `KEY_PROVIDERS` id.
+   * @param provider A `PROVIDERS` id.
    * @param key The key text (trimmed by the caller's validator).
    */
   async set(provider: string, key: string): Promise<void> {
-    if (!KEY_PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
     if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
     const blob = (await this.#crypto.encryptString(key)).toString('base64');
@@ -116,22 +115,22 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
 
   /**
    * Deletes a saved key.
-   * @param provider A `KEY_PROVIDERS` id.
+   * @param provider A `PROVIDERS` id.
    */
   async remove(provider: string): Promise<void> {
-    if (!KEY_PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     this.#keys.delete(provider);
     await this.#changed();
   }
 
-  /** Whether a supported provider has a key (saved or in the environment). */
+  /** Whether a provider has a key (saved or in the environment). */
   hasKey(provider: string): boolean {
-    const p = KEY_PROVIDERS.find((x) => x.id === provider);
+    const p = PROVIDERS.find((x) => x.id === provider);
     return !!p && (this.#keys.has(provider) || (typeof this.#env[p.env] === 'string' && this.#env[p.env] !== ''));
   }
 
   /**
-   * Decrypts the saved keys of supported providers for a pi child's environment.
+   * Decrypts the saved keys for a pi child's environment.
    * A key that fails to decrypt (secret store reset, other user) is skipped and reported.
    * @returns `{ ENV_NAME: key }` (a fresh copy; decrypted once until the keys change).
    */
@@ -146,9 +145,9 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   async #decryptAll(): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     let rotated = false;
-    for (const p of KEY_PROVIDERS) {
+    for (const p of PROVIDERS) {
       const stored = this.#keys.get(p.id);
-      if (!p.supported || !stored) continue;
+      if (!stored) continue;
       try {
         const { result, shouldReEncrypt } = await this.#crypto.decryptString(Buffer.from(stored.blob, 'base64'));
         out[p.env] = result;

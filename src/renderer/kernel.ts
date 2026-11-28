@@ -1,12 +1,12 @@
 /**
- * The kernel, the only renderer code that is not a plugin.
+ * The kernel, the only renderer code that is not a feature.
  *
  * - `createRegistry`: a keyed signal map; `register` returns its own undo.
  * - `Context`: services (a registry), events, and waterfall hooks. Their names and payloads are
  *   typed by `ServiceMap`, `KernelEventMap` and `HookMap`, which src/renderer/types.ts extends
  *   through declaration merging.
- * - `createHost`: loads plugin definitions in order through a scoped context that records every
- *   registration, and unloads a plugin (in reverse order) when it or one of its dependencies is
+ * - `createHost`: loads feature definitions in order through a scoped context that records every
+ *   registration, and unloads a feature (in reverse order) when it or one of its dependencies is
  *   switched off. Toggles persist in localStorage.
  */
 import { batch, signal, type Signal } from '@preact/signals';
@@ -31,7 +31,7 @@ export type RegistryValue<R extends RegistryName> = ServiceMap[R] extends Regist
 type HookValue<K extends keyof HookMap> = HookMap[K] extends { value: infer V } ? V : never;
 type HookResult<K extends keyof HookMap> = HookMap[K] extends { result: infer R } ? R : never;
 
-/** A keyed signal map whose entries are added and removed by plugins. */
+/** A keyed signal map whose entries are added and removed by features. */
 export interface Registry<V> {
   entries: Signal<Map<string, V>>;
   /**
@@ -72,7 +72,7 @@ export function createRegistry<V>(): Registry<V> {
 
 type HookFn = (value: never, next: (value: never) => unknown) => unknown;
 
-/** Services, events and waterfall hooks shared by all plugins. */
+/** Services, events and waterfall hooks shared by all features. */
 export class Context {
   readonly services = createRegistry<unknown>();
   readonly #events = new Emitter<KernelEventMap>();
@@ -124,11 +124,11 @@ export class Context {
   }
 }
 
-/** A registration label `[registry or kind, key]`, shown in the plugin manager. */
+/** A registration label `[registry or kind, key]`, shown in the feature manager. */
 export type RegLabel = [string, string];
 
-/** What a plugin's `apply` receives: the context, with every registration recorded for unloading. */
-export interface PluginContext {
+/** What a feature's `apply` receives: the context, with every registration recorded for unloading. */
+export interface FeatureContext {
   provide<K extends ServiceName>(name: K, impl: ServiceMap[K]): () => void;
   register<R extends RegistryName>(registry: R, key: string, value: RegistryValue<R>): () => void;
   hook: Context['hook'];
@@ -141,29 +141,29 @@ export interface PluginContext {
   waterfall: Context['waterfall'];
 }
 
-/** A plugin definition. */
-export interface PluginDef {
+/** A feature definition. */
+export interface FeatureDef {
   id: string;
   name: Tx;
   group: Tx;
   desc: Tx;
-  /** Plugins that must be loaded first (declared earlier). */
+  /** Features that must be loaded first (declared earlier). */
   deps?: string[];
   /** Always on; cannot be switched off. */
   required?: boolean;
   /** False: off until the user enables it (default on). */
   defaultOn?: boolean;
-  apply(ctx: PluginContext): void;
+  apply(ctx: FeatureContext): void;
 }
 
-/** Load state of one plugin. */
-export type PluginState =
+/** Load state of one feature. */
+export type FeatureState =
   | { status: 'on'; regs: RegLabel[] }
   | { status: 'off' }
   | { status: 'blocked'; missing: string[] }
   | { status: 'error'; error: string };
 
-function scoped(root: Context, record: (label: RegLabel | null, dispose: () => void) => () => void): PluginContext {
+function scoped(root: Context, record: (label: RegLabel | null, dispose: () => void) => () => void): FeatureContext {
   return {
     provide: (n, impl) => record(['service', n], root.provide(n, impl)),
     register: (reg, key, value) => record([reg, key], (root.need(reg) as Registry<unknown>).register(key, value)),
@@ -180,10 +180,10 @@ function scoped(root: Context, record: (label: RegLabel | null, dispose: () => v
   };
 }
 
-/** The running plugin host. */
+/** The running feature host. */
 export interface Host {
-  defs: PluginDef[];
-  state: Signal<Record<string, PluginState>>;
+  defs: FeatureDef[];
+  state: Signal<Record<string, FeatureState>>;
   enabled: Signal<Record<string, boolean>>;
   toggle(id: string): void;
   reset(): void;
@@ -192,24 +192,24 @@ export interface Host {
 }
 
 /**
- * Creates the plugin host.
+ * Creates the feature host.
  * @param root Shared context.
- * @param defs Plugins in load order (dependencies first).
+ * @param defs Features in load order (dependencies first).
  * @param storeKey localStorage key of the toggles.
  * @returns The host; call `start()` to load.
  */
-export function createHost(root: Context, defs: PluginDef[], storeKey: string): Host {
-  const byId = new Map<string, PluginDef>();
+export function createHost(root: Context, defs: FeatureDef[], storeKey: string): Host {
+  const byId = new Map<string, FeatureDef>();
   for (const d of defs) {
-    if (byId.has(d.id)) throw new Error(`plugin ${d.id} declared twice`);
+    if (byId.has(d.id)) throw new Error(`feature ${d.id} declared twice`);
     for (const dep of d.deps ?? []) if (!byId.has(dep)) throw new Error(`${d.id}: dependency ${dep} must be declared earlier`);
     byId.set(d.id, d);
   }
   const defaults = () => Object.fromEntries(defs.map((d) => [d.id, d.defaultOn !== false]));
   const enabled = signal<Record<string, boolean>>({ ...defaults(), ...store.get<Record<string, boolean>>(storeKey, {}) });
   const loaded = new Map<string, { disposers: Array<() => void>; regs: RegLabel[] }>();
-  const state = signal<Record<string, PluginState>>({});
-  const wanted = (d: PluginDef) => !!d.required || !!enabled.value[d.id];
+  const state = signal<Record<string, FeatureState>>({});
+  const wanted = (d: FeatureDef) => !!d.required || !!enabled.value[d.id];
   const effective = (id: string): boolean => {
     const d = byId.get(id);
     return !!d && wanted(d) && (d.deps ?? []).every(effective);
@@ -219,11 +219,11 @@ export function createHost(root: Context, defs: PluginDef[], storeKey: string): 
       try {
         f();
       } catch (error) {
-        console.error('nullcode: plugin unload failed', error);
+        console.error('nullcode: feature unload failed', error);
       }
     }
   };
-  function load(d: PluginDef): PluginState {
+  function load(d: FeatureDef): FeatureState {
     const rec = { disposers: [] as Array<() => void>, regs: [] as RegLabel[] };
     const ctx = scoped(root, (label, dispose) => {
       rec.disposers.push(dispose);
@@ -236,7 +236,7 @@ export function createHost(root: Context, defs: PluginDef[], storeKey: string): 
       return { status: 'on', regs: rec.regs };
     } catch (error) {
       unwind(rec);
-      console.error(`nullcode: plugin ${d.id} failed`, error);
+      console.error(`nullcode: feature ${d.id} failed`, error);
       return { status: 'error', error: errorMessage(error) };
     }
   }
@@ -249,7 +249,7 @@ export function createHost(root: Context, defs: PluginDef[], storeKey: string): 
           loaded.delete(d.id);
         }
       }
-      const st: Record<string, PluginState> = {};
+      const st: Record<string, FeatureState> = {};
       for (const d of defs) {
         const rec = loaded.get(d.id);
         if (effective(d.id)) st[d.id] = rec ? { status: 'on', regs: rec.regs } : load(d);

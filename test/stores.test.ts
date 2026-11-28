@@ -22,12 +22,13 @@ function fakeCrypto(available = true, backend: ReturnType<SecretCrypto['backend'
   };
 }
 
-test('secrets: encrypted on disk, status shows only last 4, env gets supported keys only', async () => {
+test('secrets: encrypted on disk, status shows only last 4, env gets each provider\'s variable', async () => {
   const file = path.join(tmp, 'secrets.json');
   const store = new SecretStore(file, fakeCrypto(), {});
   await store.load();
   await store.set('opencode-go', 'sk-test-1234567890abcd');
-  await store.set('anthropic', 'sk-ant-zzzz-9999');
+  await store.set('kimi-coding', 'sk-kimi-zzzz-9999');
+  await assert.rejects(store.set('anthropic', 'sk-ant-zzzz-9999'), /unknown provider/);
   const onDisk = await readFile(file, 'utf8');
   assert.doesNotMatch(onDisk, /sk-test-1234567890abcd/);
   const status = await store.status();
@@ -35,7 +36,8 @@ test('secrets: encrypted on disk, status shows only last 4, env gets supported k
   assert.equal(go?.configured, true);
   assert.equal(go?.last4, 'abcd');
   assert.doesNotMatch(JSON.stringify(status), /sk-test/);
-  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd' });
+  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
+  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'openrouter', 'huggingface']);
   assert.equal(status.hasKey, true);
   const counting = fakeCrypto();
   let decrypted = 0;
@@ -47,16 +49,17 @@ test('secrets: encrypted on disk, status shows only last 4, env gets supported k
   cached.on('changed', () => changes.push(1));
   await cached.envKeys();
   await cached.envKeys();
-  assert.equal(decrypted, 1, 'decrypted once until the keys change');
+  assert.equal(decrypted, 2, 'each key decrypted once until the keys change');
   await cached.set('opencode-go', 'sk-test-0000000000wxyz');
-  assert.deepEqual(await cached.envKeys(), { OPENCODE_API_KEY: 'sk-test-0000000000wxyz' });
-  assert.equal(decrypted, 2);
+  assert.deepEqual(await cached.envKeys(), { OPENCODE_API_KEY: 'sk-test-0000000000wxyz', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
+  assert.equal(decrypted, 4);
   assert.equal(changes.length, 1);
   const reloaded = new SecretStore(file, fakeCrypto(), {});
   await reloaded.load();
-  assert.equal((await reloaded.status()).providers.find((p) => p.id === 'anthropic')?.last4, '9999');
+  assert.equal((await reloaded.status()).providers.find((p) => p.id === 'kimi-coding')?.last4, '9999');
   await reloaded.remove('opencode-go');
-  assert.deepEqual(await reloaded.envKeys(), {});
+  assert.deepEqual(await reloaded.envKeys(), { KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
+  assert.equal((await reloaded.status()).hasKey, true, 'another provider still has a key');
   assert.equal(reloaded.hasKey('opencode-go'), false);
 });
 
@@ -104,7 +107,7 @@ test('app settings: defaults, sanitizing a hand-edited file, projects and trust'
   await store.load();
   const s = store.get();
   assert.equal(s.language, 'ru');
-  assert.equal(s.defaultModel, 'kimi-k3.1-pro');
+  assert.equal(s.defaultModel, 'opencode-go/kimi-k3.1-pro');
   assert.equal(s.defaultEffort, 'max');
   assert.deepEqual(s.projects, ['/a']);
   assert.deepEqual(s.trust, { '/a': 'trusted' });
@@ -122,12 +125,19 @@ test('app settings: defaults, sanitizing a hand-edited file, projects and trust'
   assert.deepEqual(saved.agent, { codemode: 'off' }, 'values equal to defaults are not stored');
   await store.updateAgent(null);
   assert.deepEqual(store.agent(), AGENT_DEFAULTS);
+
+  await writeFile(file, JSON.stringify({ defaultModel: 'glm-5.3' }));
+  await store.load();
+  assert.equal(store.get().defaultModel, 'opencode-go/glm-5.3', 'a bare id from an older file names an OpenCode Go model');
+  await writeFile(file, JSON.stringify({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code:free' }));
+  await store.load();
+  assert.equal(store.get().defaultModel, 'openrouter/moonshotai/kimi-k2.7-code:free');
 });
 
 test('pi settings writer merges managed keys and keeps the rest', async () => {
   const file = path.join(tmp, 'pi-settings.json');
   await writeFile(file, JSON.stringify({ steeringMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old' }));
-  const patch = piSettingsPatch({ defaultModel: 'glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false, codemode: 'only' }, null);
+  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false, codemode: 'only' }, null);
   assert.equal(await writePiSettings(file, patch), true);
   const written = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(written.steeringMode, 'all');
@@ -141,6 +151,9 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(written.enableAnalytics, false);
   assert.deepEqual(written.codemode, { mode: 'only' });
   assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');
+  const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code', defaultEffort: 'low' }, AGENT_DEFAULTS, null);
+  assert.equal(routed['defaultProvider'], 'openrouter');
+  assert.equal(routed['defaultModel'], 'moonshotai/kimi-k2.7-code');
   const win = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
   assert.equal(win['shellPath'], 'C:\\Program Files\\Git\\bin\\bash.exe');
   const custom = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');

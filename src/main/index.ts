@@ -13,7 +13,7 @@
  * - `NULLCODE_DEV=1`: set by scripts/dev.mjs; a `reload` line on stdin reloads the window.
  * - `NULLCODE_USER_DATA=<dir>`: development and test override of `app.getPath('userData')`.
  */
-import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, protocol, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -23,7 +23,9 @@ import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
 import { startBackend, type Backend } from './backend.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
+import { dataPaths } from './paths.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
+import { loadWindowState, MIN_SIZE, restoreState, saveWindowState } from './window-state.ts';
 
 /** Build output layout: out/main/index.js, out/preload/index.cjs, out/renderer/, out/icon.png. */
 const OUT_DIR = path.resolve(import.meta.dirname, '..');
@@ -250,11 +252,12 @@ function guardWebContents(): void {
 }
 
 function createWindow(): void {
+  const stateFile = dataPaths(app.getPath('userData')).windowStateFile;
+  const restored = restoreState(loadWindowState(stateFile), screen.getAllDisplays().map((d) => d.workArea));
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 720,
-    minHeight: 480,
+    ...(restored ? restored.bounds : { width: 1280, height: 820 }),
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     show: false,
     title: 'nullcode',
     icon: ICON_FILE,
@@ -274,7 +277,11 @@ function createWindow(): void {
     },
   });
   mainWindow = win;
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!restored || restored.maximized) win.maximize();
+    win.show();
+  });
+  win.on('close', () => saveWindowState(stateFile, { bounds: win.getNormalBounds(), maximized: win.isMaximized() || win.isFullScreen() }));
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -327,6 +334,9 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     lockDownSession();
     registerAppProtocol();
+    // The About panel reads the bundle's Info.plist, which in checkout runs is Electron's own
+    // (version 45.x); package.json's version is the app's.
+    app.setAboutPanelOptions({ applicationName: 'nullcode', applicationVersion: app.getVersion(), version: app.getVersion() });
     registerReady();
     if (MODE.devReload) listenForDevReload();
     const check = MODE.check;

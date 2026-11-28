@@ -1,5 +1,5 @@
 /**
- * Renderer-local preferences in localStorage (panel widths, plugin toggles, collapsed branches).
+ * Renderer-local preferences in localStorage (panel widths, feature toggles, collapsed branches).
  * Storage may be unavailable; reads then return the default and writes are dropped.
  */
 export const store = {

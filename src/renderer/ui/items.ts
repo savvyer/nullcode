@@ -1,5 +1,5 @@
 /**
- * Transcript item components registered in `ui.items` by the plugins (user and assistant
+ * Transcript item components registered in `ui.items` by the features (user and assistant
  * messages, thinking, tool cards, compaction dividers, notices, errors, extension dialogs).
  */
 import { html } from 'htm/preact';
@@ -195,11 +195,11 @@ function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
   return [busy, run];
 }
 
-/** `open-keys`: Settings → Keys and providers (registered by the credentials plugin). */
+/** `open-keys`: Settings → Providers (registered by the credentials feature). */
 export function OpenKeysAction(): VNode | null {
   const settings = svc('settings');
   if (!settings) return null;
-  return html`<button class="btn sm primary" onClick=${() => settings.open('keys')}><${I} d=${IC.key} />${L('Открыть настройки ключей', 'Open key settings')}</button>`;
+  return html`<button class="btn sm primary" onClick=${() => settings.open('keys')}><${I} d=${IC.key} />${L('Подключить', 'Connect')}</button>`;
 }
 
 /** `restart`: re-opens the session, which starts pi again. */
@@ -273,8 +273,8 @@ export function ExtUiItemView({ it, s }: ItemProps): VNode {
   </div>`;
 }
 
-/** Shown for an item kind whose plugin is off. */
+/** Shown for an item kind whose feature is off. */
 export function FallbackItemView({ it }: { it: Item }): VNode {
   const what = it.kind === 'tool' ? `${it.name} ${JSON.stringify(it.args).slice(0, 80)}` : '';
-  return html`<div class="fallback">[${it.kind}] ${what} — ${L('нет плагина для отображения', 'no plugin renders this')}</div>`;
+  return html`<div class="fallback">[${it.kind}] ${what} — ${L('нет функции для отображения', 'no feature renders this')}</div>`;
 }

@@ -1,23 +1,23 @@
 /**
- * Core plugin `agent-loop`: sending prompts (starting the session of the draft first), queueing
+ * Core feature `agent-loop`: sending prompts (starting the session of the draft first), queueing
  * while the agent works (the main process queues a prompt as a follow-up while pi streams),
  * stopping (also with Esc), model and effort changes (also saved as defaults), extension dialog
  * answers, and the model / effort / context controls under the input.
  *
- * Waterfall hook `prompt/send` `{ view, text, attachments }`: plugins may rewrite the prompt or
+ * Waterfall hook `prompt/send` `{ view, text, attachments }`: features may rewrite the prompt or
  * short-circuit it before it reaches pi.
  */
-import { PROVIDER, type PromptAttachment } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import { T } from '../i18n.ts';
-import type { PluginDef } from '../kernel.ts';
+import type { FeatureDef } from '../kernel.ts';
 import { addLocal, answerUi } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type SessionView } from '../types.ts';
 import { CtxMeter, EffortPicker, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
 import { G } from './groups.ts';
 
-export const agentLoop: PluginDef = {
+export const agentLoop: FeatureDef = {
   id: 'agent-loop',
   name: T('Агентный цикл', 'Agent loop'),
   group: G.core,
@@ -33,11 +33,15 @@ export const agentLoop: PluginDef = {
       if (v.attachments.value.length === 0) v.attachments.value = attachments;
     };
     const agent: AgentService = {
-      effectiveModel: (v) => v.state.value?.model?.id ?? app.settings.value?.defaultModel ?? '',
+      effectiveModel: (v) => {
+        const m = v.state.value?.model;
+        return m ? modelRef(m.provider, m.id) : app.settings.value?.defaultModel ?? '';
+      },
       async send(view, text, attachments, mentions) {
         // Without a key the prompt would only fail in pi: show the key card without starting a session.
-        if (!app.hasKey.value) {
-          sessions().fail(view, { code: 'no-api-key', message: `No API key for ${PROVIDER}`, detail: { provider: PROVIDER } });
+        const { provider } = parseModelRef(agent.effectiveModel(view));
+        if (!app.keyFor(provider)) {
+          sessions().fail(view, { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
           restore(view, text, attachments);
           return false;
         }
@@ -66,10 +70,10 @@ export const agentLoop: PluginDef = {
         const r = await call('turn.abort', { sessionId: v.id });
         if (!r.ok) toast(r.error);
       },
-      async setModel(v, modelId) {
-        await app.setSettings({ defaultModel: modelId });
+      async setModel(v, ref) {
+        await app.setSettings({ defaultModel: ref });
         if (!isLive(v)) return;
-        const r = await call('turn.setModel', { sessionId: v.id, modelId });
+        const r = await call('turn.setModel', { sessionId: v.id, model: ref });
         if (r.ok) v.state.value = r.value;
         else sessions().fail(v, r.error);
         void sessions().refreshStats(v);

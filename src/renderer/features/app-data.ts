@@ -1,5 +1,5 @@
 /**
- * Core plugin `app-data`: app settings, key status, the model catalog and system facts, loaded
+ * Core feature `app-data`: app settings, key status, the model catalog and system facts, loaded
  * at startup and kept current (`catalog.updated`). Owns the UI locale's source of truth
  * (`settings.language`).
  */
@@ -7,11 +7,11 @@ import { computed, signal } from '@preact/signals';
 import type { AppSettings, CatalogState, SecretsStatus, SystemInfo } from '../../shared/api.ts';
 import { call, onEvent } from '../bridge.ts';
 import { locale, T } from '../i18n.ts';
-import type { PluginDef } from '../kernel.ts';
+import type { FeatureDef } from '../kernel.ts';
 import type { AppService } from '../types.ts';
 import { G } from './groups.ts';
 
-export const appData: PluginDef = {
+export const appData: FeatureDef = {
   id: 'app-data',
   name: T('Данные приложения', 'App data'),
   group: G.core,
@@ -55,7 +55,8 @@ export const appData: PluginDef = {
         }
         return r.error;
       },
-      model: (id) => (id ? catalog.value?.models.find((m) => m.id === id) : undefined),
+      model: (ref) => (ref ? catalog.value?.models.find((m) => m.ref === ref) : undefined),
+      keyFor: (provider) => secrets.value?.providers.some((p) => p.id === provider && (p.configured || p.fromEnvironment)) ?? false,
     };
     ctx.provide('app', svc);
     ctx.effect(() => onEvent('catalog.updated', (state) => { catalog.value = state; }));

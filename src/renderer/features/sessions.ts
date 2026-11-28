@@ -1,5 +1,5 @@
 /**
- * Core plugin `session-log`: the session list (projects, branches), the active session, and one
+ * Core feature `session-log`: the session list (projects, branches), the active session, and one
  * view model per opened session. Bridge events feed the views: pi events are folded into the
  * transcript once per animation frame; when a turn settles the transcript is rebuilt from the
  * session's entries (which carry the entry ids that branching needs). pi's state and stats arrive
@@ -16,7 +16,7 @@ import type { AppError } from '../../shared/errors.ts';
 import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L, T } from '../i18n.ts';
-import type { PluginContext, PluginDef } from '../kernel.ts';
+import type { FeatureContext, FeatureDef } from '../kernel.ts';
 import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { sidebarOpen, toast } from '../ui/state.ts';
@@ -59,7 +59,7 @@ export function makeView(id: string | null, project: string | null): SessionView
 
 const nextFrame = (fn: () => void) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 
-export const sessionLog: PluginDef = {
+export const sessionLog: FeatureDef = {
   id: 'session-log',
   name: T('Журнал сессий', 'Session log'),
   group: G.core,
@@ -67,7 +67,7 @@ export const sessionLog: PluginDef = {
   deps: ['app-data'],
   desc: T('Сессии по проектам, ветки, активная сессия. События pi превращаются в транскрипт; после хода он перечитывается из записей сессии.',
     'Sessions by project, branches, the active session. pi events become the transcript; after a turn it is re-read from the session entries.'),
-  apply(ctx: PluginContext) {
+  apply(ctx: FeatureContext) {
     const app = ctx.need('app');
     const list = signal<SessionSummary[]>([]);
     const projects = signal<ProjectInfo[]>([]);

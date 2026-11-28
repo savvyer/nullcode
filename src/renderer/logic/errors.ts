@@ -16,8 +16,8 @@ export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
   'invalid-argument': { title: T('Неверный запрос', 'Invalid request'), hint: null, action: null },
   'not-found': { title: T('Не найдено', 'Not found'), hint: null, action: null },
   'no-api-key': {
-    title: T('Добавьте ключ OpenCode Go', 'Add your OpenCode Go key'),
-    hint: T('Без ключа модель не отвечает. Ключ хранится в системном хранилище секретов, в интерфейсе видны только последние 4 символа.', 'The model cannot answer without a key. The key lives in the OS secret store; the UI shows only its last 4 characters.'),
+    title: T('Подключите провайдера моделей', 'Connect a model provider'),
+    hint: T('Добавьте ключ своей подписки или API, чтобы модель могла отвечать.', 'Add the key of your subscription or API so the model can answer.'),
     action: 'open-keys',
   },
   'model-not-found': {

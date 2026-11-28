@@ -1,16 +1,16 @@
 /**
- * Renderer entry: loads the plugins into the kernel, renders the shell, loads app data and the
+ * Renderer entry: loads the features into the kernel, renders the shell, loads app data and the
  * session list, then signals `ready` (smoke mode checks the rendered UI after it).
  */
 import { html } from 'htm/preact';
 import { render } from 'preact';
 import { CTX } from './ctx.ts';
 import { createHost } from './kernel.ts';
-import { PLUGINS } from './plugins/index.ts';
+import { FEATURES } from './features/index.ts';
 import { App } from './ui/shell.ts';
 
-const host = createHost(CTX, PLUGINS, 'nc.plugins.v1');
-CTX.provide('plugin-host', host);
+const host = createHost(CTX, FEATURES, 'nc.features.v1');
+CTX.provide('feature-host', host);
 host.start();
 
 const root = document.getElementById('app');

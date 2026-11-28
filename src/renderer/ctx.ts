@@ -1,7 +1,7 @@
 /**
- * The app's single kernel context and lookup helpers for components (plugins get a scoped
+ * The app's single kernel context and lookup helpers for components (features get a scoped
  * context in `apply`; components read registries and services from here at render time), and
- * `viewState`, the per-view state store of feature plugins.
+ * `viewState`, the per-view state store of features.
  */
 import { Context, type Registry, type RegistryName, type RegistryValue, type ServiceMap, type ServiceName } from './kernel.ts';
 import type { SessionView } from './types.ts';
@@ -10,7 +10,7 @@ import type { SessionView } from './types.ts';
 export const CTX = new Context();
 
 /**
- * A registry, if its plugin is loaded.
+ * A registry, if its feature is loaded.
  * @param name Registry name (`ui.items`, `ui.panels`, ...).
  * @returns The registry or undefined.
  */
@@ -26,15 +26,15 @@ export function sorted<V extends { order?: number }>(r: Registry<V> | undefined)
 }
 
 /**
- * A service, if its plugin is loaded.
+ * A service, if its feature is loaded.
  * @param name Service name.
  * @returns The service or undefined.
  */
 export const svc = <K extends ServiceName>(name: K): ServiceMap[K] | undefined => CTX.get(name);
 
 /**
- * A per-view state slot owned by the plugin that creates it (inside `apply`, so unloading the
- * plugin drops the slot with it). The value is created on first access.
+ * A per-view state slot owned by the feature that creates it (inside `apply`, so unloading the
+ * feature drops the slot with it). The value is created on first access.
  * @param init Creates the value of one view.
  * @returns The accessor.
  */

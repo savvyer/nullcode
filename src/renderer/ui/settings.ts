@@ -1,17 +1,18 @@
 /**
- * Settings sections: General (language, about, data folder), Keys and providers, Agent (pi
- * settings and model defaults), Plugins (the plugin manager).
+ * Settings sections: General (language, about, data folder), Providers, Agent (pi
+ * settings and model defaults), Features (the feature manager).
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, PROVIDER, type AgentSettings, type Language, type ProviderKeyStatus, type SecretBackend } from '../../shared/api.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
+import { modelGroups } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
-import type { Host, PluginDef } from '../kernel.ts';
+import type { Host, FeatureDef } from '../kernel.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
@@ -55,15 +56,6 @@ export function GeneralSettings(): VNode {
     </section>`}`;
 }
 
-const BACKEND: Record<SecretBackend, Tx> = {
-  keychain: T('Связка ключей macOS', 'macOS Keychain'),
-  dpapi: T('Windows DPAPI (привязано к вашей учётной записи)', 'Windows DPAPI (tied to your user account)'),
-  libsecret: T('Secret Service (GNOME Keyring)', 'Secret Service (GNOME Keyring)'),
-  kwallet: T('KWallet', 'KWallet'),
-  basic_text: T('без системного хранилища (basic_text)', 'no OS secret store (basic_text)'),
-  unknown: T('неизвестно', 'unknown'),
-};
-
 function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
   const app = svc('app');
   const [editing, setEditing] = useState(!p.configured || p.fromEnvironment);
@@ -82,7 +74,10 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       setError(r.error);
       return;
     }
-    if (app) app.secrets.value = r.value;
+    if (app) {
+      app.secrets.value = r.value;
+      await switchDefaultTo(p.id);
+    }
     setError(null);
     setVal('');
     setEditing(false);
@@ -123,23 +118,11 @@ export function KeysSettings(): VNode {
   useEffect(() => { void app?.refreshSecrets(); }, []);
   const st = app?.secrets.value;
   if (!st) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
-  const supported = st.providers.filter((p) => p.supported);
-  const later = st.providers.filter((p) => !p.supported);
   return html`
     <section class="set-sec">
-      <h4 class="set-h">${L('Провайдеры', 'Providers')}</h4>
-      ${supported.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
-      ${later.length > 0 && html`<div class="p-note">${L('Позже: ', 'Later: ')}${later.map((p) => p.name).join(', ')}${L('. В этой версии pi получает только ключ OpenCode Go.', '. In this version pi gets only the OpenCode Go key.')}</div>`}
-    </section>
-    <section class="set-sec">
-      <h4 class="set-h">${L('Как хранятся ключи', 'How keys are stored')}</h4>
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
-      <ul class="set-list">
-        <li>${L('Ключ шифруется системным хранилищем секретов: ', 'The key is encrypted by the OS secret store: ')}<b>${tx(BACKEND[st.backend])}</b>${L(' (через Electron safeStorage). На диске лежит только зашифрованный блок.', ' (through Electron safeStorage). Only an encrypted blob is on disk.')}</li>
-        <li>${L('При запуске pi ключ расшифровывается и передаётся ему в переменной окружения. Файл pi auth.json для ключей не используется.', 'When pi starts, the key is decrypted and passed in an environment variable. The pi auth.json file is not used for keys.')}</li>
-        <li>${L('В интерфейсе после сохранения видны только последние 4 символа. Сохранение или удаление ключа перезапускает процессы pi.', 'After saving, the UI shows only the last 4 characters. Saving or removing a key restarts the pi processes.')}</li>
-      </ul>
+      ${st.providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
     </section>`;
 }
 
@@ -165,7 +148,9 @@ export function AgentSettingsSection(): VNode {
   };
   const settings = app?.settings.value;
   const catalog = app?.catalog.value;
-  const models = [...(catalog?.models ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const keyed = new Set((app?.secrets.value?.providers ?? []).filter((x) => x.configured || x.fromEnvironment).map((x) => x.id));
+  const groups = modelGroups(catalog?.models ?? [], keyed, settings?.defaultModel ?? '', '');
+  const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const defModel = app?.model(settings?.defaultModel);
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
   const p = st?.values;
@@ -175,11 +160,11 @@ export function AgentSettingsSection(): VNode {
       <h4 class="set-h">${L('Модель', 'Model')}</h4>
       <${Field} id="def-model" label=${L('Модель по умолчанию', 'Default model')} setting="defaultModel">
         <select id="def-model" class="sel" value=${settings?.defaultModel ?? ''} onChange=${(e: Event) => void app?.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
-          <optgroup label="OpenCode Go">${models.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</optgroup></select><//>
+          ${groups.map((g) => html`<optgroup label=${g.name}>${g.models.map((m) => html`<option value=${m.ref}>${m.name}</option>`)}</optgroup>`)}</select><//>
       <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultThinkingLevel">
         <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app?.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
           ${levels.map((l) => html`<option value=${l}>${tx(EFFORT_LABEL[l])}</option>`)}</select><//>
-      <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${models.length} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
+      <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${goCount} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
         <button class="btn sm" disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app?.refreshModels(); setModelsBusy(false); if (e) setError(e); }}><${I} d=${IC.refresh} />${L('Обновить', 'Refresh')}</button></div>
       ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
     </section>
@@ -209,7 +194,7 @@ export function AgentSettingsSection(): VNode {
     <div class="row"><button class="btn" onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}</button></div>`}`;
 }
 
-/** Registration kinds in the plugin manager. */
+/** Registration kinds in the feature manager. */
 const REG_LABEL: Record<string, Tx> = {
   'ui.items': T('элемент', 'item'), 'ui.panels': T('панель', 'panel'), 'ui.composer': T('кнопка', 'control'), 'ui.sidebar': T('ссылка', 'link'),
   'ui.completers': T('подсказки', 'completer'), 'ui.settings': T('настройка', 'setting'), 'ui.overlays': T('окно', 'overlay'),
@@ -219,8 +204,7 @@ const REG_LABEL: Record<string, Tx> = {
 };
 const ST_LABEL: Record<string, Tx> = { on: T('загружен', 'loaded'), off: T('выключен', 'off'), blocked: T('ждёт зависимость', 'waiting on dependency'), error: T('ошибка', 'error') };
 
-function PluginCard({ d, host }: { d: PluginDef; host: Host }): VNode {
-  const [src, setSrc] = useState(false);
+function FeatureCard({ d, host }: { d: FeatureDef; host: Host }): VNode {
   const st = host.state.value[d.id] ?? { status: 'off' as const };
   const on = st.status === 'on';
   return html`<div class=${'pm' + (on ? '' : ' off')}>
@@ -231,20 +215,17 @@ function PluginCard({ d, host }: { d: PluginDef; host: Host }): VNode {
       ${(d.deps ?? []).length > 0 && html`<span class="p-note">${L('зависит от:', 'depends on:')}</span>`}
       ${(d.deps ?? []).map((x) => html`<span class="chip">${x}</span>`)}
       ${st.status === 'blocked' && html`<span class="p-note">· ${L('выключено', 'off')}: ${st.missing.map(host.name).join(', ')}</span>`}
-      <span class="grow"></span>
-      <button class="pm-src-btn" aria-expanded=${src} onClick=${() => setSrc((v) => !v)}>${src ? L('Скрыть код', 'Hide code') : L('Код', 'Code')}</button>
     </div>
     ${st.status === 'on' && st.regs.length > 0 && html`<div class="pm-meta">${st.regs.map(([k, key]) => html`<span class="chip">${tx(REG_LABEL[k]) || k} ${key}</span>`)}</div>`}
     ${st.status === 'error' && html`<div class="pm-err">${st.error}</div>`}
-    ${src && html`<pre class="pm-src">${'apply' + d.apply.toString().replace(/^apply/, '')}</pre>`}
   </div>`;
 }
 
-/** The Plugins section; the host comes from the `plugin-host` service. */
-export function PluginsPanel(): VNode | null {
-  const host = svc('plugin-host');
+/** The Features section; the host comes from the `feature-host` service. */
+export function FeaturesPanel(): VNode | null {
+  const host = svc('feature-host');
   if (!host) return null;
-  const groups: Array<[string, PluginDef[]]> = [];
+  const groups: Array<[string, FeatureDef[]]> = [];
   for (const d of host.defs) {
     const g0 = tx(d.group);
     let g = groups.find((x) => x[0] === g0);
@@ -253,17 +234,31 @@ export function PluginsPanel(): VNode | null {
   }
   const st = Object.values(host.state.value);
   return html`
-    <div class="p-note">${L('Всё, кроме ядра, — плагины. Каждый регистрирует сервисы, хуки и интерфейс через ctx; выключение снимает все его регистрации и выключает зависимые.', 'Everything except the kernel is a plugin. Each one registers services, hooks, and UI through ctx; switching it off removes all its registrations and switches off its dependents.')}</div>
+    <div class="p-note">${L('Всё, кроме ядра, — функции. Каждая регистрирует сервисы, хуки и интерфейс через ctx; выключение снимает все её регистрации и выключает зависимые.', 'Everything except the kernel is a feature. Each one registers services, hooks, and UI through ctx; switching it off removes all its registrations and switches off its dependents.')}</div>
     <div class="pm-sum"><span class="pill">${L('загружено', 'loaded')}: ${st.filter((x) => x.status === 'on').length}</span><span class="pill">${L('выключено', 'off')}: ${st.filter((x) => x.status !== 'on').length}</span></div>
-    ${groups.map(([g, list]) => html`<div class="pg"><div class="pg-h">${g}</div><div class="pg">${list.map((d) => html`<${PluginCard} key=${d.id} d=${d} host=${host} />`)}</div></div>`)}
+    ${groups.map(([g, list]) => html`<div class="pg"><div class="pg-h">${g}</div><div class="pg">${list.map((d) => html`<${FeatureCard} key=${d.id} d=${d} host=${host} />`)}</div></div>`)}
     <div class="row"><button class="btn" onClick=${() => host.reset()}>${L('Сбросить к умолчаниям', 'Reset to defaults')}</button></div>`;
 }
 
-/** Empty-chat card while no OpenCode key is configured. */
+/** Empty-chat card while no provider has a key. */
 export function FirstRunCard(_: ViewProps): VNode | null {
   const app = svc('app');
   if (!app?.secrets.value || app.hasKey.value) return null;
-  return html`<${ErrorCard} error=${{ code: 'no-api-key', message: '', detail: { provider: PROVIDER } }} />`;
+  return html`<${ErrorCard} error=${{ code: 'no-api-key', message: '', detail: {} }} />`;
+}
+
+/**
+ * After a key is saved: when the default model's provider has no key, the default becomes pi's
+ * default model of the provider that just got one, so the next message works without a trip to
+ * the model picker.
+ */
+async function switchDefaultTo(provider: string): Promise<void> {
+  const app = svc('app');
+  const current = app?.settings.value?.defaultModel;
+  if (!app || !current || app.keyFor(parseModelRef(current).provider)) return;
+  const fallback = PROVIDERS.find((p) => p.id === provider)?.defaultModel;
+  const ref = fallback ? modelRef(provider, fallback) : undefined;
+  if (ref && app.model(ref)) await app.setSettings({ defaultModel: ref });
 }
 
 /** Empty-chat cards for missing Git Bash (Windows) and an outdated model list. */

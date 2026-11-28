@@ -7,7 +7,7 @@
  *   Electron-based CLIs the user runs from the agent (editors, other Electron apps) would start as
  *   plain Node. pi 1.6.0 never re-executes `process.execPath` in RPC mode (it does so only for
  *   `pi update`), so pi itself does not need it.
- * - The provider key of each supported provider (`OPENCODE_API_KEY`): the key moves into pi's
+ * - The key of each provider nullcode offers (`OPENCODE_API_KEY`, `KIMI_API_KEY`, ...): the key moves into pi's
  *   memory as the provider's literal `apiKey` (`pi.registerProvider`), so model requests still
  *   authenticate while npm scripts, tests and dependency lifecycle scripts the agent runs never see
  *   it. Nothing is written to auth.json or any other file.
@@ -17,7 +17,7 @@
  * for the life of the pi process.
  */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { KEY_PROVIDERS } from '../src/shared/api.ts';
+import { PROVIDERS } from '../src/shared/api.ts';
 
 const KEYS = Symbol.for('nullcode.runtime-env.keys');
 
@@ -38,8 +38,7 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
   delete process.env['ELECTRON_RUN_AS_NODE'];
   const stash = globalThis as KeyStash;
   const keys = (stash[KEYS] ??= new Map<string, string>());
-  for (const provider of KEY_PROVIDERS) {
-    if (!provider.supported) continue;
+  for (const provider of PROVIDERS) {
     const value = process.env[provider.env];
     if (value) keys.set(provider.id, value);
     delete process.env[provider.env];

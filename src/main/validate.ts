@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_ID, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
+import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
 
@@ -150,8 +150,8 @@ export const absPath: Check<string> = (value, name) => {
   const p = str({ min: 1, max: 4096 })(value, name);
   return path.isAbsolute(p) ? p : bad(name, 'an absolute path');
 };
-/** A model id as OpenCode lists them. */
-export const modelId = str({ min: 1, max: 128, pattern: MODEL_ID });
+/** A model reference `provider/id`. */
+export const modelRef = str({ min: 3, max: 241, pattern: MODEL_REF });
 /** A shell for pi's `bash` tool: empty (pi's default) or an existing absolute file. */
 export const shellPath: Check<string> = (value, name) => {
   const p = str({ max: 4096, trim: true })(value, name);
@@ -161,7 +161,7 @@ export const shellPath: Check<string> = (value, name) => {
 /** The app settings `settings.set` changes. */
 export const SETTINGS_FIELDS: FieldChecks<SettingsPatch> = {
   language: oneOf(LANGUAGES),
-  defaultModel: modelId,
+  defaultModel: modelRef,
   defaultEffort: thinkingLevel,
   idleStopMinutes: intOf(IDLE_STOP_CHOICES),
 };

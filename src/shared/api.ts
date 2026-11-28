@@ -13,14 +13,55 @@ export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
 /** The only URLs `system.openExternal` opens. */
 export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL] as const;
 
-/** The only provider nullcode drives; `--model` always names it (OPENCODE_API_KEY also unlocks OpenCode Zen). */
-export const PROVIDER = 'opencode-go';
-/** Default model of new sessions (plan: OpenCode Go `kimi-k3.1-pro`). */
-export const DEFAULT_MODEL = 'kimi-k3.1-pro';
+/** OpenCode Go: its model list is fetched from OpenCode (src/main/catalog/); OPENCODE_API_KEY also unlocks OpenCode Zen, which nullcode does not offer. */
+export const OPENCODE_GO = 'opencode-go';
+
+/**
+ * Providers nullcode offers, each authenticated by one API key that reaches pi as `env`
+ * (pi-ai `env-api-keys.js`). `defaultModel` is pi's own default for the provider
+ * (`defaultModelPerProvider`, core/model-resolver.js); test/catalog.test.ts checks it exists.
+ */
+export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; defaultModel: string }> = [
+  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
+  { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
+  { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
+  { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
+  { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
+];
+
+/** Display name of a provider id. */
+export function providerName(id: string): string {
+  return PROVIDERS.find((p) => p.id === id)?.name ?? id;
+}
+
+/**
+ * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
+ * may contain `/` and `:` and start with `~` (OpenRouter `anthropic/claude-x`, `...:free`,
+ * `~openai/gpt-latest`); provider ids never contain `/`.
+ */
+export const MODEL_REF = /^[a-z0-9][a-z0-9-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
+
+/** Builds a model reference. */
+export function modelRef(provider: string, id: string): string {
+  return `${provider}/${id}`;
+}
+
+/**
+ * Splits a model reference at its first `/`. A bare id (settings saved before other providers
+ * existed) names an OpenCode Go model.
+ * @param ref `provider/id` or a bare OpenCode Go id.
+ * @returns Provider and id.
+ */
+export function parseModelRef(ref: string): { provider: string; id: string } {
+  const slash = ref.indexOf('/');
+  if (slash < 0) return { provider: OPENCODE_GO, id: ref };
+  return { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
+}
+
+/** Default model of new sessions. */
+export const DEFAULT_MODEL = modelRef(OPENCODE_GO, 'kimi-k3.1-pro');
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
-/** A model id as OpenCode lists them (at most 128 characters). */
-export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** UI languages. */
 export const LANGUAGES = ['ru', 'en'] as const;
@@ -34,16 +75,6 @@ export const DEFAULT_IDLE_STOP_MINUTES = 15;
 
 /** Values of the Agent setting `codemode`. */
 export const CODEMODES = ['on', 'only', 'off'] as const;
-
-/** Providers of the Keys section (prototype list). Only `supported` ones reach pi in this version. */
-export const KEY_PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; supported: boolean }> = [
-  { id: PROVIDER, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', supported: true },
-  { id: 'deepseek', name: 'DeepSeek', env: 'DEEPSEEK_API_KEY', supported: false },
-  { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', supported: false },
-  { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', supported: false },
-  { id: 'openai', name: 'OpenAI', env: 'OPENAI_API_KEY', supported: false },
-  { id: 'google', name: 'Google Gemini', env: 'GEMINI_API_KEY', supported: false },
-];
 
 /** Longest text `clipboard.writeText` accepts (characters). */
 export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
@@ -109,11 +140,13 @@ export interface ProjectInfo {
   trust: 'trusted' | 'denied' | 'unset' | 'not-needed';
 }
 
-/** One OpenCode Go model for the pickers. */
+/** One model for the pickers. */
 export interface ModelInfo {
+  /** `provider/id` (`modelRef`): how settings and calls name the model. */
+  ref: string;
   id: string;
   name: string;
-  provider: typeof PROVIDER;
+  provider: string;
   /** pi API (`openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`). */
   api: string;
   reasoning: boolean;
@@ -148,8 +181,6 @@ export interface ProviderKeyStatus {
   name: string;
   /** Environment variable pi reads. */
   env: string;
-  /** pi gets this key now (only OpenCode Go in this version). */
-  supported: boolean;
   configured: boolean;
   last4: string | null;
   savedAt: string | null;
@@ -157,13 +188,13 @@ export interface ProviderKeyStatus {
   fromEnvironment: boolean;
 }
 
-/** Secret store status for Settings → Keys and providers. */
+/** Secret store status for Settings → Providers. */
 export interface SecretsStatus {
   backend: SecretBackend;
   encryptionAvailable: boolean;
   /** True for `basic_text`: warn the user. */
   weak: boolean;
-  /** Whether pi gets an OpenCode Go key (saved or from the app's environment). */
+  /** Whether any provider has a key (saved or from the app's environment). */
   hasKey: boolean;
   providers: ProviderKeyStatus[];
 }
@@ -171,6 +202,7 @@ export interface SecretsStatus {
 /** App settings (userData/settings.json). Panel widths are renderer-local and not stored here. */
 export interface AppSettings {
   language: Language;
+  /** `provider/id` (`modelRef`). */
   defaultModel: string;
   defaultEffort: ThinkingLevel;
   /** Known project folders, most recently used first. */
@@ -290,8 +322,8 @@ export interface CallMap {
   'sessions.list': { arg: undefined; result: { sessions: SessionSummary[]; projects: ProjectInfo[] } };
   'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
   'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
-  'sessions.create': { arg: { projectPath: string; modelId?: string; effort?: ThinkingLevel }; result: OpenedSession };
-  'sessions.createChat': { arg: { modelId?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.create': { arg: { projectPath: string; model?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.createChat': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
@@ -303,7 +335,7 @@ export interface CallMap {
   'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[] }; result: { disposition: 'started' | 'queued' | 'handled' } };
   'turn.abort': { arg: { sessionId: string }; result: null };
   'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
-  'turn.setModel': { arg: { sessionId: string; modelId: string }; result: PiState };
+  'turn.setModel': { arg: { sessionId: string; model: string }; result: PiState };
   'turn.setEffort': { arg: { sessionId: string; level: ThinkingLevel }; result: PiState };
   'turn.state': { arg: { sessionId: string }; result: PiState };
   'turn.stats': { arg: { sessionId: string }; result: PiSessionStats };

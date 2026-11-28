@@ -6,7 +6,7 @@
  * `e2e: FAIL` line; index.ts exits 0 or 1.
  *
  * Scenarios:
- * - `keyless`: no key. A session in the project from the sidebar menu, a prompt shows the
+ * - `keyless`: no key. New session opens an empty chat in the project, a prompt shows the
  *   first-run key card, settings (keys, the idle setting, language switch), the changes panel,
  *   search, the title shows only the breadcrumb.
  * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
@@ -130,11 +130,10 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     return true;`);
 
   if (options.scenario === 'keyless') {
-    await page('a session starts in the project from the sidebar menu', `
-      click($('.side-more'), 'the new-session menu');
-      const item = await until(() => byText('.menu .pop-i', /${escapeRe(projectName)}/), 'the recent project');
-      click(item, 'the recent project');
-      await until(() => $$('.sess-list .sess').length === 1, 'the new session in the sidebar');
+    await page('New session opens an empty chat in the project without creating a session', `
+      click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');
+      await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}) && $('.col .empty'), 'the empty chat in the project');
+      if ($$('.sess-list .sess').length !== 0) throw new Error('a session was created before the first message');
       return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');
@@ -148,8 +147,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => $('.col .err-card.first-run'), 'the key card');
       if (prompt().value !== 'hello without a key') throw new Error('the composer lost the text: ' + prompt().value);
       return true;`);
-    await page('the card opens Settings → Keys and providers', `
-      click(byText('.err-card.first-run button', /ключ|key/i), 'the open-keys button');
+    await page('the card opens Settings → Providers', `
+      click(byText('.err-card.first-run button', /Подключить|Connect/), 'the open-keys button');
       const modal = await until(() => $('.modal.settings'), 'the settings dialog');
       await until(() => $('#key-opencode-go', modal), 'the OpenCode Go key field');
       return true;`);
@@ -275,8 +274,4 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   }
 
   return `${options.scenario}: ${done.filter((d) => !d.endsWith('(locate)')).length} steps`;
-}
-
-function escapeRe(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 }

@@ -1,5 +1,5 @@
 /**
- * Feature plugins (each can be switched off in Settings → Plugins): keys, agent settings,
+ * Optional features (each can be switched off in Settings → Features): keys, agent settings,
  * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
  * project trust, extension dialogs.
  */
@@ -12,7 +12,7 @@ import { splitQuery } from '../../shared/fuzzy.ts';
 import { call } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
-import type { PluginDef } from '../kernel.ts';
+import type { FeatureDef } from '../kernel.ts';
 import { baseName, mentionedPaths, parentOf, visibleEntries } from '../logic/completer.ts';
 import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
@@ -31,21 +31,21 @@ import { G } from './groups.ts';
 /** Old file contents kept for the changes panel (most recently used last). */
 const CONTENT_CACHE = 20;
 
-export const credentials: PluginDef = {
+export const credentials: FeatureDef = {
   id: 'credentials',
-  name: T('Ключи и провайдеры', 'Keys and providers'),
+  name: T('Провайдеры', 'Providers'),
   group: G.core,
   deps: ['settings', 'agent-loop'],
   desc: T('Раздел настроек с API-ключами и карточка первого запуска. Ключи хранятся в системном хранилище секретов и передаются pi при запуске, не попадая на диск в открытом виде.',
     'Settings section for API keys and the first-run card. Keys live in the OS secret store and are handed to pi at launch without touching disk in plain text.'),
   apply(ctx) {
-    ctx.register('ui.settings', 'keys', { order: 15, label: T('Ключи и провайдеры', 'Keys and providers'), component: KeysSettings });
+    ctx.register('ui.settings', 'keys', { order: 15, label: T('Провайдеры', 'Providers'), component: KeysSettings });
     ctx.register('ui.empty', 'first-run', { order: 10, component: FirstRunCard });
     ctx.register('ui.errorActions', 'open-keys', { component: OpenKeysAction });
   },
 };
 
-export const piSettings: PluginDef = {
+export const piSettings: FeatureDef = {
   id: 'pi-settings',
   name: T('Настройки агента', 'Agent settings'),
   group: G.core,
@@ -58,7 +58,7 @@ export const piSettings: PluginDef = {
   },
 };
 
-export const compaction: PluginDef = {
+export const compaction: FeatureDef = {
   id: 'compaction',
   name: T('Сжатие контекста', 'Compaction'),
   group: G.agent,
@@ -78,7 +78,7 @@ export const compaction: PluginDef = {
   },
 };
 
-export const checkpoints: PluginDef = {
+export const checkpoints: FeatureDef = {
   id: 'checkpoints',
   name: T('Снимки файлов', 'File checkpoints'),
   group: G.agent,
@@ -129,18 +129,18 @@ export const checkpoints: PluginDef = {
   },
 };
 
-export const toolCards: PluginDef = {
+export const toolCards: FeatureDef = {
   id: 'ui-tool-cards',
   name: T('Карточки инструментов', 'Tool cards'),
   group: G.ui,
   deps: ['ui-shell'],
-  desc: T('Сворачиваемые карточки вызовов: статус, время, вывод, дифф правки, содержимое записи. Без плагина вызовы видны служебными строками.', 'Collapsible call cards: status, time, output, edit diffs, written content. Without it, calls show as plain service lines.'),
+  desc: T('Сворачиваемые карточки вызовов: статус, время, вывод, дифф правки, содержимое записи. Без этой функции вызовы видны служебными строками.', 'Collapsible call cards: status, time, output, edit diffs, written content. Without it, calls show as plain service lines.'),
   apply(ctx) {
     ctx.register('ui.items', 'tool', ToolItemView);
   },
 };
 
-export const diffPanel: PluginDef = {
+export const diffPanel: FeatureDef = {
   id: 'ui-diff',
   name: T('Панель изменений', 'Changes panel'),
   group: G.ui,
@@ -152,7 +152,7 @@ export const diffPanel: PluginDef = {
   },
 };
 
-export const sessionSearch: PluginDef = {
+export const sessionSearch: FeatureDef = {
   id: 'session-search',
   name: T('Поиск по сессиям', 'Session search'),
   group: G.ui,
@@ -175,7 +175,7 @@ export const sessionSearch: PluginDef = {
 
 const hasEntry = (_s: SessionView, it: Item) => (it.kind === 'user' || it.kind === 'text') && it.entryId !== null;
 
-export const sessionForks: PluginDef = {
+export const sessionForks: FeatureDef = {
   id: 'session-forks',
   name: T('Ветки сессий', 'Session branches'),
   group: G.ui,
@@ -204,7 +204,7 @@ function CopyAction({ it }: ItemProps): VNode {
   return html`<${CopyButton} text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
 }
 
-export const messageCopy: PluginDef = {
+export const messageCopy: FeatureDef = {
   id: 'message-copy',
   name: T('Копирование сообщений', 'Copy messages'),
   group: G.ui,
@@ -215,7 +215,7 @@ export const messageCopy: PluginDef = {
   },
 };
 
-export const attachments: PluginDef = {
+export const attachments: FeatureDef = {
   id: 'attachments',
   name: T('Файлы в контексте', 'Context files'),
   group: G.ui,
@@ -263,7 +263,7 @@ export const attachments: PluginDef = {
   },
 };
 
-export const projectTrust: PluginDef = {
+export const projectTrust: FeatureDef = {
   id: 'project-trust',
   name: T('Доверие проектам', 'Project trust'),
   group: G.agent,
@@ -286,7 +286,7 @@ export const projectTrust: PluginDef = {
   },
 };
 
-export const extensionDialogs: PluginDef = {
+export const extensionDialogs: FeatureDef = {
   id: 'extension-dialogs',
   name: T('Диалоги расширений', 'Extension dialogs'),
   group: G.agent,

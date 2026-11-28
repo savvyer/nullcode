@@ -1,4 +1,4 @@
-/** Plugin groups shown in Settings → Plugins. */
+/** Feature groups shown in Settings → Features. */
 import { T } from '../i18n.ts';
 
 export const G = {

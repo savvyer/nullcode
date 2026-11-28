@@ -4,12 +4,12 @@
  * (recorded-session.json, made by scripts/record-mock-session.ts) with streaming delays, so the
  * transcript, tool cards, changes panel and branches behave as with the real backend.
  *
- * URL switches: `?nokey` (no OpenCode key: first-run state), `?empty` (no sessions), `?lang=en`,
+ * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`,
  * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_PROVIDERS, PROVIDER, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -54,14 +54,29 @@ const entryId = () => (++seq).toString(16).slice(-8);
 const uuid = () => `01a2${(++seq).toString(16).padStart(4, '0')}-0000-7000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 
-const catalogModels = buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models;
+/** A few models of the other providers (the mock cannot read pi-ai's data files). */
+const otherModel = (provider: string, id: string, name: string, contextWindow: number): ModelInfo => ({
+  ref: modelRef(provider, id), id, name, provider, api: 'openai-completions', reasoning: true, effortLevels: ['off', 'low', 'medium', 'high'], defaultEffort: null,
+  contextWindow, maxTokens: 32_000, input: ['text'], cost: { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 0 }, free: false,
+});
+const catalogModels = [
+  ...buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models,
+  otherModel('kimi-coding', 'kimi-for-coding', 'Kimi For Coding', 262_144),
+  otherModel('kimi-coding', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
+  otherModel('zai', 'glm-5.3', 'GLM-5.3', 200_000),
+  otherModel('openrouter', 'moonshotai/kimi-k2.7-code', 'MoonshotAI: Kimi K2.7 Code', 262_144),
+  otherModel('openrouter', 'anthropic/claude-haiku-5.5', 'Anthropic: Claude Haiku 5.5', 200_000),
+  otherModel('openrouter', 'openai/gpt-6-luna', 'OpenAI: GPT-6 Luna', 400_000),
+  otherModel('huggingface', 'moonshotai/Kimi-K2.7-Code', 'Kimi K2.7 Code', 262_144),
+];
 const catalog: CatalogState = params.has('offline')
   ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
   : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
 
 let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, projects: [NOTES, SITE], trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
 let agent: AgentSettings = { ...AGENT_DEFAULTS };
-let key: { last4: string; savedAt: string } | null = params.has('nokey') ? null : { last4: 'a1b2', savedAt: iso(60 * 24 * 3) };
+/** Saved keys by provider (`?nokey`: none; otherwise OpenCode Go and OpenRouter). */
+const keys = new Map<string, { last4: string; savedAt: string }>(params.has('nokey') ? [] : [[OPENCODE_GO, { last4: 'a1b2', savedAt: iso(60 * 24 * 3) }], ['openrouter', { last4: 'or77', savedAt: iso(60 * 5) }]]);
 const COMMANDS: PiSlashCommand[] = [
   { name: 'review', description: 'Review staged changes', source: 'prompt' },
   { name: 'fix-tests', description: 'Fix failing tests', source: 'prompt' },
@@ -94,7 +109,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
     summary: {
       id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, cwd: o.cwd, kind: o.kind ?? 'project', parentId: o.parentId ?? null,
       createdAt: iso(o.minutesAgo + 2), modifiedAt: iso(o.minutesAgo), messageCount: entries.filter((e) => e.type === 'message').length,
-      model: { provider: PROVIDER, id: DEFAULT_MODEL }, thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
+      model: parseModelRef(DEFAULT_MODEL), thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
     },
     entries, leafId: leaf, model: DEFAULT_MODEL, level: DEFAULT_EFFORT, checkpoints: o.checkpoints ?? [], turns: 0, abort: null,
   };
@@ -125,9 +140,9 @@ const projectInfo = (p: string): ProjectInfo => {
 const projects = () => [...new Set([...settings.projects, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.cwd)])].map(projectInfo);
 
 function piState(s: MockSession, streaming = false): PiState {
-  const m = catalogModels.find((x) => x.id === s.model) ?? catalogModels[0]!;
+  const m = catalogModels.find((x) => x.ref === s.model) ?? catalogModels[0]!;
   return {
-    model: { id: m.id, name: m.name, api: m.api, provider: PROVIDER, reasoning: m.reasoning, input: m.input, contextWindow: m.contextWindow, maxTokens: m.maxTokens },
+    model: { id: m.id, name: m.name, api: m.api, provider: m.provider, reasoning: m.reasoning, input: m.input, contextWindow: m.contextWindow, maxTokens: m.maxTokens },
     thinkingLevel: m.effortLevels.includes(s.level) ? s.level : m.effortLevels[m.effortLevels.length - 1] ?? 'off',
     isStreaming: streaming, isCompacting: false, steeringMode: 'one-at-a-time', followUpMode: 'one-at-a-time',
     sessionId: s.summary.id, autoCompactionEnabled: agent.compactionEnabled, messageCount: s.summary.messageCount, pendingMessageCount: 0,
@@ -335,7 +350,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'turn.prompt': ({ sessionId, text, attachments }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
-    if (!key) return fail('no-api-key', `No API key for ${PROVIDER}`, { provider: PROVIDER });
+    const { provider } = parseModelRef(s.model);
+    if (!keys.has(provider)) return fail('no-api-key', `No API key for ${provider}`, { provider });
     if (s.abort) return ok({ disposition: 'queued' as const });
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
     void replay(s, blocks + text);
@@ -358,10 +374,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     pushStats(s);
     return ok(null);
   },
-  'turn.setModel': ({ sessionId, modelId }) => {
+  'turn.setModel': ({ sessionId, model }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
-    s.model = modelId;
+    s.model = model;
     pushState(s);
     return ok(piState(s));
   },
@@ -388,13 +404,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
     return ok(catalog);
   },
   'secrets.status': () => ok(secretsStatus()),
-  'secrets.set': async ({ key: value }) => {
+  'secrets.set': async ({ provider, key: value }) => {
     await sleep(200);
-    key = { last4: value.slice(-4), savedAt: new Date().toISOString() };
+    keys.set(provider, { last4: value.slice(-4), savedAt: new Date().toISOString() });
     return ok(secretsStatus());
   },
-  'secrets.remove': () => {
-    key = null;
+  'secrets.remove': ({ provider }) => {
+    keys.delete(provider);
     return ok(secretsStatus());
   },
   'settings.get': () => ok(settings),
@@ -449,10 +465,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
 
 function secretsStatus(): SecretsStatus {
   return {
-    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: !!key,
-    providers: KEY_PROVIDERS.map((p) => {
-      const saved = p.id === PROVIDER ? key : null;
-      return { ...p, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
+    providers: PROVIDERS.map((p) => {
+      const saved = keys.get(p.id);
+      return { id: p.id, name: p.name, env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
     }),
   };
 }

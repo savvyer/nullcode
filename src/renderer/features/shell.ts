@@ -1,19 +1,19 @@
 /**
- * Core shell plugins: `ui-shell` (UI registries, keyboard shortcuts, toasts, the base transcript
+ * Core shell features: `ui-shell` (UI registries, keyboard shortcuts, toasts, the base transcript
  * items and error actions), `settings` (dialog, ⌘,), `i18n` (General section, `lang` attribute),
- * `commands` (registry and the "/" completer), `plugin-manager` (Plugins section).
+ * `commands` (registry and the "/" completer), `feature-manager` (Features section).
  */
 import { effect } from '@preact/signals';
 import { call } from '../bridge.ts';
 import { L, locale, T, tx } from '../i18n.ts';
-import { createRegistry, type PluginDef } from '../kernel.ts';
+import { createRegistry, type FeatureDef } from '../kernel.ts';
 import { sorted } from '../ctx.ts';
 import type { CommandDef, Completer, KeyBinding } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
 import { SettingsModal, Toasts } from '../ui/modals.ts';
-import { GeneralSettings, PluginsPanel } from '../ui/settings.ts';
+import { GeneralSettings, FeaturesPanel } from '../ui/settings.ts';
 import { panelMax, settingsOpen, toast } from '../ui/state.ts';
 import { G } from './groups.ts';
 
@@ -23,7 +23,7 @@ function matches(combo: string, e: KeyboardEvent): boolean {
   return (!mod || e.metaKey || e.ctrlKey) && e.key.toLowerCase() === (mod ? combo.slice(4) : combo);
 }
 
-export const uiShell: PluginDef = {
+export const uiShell: FeatureDef = {
   id: 'ui-shell',
   name: T('Оболочка интерфейса', 'UI shell'),
   group: G.core,
@@ -73,13 +73,13 @@ export const uiShell: PluginDef = {
   },
 };
 
-export const settingsPlugin: PluginDef = {
+export const settingsFeature: FeatureDef = {
   id: 'settings',
   name: T('Настройки', 'Settings'),
   group: G.core,
   required: true,
   deps: ['ui-shell'],
-  desc: T('Окно настроек с разделами. Плагины добавляют разделы через реестр ui.settings. ⌘, открывает окно.', 'Settings dialog with sections. Plugins add sections through the ui.settings registry. ⌘, opens it.'),
+  desc: T('Окно настроек с разделами. Функции добавляют разделы через реестр ui.settings. ⌘, открывает окно.', 'Settings dialog with sections. Features add sections through the ui.settings registry. ⌘, opens it.'),
   apply(ctx) {
     ctx.provide('ui.settings', createRegistry());
     ctx.provide('settings', { open: (section = '') => { settingsOpen.value = section; }, close: () => { settingsOpen.value = null; } });
@@ -97,7 +97,7 @@ export const settingsPlugin: PluginDef = {
   },
 };
 
-export const i18nPlugin: PluginDef = {
+export const i18nFeature: FeatureDef = {
   id: 'i18n',
   name: T('Язык интерфейса', 'Interface language'),
   group: G.core,
@@ -110,7 +110,7 @@ export const i18nPlugin: PluginDef = {
   },
 };
 
-export const commandsPlugin: PluginDef = {
+export const commandsFeature: FeatureDef = {
   id: 'commands',
   name: T('Slash-команды', 'Slash commands'),
   group: G.core,
@@ -160,14 +160,14 @@ export const commandsPlugin: PluginDef = {
   },
 };
 
-export const pluginManager: PluginDef = {
-  id: 'plugin-manager',
-  name: T('Менеджер плагинов', 'Plugin manager'),
+export const featureManager: FeatureDef = {
+  id: 'feature-manager',
+  name: T('Менеджер функций', 'Feature manager'),
   group: G.core,
   required: true,
   deps: ['settings'],
-  desc: T('Раздел настроек «Плагины»: включение, зависимости, регистрации и код каждого модуля.', 'The Plugins settings section: toggles, dependencies, registrations, and the code of each module.'),
+  desc: T('Раздел настроек «Функции»: включение, зависимости и регистрации каждой функции.', 'The Features settings section: toggles, dependencies, and registrations of each feature.'),
   apply(ctx) {
-    ctx.register('ui.settings', 'plugins', { order: 90, label: T('Плагины', 'Plugins'), component: PluginsPanel });
+    ctx.register('ui.settings', 'features', { order: 90, label: T('Функции', 'Features'), component: FeaturesPanel });
   },
 };

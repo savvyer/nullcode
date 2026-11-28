@@ -23,6 +23,8 @@ export interface DataPaths {
   secretsFile: string;
   /** Cached OpenCode model list. */
   catalogCacheFile: string;
+  /** Window size, position and maximized flag of the last launch. */
+  windowStateFile: string;
 }
 
 /**
@@ -41,6 +43,7 @@ export function dataPaths(userData: string): DataPaths {
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),
+    windowStateFile: path.join(userData, 'window.json'),
   };
 }
 
