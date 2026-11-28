@@ -63,7 +63,8 @@ export async function devElectron() {
   for (const entry of await readdir(parent)) {
     const dir = path.join(parent, entry);
     if (entry === key || entry.startsWith('.new-')) continue;
-    if (spawnSync('pgrep', ['-f', `${dir}/`], { stdio: 'ignore' }).status === 0) continue;
+    // pgrep -f takes an extended regex: the path is escaped to match literally.
+    if (spawnSync('pgrep', ['-f', `${dir}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')], { stdio: 'ignore' }).status === 0) continue;
     await rm(dir, { recursive: true, force: true });
   }
   console.log(`dev-app: ${path.relative(ROOT, target)}/nullcode.app`);
