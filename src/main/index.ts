@@ -29,7 +29,7 @@ import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
 const OUT_DIR = path.resolve(import.meta.dirname, '..');
 const RENDERER_DIR = path.join(OUT_DIR, 'renderer');
 const PRELOAD_FILE = path.join(OUT_DIR, 'preload', 'index.cjs');
-/** Window icon on Linux and Windows; macOS shows the bundle's icns (scripts/dev-app.mjs gives checkout runs one too). */
+/** Window icon on Linux and Windows; macOS ignores it and shows the bundle's icns. */
 const ICON_FILE = path.join(OUT_DIR, 'icon.png');
 
 /** A self-check run (smoke or e2e): checks the live window, prints one status line and exits 0/1. */
@@ -257,7 +257,7 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     title: 'nullcode',
-    ...(process.platform === 'darwin' ? {} : { icon: ICON_FILE }),
+    icon: ICON_FILE,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1a18' : '#f6f5f2',
     webPreferences: {
       preload: PRELOAD_FILE,

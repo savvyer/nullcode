@@ -11,14 +11,16 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { build, ROOT } from './build.mjs';
-import { setPlist } from './package.mjs';
+import { build, ICON_DIR, ROOT } from './build.mjs';
+import { sha256Hex } from './fetch-tools.mjs';
+import { brandMacBundle, electronVersion } from './package.mjs';
 
 const require = createRequire(import.meta.url);
-const ICNS = path.join(ROOT, 'resources', 'icon', 'icon.icns');
+/** A separate id from the packaged app, so Launch Services keeps the two apart. */
+const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev' };
 
 /**
  * Returns the Electron executable for checkout runs, creating or refreshing the macOS copy.
@@ -27,22 +29,20 @@ const ICNS = path.join(ROOT, 'resources', 'icon', 'icon.icns');
 export async function devElectron() {
   const binary = /** @type {string} */ (require('electron'));
   if (process.platform !== 'darwin') return binary;
-  const source = path.resolve(binary, '..', '..', '..');
-  const version = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-  const bundle = path.join(ROOT, 'dist', 'dev', version, 'nullcode.app');
-  const icon = path.join(bundle, 'Contents', 'Resources', 'nullcode.icns');
+  const bundle = path.join(ROOT, 'dist', 'dev', await electronVersion(), 'nullcode.app');
   const executable = path.join(bundle, 'Contents', 'MacOS', 'Electron');
-  if (existsSync(executable) && existsSync(icon) && (await readFile(icon)).equals(await readFile(ICNS))) return executable;
+  // Every input of the branding: a change to any of them rebuilds the copy.
+  const stampFile = path.join(path.dirname(bundle), 'stamp');
+  const stamp = sha256Hex(Buffer.concat([await readFile(path.join(ICON_DIR, 'icon.icns')), Buffer.from(JSON.stringify(DEV_PLIST) + brandMacBundle.toString())]));
+  if (existsSync(executable) && existsSync(stampFile) && (await readFile(stampFile, 'utf8')) === stamp) return executable;
 
   await rm(path.dirname(path.dirname(bundle)), { recursive: true, force: true });
   await mkdir(path.dirname(bundle), { recursive: true });
   // -c clones on APFS (no extra disk space); -R keeps the frameworks' symlinks.
-  execFileSync('cp', ['-cR', source, bundle]);
-  await rm(path.join(bundle, 'Contents', 'Resources', 'electron.icns'), { force: true });
-  await cp(ICNS, icon);
-  // A separate id from the packaged app, so Launch Services keeps the two apart.
-  await setPlist(path.join(bundle, 'Contents', 'Info.plist'), { CFBundleName: 'nullcode', CFBundleDisplayName: 'nullcode', CFBundleIdentifier: 'io.github.savvyer.nullcode.dev', CFBundleIconFile: 'nullcode.icns' });
+  execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), bundle]);
+  await brandMacBundle(path.join(bundle, 'Contents'), DEV_PLIST);
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle], { stdio: 'ignore' });
+  await writeFile(stampFile, stamp);
   console.log(`dev-app: ${path.relative(ROOT, bundle)}`);
   return executable;
 }

@@ -11,15 +11,17 @@
  *
  * Usage: node scripts/icons.mjs
  */
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ROOT } from './build.mjs';
+import { promisify } from 'node:util';
+import { ICON_DIR } from './build.mjs';
 
-const DIR = path.join(ROOT, 'resources', 'icon');
 /** Sizes at or below this use icon-small.svg. */
 const SMALL_MAX = 32;
+/** Apple's macOS icon grid: an 824 px body on a 1024 px canvas (what other apps' icns use). */
+const MAC_MARGIN = 100 / 1024;
 
 /**
  * Rewrites an SVG's root size; with `margin`, scales the artwork into the middle of the canvas.
@@ -38,29 +40,11 @@ function sized(svg, size, margin) {
 }
 
 /**
- * Renders one PNG.
- * @param {string} tmp
- * @param {number} size
- * @param {number} margin
- * @returns {Promise<string>} The PNG's path.
- */
-async function render(tmp, size, margin) {
-  const source = await readFile(path.join(DIR, size <= SMALL_MAX ? 'icon-small.svg' : 'icon.svg'), 'utf8');
-  const name = `${size}-${margin}`;
-  const svg = path.join(tmp, `${name}.svg`);
-  const png = path.join(tmp, `${name}.png`);
-  await writeFile(svg, sized(source, size, margin));
-  execFileSync('sips', ['-s', 'format', 'png', svg, '--out', png], { stdio: 'ignore' });
-  return png;
-}
-
-/**
  * Packs PNGs into an ICO (each entry stores the PNG as is; Windows Vista and later read those).
  * @param {{ size: number, data: Buffer }[]} images
  */
 function ico(images) {
   const header = Buffer.alloc(6 + 16 * images.length);
-  header.writeUInt16LE(0, 0);
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(images.length, 4);
   let offset = header.length;
@@ -79,26 +63,47 @@ function ico(images) {
 
 if (import.meta.main) {
   if (process.platform !== 'darwin') throw new Error('scripts/icons.mjs runs on macOS only (sips, iconutil)');
+  const sources = {
+    small: await readFile(path.join(ICON_DIR, 'icon-small.svg'), 'utf8'),
+    large: await readFile(path.join(ICON_DIR, 'icon.svg'), 'utf8'),
+  };
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'nullcode-icons-'));
+  /** @type {Map<string, Promise<string>>} */
+  const renders = new Map();
+  /**
+   * Renders one size once (sips runs in parallel); returns the PNG's path.
+   * @param {number} size
+   * @param {number} margin
+   */
+  const render = (size, margin) => {
+    const name = `${size}-${margin}`;
+    let png = renders.get(name);
+    if (!png) {
+      png = (async () => {
+        const svg = path.join(tmp, `${name}.svg`);
+        const out = path.join(tmp, `${name}.png`);
+        await writeFile(svg, sized(size <= SMALL_MAX ? sources.small : sources.large, size, margin));
+        await promisify(execFile)('sips', ['-s', 'format', 'png', svg, '--out', out]);
+        return out;
+      })();
+      renders.set(name, png);
+    }
+    return png;
+  };
   try {
-    // Apple's macOS icon grid: an 824 px body on a 1024 px canvas (what other apps' icns use).
-    const MAC_MARGIN = 100 / 1024;
     const iconset = path.join(tmp, 'icon.iconset');
     await mkdir(iconset);
-    for (const base of [16, 32, 128, 256, 512]) {
-      for (const scale of [1, 2]) {
-        const png = await render(tmp, base * scale, MAC_MARGIN);
-        await writeFile(path.join(iconset, `icon_${base}x${base}${scale === 2 ? '@2x' : ''}.png`), await readFile(png));
-      }
-    }
-    execFileSync('iconutil', ['-c', 'icns', iconset, '-o', path.join(DIR, 'icon.icns')]);
-
-    const sizes = [16, 24, 32, 48, 64, 128, 256];
-    const images = [];
-    for (const size of sizes) images.push({ size, data: await readFile(await render(tmp, size, 0)) });
-    await writeFile(path.join(DIR, 'icon.ico'), ico(images));
-    await writeFile(path.join(DIR, 'icon.png'), await readFile(await render(tmp, 512, 0)));
-    console.log(`icons: wrote ${['icon.icns', 'icon.ico', 'icon.png'].map((f) => path.relative(ROOT, path.join(DIR, f))).join(', ')}`);
+    const icoSizes = [16, 24, 32, 48, 64, 128, 256];
+    const [, icoImages] = await Promise.all([
+      Promise.all([16, 32, 128, 256, 512].flatMap((base) => [1, 2].map(async (scale) => {
+        await copyFile(await render(base * scale, MAC_MARGIN), path.join(iconset, `icon_${base}x${base}${scale === 2 ? '@2x' : ''}.png`));
+      }))),
+      Promise.all(icoSizes.map(async (size) => ({ size, data: await readFile(await render(size, 0)) }))),
+      render(512, 0).then((png) => copyFile(png, path.join(ICON_DIR, 'icon.png'))),
+    ]);
+    execFileSync('iconutil', ['-c', 'icns', iconset, '-o', path.join(ICON_DIR, 'icon.icns')]);
+    await writeFile(path.join(ICON_DIR, 'icon.ico'), ico(icoImages));
+    console.log('icons: wrote resources/icon/icon.icns, icon.ico, icon.png');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

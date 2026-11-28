@@ -17,6 +17,8 @@ import { errorMessage } from '../src/shared/errors.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
+/** Icon sources and the files scripts/icons.mjs renders from them. */
+export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 /** Renderer files copied verbatim next to the bundle. */
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
 /** pi extensions in pi-extensions/, bundled to out/pi-extensions/<name>.js. */
@@ -94,7 +96,7 @@ export async function copyRendererStatic(dir) {
  */
 export async function copyIcon(outDir) {
   await mkdir(outDir, { recursive: true });
-  await copyFile(path.join(ROOT, 'resources', 'icon', 'icon.png'), path.join(outDir, 'icon.png'));
+  await copyFile(path.join(ICON_DIR, 'icon.png'), path.join(outDir, 'icon.png'));
 }
 
 /**

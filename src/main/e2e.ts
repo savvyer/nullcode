@@ -44,12 +44,13 @@ const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent || '' : '');
+/** \`what\` names the awaited state; a function is called on timeout, to describe the page then. */
 async function until(fn, what, ms = 20000) {
   const t0 = Date.now();
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + (typeof what === 'function' ? what() : what));
     await sleep(50);
   }
 }
@@ -213,13 +214,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await options.clipboard.write('before copy');
       await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
       await page('the copy button confirms', `
-        try {
-          await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), 'Скопировано');
-        } catch (error) {
-          // What the click met, for a failure that only shows on a CI runner.
-          const acts = $$('.msg-wrap.text .msg-act').map(text).join(' | ');
-          throw new Error(error.message + '; buttons: ' + acts + '; focus: ' + document.hasFocus() + '; visibility: ' + document.visibilityState);
-        }
+        await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-act').map(text).join(' | ') + '; focus: ' + document.hasFocus());
         return true;`);
       copied = await options.clipboard.read();
     } finally {

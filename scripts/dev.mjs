@@ -15,8 +15,9 @@ import * as esbuild from 'esbuild';
 import { bundleOptions, copyIcon, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
 import { devElectron } from './dev-app.mjs';
 
-/** The Electron binary (on macOS a copy named nullcode, see scripts/dev-app.mjs). */
-const electronBinary = await devElectron();
+/** The Electron binary (on macOS a copy named nullcode, see scripts/dev-app.mjs), prepared while the first build runs. */
+const electronReady = devElectron();
+let electronBinary = '';
 
 const outDir = DEFAULT_OUT_DIR;
 const rendererDir = path.join(outDir, 'renderer');
@@ -118,8 +119,7 @@ const contexts = await Promise.all([
   esbuild.context({ ...options.renderer, plugins: [watchers.renderer.plugin] }),
   esbuild.context({ ...options.extensions, plugins: [watchers.extensions.plugin] }),
 ]);
-await copyRendererStatic(rendererDir);
-await copyIcon(outDir);
+await Promise.all([copyRendererStatic(rendererDir), copyIcon(outDir)]);
 // watch() starts with a full build; Electron starts once all first builds succeed.
 await Promise.all(contexts.map((ctx) => ctx.watch()));
 const initialOk = await Promise.all(Object.values(watchers).map((w) => w.initial));
@@ -135,5 +135,6 @@ watch(path.join(ROOT, 'src', 'renderer'), (_event, file) => {
 
 process.on('SIGINT', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
+electronBinary = await electronReady;
 startElectron();
 console.log('[dev] watching src/; quit the app or press Ctrl+C to stop');
