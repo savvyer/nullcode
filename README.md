@@ -51,7 +51,7 @@ scripts/package.mjs uses no packaging dependency: it takes the Electron release 
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.tar.gz` | Unpack and run `./nullcode`. Where unprivileged user namespaces are disabled (Ubuntu 24.04 AppArmor), give the sandbox helper its setuid bit: `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. |
 | Windows x64 | `nullcode-<version>-win32-x64.zip` | Unpack and run `nullcode.exe`. Unsigned: SmartScreen warns on first start. Needs Git for Windows. |
 
-A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. [.github/workflows/build.yml](.github/workflows/build.yml) does this on every target for pull requests into main once they are ready for review (drafts are skipped), for tags `v*` and on a manual run: frozen install, fetch-tools, typecheck, test, package, smoke and e2e of the packaged app, upload of the archive.
+A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. [.github/workflows/build.yml](.github/workflows/build.yml) does this on every target for ready (non-draft) pull requests into main, tags `v*` and manual runs: frozen install, fetch-tools, `pnpm gate`, package, smoke and e2e of the packaged app, upload of the archive.
 
 ## Data
 

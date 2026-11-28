@@ -1,8 +1,8 @@
 # Builds, tests and packages nullcode for every target; smoke-tests and e2e-tests the packaged app.
-# Runs on pull requests into main that are ready for review (drafts are skipped until marked ready),
-# on `v<version>` tags and by hand. A tag (matching package.json) also publishes the packages as a
-# GitHub release; other runs only upload them as workflow artifacts. Actions are pinned by commit SHA (tag in
-# the comment).
+# Runs on pull requests into main once they are ready for review, on `v<version>` tags and by hand.
+# A tag (matching package.json) also publishes the packages as a GitHub release; other runs only
+# upload them as workflow artifacts. `ci` is the one check to require before merging. Actions are
+# pinned by commit SHA (tag in the comment).
 name: build
 
 on:
@@ -13,10 +13,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-# A new push to a pull request cancels its still running checks; tag and manual runs finish.
+# A new push to a pull request cancels its running checks (other runs each get their own group).
 concurrency:
   group: build-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -132,7 +132,16 @@ jobs:
           name: nullcode-${{ matrix.target }}
           path: ${{ steps.app.outputs.archive }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+
+  # One stable status for the whole matrix: fails unless every target passed.
+  ci:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every target passed
+        run: test "${{ needs.build.result }}" = success
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
