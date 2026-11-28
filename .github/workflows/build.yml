@@ -53,6 +53,7 @@ jobs:
       - name: Chromium SUID sandbox helper of the dev Electron (downloaded on first require)
         if: runner.os == 'Linux'
         run: |
+          node -e "require('electron')"  # the first require downloads the binary and prints a line
           sandbox="$(dirname "$(node -p "require('electron')")")/chrome-sandbox"
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
@@ -76,12 +77,19 @@ jobs:
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
           printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          echo "certificate file: $(wc -c < "$RUNNER_TEMP/cert.p12") bytes"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -f pkcs12 -P "$CERT_PASSWORD" -T /usr/bin/codesign 2>&1
           rm "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity="$(security find-identity -p codesigning "$keychain" | awk '/^ *1\)/ { print $2; exit }')"
-          if [ -z "$identity" ]; then echo "no code signing identity in MACOS_CERT_P12"; exit 1; fi
+          identities="$(security find-identity -p codesigning "$keychain")"
+          echo "$identities"
+          identity="$(printf '%s\n' "$identities" | awk '/^ *1\)/ { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "no code signing identity in MACOS_CERT_P12; items in the keychain:"
+            security dump-keychain "$keychain" | grep -E '^class|"labl"' || true
+            exit 1
+          fi
           echo "NULLCODE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package
         run: node scripts/package.mjs --target ${{ matrix.target }}

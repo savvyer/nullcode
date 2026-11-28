@@ -113,7 +113,8 @@ test('app settings: defaults, sanitizing a hand-edited file, projects and trust'
   assert.equal(store.agent().codemode, 'off');
   await store.touchProject('/b');
   await store.touchProject('/a');
-  assert.deepEqual(store.get().projects, ['/a', '/b']);
+  // touchProject stores the resolved path: on Windows '/a' becomes '<drive>:\\a'.
+  assert.deepEqual(store.get().projects, [path.resolve('/a'), path.resolve('/b')]);
   await store.setTrust('/b', false);
   assert.equal(store.trustOf('/b'), 'denied');
   await store.updateAgent({ keepRecentTokens: 20000 });

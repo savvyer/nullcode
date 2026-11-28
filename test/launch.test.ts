@@ -67,7 +67,7 @@ test('the pinned session dir is the folder pi itself uses by default', async () 
     await rm(agentDir, { recursive: true, force: true });
   }
   // A resumed file keeps its folder, as pi's SessionManager.open does without a session dir.
-  assert.equal(piSessionDir('/u/pi', '/elsewhere', '/u/pi/sessions/--p--/x.jsonl'), '/u/pi/sessions/--p--');
+  assert.equal(piSessionDir('/u/pi', '/elsewhere', '/u/pi/sessions/--p--/x.jsonl'), path.resolve('/u/pi/sessions/--p--'));
 });
 
 test('keys handed to pi as literal config values resolve to themselves', async () => {
