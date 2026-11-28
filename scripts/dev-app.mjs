@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build, ICON_DIR, ROOT } from './build.mjs';
@@ -21,6 +21,8 @@ import { brandMacBundle, electronVersion } from './package.mjs';
 const require = createRequire(import.meta.url);
 /** A separate id from the packaged app, so Launch Services keeps the two apart. */
 const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev' };
+/** Age after which a dist/dev/.new-* work folder counts as abandoned. */
+const STALE_WORK_MS = 10 * 60_000;
 
 /**
  * Returns the Electron executable for checkout runs, creating or refreshing the macOS copy.
@@ -59,10 +61,12 @@ export async function devElectron() {
   } finally {
     await rm(work, { recursive: true, force: true });
   }
-  // Older copies, unless a process still runs from one (.new-* may be another run's work in progress).
+  // Older copies, unless a process still runs from one; a .new-* folder is another run's work in
+  // progress until it is older than any build takes (then a run that was interrupted left it).
   for (const entry of await readdir(parent)) {
     const dir = path.join(parent, entry);
-    if (entry === key || entry.startsWith('.new-')) continue;
+    if (entry === key) continue;
+    if (entry.startsWith('.new-') && Date.now() - (await stat(dir)).mtimeMs < STALE_WORK_MS) continue;
     // pgrep -f takes an extended regex: the path is escaped to match literally.
     if (spawnSync('pgrep', ['-f', `${dir}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')], { stdio: 'ignore' }).status === 0) continue;
     await rm(dir, { recursive: true, force: true });
