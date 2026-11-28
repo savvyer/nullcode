@@ -55,6 +55,16 @@ const FORBIDDEN = /^@(aws-sdk|smithy)$/;
 const WINDOWS_TAR = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
 
 /**
+ * Electron's resource editor, which rewrites the version strings and icon of nullcode.exe (Electron
+ * ships them as "Electron" / GitHub). It runs on Windows only, so win32 packages built elsewhere keep
+ * Electron's. The release publishes no checksums: the SHA256 is pinned from the first CI download.
+ */
+const RCEDIT = {
+  url: 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe',
+  sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+};
+
+/**
  * Runs a host tool.
  * @param {string} command
  * @param {string[]} args
@@ -179,7 +189,7 @@ function unzip(zip, dir) {
  * @param {string} file
  * @param {Record<string, string>} values
  */
-async function setPlist(file, values) {
+export async function setPlist(file, values) {
   let text = await readFile(file, 'utf8');
   for (const [key, value] of Object.entries(values)) {
     const pattern = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
@@ -193,16 +203,19 @@ async function setPlist(file, values) {
 }
 
 /**
- * Renames Electron.app, its executable and its helper apps (Electron's rebranding steps).
+ * Renames Electron.app, its executable and its helper apps and swaps in the icon (Electron's rebranding steps).
  * @param {string} dir Extracted release.
+ * @param {string} version The app's version (Finder shows it; the release says Electron's).
  * @returns {Promise<string>} The resources folder.
  */
-async function rebrandMac(dir) {
+async function rebrandMac(dir, version) {
   const appDir = path.join(dir, `${NAME}.app`);
   await rename(path.join(dir, 'Electron.app'), appDir);
   const contents = path.join(appDir, 'Contents');
   await rename(path.join(contents, 'MacOS', 'Electron'), path.join(contents, 'MacOS', NAME));
-  await setPlist(path.join(contents, 'Info.plist'), { CFBundleExecutable: NAME, CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIdentifier: BUNDLE_ID });
+  await rm(path.join(contents, 'Resources', 'electron.icns'));
+  await cp(path.join(ROOT, 'resources', 'icon', 'icon.icns'), path.join(contents, 'Resources', `${NAME}.icns`));
+  await setPlist(path.join(contents, 'Info.plist'), { CFBundleExecutable: NAME, CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIdentifier: BUNDLE_ID, CFBundleIconFile: `${NAME}.icns`, CFBundleShortVersionString: version, CFBundleVersion: version });
   const frameworks = path.join(contents, 'Frameworks');
   for (const entry of await readdir(frameworks)) {
     const match = /^Electron Helper( \((\w+)\))?\.app$/.exec(entry);
@@ -219,6 +232,39 @@ async function rebrandMac(dir) {
 }
 
 /**
+ * Gives nullcode.exe the app's icon and version strings (Windows hosts only; elsewhere a warning).
+ * @param {string} exe
+ * @param {{ version: string, productName: string, author: string }} manifest
+ */
+async function rebrandWindowsExe(exe, { version, productName, author }) {
+  if (process.platform !== 'win32') {
+    console.warn('package: the .exe icon and version strings are set on Windows only (rcedit); this one keeps Electron\'s');
+    return;
+  }
+  const rcedit = path.join(CACHE, `rcedit-${RCEDIT.sha256.slice(0, 12)}.exe`);
+  if (!existsSync(rcedit) || sha256Hex(await readFile(rcedit)) !== RCEDIT.sha256) {
+    const data = await downloadVerified(RCEDIT.url, RCEDIT.sha256, DOWNLOAD_TIMEOUT_MS);
+    await mkdir(CACHE, { recursive: true });
+    await writeFile(rcedit, data);
+  }
+  const strings = {
+    ProductName: productName,
+    FileDescription: productName,
+    InternalName: NAME,
+    OriginalFilename: `${NAME}.exe`,
+    CompanyName: author,
+    LegalCopyright: `Copyright (c) ${new Date().getFullYear()} ${author}`,
+  };
+  run(rcedit, [
+    exe,
+    '--set-icon', path.join(ROOT, 'resources', 'icon', 'icon.ico'),
+    '--set-file-version', version,
+    '--set-product-version', version,
+    ...Object.entries(strings).flatMap(([key, value]) => ['--set-version-string', key, value]),
+  ]);
+}
+
+/**
  * Packages one target.
  * @param {string} target
  * @param {string} app Staged app folder.
@@ -227,7 +273,8 @@ async function rebrandMac(dir) {
 export async function packageTarget(target, app) {
   const spec = TARGETS[/** @type {keyof typeof TARGETS} */ (target)];
   if (!spec) throw new Error(`unsupported target ${target}; known: ${Object.keys(TARGETS).join(', ')}`);
-  const { version } = await appManifest();
+  const manifest = await appManifest();
+  const { version } = manifest;
   const electronVersion = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
   const zip = await electronZip(electronVersion, target);
   const base = `${NAME}-${version}-${target}`;
@@ -237,10 +284,11 @@ export async function packageTarget(target, app) {
   unzip(zip, dir);
   const [platform] = target.split('-');
   let resources;
-  if (platform === 'darwin') resources = await rebrandMac(dir);
+  if (platform === 'darwin') resources = await rebrandMac(dir, version);
   else {
     const exe = platform === 'win32' ? '.exe' : '';
     await rename(path.join(dir, `electron${exe}`), path.join(dir, `${NAME}${exe}`));
+    if (platform === 'win32') await rebrandWindowsExe(path.join(dir, `${NAME}.exe`), manifest);
     resources = path.join(dir, 'resources');
   }
   await rm(path.join(resources, 'default_app.asar'), { force: true });

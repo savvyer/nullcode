@@ -89,6 +89,13 @@ jobs:
           echo "NULLCODE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package
         run: node scripts/package.mjs --target ${{ matrix.target }}
+      - name: The Windows executable carries nullcode's version strings
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item "dist/nullcode-$(node -p "require('./package.json').version")-win32-x64/nullcode.exe").VersionInfo
+          $info | Format-List ProductName, FileDescription, CompanyName, LegalCopyright, OriginalFilename, ProductVersion, FileVersion
+          if ($info.ProductName -ne 'nullcode' -or $info.FileDescription -ne 'nullcode') { Write-Error 'nullcode.exe still has Electron version strings'; exit 1 }
       - name: Locate the packaged app
         id: app
         run: |

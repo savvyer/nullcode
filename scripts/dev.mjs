@@ -10,14 +10,13 @@
 import { spawn } from 'node:child_process';
 import { watch } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import * as esbuild from 'esbuild';
-import { bundleOptions, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
+import { bundleOptions, copyIcon, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
+import { devElectron } from './dev-app.mjs';
 
-const require = createRequire(import.meta.url);
-/** Path of the Electron binary; the electron package downloads it on first use. */
-const electronBinary = /** @type {string} */ (require('electron'));
+/** The Electron binary (on macOS a copy named nullcode, see scripts/dev-app.mjs). */
+const electronBinary = await devElectron();
 
 const outDir = DEFAULT_OUT_DIR;
 const rendererDir = path.join(outDir, 'renderer');
@@ -120,6 +119,7 @@ const contexts = await Promise.all([
   esbuild.context({ ...options.extensions, plugins: [watchers.extensions.plugin] }),
 ]);
 await copyRendererStatic(rendererDir);
+await copyIcon(outDir);
 // watch() starts with a full build; Electron starts once all first builds succeed.
 await Promise.all(contexts.map((ctx) => ctx.watch()));
 const initialOk = await Promise.all(Object.values(watchers).map((w) => w.initial));
