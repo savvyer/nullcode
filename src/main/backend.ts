@@ -6,7 +6,7 @@
  */
 import { app, clipboard, dialog, ipcMain, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { errorMessage, fail } from '../shared/errors.ts';
@@ -35,6 +35,8 @@ export interface BackendOptions {
   fetchCatalogAtStart: boolean;
   /** Accept `http://127.0.0.1` model base URLs from the catalog cache (e2e runs against a local fake server). */
   allowLoopbackHttp: boolean;
+  /** Replaces the folder dialog (e2e runs); null shows the dialog. */
+  pickFolder: (() => Promise<string | null>) | null;
 }
 
 /** Running backend. */
@@ -86,7 +88,10 @@ export function startBackend(options: BackendOptions): Backend {
 }
 
 async function startServices(options: BackendOptions): Promise<Services> {
-  const paths = dataPaths(app.getPath('userData'));
+  // The realpath of userData: pi reports realpaths (cwd, session files), so every data path is
+  // compared in that form (a temp or symlinked profile such as /var → /private/var).
+  await mkdir(app.getPath('userData'), { recursive: true });
+  const paths = dataPaths(await realpath(app.getPath('userData')));
   await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.checkpointsDir].map((dir) => mkdir(dir, { recursive: true })));
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });
@@ -162,7 +167,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     systemInfo,
-    pickFolder: async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null,
+    pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),
     revealDataFolder: async () => {
       const error = await shell.openPath(paths.userData);

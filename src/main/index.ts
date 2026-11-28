@@ -4,7 +4,7 @@
  * the dev reload hook and smoke mode.
  *
  * Environment:
- * - `NULLCODE_SMOKE=1`: open the window, wait for the renderer ready signal, check the
+ * - `NULLCODE_SMOKE=1`: open the window minimized (as e2e does, so a check never takes focus), wait for the renderer ready signal, check the
  *   security posture and a few real bridge calls from inside the page, print one line and exit
  *   (0 ok, 1 failure). The startup model list fetch is skipped, so smoke runs stay offline.
  * - `NULLCODE_E2E=<keyless|turn|real>` with `NULLCODE_E2E_PROJECT=<folder>`: drive the window
@@ -59,6 +59,8 @@ interface RunMode {
   allowLoopbackHttp: boolean;
   /** Dev loop: a `reload` line on stdin reloads the window. */
   devReload: boolean;
+  /** Answer of the folder dialog instead of the dialog (e2e: its project; a system dialog cannot be driven). */
+  pickFolder: (() => Promise<string | null>) | null;
   check: CheckRun | null;
 }
 
@@ -72,7 +74,7 @@ function appFacts(): AppFacts {
 /** Resolves the run mode; exits on an invalid e2e configuration. */
 function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
   const override = env['NULLCODE_USER_DATA'] ? { dir: path.resolve(env['NULLCODE_USER_DATA']), wipe: false } : null;
-  const base = { mockKeychain: false, singleInstance: true, quitWithLastWindow: process.platform !== 'darwin', fetchCatalogAtStart: true, allowLoopbackHttp: false, devReload: env['NULLCODE_DEV'] === '1' };
+  const base = { mockKeychain: false, singleInstance: true, quitWithLastWindow: process.platform !== 'darwin', fetchCatalogAtStart: true, allowLoopbackHttp: false, devReload: env['NULLCODE_DEV'] === '1', pickFolder: null };
   const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, quitWithLastWindow: true, fetchCatalogAtStart: false };
   if (env['NULLCODE_E2E']) {
     const scenario = E2E_SCENARIOS.find((s) => s === env['NULLCODE_E2E']);
@@ -87,6 +89,7 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
       userData: override,
       // The seeded catalog cache points a model at a local fake server.
       allowLoopbackHttp: true,
+      pickFolder: async () => project,
       check: {
         label: 'e2e',
         deadlineMs: E2E_TIMEOUT_MS,
@@ -161,7 +164,10 @@ function deferQuitUntilShutdown(): void {
     event.preventDefault();
     void backend.shutdown().finally(() => {
       shutDown = true;
-      app.quit();
+      // A macrotask, not this microtask: when Electron starts the quit from native code (SIGTERM,
+      // SIGINT), microtasks run inside its before-quit dispatch, and a nested app.quit() there is
+      // undone when the outer one records the prevented before-quit; the app then stays running.
+      setImmediate(() => app.quit());
     });
   });
 }
@@ -274,12 +280,18 @@ function createWindow(): void {
       webviewTag: false,
       navigateOnDragDrop: false,
       spellcheck: false,
+      // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
+      backgroundThrottling: !MODE.check,
     },
   });
   mainWindow = win;
   win.once('ready-to-show', () => {
+    // Smoke and e2e runs open minimized so they never take focus from whoever runs them.
+    if (MODE.check) return win.minimize();
     if (!restored || restored.maximized) win.maximize();
     win.show();
+    // A macOS app started from a terminal (pnpm start, pnpm dev) is not activated by show().
+    if (process.platform === 'darwin') app.focus({ steal: true });
   });
   win.on('close', () => saveWindowState(stateFile, { bounds: win.getNormalBounds(), maximized: win.isMaximized() || win.isFullScreen() }));
   win.on('closed', () => {
@@ -316,6 +328,9 @@ function listenForDevReload(): void {
 }
 
 if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
+  // One instance per userData folder: a second launch only says so and exits.
+  console.log(`nullcode: already running with this profile (${app.getPath('userData')}); not starting another instance`);
+  // quit, not exit: the process ends normally, so the line above reaches a piped stdout.
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -342,7 +357,7 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
     const check = MODE.check;
     if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();
     // The window opens while the backend loads; bridge calls wait for it.
-    backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, allowLoopbackHttp: MODE.allowLoopbackHttp });
+    backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder });
     backend.ready.catch((error: unknown) => reportFailure(`backend failed to start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`));
     createWindow();
   });

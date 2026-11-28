@@ -101,6 +101,10 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.sessions.rename(a.sessionId, a.name);
       return null;
     }),
+    'sessions.delete': on(obj({ sessionIds: arrayOf(sessionId, 10_000) }), async (a) => {
+      await d.sessions.delete(a.sessionIds);
+      return null;
+    }),
     'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
@@ -157,11 +161,10 @@ export function createHandlers(d: ApiDeps): Handlers {
       return agentState();
     }),
 
-    'projects.list': on(none, () => projects.infos()),
     'projects.pick': on(none, async () => {
       const folder = await d.pickFolder();
       if (!folder) return null;
-      return projects.info(projects.resolve(await d.settings.touchProject(folder)));
+      return projects.info(await projects.remember(folder));
     }),
     'projects.setTrust': on(obj({ path: knownProject, trusted: bool }), async (a) => {
       await d.settings.setTrust(a.path, a.trusted);

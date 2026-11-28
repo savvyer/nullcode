@@ -1,8 +1,9 @@
 /**
- * Known project folders: the folders the user picked (app settings) plus the working directories
- * of project sessions on disk. The renderer may name only these as projects (IPC confinement).
+ * Known project folders: the working directories of project sessions on disk plus the folders the
+ * user picked in the folder dialog during this run (kept in memory: a picked folder only matters
+ * until its first session exists). The renderer may name only these as projects (IPC confinement).
  */
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProjectInfo } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
@@ -12,16 +13,31 @@ import type { AppSettingsStore } from './settings.ts';
 
 /** Project folders and their display records. */
 export class ProjectRegistry {
-  readonly #settings: Pick<AppSettingsStore, 'get' | 'trustOf'>;
+  readonly #settings: Pick<AppSettingsStore, 'trustOf'>;
   readonly #index: Pick<SessionIndex, 'list'>;
+  /** Folders picked in this run, most recent first. */
+  #picked: string[] = [];
 
   /**
-   * @param settings Picked folders and trust decisions.
+   * @param settings Trust decisions.
    * @param index Sessions on disk.
    */
-  constructor(settings: Pick<AppSettingsStore, 'get' | 'trustOf'>, index: Pick<SessionIndex, 'list'>) {
+  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>) {
     this.#settings = settings;
     this.#index = index;
+  }
+
+  /**
+   * Makes a folder from the folder dialog known. It is kept as its realpath, the path pi runs in
+   * and trust decisions are keyed by, so a folder picked through a symlink is one project.
+   * @param folder Absolute folder.
+   * @returns The folder as kept.
+   */
+  async remember(folder: string): Promise<string> {
+    const resolved = await realpath(folder).catch(() => path.resolve(folder));
+    const key = pathKey(resolved);
+    this.#picked = [resolved, ...this.#picked.filter((p) => pathKey(p) !== key)];
+    return resolved;
   }
 
   /** Known folders, picked ones first (most recent first), then session folders; one per `pathKey`. */
@@ -34,7 +50,7 @@ export class ProjectRegistry {
       seen.add(key);
       out.push(p);
     };
-    for (const p of this.#settings.get().projects) add(p);
+    for (const p of this.#picked) add(p);
     for (const s of this.#index.list()) if (s.kind === 'project') add(s.cwd);
     return out;
   }

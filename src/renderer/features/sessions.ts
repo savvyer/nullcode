@@ -143,17 +143,29 @@ export const sessionLog: FeatureDef = {
       return full.ok ? full.value : null;
     }
 
+    /** Forgets the views of sessions that no longer exist and drops them from the list. */
+    function forget(ids: readonly string[]) {
+      const gone = new Set(ids);
+      batch(() => {
+        for (const id of ids) {
+          const v = views.get(id);
+          if (!v) continue;
+          views.delete(id);
+          queues.delete(v);
+          const at = recent.indexOf(v);
+          if (at >= 0) recent.splice(at, 1);
+        }
+        list.value = list.value.filter((x) => !gone.has(x.id));
+      });
+    }
+
     /** Stops and forgets a session that never got a message (pi writes no file for it). */
     function dropIfEmpty(v: SessionView) {
       if (!isLive(v)) return;
       const s = byId.value.get(v.id);
       if (!s || s.persisted || v.t.value.items.some((i) => i.kind === 'user') || v.t.value.streaming || v.draft.value.trim()) return;
-      const id = v.id;
-      void call('sessions.close', { sessionId: id });
-      views.delete(id);
-      const at = recent.indexOf(v);
-      if (at >= 0) recent.splice(at, 1);
-      list.value = list.value.filter((x) => x.id !== id);
+      void call('sessions.close', { sessionId: v.id });
+      forget([v.id]);
     }
 
     /** Drops the entries and transcript of idle saved views beyond the most recent `KEEP_LOADED`; selecting one reloads it. */
@@ -219,9 +231,8 @@ export const sessionLog: FeatureDef = {
       },
       refresh,
       async init() {
+        // The draft starts as a folderless chat; a group's + or New session opens it in a folder.
         await Promise.all([app.load(), refresh()]);
-        // The draft starts in the most recently used project (or as a folderless chat).
-        draft.project.value = app.settings.value?.projects[0] ?? null;
       },
       async newSession() {
         const r = await call('projects.pick');
@@ -232,6 +243,29 @@ export const sessionLog: FeatureDef = {
         if (!r.value) return;
         await refresh();
         await svc.startIn(r.value.path);
+      },
+      newDraft(project) {
+        draft.project.value = project;
+        svc.select(null);
+      },
+      async rename(id, name) {
+        const r = await call('sessions.rename', { sessionId: id, name });
+        if (!r.ok) toast(r.error);
+        // An unsaved session has no file whose change would announce the new name.
+        await refresh();
+      },
+      async remove(ids) {
+        const current = activeId.value ? byId.value.get(activeId.value) : undefined;
+        if (current && ids.includes(current.id)) {
+          // The draft takes the place of a deleted active session, in its folder while other sessions
+          // keep that folder a known project; otherwise as a Just chat.
+          const keep = current.kind === 'project' && list.value.some((x) => x.kind === 'project' && x.cwd === current.cwd && !ids.includes(x.id));
+          svc.newDraft(keep ? current.cwd : null);
+        }
+        const r = await call('sessions.delete', { sessionIds: [...ids] });
+        // The backend announces the deletion with sessions.changed; dropping the rows now avoids a flash.
+        if (r.ok) forget(ids);
+        else toast(r.error);
       },
       async startIn(project) {
         const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createChat', {});

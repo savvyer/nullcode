@@ -1,5 +1,6 @@
 /**
- * Overlays: the settings dialog (⌘,), session search (⌘K), the project trust question and toasts.
+ * Overlays: the settings dialog (⌘,), session search (⌘K), the project trust question, the
+ * confirmation of destructive actions and toasts.
  */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
@@ -141,7 +142,7 @@ export function SearchModal(): VNode | null {
             <div class="m-main"><div class="m-title">${mark(sessions.title(r.id), q)}</div>
               ${parent && html`<div class="m-from">↳ ${L('от', 'from')} «${parent}»</div>`}
               ${r.snippet && html`<div class="m-snip">${mark(r.snippet, q)}</div>`}</div>
-            <span class="m-meta">${x.kind === 'chat' ? L('без папки', 'no folder') : baseOf(x.cwd)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
+            <span class="m-meta">${x.kind === 'chat' ? L('просто чат', 'just chat') : baseOf(x.cwd)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
           </button>`;
         })}
         ${results.length === 0 && (hits !== null || !q.trim()) && html`<div class="m-empty">${q.trim() ? L('Ничего не найдено', 'Nothing found') : L('Сессий пока нет', 'No sessions yet')}</div>`}
@@ -175,6 +176,38 @@ export function TrustModal(): VNode | null {
         <p>${L('В папке ', 'The folder ')}<b>${p.name}</b>${L(' есть каталог ', ' has a ')}<code>.pi/</code>${L(': команды, навыки, расширения и настройки проекта. pi загрузит их, только если вы доверяете проекту. Расширения выполняют код на вашем компьютере.', ' directory: project commands, skills, extensions and settings. pi loads them only if you trust the project. Extensions run code on your computer.')}</p>
         <p class="p-note">${p.path}</p>
         <div class="row"><button class="btn primary" disabled=${busy} onClick=${() => void answer(true)}>${L('Да, доверять', 'Yes, trust')}</button><button class="btn" disabled=${busy} onClick=${() => void answer(false)}>${L('Нет', 'No')}</button></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/** A destructive action waiting for confirmation. */
+export const confirmAsk = signal<{ title: string; text: string; ok: string; run: () => Promise<unknown> } | null>(null);
+
+export function ConfirmModal(): VNode | null {
+  const c = confirmAsk.value;
+  const [busy, setBusy] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const close = () => { confirmAsk.value = null; };
+  useLayoutEffect(() => { if (c) cancel.current?.focus(); }, [c]);
+  useEscape(!!c, close);
+  if (!c) return null;
+  async function ok() {
+    if (!c) return;
+    setBusy(true);
+    try {
+      await c.run();
+    } finally {
+      setBusy(false);
+      close();
+    }
+  }
+  return html`<div class="modal-scrim" onMouseDown=${(e: MouseEvent) => { if (e.target === e.currentTarget && !busy) close(); }}>
+    <div class="modal trust confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-h" aria-describedby="confirm-t">
+      <div class="trust-b">
+        <h3 id="confirm-h">${c.title}</h3>
+        <p id="confirm-t">${c.text}</p>
+        <div class="row"><button class="btn danger" disabled=${busy} onClick=${() => void ok()}>${c.ok}</button><button class="btn" ref=${cancel} disabled=${busy} onClick=${close}>${L('Отмена', 'Cancel')}</button></div>
       </div>
     </div>
   </div>`;

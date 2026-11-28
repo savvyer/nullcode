@@ -62,7 +62,13 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .side-acts { display: flex; flex-direction: column; gap: 2px; }
 .sess-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; margin-right: -6px; padding-right: 6px; }
 .grp { display: flex; flex-direction: column; gap: 2px; }
-.grp-h { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); padding: 0 8px 4px; }
+.grp-h { display: flex; align-items: center; gap: 2px; min-height: 24px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); padding: 0 2px 2px 8px; }
+.grp-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Small icon buttons that show on hover of their row (group + and …, session …). */
+.mini-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); opacity: 0; }
+.mini-btn:hover { background: var(--hover); color: var(--fg); }
+.mini-btn:focus-visible, .grp-h:hover .mini-btn, .sess-row:hover .mini-btn { opacity: 1; }
+.mini-btn .ic { width: 14px; height: 14px; }
 .sess { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; padding: 7px 8px; border-radius: 8px; color: var(--muted); }
 .sess:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--fg); }
 .sess.on { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
@@ -325,6 +331,17 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .sess-meta { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-w { margin-top: 1px; }
 .sess-n { margin-top: 1px; font-size: 11px; color: var(--muted); padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-variant-numeric: tabular-nums; }
+.sess-row { position: relative; }
+.sess-more { position: absolute; right: 4px; top: 5px; }
+.sess-row:hover .sess-w, .sess-row:hover .sess-n, .sess-row:has(.sess-more:focus-visible) .sess-w, .sess-row:has(.sess-more:focus-visible) .sess-n { visibility: hidden; }
+.sess-row.editing .sess { grid-template-columns: 10px minmax(0, 1fr); }
+.sess-rename { min-width: 0; width: 100%; border: 0; outline: none; padding: 0; background: none; color: var(--fg); font: inherit; }
+.menu { position: fixed; z-index: 90; min-width: 180px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
+.menu button { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 7px; text-align: left; color: var(--fg); font-size: 13.5px; }
+.menu button:hover, .menu button:focus-visible { background: var(--side); outline: none; }
+.menu button .ic { width: 14px; height: 14px; color: var(--muted); }
+.menu button.danger, .menu button.danger .ic { color: var(--err); }
+.btn.danger { background: var(--err); border-color: var(--err); color: var(--accent-fg); }
 .sess-kids { margin-left: 7px; padding-left: 4px; border-left: 1px solid var(--line); }
 .msg-wrap { display: flex; flex-direction: column; gap: 2px; }
 .msg-wrap.user { align-items: stretch; }

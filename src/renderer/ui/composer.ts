@@ -224,17 +224,20 @@ export function Composer({ s }: ViewProps): VNode {
   </div>`}</div>`;
 }
 
-/** Project under the input: switches projects (a new session there) or a folderless chat. */
+/**
+ * Project under the input: switches projects (a new session there) or a folderless chat. Lists the
+ * folders that have sessions (most recent activity first) and the current one; any other folder
+ * comes through "Another folder…".
+ */
 export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const sessions = svc('sessions');
-  const app = svc('app');
   const cur = s.project.value;
-  const known = new Set<string>(app?.settings.value?.projects);
-  for (const p of sessions?.projects.value ?? []) known.add(p.path);
+  const known = new Set<string>();
+  for (const x of sessions?.list.value ?? []) if (x.kind === 'project') known.add(x.cwd);
   const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
   const options: PickOption[] = [
     ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),
-    ['__chat', L('Без папки', 'No folder')],
+    ['__chat', L('Просто чат', 'Just chat')],
     ['__pick', L('Другая папка…', 'Another folder…')],
   ];
   async function change(v: string) {
@@ -253,8 +256,8 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     if (v === '__pick') await sessions.newSession();
     else await sessions.startIn(v === '__chat' ? null : v);
   }
-  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Чат без папки: без файлов и команд', 'Folderless chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
-    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
+  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Просто чат: без файлов и команд', 'Just chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
+    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Просто чат', 'Just chat')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
 /**

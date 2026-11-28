@@ -12,7 +12,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { mkdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -21,7 +21,7 @@ import { planFork } from '../../shared/fork.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
-import { isPathInside } from '../fs-util.ts';
+import { isPathInside, pathKey } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
 import { buildPiArgs, buildPiEnv, piSessionDir, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
@@ -42,7 +42,8 @@ export interface SessionServiceDeps {
   /** Model lookup for validation; `modelsJsonChanged` restarts pi processes. */
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
-  paths: { agentDir: string; chatsDir: string; checkpointsDir: string };
+  /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: `process.execPath` (Electron in Node mode, or node in tests). */
   nodePath: string;
@@ -244,7 +245,6 @@ export class SessionService extends Emitter<EventMap> {
    */
   async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
-    await this.#d.settings.touchProject(cwd);
     const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
     return this.#opened(proc);
   }
@@ -276,6 +276,49 @@ export class SessionService extends Emitter<EventMap> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_session_name', { name }));
     await this.#refreshIndex(proc);
+  }
+
+  /**
+   * Deletes sessions for good: stops their pi processes (a running turn too), removes their session
+   * files and, for folderless chats, their folder under chatsDir. Unknown ids are skipped. Checkpoint
+   * blobs stay: the store is shared by content hash across sessions.
+   * @param sessionIds Session ids.
+   */
+  async delete(sessionIds: readonly string[]): Promise<void> {
+    // A restart in progress would start the sessions again after they were stopped here.
+    await this.#reconfiguring;
+    const results = await Promise.all(sessionIds.map((sessionId) => this.#deleteOne(sessionId)));
+    const files = results.flatMap((r) => (r.file ? [r.file] : []));
+    // An unsaved session has no file, so no index change announces that it is gone.
+    const changed = await this.#d.index.refresh(files.length ? files : undefined);
+    // Branches of a chat share its folder: it goes only when no remaining session runs there.
+    const gone = new Set(sessionIds);
+    const inUse = new Set(this.list().filter((s) => !gone.has(s.id)).map((s) => pathKey(s.cwd)));
+    const chatDirs = new Set(results.flatMap((r) => (r.chatDir && !inUse.has(pathKey(r.chatDir)) ? [r.chatDir] : [])));
+    await Promise.all([...chatDirs].map((dir) => rm(dir, { recursive: true, force: true })));
+    if (!changed) this.emit('sessions.changed', {});
+  }
+
+  /** Stops one session and removes its file; returns the file and, for a chat, its own folder. */
+  async #deleteOne(sessionId: string): Promise<{ file: string | null; chatDir: string | null }> {
+    await this.#starting.get(sessionId)?.catch(() => {});
+    const proc = this.processOf(sessionId);
+    const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
+    const saved = this.#d.index.get(sessionId);
+    const file = proc?.state?.sessionFile ?? saved?.file;
+    this.#parked.delete(sessionId);
+    this.#forkParents.delete(sessionId);
+    if (proc) {
+      this.#procs.delete(proc);
+      await this.#d.host.stop(proc);
+    }
+    const kind = saved?.kind ?? spec?.kind;
+    const cwd = saved?.cwd ?? spec?.cwd;
+    // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
+    const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
+    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
+    await rm(file, { force: true });
+    return { file, chatDir };
   }
 
   /**

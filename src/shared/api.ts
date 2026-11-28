@@ -240,8 +240,6 @@ export interface AppSettings {
   /** `provider/id` (`modelRef`). */
   defaultModel: string;
   defaultEffort: ThinkingLevel;
-  /** Known project folders, most recently used first. */
-  projects: string[];
   /** Trust decisions for projects with `.pi/`. */
   trust: Record<string, 'trusted' | 'denied'>;
   /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */
@@ -361,6 +359,8 @@ export interface CallMap {
   'sessions.createChat': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
+  /** Stops the sessions and deletes their files (and a folderless chat's folder) for good. */
+  'sessions.delete': { arg: { sessionIds: string[] }; result: null };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
@@ -391,7 +391,6 @@ export interface CallMap {
   'agentSettings.set': { arg: Partial<AgentSettings>; result: { values: AgentSettings; defaults: AgentSettings } };
   'agentSettings.reset': { arg: undefined; result: { values: AgentSettings; defaults: AgentSettings } };
 
-  'projects.list': { arg: undefined; result: ProjectInfo[] };
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };

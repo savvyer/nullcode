@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { resolvePiEntry } from '../src/main/paths.ts';
+import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
 import { AGENT_DEFAULTS } from '../src/shared/api.ts';
@@ -103,7 +104,7 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
   );
 });
 
-test('app settings: defaults, sanitizing a hand-edited file, projects and trust', async () => {
+test('app settings: defaults, sanitizing a hand-edited file, trust; an old projects list is dropped', async () => {
   const file = path.join(tmp, 'settings.json');
   await writeFile(file, JSON.stringify({ language: 'de', defaultModel: '../x', defaultEffort: 'max', projects: ['rel', '/a'], trust: { '/a': 'trusted', '/b': 'maybe' }, agent: { maxRetries: -1, keepRecentTokens: 5000, codemode: 'off' } }));
   const store = new AppSettingsStore(file, 'ru');
@@ -112,20 +113,17 @@ test('app settings: defaults, sanitizing a hand-edited file, projects and trust'
   assert.equal(s.language, 'ru');
   assert.equal(s.defaultModel, 'opencode-go/kimi-k3.1-pro');
   assert.equal(s.defaultEffort, 'max');
-  assert.deepEqual(s.projects, ['/a']);
+  assert.equal('projects' in s, false, 'the old projects list is not read');
   assert.deepEqual(s.trust, { '/a': 'trusted' });
   assert.equal(store.agent().maxRetries, 3);
   assert.equal(store.agent().keepRecentTokens, 5000);
   assert.equal(store.agent().codemode, 'off');
-  await store.touchProject('/b');
-  await store.touchProject('/a');
-  // touchProject stores the resolved path: on Windows '/a' becomes '<drive>:\\a'.
-  assert.deepEqual(store.get().projects, [path.resolve('/a'), path.resolve('/b')]);
   await store.setTrust('/b', false);
   assert.equal(store.trustOf('/b'), 'denied');
   await store.updateAgent({ keepRecentTokens: 20000 });
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(saved.agent, { codemode: 'off' }, 'values equal to defaults are not stored');
+  assert.equal(saved.projects, undefined, 'a save drops the old projects list');
   await store.updateAgent(null);
   assert.deepEqual(store.agent(), AGENT_DEFAULTS);
 
@@ -163,17 +161,22 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(custom['shellPath'], 'D:\\bash.exe');
 });
 
-test('app settings: a project picked through a symlink is stored as its realpath', async () => {
+test('projects: picked folders are kept as their realpath, before session folders, without settings', async () => {
   const real = path.join(tmp, 'real-project');
   const link = path.join(tmp, 'linked-project');
   await mkdir(real, { recursive: true });
   await symlink(real, link, 'dir');
   const store = new AppSettingsStore(path.join(tmp, 'settings-link.json'), 'en');
   await store.load();
-  const stored = await store.touchProject(link);
+  const sessionDir = path.resolve('/session-project');
+  const projects = new ProjectRegistry(store, { list: () => [{ kind: 'project', cwd: sessionDir }, { kind: 'chat', cwd: '/chat' }] as never });
+  assert.deepEqual(projects.list(), [sessionDir], 'only session folders before a pick');
+  const stored = await projects.remember(link);
   assert.equal(stored, await realpath(real));
-  await store.touchProject(real);
-  assert.deepEqual(store.get().projects, [stored], 'one project, not two');
+  await projects.remember(real);
+  assert.deepEqual(projects.list(), [stored, sessionDir], 'one picked project, not two');
+  assert.equal(projects.resolve(stored), stored);
+  assert.equal(new ProjectRegistry(store, { list: () => [] }).list().length, 0, 'a new run forgets picked folders');
   await store.setTrust(stored, true);
   assert.equal(store.trustOf(await realpath(link)), 'trusted', 'trust matches the folder pi runs in');
 });
