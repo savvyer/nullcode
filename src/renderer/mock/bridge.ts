@@ -9,7 +9,7 @@
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -470,7 +470,7 @@ function secretsStatus(): SecretsStatus {
     backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
-      return { id: p.id, name: PROVIDERS.filter((x) => keyOwner(x.id) === p.id).map((x) => x.name).join(' · '), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
     }),
   };
 }

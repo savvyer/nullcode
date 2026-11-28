@@ -24,8 +24,8 @@ export interface ProviderDef {
   env: string;
   /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
   defaultModel: string;
-  /** Uses the key saved for that provider (one OpenCode account key serves Go and Zen). */
-  keyFrom?: string;
+  /** Billed as a subscription: a price of 0 in its list does not make a model free to use. */
+  subscription?: boolean;
 }
 
 /**
@@ -33,8 +33,8 @@ export interface ProviderDef {
  * `defaultModel` with pi.
  */
 export const PROVIDERS: ReadonlyArray<ProviderDef> = [
-  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
-  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code', keyFrom: OPENCODE_GO },
+  { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro', subscription: true },
+  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code' },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
@@ -46,12 +46,26 @@ export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
 }
 
-/** Providers that own a key (Settings → Providers rows and secrets.json entries). */
-export const KEY_OWNERS: ReadonlyArray<ProviderDef> = PROVIDERS.filter((p) => !p.keyFrom);
-
-/** The provider whose saved key a provider uses (itself unless it shares one). */
+/**
+ * The provider whose saved key a provider uses: the first one reading the same variable (one
+ * OpenCode account key serves Go and Zen). Unknown ids own themselves.
+ */
 export function keyOwner(id: string): string {
-  return providerById(id)?.keyFrom ?? id;
+  const env = providerById(id)?.env;
+  return PROVIDERS.find((p) => p.env === env)?.id ?? id;
+}
+
+/** Providers that own a key (Settings → Providers rows and secrets.json entries). */
+export const KEY_OWNERS: ReadonlyArray<ProviderDef> = PROVIDERS.filter((p) => keyOwner(p.id) === p.id);
+
+/** Whether an id owns a key (a known provider that is its own `keyOwner`). */
+export function ownsKey(id: string): boolean {
+  return KEY_OWNERS.some((p) => p.id === id);
+}
+
+/** Name of a key row: every provider the key serves ("OpenCode Go · OpenCode Zen"). */
+export function keyName(ownerId: string): string {
+  return PROVIDERS.filter((p) => keyOwner(p.id) === ownerId).map((p) => p.name).join(' · ');
 }
 
 /** Display name of a provider id. */
