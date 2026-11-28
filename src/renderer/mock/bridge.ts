@@ -61,7 +61,7 @@ const otherModel = (provider: string, id: string, name: string, contextWindow: n
 });
 const catalogModels = [
   ...buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models,
-  otherModel('opencode', 'big-pickle', 'Big Pickle', 200_000),
+  { ...otherModel('opencode', 'big-pickle', 'Big Pickle', 200_000), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: true },
   otherModel('opencode', 'kimi-k2.7-code', 'Kimi K2.7 Code', 262_144),
   otherModel('kimi-coding', 'kimi-for-coding', 'Kimi For Coding', 262_144),
   otherModel('kimi-coding', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
