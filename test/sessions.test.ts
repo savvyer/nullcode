@@ -1,0 +1,146 @@
+/** Session file parsing, the index (titles, projects, branches, search) and fork planning. */
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { before, test } from 'node:test';
+import { activeBranch, planFork } from '../src/shared/fork.ts';
+import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
+import { SessionIndex } from '../src/main/sessions/session-index.ts';
+import type { SessionEntry } from '../src/shared/pi-types.ts';
+import { tempDir } from './helpers/temp.ts';
+
+const tmp = await tempDir('nullcode-sessions-');
+let sessionsDir = '';
+let chatsDir = '';
+
+const ID_A = '01a220c8-44c3-77b4-bf2f-af9327bb033c';
+const ID_B = '01a220ca-6b38-72bf-ab80-911645047366';
+const ID_C = '01a220cb-0000-7000-8000-000000000001';
+
+const line = (v: unknown) => `${JSON.stringify(v)}\n`;
+const msg = (id: string, parentId: string | null, role: string, content: unknown, ts = 1795846325486) => ({ type: 'message', id, parentId, timestamp: '2026-11-28T06:12:05.443Z', message: { role, content, timestamp: ts } });
+
+before(async () => {
+  sessionsDir = path.join(tmp, 'pi', 'sessions');
+  chatsDir = path.join(tmp, 'chats');
+  const projDir = path.join(sessionsDir, '--proj--');
+  const chatDir = path.join(sessionsDir, '--chat--');
+  await mkdir(projDir, { recursive: true });
+  await mkdir(chatDir, { recursive: true });
+  const fileA = path.join(projDir, `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
+  await writeFile(fileA, [
+    line({ type: 'session', version: 3, id: ID_A, timestamp: '2026-11-28T06:12:05.443Z', cwd: '/work/proj' }),
+    line({ type: 'model_change', id: 'aaaaaaa1', parentId: null, timestamp: 't', provider: 'opencode-go', modelId: 'glm-5.3' }),
+    line({ type: 'thinking_level_change', id: 'aaaaaaa2', parentId: 'aaaaaaa1', timestamp: 't', thinkingLevel: 'low' }),
+    line(msg('aaaaaaa3', 'aaaaaaa2', 'system', '')),
+    line(msg('aaaaaaa4', 'aaaaaaa3', 'user', [{ type: 'text', text: '<file name="/x/a.ts">\nconst a = 1;\n</file>\n  Fix the   parser\nplease' }], 1795846325486)),
+    '{"type":"message", broken\n',
+    line(msg('aaaaaaa5', 'aaaaaaa4', 'assistant', [{ type: 'thinking', thinking: 'secret thoughts' }, { type: 'text', text: 'The tokenizer needle is here.' }], 1795846399000)),
+  ].join(''));
+  await writeFile(path.join(projDir, `2026-11-28T06-14-26-361Z_${ID_B}.jsonl`), [
+    line({ type: 'session', version: 3, id: ID_B, timestamp: '2026-11-28T06:14:26.361Z', cwd: '/work/proj', parentSession: fileA }),
+    line({ type: 'session_info', id: 'bbbbbbb1', parentId: null, timestamp: 't', name: 'Branch name' }),
+    line(msg('bbbbbbb2', 'bbbbbbb1', 'user', 'hello')),
+  ].join(''));
+  await writeFile(path.join(chatDir, `x_${ID_C}.jsonl`), [
+    line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: path.join(chatsDir, 'abc') }),
+    line(msg('ccccccc1', null, 'user', 'folderless question')),
+  ].join(''));
+  await writeFile(path.join(chatDir, 'not-a-session.jsonl'), line({ type: 'other' }));
+  await writeFile(path.join(chatDir, 'ignored.txt'), 'x');
+});
+
+test('titles drop inline attachments and collapse whitespace', () => {
+  assert.equal(titleFromMessage('<file name="a">\nbody\n</file>\n  Fix   it\n'), 'Fix it');
+  assert.equal(titleFromMessage('<chat title="t" session="s">\nx\n</chat>\nAsk'), 'Ask');
+  assert.equal(titleFromMessage('x'.repeat(300)).length, 200);
+});
+
+test('parseSessionFile reads header, model, effort, first message, counts and text', async () => {
+  const file = path.join(sessionsDir, '--proj--', `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
+  const parsed = await parseSessionFile(file);
+  assert.ok(parsed);
+  const s = parsed.session;
+  assert.equal(s.id, ID_A);
+  assert.equal(s.cwd, '/work/proj');
+  assert.equal(s.firstMessage, 'Fix the parser please');
+  assert.equal(s.messageCount, 2);
+  assert.deepEqual(s.model, { provider: 'opencode-go', id: 'glm-5.3' });
+  assert.equal(s.thinkingLevel, 'low');
+  assert.equal(s.modifiedAt, new Date(1795846399000).toISOString());
+  const text = (await readSessionText(file, 10_000)) ?? '';
+  assert.match(text, /tokenizer needle/);
+  assert.doesNotMatch(text, /secret thoughts/);
+  assert.equal((await readSessionText(file, 5))?.length, 6, 'text stops at the limit');
+  assert.equal(await parseSessionFile(path.join(sessionsDir, '--chat--', 'not-a-session.jsonl')), null);
+  assert.equal(await readSessionText(path.join(sessionsDir, '--chat--', 'not-a-session.jsonl'), 100), null);
+});
+
+test('an appended file is parsed from where the last parse ended; a rewritten one from the start', async () => {
+  const file = path.join(tmp, 'grow.jsonl');
+  await writeFile(file, line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: '/w' }) + line(msg('ddddddd1', null, 'user', 'first')) + '{"type":"message","id":"ddd');
+  const first = await parseSessionFile(file);
+  assert.equal(first?.session.messageCount, 1);
+  await writeFile(file, line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: '/w' }) + line(msg('ddddddd1', null, 'user', 'first')) + line(msg('ddddddd2', 'ddddddd1', 'assistant', 'reply', 1795846400000)));
+  const grown = await parseSessionFile(file, { from: first!.state });
+  assert.equal(grown?.session.messageCount, 2, 'the unterminated line is read again once complete');
+  assert.equal(grown?.session.modifiedAt, new Date(1795846400000).toISOString());
+  await appendFile(file, line({ type: 'session_info', id: 'ddddddd3', parentId: 'ddddddd2', timestamp: 't', name: 'Grown' }));
+  const named = await parseSessionFile(file, { from: grown!.state });
+  assert.equal(named?.session.name, 'Grown');
+  assert.equal(named?.session.messageCount, 2);
+  await writeFile(file, line({ type: 'session', version: 4, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: '/w' }) + line(msg('ddddddd1', null, 'user', 'migrated')) + line(msg('ddddddd2', 'ddddddd1', 'assistant', 'reply')) + line(msg('ddddddd4', 'ddddddd2', 'user', 'more')));
+  const rewritten = await parseSessionFile(file, { from: named!.state });
+  assert.equal(rewritten?.session.messageCount, 3, 'a changed header means a full parse');
+  assert.equal(rewritten?.session.firstMessage, 'migrated');
+  await rm(file);
+});
+
+test('the index groups projects and chats, links branches and searches', async () => {
+  const index = new SessionIndex(sessionsDir, chatsDir, { perSession: 1000, total: 10_000 });
+  const changes: number[] = [];
+  index.on('changed', () => changes.push(1));
+  assert.equal(await index.refresh(), true);
+  assert.equal(await index.refresh(), false, 'unchanged files are not re-parsed');
+  assert.equal(changes.length, 1);
+  const list = index.list();
+  assert.deepEqual(list.map((s) => s.id).sort(), [ID_A, ID_B, ID_C].sort());
+  assert.equal(index.get(ID_B)?.parentId, ID_A);
+  assert.equal(index.get(ID_B)?.name, 'Branch name');
+  assert.equal(index.get(ID_C)?.kind, 'chat');
+  assert.equal(index.get(ID_A)?.kind, 'project');
+  const byTitle = await index.search('branch', 10);
+  assert.deepEqual(byTitle.map((h) => [h.sessionId, h.field]), [[ID_B, 'title']]);
+  const byText = await index.search('TOKENIZER', 10);
+  assert.equal(byText[0]?.sessionId, ID_A);
+  assert.equal(byText[0]?.field, 'text');
+  assert.match(byText[0]?.snippet ?? '', /tokenizer needle/);
+  assert.deepEqual(await index.search('nothing matches this', 10), []);
+  assert.match((await index.transcript(ID_A, 100)) ?? '', /Fix the/);
+});
+
+const entries: SessionEntry[] = [
+  { type: 'model_change', id: 'e0000000', parentId: null, timestamp: 't', provider: 'opencode-go', modelId: 'm' },
+  { type: 'message', id: 'e0000001', parentId: 'e0000000', timestamp: 't', message: { role: 'user', content: 'q1' } },
+  { type: 'message', id: 'e0000002', parentId: 'e0000001', timestamp: 't', message: { role: 'assistant', content: [], stopReason: 'toolUse' } },
+  { type: 'message', id: 'e0000003', parentId: 'e0000002', timestamp: 't', message: { role: 'toolResult', toolCallId: 'c', toolName: 'read', content: [], isError: false } },
+  { type: 'message', id: 'e0000004', parentId: 'e0000003', timestamp: 't', message: { role: 'assistant', content: [], stopReason: 'stop' } },
+  { type: 'message', id: 'e0000005', parentId: 'e0000004', timestamp: 't', message: { role: 'user', content: 'q2' } },
+  { type: 'message', id: 'e0000006', parentId: 'e0000005', timestamp: 't', message: { role: 'assistant', content: [], stopReason: 'stop' } },
+  // Another branch from e0000004 that is not active.
+  { type: 'message', id: 'e0000007', parentId: 'e0000004', timestamp: 't', message: { role: 'user', content: 'other' } },
+];
+
+test('fork planning: user → fork there; assistant → next user or clone', () => {
+  assert.deepEqual(activeBranch(entries, 'e0000006').map((e) => e.id), ['e0000000', 'e0000001', 'e0000002', 'e0000003', 'e0000004', 'e0000005', 'e0000006']);
+  assert.deepEqual(planFork(entries, 'e0000006', 'e0000005'), { mode: 'fork', entryId: 'e0000005', prefill: true });
+  assert.deepEqual(planFork(entries, 'e0000006', 'e0000002'), { mode: 'fork', entryId: 'e0000005', prefill: false });
+  assert.deepEqual(planFork(entries, 'e0000006', 'e0000004'), { mode: 'fork', entryId: 'e0000005', prefill: false });
+  assert.deepEqual(planFork(entries, 'e0000006', 'e0000006'), { mode: 'clone' });
+  const offBranch = planFork(entries, 'e0000006', 'e0000007');
+  assert.equal(offBranch.mode === 'error' && offBranch.error.code, 'not-found');
+  const notMessage = planFork(entries, 'e0000006', 'e0000000');
+  assert.equal(notMessage.mode === 'error' && notMessage.error.code, 'invalid-argument');
+  const toolResult = planFork(entries, 'e0000006', 'e0000003');
+  assert.equal(toolResult.mode, 'error');
+});

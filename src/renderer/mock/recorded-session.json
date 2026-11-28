@@ -1,0 +1,4210 @@
+{
+ "prompt": "Add a section about running the tests to the README.",
+ "sessionId": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+ "createdAt": "2026-11-28T07:55:14.257Z",
+ "events": [
+  {
+   "type": "agent_start"
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "system",
+    "content": "",
+    "timestamp": 1795852514399
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "system",
+    "content": "",
+    "timestamp": 1795852514399
+   }
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Add a section about running the tests to the README."
+     }
+    ],
+    "timestamp": 1795852514398
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Add a section about running the tests to the README."
+     }
+    ],
+    "timestamp": 1795852514398
+   }
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 0,
+     "output": 0,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 0,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "pending",
+    "timestamp": 1795852514413
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_start",
+    "contentIndex": 0
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "The "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "user "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "wants "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "a "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "section "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "about "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "running "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "tests. "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "First "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "I "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "should "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "see "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "what "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "project "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "contains "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "and "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "how "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "tests "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "are "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "started."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_start",
+    "contentIndex": 1
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "Let "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "me "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "look "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "at "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "project "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 1,
+    "delta": "first."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_start",
+    "contentIndex": 2,
+    "id": "call_bash_0",
+    "toolName": "bash"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_delta",
+    "contentIndex": 2,
+    "delta": "{\"command\":\"ls -1 && cat package.json\"}"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_end",
+    "contentIndex": 0,
+    "content": "The user wants a section about running tests. First I should see what the project contains and how tests are started."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_end",
+    "contentIndex": 1,
+    "content": "Let me look at the project first."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2015,
+    "output": 150,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2165,
+    "cost": {
+     "input": 0.002015,
+     "output": 0.0003,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002315,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_end",
+    "contentIndex": 2,
+    "toolCall": {
+     "type": "toolCall",
+     "id": "call_bash_0",
+     "name": "bash",
+     "arguments": {
+      "command": "ls -1 && cat package.json"
+     }
+    }
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "The user wants a section about running tests. First I should see what the project contains and how tests are started.",
+      "thinkingSignature": "reasoning_content"
+     },
+     {
+      "type": "text",
+      "text": "Let me look at the project first."
+     },
+     {
+      "type": "toolCall",
+      "id": "call_bash_0",
+      "name": "bash",
+      "arguments": {
+       "command": "ls -1 && cat package.json"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2015,
+     "output": 150,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2165,
+     "cost": {
+      "input": 0.002015,
+      "output": 0.0003,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002315,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514413,
+    "responseId": "chatcmpl-1",
+    "rawStopReason": "tool_calls",
+    "durationMs": 21,
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "type": "tool_execution_start",
+   "toolCallId": "call_bash_0",
+   "toolName": "bash",
+   "args": {
+    "command": "ls -1 && cat package.json"
+   }
+  },
+  {
+   "type": "tool_execution_update",
+   "toolCallId": "call_bash_0",
+   "toolName": "bash",
+   "args": {
+    "command": "ls -1 && cat package.json"
+   },
+   "partialResult": {
+    "content": []
+   }
+  },
+  {
+   "type": "tool_execution_update",
+   "toolCallId": "call_bash_0",
+   "toolName": "bash",
+   "args": {
+    "command": "ls -1 && cat package.json"
+   },
+   "partialResult": {
+    "content": [
+     {
+      "type": "text",
+      "text": "README.md\nindex.js\npackage.json\ntest\n"
+     }
+    ],
+    "details": {}
+   }
+  },
+  {
+   "type": "tool_execution_update",
+   "toolCallId": "call_bash_0",
+   "toolName": "bash",
+   "args": {
+    "command": "ls -1 && cat package.json"
+   },
+   "partialResult": {
+    "content": [
+     {
+      "type": "text",
+      "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+     }
+    ],
+    "details": {}
+   }
+  },
+  {
+   "type": "tool_execution_end",
+   "toolCallId": "call_bash_0",
+   "toolName": "bash",
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+     }
+    ],
+    "structuredContent": {
+     "output": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n",
+     "truncated": false,
+     "exit_code": 0,
+     "wall_time_seconds": 0
+    }
+   },
+   "isError": false,
+   "durationMs": 15
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_bash_0",
+    "toolName": "bash",
+    "content": [
+     {
+      "type": "text",
+      "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+     }
+    ],
+    "isError": false,
+    "durationMs": 15,
+    "timestamp": 1795852514452
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_bash_0",
+    "toolName": "bash",
+    "content": [
+     {
+      "type": "text",
+      "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+     }
+    ],
+    "isError": false,
+    "durationMs": 15,
+    "timestamp": 1795852514452
+   }
+  },
+  {
+   "type": "turn_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "The user wants a section about running tests. First I should see what the project contains and how tests are started.",
+      "thinkingSignature": "reasoning_content"
+     },
+     {
+      "type": "text",
+      "text": "Let me look at the project first."
+     },
+     {
+      "type": "toolCall",
+      "id": "call_bash_0",
+      "name": "bash",
+      "arguments": {
+       "command": "ls -1 && cat package.json"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2015,
+     "output": 150,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2165,
+     "cost": {
+      "input": 0.002015,
+      "output": 0.0003,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002315,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514413,
+    "responseId": "chatcmpl-1",
+    "rawStopReason": "tool_calls",
+    "durationMs": 21,
+    "thinkingLevel": "high"
+   },
+   "toolResults": [
+    {
+     "role": "toolResult",
+     "toolCallId": "call_bash_0",
+     "toolName": "bash",
+     "content": [
+      {
+       "type": "text",
+       "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+      }
+     ],
+     "isError": false,
+     "durationMs": 15,
+     "timestamp": 1795852514452
+    }
+   ]
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 0,
+     "output": 0,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 0,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "pending",
+    "timestamp": 1795852514454
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2162,
+    "output": 12,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2174,
+    "cost": {
+     "input": 0.002162,
+     "output": 0.000024,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002186,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_start",
+    "contentIndex": 0,
+    "id": "call_read_1",
+    "toolName": "read"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2162,
+    "output": 12,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2174,
+    "cost": {
+     "input": 0.002162,
+     "output": 0.000024,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002186,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_delta",
+    "contentIndex": 0,
+    "delta": "{\"path\":\"README.md\"}"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2162,
+    "output": 12,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2174,
+    "cost": {
+     "input": 0.002162,
+     "output": 0.000024,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002186,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_end",
+    "contentIndex": 0,
+    "toolCall": {
+     "type": "toolCall",
+     "id": "call_read_1",
+     "name": "read",
+     "arguments": {
+      "path": "README.md"
+     }
+    }
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_read_1",
+      "name": "read",
+      "arguments": {
+       "path": "README.md"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2162,
+     "output": 12,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2174,
+     "cost": {
+      "input": 0.002162,
+      "output": 0.000024,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002186,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514454,
+    "responseId": "chatcmpl-2",
+    "rawStopReason": "tool_calls",
+    "durationMs": 3,
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "type": "tool_execution_start",
+   "toolCallId": "call_read_1",
+   "toolName": "read",
+   "args": {
+    "path": "README.md"
+   }
+  },
+  {
+   "type": "tool_execution_end",
+   "toolCallId": "call_read_1",
+   "toolName": "read",
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+     }
+    ],
+    "structuredContent": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+   },
+   "isError": false,
+   "durationMs": 2
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_read_1",
+    "toolName": "read",
+    "content": [
+     {
+      "type": "text",
+      "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+     }
+    ],
+    "isError": false,
+    "durationMs": 2,
+    "timestamp": 1795852514459
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_read_1",
+    "toolName": "read",
+    "content": [
+     {
+      "type": "text",
+      "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+     }
+    ],
+    "isError": false,
+    "durationMs": 2,
+    "timestamp": 1795852514459
+   }
+  },
+  {
+   "type": "turn_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_read_1",
+      "name": "read",
+      "arguments": {
+       "path": "README.md"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2162,
+     "output": 12,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2174,
+     "cost": {
+      "input": 0.002162,
+      "output": 0.000024,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002186,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514454,
+    "responseId": "chatcmpl-2",
+    "rawStopReason": "tool_calls",
+    "durationMs": 3,
+    "thinkingLevel": "high"
+   },
+   "toolResults": [
+    {
+     "role": "toolResult",
+     "toolCallId": "call_read_1",
+     "toolName": "read",
+     "content": [
+      {
+       "type": "text",
+       "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+      }
+     ],
+     "isError": false,
+     "durationMs": 2,
+     "timestamp": 1795852514459
+    }
+   ]
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 0,
+     "output": 0,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 0,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "pending",
+    "timestamp": 1795852514460
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_start",
+    "contentIndex": 0
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "Tests "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "run "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "with "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "`node "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "--test`. "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "I "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "will "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "write "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "a "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "short "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "testing "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "guide "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "and "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "link "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "it "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "from "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_delta",
+    "contentIndex": 0,
+    "delta": "README."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_start",
+    "contentIndex": 1,
+    "id": "call_write_2",
+    "toolName": "write"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_delta",
+    "contentIndex": 1,
+    "delta": "{\"path\":\"docs/testing.md\",\"content\":\"# Testing\\n\\nRun every test:\\n\\n```sh\\nnpm test\\n```\\n\\nRun one file:\\n\\n```sh\\nnode --test test/notes.test.js\\n```\\n\"}"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "thinking_end",
+    "contentIndex": 0,
+    "content": "Tests run with `node --test`. I will write a short testing guide and link it from the README."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2233,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2338,
+    "cost": {
+     "input": 0.0022329999999999997,
+     "output": 0.00020999999999999998,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002443,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_end",
+    "contentIndex": 1,
+    "toolCall": {
+     "type": "toolCall",
+     "id": "call_write_2",
+     "name": "write",
+     "arguments": {
+      "path": "docs/testing.md",
+      "content": "# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n"
+     }
+    }
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "Tests run with `node --test`. I will write a short testing guide and link it from the README.",
+      "thinkingSignature": "reasoning_content"
+     },
+     {
+      "type": "toolCall",
+      "id": "call_write_2",
+      "name": "write",
+      "arguments": {
+       "path": "docs/testing.md",
+       "content": "# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2233,
+     "output": 105,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2338,
+     "cost": {
+      "input": 0.0022329999999999997,
+      "output": 0.00020999999999999998,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002443,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514460,
+    "responseId": "chatcmpl-3",
+    "rawStopReason": "tool_calls",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "type": "tool_execution_start",
+   "toolCallId": "call_write_2",
+   "toolName": "write",
+   "args": {
+    "path": "docs/testing.md",
+    "content": "# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n"
+   }
+  },
+  {
+   "type": "entry_appended",
+   "entry": {
+    "type": "custom",
+    "customType": "nc-checkpoint",
+    "data": {
+     "v": 1,
+     "id": "call_write_2",
+     "toolCallId": "call_write_2",
+     "tool": "write",
+     "path": "/home/demo/notes/docs/testing.md",
+     "existed": false,
+     "before": null,
+     "after": "a5788e19053abea9f0f1e6e1385ebe3bd278b93ae0353192396bc107136e1410",
+     "size": 0,
+     "binary": false,
+     "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+     "timestamp": "2026-11-28T07:55:14.464Z"
+    },
+    "id": "24f76351",
+    "parentId": "ac39554f",
+    "timestamp": "2026-11-28T07:55:14.464Z"
+   }
+  },
+  {
+   "type": "tool_execution_end",
+   "toolCallId": "call_write_2",
+   "toolName": "write",
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully wrote to docs/testing.md"
+     }
+    ],
+    "details": {
+     "checkpoint": {
+      "id": "call_write_2",
+      "path": "/home/demo/notes/docs/testing.md",
+      "existed": false,
+      "size": 0,
+      "binary": false
+     }
+    }
+   },
+   "isError": false,
+   "durationMs": 1
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_write_2",
+    "toolName": "write",
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully wrote to docs/testing.md"
+     }
+    ],
+    "details": {
+     "checkpoint": {
+      "id": "call_write_2",
+      "path": "/home/demo/notes/docs/testing.md",
+      "existed": false,
+      "size": 0,
+      "binary": false
+     }
+    },
+    "isError": false,
+    "durationMs": 1,
+    "timestamp": 1795852514464
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_write_2",
+    "toolName": "write",
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully wrote to docs/testing.md"
+     }
+    ],
+    "details": {
+     "checkpoint": {
+      "id": "call_write_2",
+      "path": "/home/demo/notes/docs/testing.md",
+      "existed": false,
+      "size": 0,
+      "binary": false
+     }
+    },
+    "isError": false,
+    "durationMs": 1,
+    "timestamp": 1795852514464
+   }
+  },
+  {
+   "type": "turn_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "Tests run with `node --test`. I will write a short testing guide and link it from the README.",
+      "thinkingSignature": "reasoning_content"
+     },
+     {
+      "type": "toolCall",
+      "id": "call_write_2",
+      "name": "write",
+      "arguments": {
+       "path": "docs/testing.md",
+       "content": "# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2233,
+     "output": 105,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2338,
+     "cost": {
+      "input": 0.0022329999999999997,
+      "output": 0.00020999999999999998,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002443,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514460,
+    "responseId": "chatcmpl-3",
+    "rawStopReason": "tool_calls",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   },
+   "toolResults": [
+    {
+     "role": "toolResult",
+     "toolCallId": "call_write_2",
+     "toolName": "write",
+     "content": [
+      {
+       "type": "text",
+       "text": "Successfully wrote to docs/testing.md"
+      }
+     ],
+     "details": {
+      "checkpoint": {
+       "id": "call_write_2",
+       "path": "/home/demo/notes/docs/testing.md",
+       "existed": false,
+       "size": 0,
+       "binary": false
+      }
+     },
+     "isError": false,
+     "durationMs": 1,
+     "timestamp": 1795852514464
+    }
+   ]
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 0,
+     "output": 0,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 0,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "pending",
+    "timestamp": 1795852514465
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2363,
+    "output": 15,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2378,
+    "cost": {
+     "input": 0.002363,
+     "output": 0.000029999999999999997,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002393,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_start",
+    "contentIndex": 0,
+    "id": "call_edit_3",
+    "toolName": "edit"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2363,
+    "output": 15,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2378,
+    "cost": {
+     "input": 0.002363,
+     "output": 0.000029999999999999997,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002393,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_delta",
+    "contentIndex": 0,
+    "delta": "{\"path\":\"README.md\",\"edits\":[{\"oldText\":\"## Usage\\n\",\"newText\":\"## Usage\\n\\nSee [docs/testing.md](docs/testing.md) for running the tests.\\n\"}]}"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2363,
+    "output": 15,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2378,
+    "cost": {
+     "input": 0.002363,
+     "output": 0.000029999999999999997,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.002393,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "toolcall_end",
+    "contentIndex": 0,
+    "toolCall": {
+     "type": "toolCall",
+     "id": "call_edit_3",
+     "name": "edit",
+     "arguments": {
+      "path": "README.md",
+      "edits": [
+       {
+        "oldText": "## Usage\n",
+        "newText": "## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_edit_3",
+      "name": "edit",
+      "arguments": {
+       "path": "README.md",
+       "edits": [
+        {
+         "oldText": "## Usage\n",
+         "newText": "## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n"
+        }
+       ]
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2363,
+     "output": 15,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2378,
+     "cost": {
+      "input": 0.002363,
+      "output": 0.000029999999999999997,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002393,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514465,
+    "responseId": "chatcmpl-4",
+    "rawStopReason": "tool_calls",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "type": "tool_execution_start",
+   "toolCallId": "call_edit_3",
+   "toolName": "edit",
+   "args": {
+    "path": "README.md",
+    "edits": [
+     {
+      "oldText": "## Usage\n",
+      "newText": "## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n"
+     }
+    ]
+   }
+  },
+  {
+   "type": "entry_appended",
+   "entry": {
+    "type": "custom",
+    "customType": "nc-checkpoint",
+    "data": {
+     "v": 1,
+     "id": "call_edit_3",
+     "toolCallId": "call_edit_3",
+     "tool": "edit",
+     "path": "/home/demo/notes/README.md",
+     "existed": true,
+     "before": "99fc6ac272207d35f16df35e2ee335c01a876e94fb034f8df22996cb8d2acf04",
+     "after": "92747cf56f64be1c1db6c2816a467fe589203481c7fa802af5c8fe3cf63e3bdf",
+     "size": 58,
+     "binary": false,
+     "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+     "timestamp": "2026-11-28T07:55:14.470Z"
+    },
+    "id": "0d3b5aca",
+    "parentId": "3158f93a",
+    "timestamp": "2026-11-28T07:55:14.470Z"
+   }
+  },
+  {
+   "type": "tool_execution_end",
+   "toolCallId": "call_edit_3",
+   "toolName": "edit",
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully replaced 1 block(s) in README.md."
+     }
+    ],
+    "details": {
+     "diff": "    ...\n  3 A tiny notes app.\n  4 \n  5 ## Usage\n  6 \n+ 7 See [docs/testing.md](docs/testing.md) for running the tests.\n+ 8 \n  7 ```sh\n  8 npm start\n  9 ```",
+     "patch": "--- README.md\n+++ README.md\n@@ -3,7 +3,9 @@\n A tiny notes app.\n \n ## Usage\n \n+See [docs/testing.md](docs/testing.md) for running the tests.\n+\n ```sh\n npm start\n ```\n",
+     "firstChangedLine": 7,
+     "checkpoint": {
+      "id": "call_edit_3",
+      "path": "/home/demo/notes/README.md",
+      "existed": true,
+      "size": 58,
+      "binary": false
+     }
+    }
+   },
+   "isError": false,
+   "durationMs": 2
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_edit_3",
+    "toolName": "edit",
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully replaced 1 block(s) in README.md."
+     }
+    ],
+    "details": {
+     "diff": "    ...\n  3 A tiny notes app.\n  4 \n  5 ## Usage\n  6 \n+ 7 See [docs/testing.md](docs/testing.md) for running the tests.\n+ 8 \n  7 ```sh\n  8 npm start\n  9 ```",
+     "patch": "--- README.md\n+++ README.md\n@@ -3,7 +3,9 @@\n A tiny notes app.\n \n ## Usage\n \n+See [docs/testing.md](docs/testing.md) for running the tests.\n+\n ```sh\n npm start\n ```\n",
+     "firstChangedLine": 7,
+     "checkpoint": {
+      "id": "call_edit_3",
+      "path": "/home/demo/notes/README.md",
+      "existed": true,
+      "size": 58,
+      "binary": false
+     }
+    },
+    "isError": false,
+    "durationMs": 2,
+    "timestamp": 1795852514470
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "call_edit_3",
+    "toolName": "edit",
+    "content": [
+     {
+      "type": "text",
+      "text": "Successfully replaced 1 block(s) in README.md."
+     }
+    ],
+    "details": {
+     "diff": "    ...\n  3 A tiny notes app.\n  4 \n  5 ## Usage\n  6 \n+ 7 See [docs/testing.md](docs/testing.md) for running the tests.\n+ 8 \n  7 ```sh\n  8 npm start\n  9 ```",
+     "patch": "--- README.md\n+++ README.md\n@@ -3,7 +3,9 @@\n A tiny notes app.\n \n ## Usage\n \n+See [docs/testing.md](docs/testing.md) for running the tests.\n+\n ```sh\n npm start\n ```\n",
+     "firstChangedLine": 7,
+     "checkpoint": {
+      "id": "call_edit_3",
+      "path": "/home/demo/notes/README.md",
+      "existed": true,
+      "size": 58,
+      "binary": false
+     }
+    },
+    "isError": false,
+    "durationMs": 2,
+    "timestamp": 1795852514470
+   }
+  },
+  {
+   "type": "turn_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "toolCall",
+      "id": "call_edit_3",
+      "name": "edit",
+      "arguments": {
+       "path": "README.md",
+       "edits": [
+        {
+         "oldText": "## Usage\n",
+         "newText": "## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n"
+        }
+       ]
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2363,
+     "output": 15,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2378,
+     "cost": {
+      "input": 0.002363,
+      "output": 0.000029999999999999997,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.002393,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1795852514465,
+    "responseId": "chatcmpl-4",
+    "rawStopReason": "tool_calls",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   },
+   "toolResults": [
+    {
+     "role": "toolResult",
+     "toolCallId": "call_edit_3",
+     "toolName": "edit",
+     "content": [
+      {
+       "type": "text",
+       "text": "Successfully replaced 1 block(s) in README.md."
+      }
+     ],
+     "details": {
+      "diff": "    ...\n  3 A tiny notes app.\n  4 \n  5 ## Usage\n  6 \n+ 7 See [docs/testing.md](docs/testing.md) for running the tests.\n+ 8 \n  7 ```sh\n  8 npm start\n  9 ```",
+      "patch": "--- README.md\n+++ README.md\n@@ -3,7 +3,9 @@\n A tiny notes app.\n \n ## Usage\n \n+See [docs/testing.md](docs/testing.md) for running the tests.\n+\n ```sh\n npm start\n ```\n",
+      "firstChangedLine": 7,
+      "checkpoint": {
+       "id": "call_edit_3",
+       "path": "/home/demo/notes/README.md",
+       "existed": true,
+       "size": 58,
+       "binary": false
+      }
+     },
+     "isError": false,
+     "durationMs": 2,
+     "timestamp": 1795852514470
+    }
+   ]
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "message_start",
+   "message": {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 0,
+     "output": 0,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 0,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "pending",
+    "timestamp": 1795852514471
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_start",
+    "contentIndex": 0
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "Done. "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "What "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "changed:\n\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "- "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "**docs/testing.md**: "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "a "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "new "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "guide "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "with "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "`npm "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "test` "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "and "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "how "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "to "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "run "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "a "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "single "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "file.\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "- "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "**README.md**: "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "*Usage* "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "section "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "links "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "to "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "guide.\n\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "Run "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "the "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "tests:\n\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "```sh\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "npm "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "test\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "```\n\n"
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "Nothing "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "else "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "was "
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "touched."
+   }
+  },
+  {
+   "type": "message_update",
+   "usage": {
+    "input": 2463,
+    "output": 184,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 2647,
+    "cost": {
+     "input": 0.002463,
+     "output": 0.000368,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.0028309999999999997,
+     "totalFromProvider": false
+    }
+   },
+   "assistantMessageEvent": {
+    "type": "text_end",
+    "contentIndex": 0,
+    "content": "Done. What changed:\n\n- **docs/testing.md**: a new guide with `npm test` and how to run a single file.\n- **README.md**: the *Usage* section links to the guide.\n\nRun the tests:\n\n```sh\nnpm test\n```\n\nNothing else was touched."
+   }
+  },
+  {
+   "type": "message_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Done. What changed:\n\n- **docs/testing.md**: a new guide with `npm test` and how to run a single file.\n- **README.md**: the *Usage* section links to the guide.\n\nRun the tests:\n\n```sh\nnpm test\n```\n\nNothing else was touched."
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2463,
+     "output": 184,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2647,
+     "cost": {
+      "input": 0.002463,
+      "output": 0.000368,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.0028309999999999997,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "stop",
+    "timestamp": 1795852514471,
+    "responseId": "chatcmpl-5",
+    "rawStopReason": "stop",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "type": "turn_end",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Done. What changed:\n\n- **docs/testing.md**: a new guide with `npm test` and how to run a single file.\n- **README.md**: the *Usage* section links to the guide.\n\nRun the tests:\n\n```sh\nnpm test\n```\n\nNothing else was touched."
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "kimi-k3.1-pro",
+    "usage": {
+     "input": 2463,
+     "output": 184,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "reasoning": 0,
+     "totalTokens": 2647,
+     "cost": {
+      "input": 0.002463,
+      "output": 0.000368,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0.0028309999999999997,
+      "totalFromProvider": false
+     }
+    },
+    "stopReason": "stop",
+    "timestamp": 1795852514471,
+    "responseId": "chatcmpl-5",
+    "rawStopReason": "stop",
+    "durationMs": 2,
+    "thinkingLevel": "high"
+   },
+   "toolResults": []
+  },
+  {
+   "type": "agent_end",
+   "willRetry": false,
+   "messageCount": 11
+  },
+  {
+   "type": "agent_settled",
+   "aborted": false
+  }
+ ],
+ "entries": {
+  "entries": [
+   {
+    "type": "model_change",
+    "id": "88c18bf6",
+    "parentId": null,
+    "timestamp": "2026-11-28T07:55:14.392Z",
+    "provider": "opencode-go",
+    "modelId": "kimi-k3.1-pro"
+   },
+   {
+    "type": "thinking_level_change",
+    "id": "485ad721",
+    "parentId": "88c18bf6",
+    "timestamp": "2026-11-28T07:55:14.392Z",
+    "thinkingLevel": "high"
+   },
+   {
+    "type": "message",
+    "id": "90206a71",
+    "parentId": "485ad721",
+    "timestamp": "2026-11-28T07:55:14.400Z",
+    "message": {
+     "role": "system",
+     "content": "",
+     "timestamp": 1795852514399
+    }
+   },
+   {
+    "type": "message",
+    "id": "abf51681",
+    "parentId": "90206a71",
+    "timestamp": "2026-11-28T07:55:14.400Z",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Add a section about running the tests to the README."
+      }
+     ],
+     "timestamp": 1795852514398
+    }
+   },
+   {
+    "type": "message",
+    "id": "b19fcbfd",
+    "parentId": "abf51681",
+    "timestamp": "2026-11-28T07:55:14.435Z",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "The user wants a section about running tests. First I should see what the project contains and how tests are started.",
+       "thinkingSignature": "reasoning_content"
+      },
+      {
+       "type": "text",
+       "text": "Let me look at the project first."
+      },
+      {
+       "type": "toolCall",
+       "id": "call_bash_0",
+       "name": "bash",
+       "arguments": {
+        "command": "ls -1 && cat package.json"
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "opencode-go",
+     "model": "kimi-k3.1-pro",
+     "usage": {
+      "input": 2015,
+      "output": 150,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 2165,
+      "cost": {
+       "input": 0.002015,
+       "output": 0.0003,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.002315,
+       "totalFromProvider": false
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1795852514413,
+     "responseId": "chatcmpl-1",
+     "rawStopReason": "tool_calls",
+     "durationMs": 21,
+     "thinkingLevel": "high"
+    }
+   },
+   {
+    "type": "message",
+    "id": "975dc8a0",
+    "parentId": "b19fcbfd",
+    "timestamp": "2026-11-28T07:55:14.452Z",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_bash_0",
+     "toolName": "bash",
+     "content": [
+      {
+       "type": "text",
+       "text": "README.md\nindex.js\npackage.json\ntest\n{\n  \"name\": \"notes\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\",\n    \"test\": \"node --test\"\n  }\n}\n"
+      }
+     ],
+     "isError": false,
+     "durationMs": 15,
+     "timestamp": 1795852514452
+    }
+   },
+   {
+    "type": "message",
+    "id": "288fb8cf",
+    "parentId": "975dc8a0",
+    "timestamp": "2026-11-28T07:55:14.457Z",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call_read_1",
+       "name": "read",
+       "arguments": {
+        "path": "README.md"
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "opencode-go",
+     "model": "kimi-k3.1-pro",
+     "usage": {
+      "input": 2162,
+      "output": 12,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 2174,
+      "cost": {
+       "input": 0.002162,
+       "output": 0.000024,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.002186,
+       "totalFromProvider": false
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1795852514454,
+     "responseId": "chatcmpl-2",
+     "rawStopReason": "tool_calls",
+     "durationMs": 3,
+     "thinkingLevel": "high"
+    }
+   },
+   {
+    "type": "message",
+    "id": "56dfba4b",
+    "parentId": "288fb8cf",
+    "timestamp": "2026-11-28T07:55:14.459Z",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_read_1",
+     "toolName": "read",
+     "content": [
+      {
+       "type": "text",
+       "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n"
+      }
+     ],
+     "isError": false,
+     "durationMs": 2,
+     "timestamp": 1795852514459
+    }
+   },
+   {
+    "type": "message",
+    "id": "ac39554f",
+    "parentId": "56dfba4b",
+    "timestamp": "2026-11-28T07:55:14.462Z",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "Tests run with `node --test`. I will write a short testing guide and link it from the README.",
+       "thinkingSignature": "reasoning_content"
+      },
+      {
+       "type": "toolCall",
+       "id": "call_write_2",
+       "name": "write",
+       "arguments": {
+        "path": "docs/testing.md",
+        "content": "# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n"
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "opencode-go",
+     "model": "kimi-k3.1-pro",
+     "usage": {
+      "input": 2233,
+      "output": 105,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 2338,
+      "cost": {
+       "input": 0.0022329999999999997,
+       "output": 0.00020999999999999998,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.002443,
+       "totalFromProvider": false
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1795852514460,
+     "responseId": "chatcmpl-3",
+     "rawStopReason": "tool_calls",
+     "durationMs": 2,
+     "thinkingLevel": "high"
+    }
+   },
+   {
+    "type": "custom",
+    "customType": "nc-checkpoint",
+    "data": {
+     "v": 1,
+     "id": "call_write_2",
+     "toolCallId": "call_write_2",
+     "tool": "write",
+     "path": "/home/demo/notes/docs/testing.md",
+     "existed": false,
+     "before": null,
+     "after": "a5788e19053abea9f0f1e6e1385ebe3bd278b93ae0353192396bc107136e1410",
+     "size": 0,
+     "binary": false,
+     "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+     "timestamp": "2026-11-28T07:55:14.464Z"
+    },
+    "id": "24f76351",
+    "parentId": "ac39554f",
+    "timestamp": "2026-11-28T07:55:14.464Z"
+   },
+   {
+    "type": "message",
+    "id": "a32e76dd",
+    "parentId": "24f76351",
+    "timestamp": "2026-11-28T07:55:14.464Z",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_write_2",
+     "toolName": "write",
+     "content": [
+      {
+       "type": "text",
+       "text": "Successfully wrote to docs/testing.md"
+      }
+     ],
+     "details": {
+      "checkpoint": {
+       "id": "call_write_2",
+       "path": "/home/demo/notes/docs/testing.md",
+       "existed": false,
+       "size": 0,
+       "binary": false
+      }
+     },
+     "isError": false,
+     "durationMs": 1,
+     "timestamp": 1795852514464
+    }
+   },
+   {
+    "type": "message",
+    "id": "3158f93a",
+    "parentId": "a32e76dd",
+    "timestamp": "2026-11-28T07:55:14.467Z",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call_edit_3",
+       "name": "edit",
+       "arguments": {
+        "path": "README.md",
+        "edits": [
+         {
+          "oldText": "## Usage\n",
+          "newText": "## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n"
+         }
+        ]
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "opencode-go",
+     "model": "kimi-k3.1-pro",
+     "usage": {
+      "input": 2363,
+      "output": 15,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 2378,
+      "cost": {
+       "input": 0.002363,
+       "output": 0.000029999999999999997,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.002393,
+       "totalFromProvider": false
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1795852514465,
+     "responseId": "chatcmpl-4",
+     "rawStopReason": "tool_calls",
+     "durationMs": 2,
+     "thinkingLevel": "high"
+    }
+   },
+   {
+    "type": "custom",
+    "customType": "nc-checkpoint",
+    "data": {
+     "v": 1,
+     "id": "call_edit_3",
+     "toolCallId": "call_edit_3",
+     "tool": "edit",
+     "path": "/home/demo/notes/README.md",
+     "existed": true,
+     "before": "99fc6ac272207d35f16df35e2ee335c01a876e94fb034f8df22996cb8d2acf04",
+     "after": "92747cf56f64be1c1db6c2816a467fe589203481c7fa802af5c8fe3cf63e3bdf",
+     "size": 58,
+     "binary": false,
+     "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+     "timestamp": "2026-11-28T07:55:14.470Z"
+    },
+    "id": "0d3b5aca",
+    "parentId": "3158f93a",
+    "timestamp": "2026-11-28T07:55:14.470Z"
+   },
+   {
+    "type": "message",
+    "id": "e4b4ac7f",
+    "parentId": "0d3b5aca",
+    "timestamp": "2026-11-28T07:55:14.470Z",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_edit_3",
+     "toolName": "edit",
+     "content": [
+      {
+       "type": "text",
+       "text": "Successfully replaced 1 block(s) in README.md."
+      }
+     ],
+     "details": {
+      "diff": "    ...\n  3 A tiny notes app.\n  4 \n  5 ## Usage\n  6 \n+ 7 See [docs/testing.md](docs/testing.md) for running the tests.\n+ 8 \n  7 ```sh\n  8 npm start\n  9 ```",
+      "patch": "--- README.md\n+++ README.md\n@@ -3,7 +3,9 @@\n A tiny notes app.\n \n ## Usage\n \n+See [docs/testing.md](docs/testing.md) for running the tests.\n+\n ```sh\n npm start\n ```\n",
+      "firstChangedLine": 7,
+      "checkpoint": {
+       "id": "call_edit_3",
+       "path": "/home/demo/notes/README.md",
+       "existed": true,
+       "size": 58,
+       "binary": false
+      }
+     },
+     "isError": false,
+     "durationMs": 2,
+     "timestamp": 1795852514470
+    }
+   },
+   {
+    "type": "message",
+    "id": "a97bc52a",
+    "parentId": "e4b4ac7f",
+    "timestamp": "2026-11-28T07:55:14.474Z",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Done. What changed:\n\n- **docs/testing.md**: a new guide with `npm test` and how to run a single file.\n- **README.md**: the *Usage* section links to the guide.\n\nRun the tests:\n\n```sh\nnpm test\n```\n\nNothing else was touched."
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "opencode-go",
+     "model": "kimi-k3.1-pro",
+     "usage": {
+      "input": 2463,
+      "output": 184,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 2647,
+      "cost": {
+       "input": 0.002463,
+       "output": 0.000368,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.0028309999999999997,
+       "totalFromProvider": false
+      }
+     },
+     "stopReason": "stop",
+     "timestamp": 1795852514471,
+     "responseId": "chatcmpl-5",
+     "rawStopReason": "stop",
+     "durationMs": 2,
+     "thinkingLevel": "high"
+    }
+   }
+  ],
+  "leafId": "a97bc52a"
+ },
+ "state": {
+  "model": {
+   "id": "kimi-k3.1-pro",
+   "name": "Kimi K3.1 Pro",
+   "api": "openai-completions",
+   "provider": "opencode-go",
+   "baseUrl": "http://127.0.0.1:55705/v1",
+   "reasoning": true,
+   "thinkingLevelMap": {
+    "off": null,
+    "minimal": null,
+    "low": "low",
+    "medium": null,
+    "high": "high",
+    "xhigh": null,
+    "max": "max"
+   },
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 1,
+    "output": 2,
+    "cacheRead": 0.1,
+    "cacheWrite": 0
+   },
+   "contextWindow": 262144,
+   "maxTokens": 32768,
+   "compat": {
+    "supportsStore": false,
+    "maxTokensField": "max_tokens"
+   }
+  },
+  "thinkingLevel": "high",
+  "isStreaming": false,
+  "isCompacting": false,
+  "steeringMode": "one-at-a-time",
+  "followUpMode": "one-at-a-time",
+  "sessionFile": "/home/demo/.nullcode/userData/pi/sessions/--home-demo-notes--/2026-11-28T07-55-14-257Z_01a22126-b3d1-72c5-a4e6-266264df44fc.jsonl",
+  "sessionId": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+  "autoCompactionEnabled": true,
+  "messageCount": 11,
+  "pendingMessageCount": 0
+ },
+ "stats": {
+  "sessionFile": "/home/demo/.nullcode/userData/pi/sessions/--home-demo-notes--/2026-11-28T07-55-14-257Z_01a22126-b3d1-72c5-a4e6-266264df44fc.jsonl",
+  "sessionId": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+  "userMessages": 1,
+  "assistantMessages": 5,
+  "toolCalls": 4,
+  "toolResults": 4,
+  "totalMessages": 11,
+  "tokens": {
+   "input": 11236,
+   "output": 466,
+   "cacheRead": 0,
+   "cacheWrite": 0,
+   "total": 11702
+  },
+  "cost": 0.012168,
+  "contextUsage": {
+   "tokens": 2647,
+   "contextWindow": 262144,
+   "percent": 1.0097503662109375
+  }
+ },
+ "commands": [],
+ "checkpoints": [
+  {
+   "v": 1,
+   "id": "call_write_2",
+   "toolCallId": "call_write_2",
+   "tool": "write",
+   "path": "/home/demo/notes/docs/testing.md",
+   "existed": false,
+   "before": null,
+   "after": "a5788e19053abea9f0f1e6e1385ebe3bd278b93ae0353192396bc107136e1410",
+   "size": 0,
+   "binary": false,
+   "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+   "timestamp": "2026-11-28T07:55:14.464Z",
+   "relPath": "docs/testing.md",
+   "reverted": false,
+   "latest": true
+  },
+  {
+   "v": 1,
+   "id": "call_edit_3",
+   "toolCallId": "call_edit_3",
+   "tool": "edit",
+   "path": "/home/demo/notes/README.md",
+   "existed": true,
+   "before": "99fc6ac272207d35f16df35e2ee335c01a876e94fb034f8df22996cb8d2acf04",
+   "after": "92747cf56f64be1c1db6c2816a467fe589203481c7fa802af5c8fe3cf63e3bdf",
+   "size": 58,
+   "binary": false,
+   "store": "01a22126-b3d1-72c5-a4e6-266264df44fc",
+   "timestamp": "2026-11-28T07:55:14.470Z",
+   "relPath": "README.md",
+   "reverted": false,
+   "latest": true
+  }
+ ],
+ "contents": {
+  "call_write_2": {
+   "text": null,
+   "binary": false,
+   "size": 0,
+   "existed": false
+  },
+  "call_edit_3": {
+   "text": "# notes\n\nA tiny notes app.\n\n## Usage\n\n```sh\nnpm start\n```\n",
+   "binary": false,
+   "size": 58,
+   "existed": true
+  }
+ }
+}

@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+/**
+ * Packages nullcode into a runnable app per target, without a packaging dependency: the release
+ * zip of the same Electron version (verified against node_modules/electron/checksums.json),
+ * renamed as Electron's docs describe for rebranding, plus the app folder and the bundled tools.
+ *
+ * Layout of every package (`<resources>` = nullcode.app/Contents/Resources on macOS, else
+ * `resources/` next to the executable):
+ * - `<resources>/app/`: package.json (name, version, main), out/ (build output) and node_modules/
+ *   (production dependencies only: pi and its dependencies, installed from the lockfile with the
+ *   AWS overrides, flat `nodeLinker: hoisted` so there are no symlinks). A plain folder, not
+ *   asar: pi runs from these files as a child process (`ELECTRON_RUN_AS_NODE=1`) and loads its
+ *   extensions with jiti, so nothing needs unpacking.
+ * - `<resources>/bin/<platform>-<arch>/`: fd and rg (scripts/fetch-tools.mjs, fetched if missing).
+ *
+ * Output in dist/: `nullcode-<version>-<target>/` (the unpacked app) and the archive:
+ * darwin-arm64 `.zip` (ad-hoc signed with `codesign --sign -` when built on macOS: arm64 macOS
+ * runs no unsigned code, and the bundle changes invalidate Electron's signature; not notarized),
+ * or with the identity named by `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code
+ * signing certificate): a stable identity keeps the Keychain's "Always Allow" for the app's safe
+ * storage key across rebuilds, while an ad-hoc signature changes with every build,
+ * linux-x64 / linux-arm64 `.tar.gz`, win32-x64 `.zip`.
+ *
+ * Usage: node scripts/package.mjs [--target <platform-arch>]... [--all]
+ * Without --target it packages the running machine's target. Host tools used: `ditto` and
+ * `codesign` (macOS), `unzip`, `tar`, `zip` (Linux, macOS), `tar` (Windows 10+).
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { errorMessage } from '../src/shared/errors.ts';
+import { build, ROOT } from './build.mjs';
+import { BIN_ROOT, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
+
+/** Supported targets: Electron release platform-arch and the executable name. */
+export const TARGETS = /** @type {const} */ ({
+  'darwin-arm64': { archive: 'zip' },
+  'linux-x64': { archive: 'tar.gz' },
+  'linux-arm64': { archive: 'tar.gz' },
+  'win32-x64': { archive: 'zip' },
+});
+const NAME = 'nullcode';
+const BUNDLE_ID = 'io.github.savvyer.nullcode';
+const DIST = path.join(ROOT, 'dist');
+const STAGE = path.join(DIST, 'stage');
+const CACHE = path.join(DIST, 'cache');
+const DOWNLOAD_TIMEOUT_MS = 600_000;
+/** Packages that the AWS overrides in pnpm-workspace.yaml must keep out of the app. */
+const FORBIDDEN = /^@(aws-sdk|smithy)$/;
+
+/** Windows' own bsdtar (it reads and writes zip); Git Bash puts GNU tar first on PATH, which does not. */
+const WINDOWS_TAR = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
+
+/**
+ * Runs a host tool.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
+ */
+function run(command, args, options = {}) {
+  execFileSync(command, args, { stdio: 'inherit', ...options });
+}
+
+/** @returns {Promise<{ version: string, name: string, productName: string, description: string, license: string, author: string }>} */
+async function appManifest() {
+  return JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+}
+
+/**
+ * Builds the app folder shared by every target: out/, a minimal package.json, production node_modules.
+ * @returns {Promise<string>} The folder.
+ */
+async function stageApp() {
+  const manifest = await appManifest();
+  const app = path.join(STAGE, 'app');
+  const deps = path.join(STAGE, 'deps');
+  await rm(STAGE, { recursive: true, force: true });
+  await mkdir(deps, { recursive: true });
+  await build({ outDir: path.join(app, 'out') });
+  const { name, productName, version, description, license, author } = manifest;
+  await writeFile(path.join(app, 'package.json'), `${JSON.stringify({ name, productName, version, description, license, author, type: 'module', main: 'out/main/index.js' }, null, 2)}\n`);
+  await cp(path.join(ROOT, 'LICENSE'), path.join(app, 'LICENSE'));
+
+  // The same manifest, lockfile and pnpm settings (overrides, release-age gate) as the checkout;
+  // only the linker differs, so the install is the lockfile's production subset without symlinks.
+  for (const file of ['package.json', 'pnpm-lock.yaml']) await cp(path.join(ROOT, file), path.join(deps, file));
+  const workspace = await readFile(path.join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
+  await writeFile(path.join(deps, 'pnpm-workspace.yaml'), `${workspace}\n# scripts/package.mjs: flat node_modules for the packaged app.\nnodeLinker: hoisted\n`);
+  const install = ['install', '--prod', '--frozen-lockfile', '--ignore-scripts'];
+  // pnpm is a .cmd shim on Windows, which only starts through a shell (the arguments are fixed flags).
+  const pnpm = (/** @type {string[]} */ args) => execFileSync('pnpm', args, { cwd: deps, stdio: 'inherit', shell: process.platform === 'win32' });
+  try {
+    pnpm([...install, '--offline']);
+  } catch {
+    // The store lacks a package (fresh machine): the same frozen install, allowed to download.
+    pnpm(install);
+  }
+  await rename(path.join(deps, 'node_modules'), path.join(app, 'node_modules'));
+  await prune(path.join(app, 'node_modules'));
+  const modules = path.join(app, 'node_modules');
+  for (const scope of await readdir(modules)) {
+    if (FORBIDDEN.test(scope)) throw new Error(`node_modules/${scope} is in the app: the AWS overrides were not applied`);
+  }
+  if (!existsSync(path.join(modules, '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'))) throw new Error('pi rpc-entry.js is missing from the app');
+  if (existsSync(path.join(modules, 'electron'))) throw new Error('electron (a dev dependency) is in the app');
+  return app;
+}
+
+/**
+ * Removes what the app never loads: pnpm bookkeeping, bin links, source maps and type declarations.
+ * @param {string} dir node_modules.
+ */
+async function prune(dir) {
+  for (const extra of ['.bin', '.pnpm', '.modules.yaml', '.package-lock.json']) await rm(path.join(dir, extra), { recursive: true, force: true });
+  /** @param {string} at */
+  const walk = async (at) => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      const full = path.join(at, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === '.bin') await rm(full, { recursive: true, force: true });
+        else await walk(full);
+      } else if (/\.(map|d\.ts|d\.mts|d\.cts)$/.test(entry.name)) {
+        await rm(full, { force: true });
+      }
+    }
+  };
+  await walk(dir);
+}
+
+/**
+ * Finds or downloads the Electron release zip of a target and checks its SHA256.
+ * @param {string} version Electron version.
+ * @param {string} target `<platform>-<arch>`.
+ * @returns {Promise<string>} Path of the verified zip.
+ */
+async function electronZip(version, target) {
+  const name = `electron-v${version}-${target}.zip`;
+  const checksums = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'checksums.json'), 'utf8'));
+  const expected = checksums[name];
+  if (!expected) throw new Error(`node_modules/electron/checksums.json has no ${name}`);
+  const verify = async (/** @type {string} */ file) => sha256Hex(await readFile(file)) === expected;
+  const cached = path.join(CACHE, name);
+  if (existsSync(cached) && (await verify(cached))) return cached;
+  // @electron/get's cache from the first `electron` run (one subdirectory per download URL).
+  const home = os.homedir();
+  const shared = process.platform === 'darwin' ? path.join(home, 'Library', 'Caches', 'electron')
+    : process.platform === 'win32' ? path.join(process.env['LOCALAPPDATA'] ?? home, 'electron', 'Cache')
+    : path.join(process.env['XDG_CACHE_HOME'] ?? path.join(home, '.cache'), 'electron');
+  if (existsSync(shared)) {
+    for (const sub of await readdir(shared)) {
+      const candidate = path.join(shared, sub, name);
+      if (existsSync(candidate) && (await verify(candidate))) return candidate;
+    }
+  }
+  const url = `https://github.com/electron/electron/releases/download/v${version}/${name}`;
+  console.log(`package: downloading ${url}`);
+  const data = await downloadVerified(url, expected, DOWNLOAD_TIMEOUT_MS);
+  await mkdir(CACHE, { recursive: true });
+  await writeFile(cached, data);
+  return cached;
+}
+
+/**
+ * Extracts a zip with the host's tools (they keep the symlinks of the macOS frameworks).
+ * @param {string} zip
+ * @param {string} dir
+ */
+function unzip(zip, dir) {
+  if (process.platform === 'darwin') run('ditto', ['-x', '-k', zip, dir]);
+  else if (process.platform === 'win32') run(WINDOWS_TAR, ['-xf', zip, '-C', dir]);
+  else run('unzip', ['-q', zip, '-d', dir]);
+}
+
+/**
+ * Sets string keys of an Info.plist, adding missing ones to the top-level dict.
+ * @param {string} file
+ * @param {Record<string, string>} values
+ */
+async function setPlist(file, values) {
+  let text = await readFile(file, 'utf8');
+  for (const [key, value] of Object.entries(values)) {
+    const pattern = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
+    if (pattern.test(text)) text = text.replace(pattern, `$1${value}$2`);
+    else {
+      const end = text.lastIndexOf('</dict>');
+      text = `${text.slice(0, end)}\t<key>${key}</key>\n\t<string>${value}</string>\n${text.slice(end)}`;
+    }
+  }
+  await writeFile(file, text);
+}
+
+/**
+ * Renames Electron.app, its executable and its helper apps (Electron's rebranding steps).
+ * @param {string} dir Extracted release.
+ * @returns {Promise<string>} The resources folder.
+ */
+async function rebrandMac(dir) {
+  const appDir = path.join(dir, `${NAME}.app`);
+  await rename(path.join(dir, 'Electron.app'), appDir);
+  const contents = path.join(appDir, 'Contents');
+  await rename(path.join(contents, 'MacOS', 'Electron'), path.join(contents, 'MacOS', NAME));
+  await setPlist(path.join(contents, 'Info.plist'), { CFBundleExecutable: NAME, CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIdentifier: BUNDLE_ID });
+  const frameworks = path.join(contents, 'Frameworks');
+  for (const entry of await readdir(frameworks)) {
+    const match = /^Electron Helper( \((\w+)\))?\.app$/.exec(entry);
+    if (!match) continue;
+    const suffix = match[1] ?? '';
+    const helperName = `${NAME} Helper${suffix}`;
+    const helperDir = path.join(frameworks, `${helperName}.app`);
+    await rename(path.join(frameworks, entry), helperDir);
+    await rename(path.join(helperDir, 'Contents', 'MacOS', `Electron Helper${suffix}`), path.join(helperDir, 'Contents', 'MacOS', helperName));
+    const id = `${BUNDLE_ID}.helper${match[2] ? `.${match[2].toLowerCase()}` : ''}`;
+    await setPlist(path.join(helperDir, 'Contents', 'Info.plist'), { CFBundleExecutable: helperName, CFBundleName: helperName, CFBundleDisplayName: helperName, CFBundleIdentifier: id });
+  }
+  return path.join(contents, 'Resources');
+}
+
+/**
+ * Packages one target.
+ * @param {string} target
+ * @param {string} app Staged app folder.
+ * @returns {Promise<{ dir: string, archive: string }>}
+ */
+export async function packageTarget(target, app) {
+  const spec = TARGETS[/** @type {keyof typeof TARGETS} */ (target)];
+  if (!spec) throw new Error(`unsupported target ${target}; known: ${Object.keys(TARGETS).join(', ')}`);
+  const { version } = await appManifest();
+  const electronVersion = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
+  const zip = await electronZip(electronVersion, target);
+  const base = `${NAME}-${version}-${target}`;
+  const dir = path.join(DIST, base);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  unzip(zip, dir);
+  const [platform] = target.split('-');
+  let resources;
+  if (platform === 'darwin') resources = await rebrandMac(dir);
+  else {
+    const exe = platform === 'win32' ? '.exe' : '';
+    await rename(path.join(dir, `electron${exe}`), path.join(dir, `${NAME}${exe}`));
+    resources = path.join(dir, 'resources');
+  }
+  await rm(path.join(resources, 'default_app.asar'), { force: true });
+  await cp(app, path.join(resources, 'app'), { recursive: true, verbatimSymlinks: true });
+  await fetchTarget(target);
+  await cp(path.join(BIN_ROOT, target), path.join(resources, 'bin', target), { recursive: true, filter: (src) => path.basename(src) !== '.tools.json' });
+
+  const archive = path.join(DIST, `${base}.${spec.archive}`);
+  await rm(archive, { force: true });
+  if (platform === 'darwin') {
+    const bundle = path.join(dir, `${NAME}.app`);
+    if (process.platform === 'darwin') {
+      run('codesign', ['--force', '--deep', '--sign', process.env['NULLCODE_SIGN_IDENTITY'] || '-', bundle]);
+      run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, archive]);
+    } else {
+      console.warn('package: macOS packages are signed and zipped on macOS only (ditto, codesign); skipping the archive');
+      return { dir, archive: '' };
+    }
+  } else if (spec.archive === 'tar.gz') {
+    // Owner root in the headers (not the builder's user name); no AppleDouble files from macOS tar.
+    const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'];
+    run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', archive, '-C', DIST, base], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  } else if (process.platform === 'win32') {
+    run(WINDOWS_TAR, ['-a', '-cf', archive, '-C', DIST, base]);
+  } else {
+    // -X: no extra attributes (owner ids, macOS metadata).
+    run('zip', ['-qryX', archive, base], { cwd: DIST });
+  }
+  return { dir, archive };
+}
+
+/**
+ * Size of a file or folder in bytes.
+ * @param {string} p
+ * @returns {Promise<number>}
+ */
+async function sizeOf(p) {
+  const info = await stat(p);
+  if (!info.isDirectory()) return info.size;
+  let total = 0;
+  for (const entry of await readdir(p, { withFileTypes: true })) total += entry.isSymbolicLink() ? 0 : await sizeOf(path.join(p, entry.name));
+  return total;
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({ options: { target: { type: 'string', multiple: true }, all: { type: 'boolean' } } });
+  const wanted = values.all ? Object.keys(TARGETS) : (values.target ?? [`${process.platform}-${process.arch}`]);
+  try {
+    const app = await stageApp();
+    console.log(`package: app folder ${(await sizeOf(app) / 1048576).toFixed(0)} MB (out/ + production node_modules)`);
+    for (const target of wanted) {
+      const { dir, archive } = await packageTarget(target, app);
+      const archiveSize = archive ? `, ${path.relative(ROOT, archive)} ${(await sizeOf(archive) / 1048576).toFixed(0)} MB` : '';
+      console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${archiveSize}`);
+    }
+  } catch (error) {
+    console.error(`package: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
+}

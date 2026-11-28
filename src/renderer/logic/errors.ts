@@ -1,0 +1,73 @@
+/**
+ * Localized texts for every typed bridge failure (`AppErrorCode`, src/shared/errors.ts): a short
+ * title, an optional hint, and the action the UI offers next to it.
+ */
+import type { AppError, AppErrorCode } from '../../shared/errors.ts';
+import { T, type Tx } from '../i18n.ts';
+
+/** What the UI can offer next to an error. */
+export type ErrorAction = 'open-keys' | 'restart' | 'install-git-bash' | 'retry-models' | null;
+
+/** Text and action of one error code. */
+export interface ErrorText { title: Tx; hint: Tx | null; action: ErrorAction }
+
+/** Every code has Russian and English text (test/renderer-logic.test.ts checks both). */
+export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
+  'invalid-argument': { title: T('Неверный запрос', 'Invalid request'), hint: null, action: null },
+  'not-found': { title: T('Не найдено', 'Not found'), hint: null, action: null },
+  'no-api-key': {
+    title: T('Добавьте ключ OpenCode Go', 'Add your OpenCode Go key'),
+    hint: T('Без ключа модель не отвечает. Ключ хранится в системном хранилище секретов, в интерфейсе видны только последние 4 символа.', 'The model cannot answer without a key. The key lives in the OS secret store; the UI shows only its last 4 characters.'),
+    action: 'open-keys',
+  },
+  'model-not-found': {
+    title: T('Модель недоступна', 'The model is unavailable'),
+    hint: T('pi не знает эту модель или для её провайдера нет ключа. Выберите другую модель или добавьте ключ.', 'pi does not know this model or its provider has no key. Pick another model or add a key.'),
+    action: 'open-keys',
+  },
+  busy: { title: T('Агент занят', 'The agent is busy'), hint: T('Дождитесь конца хода или остановите его.', 'Wait for the turn to end or stop it.'), action: null },
+  'pi-exited': { title: T('Процесс pi завершился', 'The pi process exited'), hint: T('История сессии сохранена. Перезапустите pi, чтобы продолжить.', 'The session history is saved. Restart pi to continue.'), action: 'restart' },
+  'pi-start-failed': { title: T('Не удалось запустить pi', 'pi failed to start'), hint: null, action: 'restart' },
+  'pi-error': { title: T('Ошибка pi', 'pi error'), hint: null, action: null },
+  timeout: { title: T('pi не ответил вовремя', 'pi did not answer in time'), hint: T('Попробуйте ещё раз; если не поможет — перезапустите pi.', 'Try again; if it persists, restart pi.'), action: 'restart' },
+  'git-bash-missing': {
+    title: T('Нужен Git Bash', 'Git Bash is required'),
+    hint: T('В Windows агент выполняет команды через Git Bash из Git for Windows. Установите его и перезапустите приложение.', 'On Windows the agent runs commands through Git Bash from Git for Windows. Install it and restart the app.'),
+    action: 'install-git-bash',
+  },
+  'tool-missing': { title: T('Не найден fd или rg', 'fd or rg is missing'), hint: T('Сборка без встроенных утилит: выполните pnpm fetch-tools.', 'The build lacks the bundled tools: run pnpm fetch-tools.'), action: null },
+  'too-large': { title: T('Файл слишком большой', 'The file is too large'), hint: null, action: null },
+  'unsupported-file': { title: T('Этот файл нельзя приложить', 'This file cannot be attached'), hint: T('Подходят текстовые файлы и изображения PNG, JPEG, GIF, WebP.', 'Text files and PNG, JPEG, GIF, WebP images work.'), action: null },
+  'outside-project': { title: T('Путь вне папки проекта', 'The path is outside the project'), hint: null, action: null },
+  'encryption-unavailable': {
+    title: T('Системное хранилище секретов недоступно', 'The OS secret store is unavailable'),
+    hint: T('Ключ нельзя сохранить в зашифрованном виде. В Linux установите GNOME Keyring или KWallet.', 'The key cannot be saved encrypted. On Linux install GNOME Keyring or KWallet.'),
+    action: null,
+  },
+  network: {
+    title: T('Список моделей не обновился', 'The model list was not updated'),
+    hint: T('Нет связи с opencode.ai. Используется сохранённый или встроенный список.', 'opencode.ai is unreachable. The saved or built-in list is used.'),
+    action: 'retry-models',
+  },
+  conflict: { title: T('Файл изменился после правки', 'The file changed after the edit'), hint: T('Откат перезапишет эти изменения.', 'Reverting overwrites those changes.'), action: null },
+  cancelled: { title: T('Отменено', 'Cancelled'), hint: null, action: null },
+  internal: { title: T('Внутренняя ошибка', 'Internal error'), hint: null, action: null },
+};
+
+/**
+ * Text for a failure.
+ * @param error A typed failure.
+ * @returns Its title, hint and action; unknown codes fall back to `internal`.
+ */
+export function errorText(error: AppError): ErrorText {
+  return ERROR_TEXT[error.code] ?? ERROR_TEXT.internal;
+}
+
+/**
+ * Whether the raw English message adds information beyond the localized title (shown small).
+ * @param error A typed failure.
+ * @returns False for codes whose title says everything.
+ */
+export function showsDetail(error: AppError): boolean {
+  return !['no-api-key', 'git-bash-missing', 'busy', 'cancelled', 'encryption-unavailable'].includes(error.code) && error.message.trim().length > 0;
+}

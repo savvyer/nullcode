@@ -1,0 +1,473 @@
+/**
+ * Mock `window.nullcode` for viewing the renderer in a normal browser (`pnpm mock`). Sessions,
+ * projects, keys and settings live in memory; a prompt replays the recorded pi turn
+ * (recorded-session.json, made by scripts/record-mock-session.ts) with streaming delays, so the
+ * transcript, tool cards, changes panel and branches behave as with the real backend.
+ *
+ * URL switches: `?nokey` (no OpenCode key: first-run state), `?empty` (no sessions), `?lang=en`,
+ * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error),
+ * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
+ * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
+ */
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_PROVIDERS, PROVIDER, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
+import type { CheckpointInfo } from '../../shared/checkpoints.ts';
+import { Emitter } from '../../shared/emitter.ts';
+import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
+import { activeBranch, planFork } from '../../shared/fork.ts';
+import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/fuzzy.ts';
+import type { NullcodeBridge } from '../../shared/ipc.ts';
+import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
+import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
+import { parentOf } from '../logic/completer.ts';
+import modelList from '../../../test/fixtures/opencode-go-models.json';
+import recorded from './recorded-session.json';
+
+interface Recorded {
+  prompt: string;
+  sessionId: string;
+  events: PiEvent[];
+  entries: { entries: SessionEntry[]; leafId: string };
+  checkpoints: CheckpointInfo[];
+  contents: Record<string, { text: string | null; binary: boolean; size: number; existed: boolean }>;
+}
+const REC = recorded as unknown as Recorded;
+const params = new URLSearchParams(location.search);
+const SPEED = Math.max(0.1, Number(params.get('speed') ?? 1) || 1);
+const NOTES = '/home/demo/notes';
+const SITE = '/home/demo/website';
+
+interface MockSession {
+  summary: SessionSummary;
+  entries: SessionEntry[];
+  leafId: string | null;
+  model: string;
+  level: ThinkingLevel;
+  checkpoints: CheckpointInfo[];
+  turns: number;
+  abort: (() => void) | null;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
+let seq = 0x1a2b3c00;
+const entryId = () => (++seq).toString(16).slice(-8);
+const uuid = () => `01a2${(++seq).toString(16).padStart(4, '0')}-0000-7000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
+const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+
+const catalogModels = buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models;
+const catalog: CatalogState = params.has('offline')
+  ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
+  : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
+
+let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, projects: [NOTES, SITE], trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
+let agent: AgentSettings = { ...AGENT_DEFAULTS };
+let key: { last4: string; savedAt: string } | null = params.has('nokey') ? null : { last4: 'a1b2', savedAt: iso(60 * 24 * 3) };
+const COMMANDS: PiSlashCommand[] = [
+  { name: 'review', description: 'Review staged changes', source: 'prompt' },
+  { name: 'fix-tests', description: 'Fix failing tests', source: 'prompt' },
+  { name: 'skill:release-notes', description: 'Write release notes from the git log', source: 'skill' },
+];
+const FILES = ['README.md', 'package.json', 'index.js', 'docs/', 'docs/testing.md', 'docs/usage.md', 'src/', 'src/notes.js', 'src/store.js', 'src/lib/', 'src/lib/format.js', 'test/', 'test/notes.test.js', '.gitignore'];
+
+const events = new Emitter<EventMap>();
+const emit: Emitter<EventMap>['emit'] = (name, payload) => events.emit(name, payload);
+
+const sessions = new Map<string, MockSession>();
+const textEntry = (parentId: string | null, role: 'user' | 'assistant', text: string, minutesAgo: number): SessionEntry => {
+  const message: AgentMessage = role === 'user'
+    ? { role, content: [{ type: 'text', text }], timestamp: Date.now() - minutesAgo * 60_000 }
+    : { role, content: [{ type: 'text', text }], stopReason: 'stop', timestamp: Date.now() - minutesAgo * 60_000 };
+  return { type: 'message', id: entryId(), parentId, timestamp: iso(minutesAgo), message };
+};
+function addSession(o: { id?: string; title: string; cwd: string; kind?: 'project' | 'chat'; parentId?: string | null; minutesAgo: number; base?: SessionEntry[]; turns?: Array<[string, string]>; checkpoints?: CheckpointInfo[] }): MockSession {
+  const entries = [...(o.base ?? [])];
+  let leaf = entries.length ? entries[entries.length - 1]!.id : null;
+  for (const [u, a] of o.turns ?? []) {
+    const ue = textEntry(leaf, 'user', u, o.minutesAgo + 1);
+    const ae = textEntry(ue.id, 'assistant', a, o.minutesAgo);
+    entries.push(ue, ae);
+    leaf = ae.id;
+  }
+  const id = o.id ?? uuid();
+  const firstUser = entries.find((e) => e.type === 'message' && (e as { message: AgentMessage }).message.role === 'user');
+  const s: MockSession = {
+    summary: {
+      id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, cwd: o.cwd, kind: o.kind ?? 'project', parentId: o.parentId ?? null,
+      createdAt: iso(o.minutesAgo + 2), modifiedAt: iso(o.minutesAgo), messageCount: entries.filter((e) => e.type === 'message').length,
+      model: { provider: PROVIDER, id: DEFAULT_MODEL }, thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
+    },
+    entries, leafId: leaf, model: DEFAULT_MODEL, level: DEFAULT_EFFORT, checkpoints: o.checkpoints ?? [], turns: 0, abort: null,
+  };
+  sessions.set(id, s);
+  return s;
+}
+
+if (!params.has('empty')) {
+  const rec = addSession({ id: REC.sessionId, title: REC.prompt, cwd: NOTES, minutesAgo: 12, base: REC.entries.entries, checkpoints: REC.checkpoints });
+  rec.leafId = REC.entries.leafId;
+  const upToUser = REC.entries.entries.slice(0, REC.entries.entries.findIndex((e) => e.type === 'message' && (e as { message: AgentMessage }).message.role === 'user'));
+  const b1 = addSession({ title: 'Только README, без отдельного файла', cwd: NOTES, parentId: rec.summary.id, minutesAgo: 9, base: upToUser, turns: [['Добавь раздел о тестах прямо в README, без docs/testing.md.', 'Хорошо: раздел **Тесты** в README с `npm test` и запуском одного файла. Отдельный файл не создаю.']] });
+  const b2 = addSession({ title: 'Таблица команд', cwd: NOTES, parentId: b1.summary.id, minutesAgo: 8, base: b1.entries, turns: [['Сделай таблицей: команда — что делает.', 'Сделал таблицу из трёх строк: `npm test`, `node --test test/notes.test.js`, `npm start`.']] });
+  const b3 = addSession({ title: 'Английская версия', cwd: NOTES, parentId: b2.summary.id, minutesAgo: 7, base: b2.entries, turns: [['А теперь то же на английском.', 'Перевёл раздел; таблица осталась той же.']] });
+  addSession({ title: 'Короче', cwd: NOTES, parentId: b3.summary.id, minutesAgo: 6, base: b3.entries, turns: [['Сократи до двух строк.', 'Оставил две строки: `npm test` и запуск одного файла.']] });
+  addSession({ title: 'С примером вывода', cwd: NOTES, parentId: rec.summary.id, minutesAgo: 5, base: upToUser, turns: [['Покажи в гайде пример вывода тестов.', 'Добавил блок с выводом `node --test`: 1 тест, 1 прошёл.']] });
+  addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
+  addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
+  addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/chats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
+    ;
+}
+
+const projectInfo = (p: string): ProjectInfo => {
+  const hasPiDir = p === SITE;
+  const decision = settings.trust[p];
+  return { path: p, name: p.split('/').pop() ?? p, exists: true, hasPiDir, trust: hasPiDir ? (decision ?? 'unset') : 'not-needed' };
+};
+const projects = () => [...new Set([...settings.projects, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.cwd)])].map(projectInfo);
+
+function piState(s: MockSession, streaming = false): PiState {
+  const m = catalogModels.find((x) => x.id === s.model) ?? catalogModels[0]!;
+  return {
+    model: { id: m.id, name: m.name, api: m.api, provider: PROVIDER, reasoning: m.reasoning, input: m.input, contextWindow: m.contextWindow, maxTokens: m.maxTokens },
+    thinkingLevel: m.effortLevels.includes(s.level) ? s.level : m.effortLevels[m.effortLevels.length - 1] ?? 'off',
+    isStreaming: streaming, isCompacting: false, steeringMode: 'one-at-a-time', followUpMode: 'one-at-a-time',
+    sessionId: s.summary.id, autoCompactionEnabled: agent.compactionEnabled, messageCount: s.summary.messageCount, pendingMessageCount: 0,
+  };
+}
+const opened = (s: MockSession) => ({ sessionId: s.summary.id, state: piState(s), entries: s.entries, leafId: s.leafId });
+const setStatus = (s: MockSession, status: SessionSummary['status']) => {
+  s.summary = { ...s.summary, status };
+  emit('session.status', { sessionId: s.summary.id, status });
+};
+const branchOf = (s: MockSession): SessionEntry[] => activeBranch(s.entries, s.leafId);
+const textOf = (e: SessionEntry) => (e.type === 'message' ? messageText((e as { message: AgentMessage }).message.content) : '');
+/**
+ * Context tokens the way pi estimates them: the usage of the last counted assistant reply plus
+ * about a token per 4 characters after it; null after a compaction until the next reply. Demo
+ * sessions without usage start from a typical system prompt size.
+ */
+function branchContext(s: MockSession): number | null {
+  let tokens: number | null = 2100;
+  for (const e of branchOf(s)) {
+    if (e.type === 'compaction') tokens = null;
+    if (e.type !== 'message') continue;
+    const m = (e as { message: AgentMessage }).message;
+    const total = m.role === 'assistant' && m.stopReason !== 'error' && m.stopReason !== 'aborted' ? m.usage?.totalTokens ?? 0 : 0;
+    if (total > 0) tokens = total;
+    else if (tokens !== null && m.role !== 'system') tokens += Math.ceil(textOf(e).length / 4);
+  }
+  return tokens;
+}
+const roleOf = (e: SessionEntry | undefined) => (e?.type === 'message' ? (e as { message: AgentMessage }).message.role : null);
+
+function statsOf(s: MockSession): PiSessionStats {
+  const messages = s.entries.filter((e) => e.type === 'message').length;
+  const tokens = branchContext(s);
+  const window = piState(s).model?.contextWindow ?? 128000;
+  return { sessionId: s.summary.id, userMessages: 0, assistantMessages: 0, toolCalls: 0, toolResults: 0, totalMessages: messages, tokens: { input: tokens ?? 0, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens ?? 0 }, cost: 0, contextUsage: { tokens, contextWindow: window, percent: tokens === null ? null : (tokens / window) * 100 } };
+}
+/** What the main process pushes after it refreshed pi's state (and, after a turn or compaction, the stats). */
+const pushState = (s: MockSession) => emit('session.state', { sessionId: s.summary.id, state: piState(s) });
+const pushStats = (s: MockSession) => emit('session.stats', { sessionId: s.summary.id, stats: statsOf(s) });
+
+/** Replays the recorded turn into a session, with the user's text and fresh ids and times. */
+async function replay(s: MockSession, text: string): Promise<void> {
+  const n = ++s.turns;
+  const firstUserTs = (REC.events.find((e) => e.type === 'message_start' && (e as { message: AgentMessage }).message.role === 'user') as { message: { timestamp: number } }).message.timestamp;
+  const shift = Date.now() - firstUserTs;
+  // The recording starts from an empty session: grow its usage by the context this session already
+  // has, so the context meter behaves as with a real provider (each request sees the whole history).
+  const firstTotal = REC.entries.entries.map((e) => (e.type === 'message' ? (e as { message: AgentMessage }).message : null)).find((m) => m?.role === 'assistant')?.usage?.totalTokens ?? 0;
+  const grow = Math.max(0, (branchContext(s) ?? 0) + Math.ceil(text.length / 4) - firstTotal);
+  const revive = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/call_([a-z]+)_(\d+)/g, `call_$1_$2_r${n}${s.summary.id.slice(-4)}`), (k, v) => {
+    if (k === 'timestamp' && typeof v === 'number') return v + shift;
+    if (k === 'timestamp' && typeof v === 'string' && /^\d{4}-/.test(v)) return new Date(Date.parse(v) + shift).toISOString();
+    if (k === 'text' && v === REC.prompt) return text;
+    if ((k === 'totalTokens' || k === 'input') && typeof v === 'number' && v > 0) return v + grow;
+    return v;
+  }) as T;
+  const events = revive(REC.events);
+  let stopped = false;
+  s.abort = () => { stopped = true; };
+  setStatus(s, 'streaming');
+  if (/dialog/i.test(text)) {
+    emit('pi.event', { sessionId: s.summary.id, event: { type: 'extension_ui_request', id: `ui-${n}`, method: 'select', title: 'Allow the agent to run npm install?', options: ['Allow', 'Block'] } });
+    await sleep(400);
+  }
+  for (const event of events) {
+    if (stopped) break;
+    const ev = event as { type: string; assistantMessageEvent?: { type: string } };
+    const delay = ev.type === 'message_update' ? (ev.assistantMessageEvent?.type.endsWith('_delta') ? 45 : 15) : ev.type === 'tool_execution_start' ? 500 : ev.type === 'message_start' ? 120 : 10;
+    await sleep(delay);
+    if (/fail/i.test(text) && ev.type === 'message_start' && (event as { message: AgentMessage }).message.role === 'assistant') {
+      emit('pi.event', { sessionId: s.summary.id, event });
+      await sleep(300);
+      emit('pi.event', { sessionId: s.summary.id, event: { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: '401: {"message":"Invalid API key","type":"invalid_request_error"}' } } });
+      break;
+    }
+    if (/crash/i.test(text) && ev.type === 'tool_execution_start') {
+      setStatus(s, 'stopped');
+      emit('pi.crashed', { sessionId: s.summary.id, code: null, signal: 'SIGKILL', stderr: '' });
+      s.abort = null;
+      return;
+    }
+    if (ev.type === 'agent_settled') break;
+    emit('pi.event', { sessionId: s.summary.id, event });
+  }
+  const recordedTurn = revive(REC.entries.entries.slice(REC.entries.entries.findIndex((e) => roleOf(e) === 'user')));
+  const map = new Map<string, string>();
+  let parent = s.leafId;
+  const appended: SessionEntry[] = [];
+  for (const e of recordedTurn) {
+    if (stopped && appended.length > 0) break;
+    const id = entryId();
+    map.set(e.id, id);
+    appended.push({ ...e, id, parentId: appended.length === 0 ? parent : (e.parentId ? map.get(e.parentId) ?? parent : parent) } as SessionEntry);
+    parent = id;
+  }
+  s.entries = [...s.entries, ...appended];
+  s.leafId = parent;
+  if (!stopped && !/fail/i.test(text)) s.checkpoints = revive(REC.checkpoints).map((c) => ({ ...c, store: s.summary.id }));
+  s.summary = { ...s.summary, persisted: true, title: s.summary.title || text, firstMessage: s.summary.firstMessage ?? text, messageCount: s.entries.filter((e) => e.type === 'message').length, modifiedAt: new Date().toISOString() };
+  s.abort = null;
+  emit('pi.event', { sessionId: s.summary.id, event: { type: 'agent_settled', aborted: stopped } });
+  setStatus(s, 'idle');
+  pushState(s);
+  pushStats(s);
+  emit('sessions.changed', {});
+}
+
+function create(cwd: string, kind: 'project' | 'chat'): MockSession {
+  const s = addSession({ title: '', cwd, kind, minutesAgo: 0 });
+  s.summary = { ...s.summary, persisted: false, firstMessage: null, status: 'idle' };
+  s.model = settings.defaultModel;
+  s.level = settings.defaultEffort;
+  return s;
+}
+
+type Handler<K extends CallName> = (arg: CallArg<K>) => Result<CallResult<K>> | Promise<Result<CallResult<K>>>;
+const need = (id: string) => sessions.get(id);
+const handlers: { [K in CallName]: Handler<K> } = {
+  'system.info': () => ok({
+    platform: 'darwin', arch: 'arm64', appVersion: '0.0.0 (mock)', piVersion: '1.6.0', versions: { electron: '45.5.0', chrome: '—', node: '—' }, dataDir: '/home/demo/.nullcode',
+    gitBash: params.has('nobash') ? { status: 'missing', installUrl: GIT_FOR_WINDOWS_URL, searched: [] } : { status: 'not-needed' }, tools: { fd: true, rg: true },
+  }),
+  'system.revealDataFolder': () => ok(null),
+  'system.openExternal': ({ url }) => {
+    console.log(`[mock] open ${url}`);
+    return ok(null);
+  },
+  'clipboard.writeText': async ({ text }) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return ok(null);
+    } catch (error) {
+      return fail('internal', `clipboard: ${errorMessage(error)}`);
+    }
+  },
+  'sessions.list': () => ok({ sessions: [...sessions.values()].map((s) => s.summary).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)), projects: projects() }),
+  'sessions.search': ({ query, limit }) => {
+    const q = query.toLowerCase();
+    const hits = [];
+    for (const s of sessions.values()) {
+      if (s.summary.title.toLowerCase().includes(q)) { hits.push({ sessionId: s.summary.id, title: s.summary.title, snippet: s.summary.title, field: 'title' as const }); continue; }
+      for (const e of branchOf(s)) {
+        const t = textOf(e);
+        const at = t.toLowerCase().indexOf(q);
+        if (at < 0) continue;
+        hits.push({ sessionId: s.summary.id, title: s.summary.title, snippet: `${at > 40 ? '…' : ''}${t.slice(Math.max(0, at - 40), at + q.length + 100).replace(/\s+/g, ' ')}…`, field: 'text' as const });
+        break;
+      }
+    }
+    return ok(hits.slice(0, limit ?? 50));
+  },
+  'sessions.open': async ({ sessionId }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', `session ${sessionId} not found`);
+    await sleep(150);
+    if (s.summary.status === 'stopped') setStatus(s, 'idle');
+    return ok(opened(s));
+  },
+  'sessions.create': async ({ projectPath }) => {
+    await sleep(200);
+    if (!settings.projects.includes(projectPath)) settings = { ...settings, projects: [projectPath, ...settings.projects] };
+    return ok(opened(create(projectPath, 'project')));
+  },
+  'sessions.createChat': async () => {
+    await sleep(200);
+    return ok(opened(create(`/home/demo/.nullcode/chats/${uuid().slice(-8)}`, 'chat')));
+  },
+  'sessions.close': ({ sessionId }) => {
+    const s = need(sessionId);
+    if (s && !s.summary.persisted) sessions.delete(sessionId);
+    return ok(null);
+  },
+  'sessions.rename': ({ sessionId, name }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    s.summary = { ...s.summary, name, title: name };
+    emit('sessions.changed', {});
+    return ok(null);
+  },
+  'sessions.fork': async ({ sessionId, entryId: target }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    const plan = planFork(s.entries, s.leafId, target);
+    if (plan.mode === 'error') return fail(plan.error.code, plan.error.message);
+    const branch = branchOf(s);
+    const cut = plan.mode === 'fork' ? branch.findIndex((e) => e.id === plan.entryId) : branch.length;
+    const prefill = plan.mode === 'fork' && plan.prefill ? textOf(branch[cut]!) : null;
+    const mode = plan.mode;
+    await sleep(200);
+    const f = addSession({ title: s.summary.title, cwd: s.summary.cwd, kind: s.summary.kind, parentId: s.summary.id, minutesAgo: 0, base: branch.slice(0, cut), checkpoints: s.checkpoints });
+    f.summary = { ...f.summary, status: 'idle', firstMessage: s.summary.firstMessage };
+    emit('session.replaced', { previousId: s.summary.id, sessionId: f.summary.id, reason: mode });
+    setStatus(s, 'stopped');
+    pushState(f);
+    return ok({ ...opened(f), mode, prefill, parentId: s.summary.id });
+  },
+  'sessions.entries': ({ sessionId, since }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    if (since === undefined) return ok({ entries: s.entries, leafId: s.leafId });
+    const at = s.entries.findIndex((e) => e.id === since);
+    return at < 0 ? fail('pi-error', `get_entries: Entry not found: ${since}`) : ok({ entries: s.entries.slice(at + 1), leafId: s.leafId });
+  },
+  'turn.prompt': ({ sessionId, text, attachments }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    if (!key) return fail('no-api-key', `No API key for ${PROVIDER}`, { provider: PROVIDER });
+    if (s.abort) return ok({ disposition: 'queued' as const });
+    const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
+    void replay(s, blocks + text);
+    return ok({ disposition: 'started' as const });
+  },
+  'turn.abort': ({ sessionId }) => {
+    need(sessionId)?.abort?.();
+    return ok(null);
+  },
+  'turn.compact': async ({ sessionId }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    emit('pi.event', { sessionId, event: { type: 'compaction_start', reason: 'manual' } });
+    await sleep(900);
+    const summary = '## Goal\nAdd a testing section to the README.\n\n## Done\n- `docs/testing.md` written\n- README links to it';
+    emit('pi.event', { sessionId, event: { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, result: { summary, firstKeptEntryId: s.leafId, tokensBefore: 8812, estimatedTokensAfter: 1904 } } });
+    const e = { type: 'compaction', id: entryId(), parentId: s.leafId, timestamp: new Date().toISOString(), summary, firstKeptEntryId: s.leafId ?? '', tokensBefore: 8812 } as SessionEntry;
+    s.entries = [...s.entries, e];
+    s.leafId = e.id;
+    pushStats(s);
+    return ok(null);
+  },
+  'turn.setModel': ({ sessionId, modelId }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    s.model = modelId;
+    pushState(s);
+    return ok(piState(s));
+  },
+  'turn.setEffort': ({ sessionId, level }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    s.level = level;
+    pushState(s);
+    return ok(piState(s));
+  },
+  'turn.state': ({ sessionId }) => {
+    const s = need(sessionId);
+    return s ? ok(piState(s, !!s.abort)) : fail('not-found', 'no session');
+  },
+  'turn.stats': ({ sessionId }) => {
+    const s = need(sessionId);
+    return s ? ok(statsOf(s)) : fail('not-found', 'no session');
+  },
+  'turn.commands': () => ok(COMMANDS),
+  'turn.respondUi': () => ok(null),
+  'models.list': () => ok(catalog),
+  'models.refresh': async () => {
+    await sleep(500);
+    return ok(catalog);
+  },
+  'secrets.status': () => ok(secretsStatus()),
+  'secrets.set': async ({ key: value }) => {
+    await sleep(200);
+    key = { last4: value.slice(-4), savedAt: new Date().toISOString() };
+    return ok(secretsStatus());
+  },
+  'secrets.remove': () => {
+    key = null;
+    return ok(secretsStatus());
+  },
+  'settings.get': () => ok(settings),
+  'settings.set': (patch) => {
+    settings = { ...settings, ...patch } as AppSettings;
+    return ok(settings);
+  },
+  'agentSettings.get': () => ok({ values: agent, defaults: AGENT_DEFAULTS }),
+  'agentSettings.set': (patch) => {
+    agent = { ...agent, ...patch } as AgentSettings;
+    return ok({ values: agent, defaults: AGENT_DEFAULTS });
+  },
+  'agentSettings.reset': () => {
+    agent = { ...AGENT_DEFAULTS };
+    return ok({ values: agent, defaults: AGENT_DEFAULTS });
+  },
+  'projects.list': () => ok(projects()),
+  'projects.pick': () => {
+    const p = '/home/demo/new-project';
+    if (!settings.projects.includes(p)) settings = { ...settings, projects: [p, ...settings.projects] };
+    return ok(projectInfo(p));
+  },
+  'projects.setTrust': ({ path, trusted }) => {
+    settings = { ...settings, trust: { ...settings.trust, [path]: trusted ? 'trusted' : 'denied' } };
+    return ok(projectInfo(path));
+  },
+  'files.list': ({ query, limit }) => {
+    // The candidates fd would find for src/main/files.ts (top level, folder children, or name matches anywhere), ranked the same way.
+    const { dir, rest } = splitQuery(query ?? '');
+    const candidates = FILES.filter((p) => (dir ? parentOf(p) === dir : rest ? true : parentOf(p) === '') && fuzzyMatch(lastSegment(p), rest)).map((p) => ({ path: p, dir: p.endsWith('/') }));
+    return ok({ entries: rankEntries(candidates, rest, limit ?? 50), truncated: false });
+  },
+  'files.pickAttachments': () => ok([{ token: '0b6e1c3a-6d1f-4c6e-9a51-2f0d7c9e1a11', name: 'screenshot.png', size: 48213, kind: 'image' as const, mimeType: 'image/png' }]),
+  'files.discardAttachment': () => ok(null),
+  'checkpoints.list': ({ sessionId }) => ok(need(sessionId)?.checkpoints ?? []),
+  'checkpoints.revert': ({ sessionId, path, force }) => {
+    const s = need(sessionId);
+    const cp = s?.checkpoints.find((c) => c.path === path && c.latest && !c.reverted);
+    if (!s || !cp) return fail('not-found', 'nothing to revert');
+    if (params.has('conflict') && !force) return fail('conflict', `${path} changed since the checkpoint`);
+    s.checkpoints = s.checkpoints.map((c) => (c === cp ? { ...c, reverted: true, latest: false } : c));
+    const older = [...s.checkpoints].reverse().find((c) => c.path === path && !c.reverted);
+    if (older) s.checkpoints = s.checkpoints.map((c) => (c === older ? { ...c, latest: true } : c));
+    return ok({ checkpoint: { ...cp, reverted: true }, restored: cp.existed ? 'written' as const : 'deleted' as const });
+  },
+  'checkpoints.content': ({ checkpointId }) => {
+    const base = checkpointId.replace(/_r\d+.*$/, '');
+    const c = REC.contents[base];
+    return c ? ok(c) : fail('not-found', 'no checkpoint');
+  },
+};
+
+function secretsStatus(): SecretsStatus {
+  return {
+    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: !!key,
+    providers: KEY_PROVIDERS.map((p) => {
+      const saved = p.id === PROVIDER ? key : null;
+      return { ...p, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+    }),
+  };
+}
+
+/** Installs the mock as `window.nullcode`. */
+export function installMockBridge(): void {
+  const bridge: NullcodeBridge = {
+    ready: (payload) => { console.log(`[mock] ready in ${Math.round(payload.elapsedMs)} ms`); },
+    call: (async (name: CallName, arg?: unknown) => {
+      const handler = handlers[name] as ((a: unknown) => Result<unknown> | Promise<Result<unknown>>) | undefined;
+      if (!handler) throw new Error(`unknown call ${name}`);
+      await new Promise((r) => setTimeout(r, 15));
+      return handler(arg ?? {});
+    }) as NullcodeBridge['call'],
+    on: (name, listener) => events.on(name, listener),
+  };
+  Object.defineProperty(window, 'nullcode', { value: bridge, configurable: false });
+}

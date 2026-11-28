@@ -1,0 +1,202 @@
+/**
+ * Wires the main-process backend inside Electron: data paths, stores, model catalog, session
+ * index, pi host and sessions, the bridge's IPC handlers and event forwarding, and cleanup on quit.
+ * The IPC handlers are registered at once and wait for the services, so the window can open while
+ * the stores load (independent loads run concurrently).
+ */
+import { app, clipboard, dialog, ipcMain, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { PROVIDER, type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
+import { errorMessage, fail } from '../shared/errors.ts';
+import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
+import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
+import { ModelCatalog } from './catalog/catalog.ts';
+import { CheckpointService } from './checkpoints.ts';
+import { FileService } from './files.ts';
+import { detectGitBash } from './git-bash.ts';
+import { appResources, dataPaths, findPackageFile } from './paths.ts';
+import { PiHost } from './pi/host.ts';
+import { backendName, SecretStore } from './secrets.ts';
+import { SessionIndex } from './sessions/session-index.ts';
+import { SessionService } from './sessions/service.ts';
+import { AppSettingsStore } from './settings.ts';
+
+/** What `startBackend` needs from index.ts. */
+export interface BackendOptions {
+  /** Build output root (out/). */
+  outDir: string;
+  /** The window that receives events (may change; null while closed). */
+  window: () => BrowserWindow | null;
+  /** Throws unless the IPC sender is the app's own top-level page. */
+  assertTrustedSender: (event: IpcMainInvokeEvent) => void;
+  /** Fetch the model list once at startup (off in smoke and e2e runs, which stay offline). */
+  fetchCatalogAtStart: boolean;
+  /** Accept `http://127.0.0.1` model base URLs from the catalog cache (e2e runs against a local fake server). */
+  allowLoopbackHttp: boolean;
+}
+
+/** Running backend. */
+export interface Backend {
+  /** Resolves once every service is up; rejects when startup failed (calls then answer `internal`). */
+  ready: Promise<void>;
+  /** Whether an OpenCode key is saved or in the environment. */
+  hasKey(): Promise<boolean>;
+  /** Stops every pi process. */
+  shutdown(): Promise<void>;
+}
+
+interface Services {
+  handlers: Handlers;
+  secrets: SecretStore;
+  index: SessionIndex;
+  sessions: SessionService;
+}
+
+/**
+ * Registers the IPC handlers and starts the services behind them.
+ * @param options See `BackendOptions`.
+ * @returns Handles for readiness and shutdown.
+ */
+export function startBackend(options: BackendOptions): Backend {
+  const started = startServices(options);
+  for (const name of CALL_NAMES) {
+    ipcMain.handle(callChannel(name), async (event, arg: unknown) => {
+      options.assertTrustedSender(event);
+      let services: Services;
+      try {
+        services = await started;
+      } catch (error) {
+        return fail('internal', `the backend failed to start: ${errorMessage(error)}`);
+      }
+      return dispatch(services.handlers[name] as Handler<unknown>, arg);
+    });
+  }
+  return {
+    ready: started.then(() => undefined),
+    hasKey: async () => (await started).secrets.hasKey(PROVIDER),
+    shutdown: async () => {
+      const services = await started.catch(() => null);
+      if (!services) return;
+      services.index.close();
+      await services.sessions.shutdown();
+    },
+  };
+}
+
+async function startServices(options: BackendOptions): Promise<Services> {
+  const paths = dataPaths(app.getPath('userData'));
+  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.checkpointsDir].map((dir) => mkdir(dir, { recursive: true })));
+  const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
+  const resources = appResources({ outDir: options.outDir, resourcesDir });
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const fdPath = resources.binDir && existsSync(path.join(resources.binDir, `fd${exe}`)) ? path.join(resources.binDir, `fd${exe}`) : null;
+  const rgPresent = !!resources.binDir && existsSync(path.join(resources.binDir, `rg${exe}`));
+  const piVersion = readPiVersion(resources.piPackageDir);
+
+  const settings = new AppSettingsStore(paths.appSettingsFile, app.getLocale().toLowerCase().startsWith('ru') ? 'ru' : 'en');
+  const secrets = new SecretStore(
+    paths.secretsFile,
+    {
+      isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+      encryptString: (plain) => safeStorage.encryptStringAsync(plain),
+      decryptString: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+      backend: () => backendName(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined),
+    },
+    process.env,
+  );
+  const catalog = new ModelCatalog({
+    cacheFile: paths.catalogCacheFile,
+    modelsJsonFile: path.join(paths.agentDir, 'models.json'),
+    builtinsFile: findPackageFile(resources.piPackageDir, '@earendil-works/pi-ai', 'dist/providers/data/opencode-go.json'),
+    fetch: (url, init) => net.fetch(url, init),
+    allowLoopbackHttp: options.allowLoopbackHttp,
+  });
+  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir);
+  await Promise.all([settings.load(), secrets.load(), catalog.init(), index.refresh()]);
+  await index.watch();
+
+  const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
+  const host = new PiHost();
+  const files = new FileService(fdPath);
+  const sessions = new SessionService({
+    host,
+    index,
+    settings,
+    files,
+    secrets,
+    catalog,
+    gitBash,
+    paths,
+    resources,
+    nodePath: process.execPath,
+    baseEnv: process.env,
+    platform: process.platform,
+  });
+  await sessions.syncPiSettings();
+  const checkpoints = new CheckpointService(paths.checkpointsDir, (id) => sessions.ensure(id));
+
+  const systemInfo = (): SystemInfo => ({
+    platform: process.platform,
+    arch: process.arch,
+    appVersion: app.getVersion(),
+    piVersion,
+    versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
+    dataDir: paths.userData,
+    gitBash: gitBash(),
+    tools: { fd: fdPath !== null, rg: rgPresent },
+  });
+
+  const pick = async (properties: NonNullable<Electron.OpenDialogOptions['properties']>) => {
+    const win = options.window();
+    const result = win ? await dialog.showOpenDialog(win, { properties }) : await dialog.showOpenDialog({ properties });
+    return result.canceled ? [] : result.filePaths;
+  };
+  const handlers = createHandlers({
+    sessions,
+    index,
+    settings,
+    secrets,
+    catalog,
+    files,
+    checkpoints,
+    systemInfo,
+    pickFolder: async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null,
+    pickFiles: () => pick(['openFile', 'multiSelections']),
+    revealDataFolder: async () => {
+      const error = await shell.openPath(paths.userData);
+      if (error) throw new Error(error);
+    },
+    openExternal: (url) => shell.openExternal(url),
+    writeClipboard: (text) => clipboard.writeText(text),
+  });
+
+  const send = <K extends EventName>(name: K, payload: EventMap[K]) => {
+    const win = options.window();
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.event, { name, payload });
+  };
+  for (const name of EVENT_NAMES) {
+    if (name === 'catalog.updated') continue;
+    sessions.on(name, (payload) => send(name, payload as EventMap[typeof name]));
+  }
+  catalog.on('updated', (state) => send('catalog.updated', state));
+
+  // A changed models.json restarts pi processes through the catalog's `modelsJsonChanged` event.
+  if (options.fetchCatalogAtStart) void catalog.refresh();
+
+  // Last resort if the process exits without the async shutdown (crash in main, app.exit).
+  process.on('exit', () => host.killAllSync());
+
+  return { handlers, secrets, index, sessions };
+}
+
+function readPiVersion(packageDir: string): string {
+  try {
+    const value = JSON.parse(readFileSync(path.join(packageDir, 'package.json'), 'utf8')) as { version?: unknown };
+    return typeof value.version === 'string' ? value.version : 'unknown';
+  } catch {
+    // Unusual install layout: the version is informational only.
+    return 'unknown';
+  }
+}

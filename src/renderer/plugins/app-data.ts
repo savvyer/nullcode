@@ -1,0 +1,63 @@
+/**
+ * Core plugin `app-data`: app settings, key status, the model catalog and system facts, loaded
+ * at startup and kept current (`catalog.updated`). Owns the UI locale's source of truth
+ * (`settings.language`).
+ */
+import { computed, signal } from '@preact/signals';
+import type { AppSettings, CatalogState, SecretsStatus, SystemInfo } from '../../shared/api.ts';
+import { call, onEvent } from '../bridge.ts';
+import { locale, T } from '../i18n.ts';
+import type { PluginDef } from '../kernel.ts';
+import type { AppService } from '../types.ts';
+import { G } from './groups.ts';
+
+export const appData: PluginDef = {
+  id: 'app-data',
+  name: T('Данные приложения', 'App data'),
+  group: G.core,
+  required: true,
+  desc: T('Настройки, состояние ключей, список моделей и сведения о системе из основного процесса.', 'Settings, key status, the model list and system facts from the main process.'),
+  apply(ctx) {
+    const settings = signal<AppSettings | null>(null);
+    const secrets = signal<SecretsStatus | null>(null);
+    const catalog = signal<CatalogState | null>(null);
+    const system = signal<SystemInfo | null>(null);
+    const hasKey = computed(() => secrets.value?.hasKey ?? false);
+    const svc: AppService = {
+      settings,
+      secrets,
+      catalog,
+      system,
+      hasKey,
+      async load() {
+        const [s, k, m, i] = await Promise.all([call('settings.get'), call('secrets.status'), call('models.list'), call('system.info')]);
+        if (s.ok) {
+          settings.value = s.value;
+          locale.value = s.value.language;
+        }
+        if (k.ok) secrets.value = k.value;
+        if (m.ok) catalog.value = m.value;
+        if (i.ok) system.value = i.value;
+      },
+      async setSettings(patch) {
+        const r = await call('settings.set', patch);
+        if (r.ok) settings.value = r.value;
+      },
+      async refreshSecrets() {
+        const r = await call('secrets.status');
+        if (r.ok) secrets.value = r.value;
+      },
+      async refreshModels() {
+        const r = await call('models.refresh');
+        if (r.ok) {
+          catalog.value = r.value;
+          return r.value.error;
+        }
+        return r.error;
+      },
+      model: (id) => (id ? catalog.value?.models.find((m) => m.id === id) : undefined),
+    };
+    ctx.provide('app', svc);
+    ctx.effect(() => onEvent('catalog.updated', (state) => { catalog.value = state; }));
+  },
+};

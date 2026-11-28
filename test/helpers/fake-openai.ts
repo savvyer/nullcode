@@ -1,0 +1,160 @@
+/**
+ * A local OpenAI chat-completions server for driving the real pi in tests (no network, no key).
+ * Answers every POST /v1/chat/completions with a streamed reply chosen from the conversation:
+ * - a user message containing `SCENARIO_EDIT`: a `write` call, then an `edit` call, then text;
+ * - a user message containing `SCENARIO_ENV`: a `bash` call printing the tool environment, then text;
+ * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
+ * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
+ * - anything else: a short text reply.
+ * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the
+ * context grows with the conversation.
+ */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { text as readBody } from 'node:stream/consumers';
+import { messageText as textOf } from '../../src/shared/pi-types.ts';
+
+interface ChatMessage { role: string; content?: unknown; tool_calls?: unknown[] }
+
+export interface FakeServer {
+  url: string;
+  /** Request bodies in arrival order, with the request's `Authorization` header. */
+  requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined }>;
+  /** Replies waiting for `release()`. */
+  readonly held: number;
+  /** Lets every held reply continue. */
+  release(): void;
+  close(): Promise<void>;
+}
+
+/** Splits text into word-sized stream deltas. */
+function words(text: string): string[] {
+  return text.match(/\S+\s*|\s+/g) ?? [];
+}
+
+/**
+ * Steps of the `SCENARIO_DEMO` turn (scripts/record-mock-session.ts records it for the renderer
+ * mock): thinking, a bash call, a read, a write, an edit, then a Markdown answer. Step n answers
+ * the request that already carries n tool results.
+ */
+const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: string; args: Record<string, unknown> } }> = [
+  {
+    thinking: 'The user wants a section about running tests. First I should see what the project contains and how tests are started.',
+    text: 'Let me look at the project first.',
+    tool: { name: 'bash', args: { command: 'ls -1 && cat package.json' } },
+  },
+  { tool: { name: 'read', args: { path: 'README.md' } } },
+  {
+    thinking: 'Tests run with `node --test`. I will write a short testing guide and link it from the README.',
+    tool: { name: 'write', args: { path: 'docs/testing.md', content: '# Testing\n\nRun every test:\n\n```sh\nnpm test\n```\n\nRun one file:\n\n```sh\nnode --test test/notes.test.js\n```\n' } },
+  },
+  { tool: { name: 'edit', args: { path: 'README.md', edits: [{ oldText: '## Usage\n', newText: '## Usage\n\nSee [docs/testing.md](docs/testing.md) for running the tests.\n' }] } } },
+  {
+    text: 'Done. What changed:\n\n- **docs/testing.md**: a new guide with `npm test` and how to run a single file.\n- **README.md**: the *Usage* section links to the guide.\n\nRun the tests:\n\n```sh\nnpm test\n```\n\nNothing else was touched.',
+  },
+];
+
+/** Starts the server on 127.0.0.1 with a random port. */
+export async function startFakeOpenAI(): Promise<FakeServer> {
+  const requests: FakeServer['requests'] = [];
+  let holds: Array<() => void> = [];
+  const server: Server = createServer(async (req, res) => {
+    if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const raw = await readBody(req);
+    const body = JSON.parse(raw) as { model: string; messages: ChatMessage[] };
+    requests.push({ ...body, authorization: req.headers.authorization });
+    const firstUser = body.messages.find((m) => m.role === 'user');
+    const toolResults = body.messages.filter((m) => m.role === 'tool').length;
+    const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
+    const envScenario = textOf(firstUser?.content).includes('SCENARIO_ENV');
+    const keyScenario = textOf(firstUser?.content).includes('SCENARIO_KEYENV');
+    const id = `chatcmpl-${requests.length}`;
+    const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
+      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    if (textOf(firstUser?.content).includes('SCENARIO_HOLD')) await new Promise<void>((resolve) => holds.push(resolve));
+    let written = 0;
+    const write = res.write.bind(res);
+    res.write = ((data: string) => { written += data.length; return write(data); }) as typeof res.write;
+    const toolCall = (callId: string, name: string, args: unknown) =>
+      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+    const demo = textOf(firstUser?.content).includes('SCENARIO_DEMO') ? DEMO_STEPS[Math.min(toolResults, DEMO_STEPS.length - 1)] : undefined;
+    if (demo) {
+      for (const part of words(demo.thinking ?? '')) res.write(chunk({ role: 'assistant', reasoning_content: part }));
+      for (const part of words(demo.text ?? '')) res.write(chunk({ role: 'assistant', content: part }));
+      if (demo.tool) res.write(toolCall(`call_${demo.tool.name}_${toolResults}`, demo.tool.name, demo.tool.args));
+      res.write(chunk({}, demo.tool ? 'tool_calls' : 'stop'));
+    } else if (keyScenario && toolResults === 0) {
+      res.write(toolCall('call_bash_key', 'bash', { command: 'env; echo "K=${OPENCODE_API_KEY:-unset}"' }));
+      res.write(chunk({}, 'tool_calls'));
+    } else if (envScenario && toolResults === 0) {
+      res.write(toolCall('call_bash_0', 'bash', { command: 'echo "E=${ELECTRON_RUN_AS_NODE:-unset} P=$PATH"' }));
+      res.write(chunk({}, 'tool_calls'));
+    } else if (scenario && toolResults === 0) {
+      res.write(toolCall('call_write_0', 'write', { path: 'hello.txt', content: 'hello world\n' }));
+      res.write(chunk({}, 'tool_calls'));
+    } else if (scenario && toolResults === 1) {
+      res.write(toolCall('call_edit_1', 'edit', { path: 'hello.txt', edits: [{ oldText: 'hello world', newText: 'hello pi' }] }));
+      res.write(chunk({}, 'tool_calls'));
+    } else {
+      res.write(chunk({ role: 'assistant', content: scenario ? 'Edited.' : 'Hello from fake.' }));
+      res.write(chunk({}, 'stop'));
+    }
+    const promptTokens = Math.ceil(raw.length / 4);
+    const completionTokens = Math.max(1, Math.ceil(written / 40));
+    res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens } })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/v1`,
+    requests,
+    get held() {
+      return holds.length;
+    },
+    release() {
+      for (const go of holds) go();
+      holds = [];
+    },
+    close: () => new Promise((resolve) => {
+      for (const go of holds) go();
+      holds = [];
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+/**
+ * models.json content that adds one fake model to the opencode-go provider.
+ * @param baseUrl The fake server's URL.
+ * @param model Id and name (default `nc-test`); `reasoning` makes the server's `reasoning_content`
+ *   thinking blocks (with low/high/max effort levels) and accepts images.
+ */
+export function fakeModelsJson(baseUrl: string, model: { id?: string; name?: string; reasoning?: boolean } = {}): string {
+  const reasoning = model.reasoning === true;
+  return JSON.stringify({
+    providers: {
+      'opencode-go': {
+        modelOverrides: {},
+        models: [{
+          id: model.id ?? 'nc-test',
+          name: model.name ?? 'nullcode test model',
+          api: 'openai-completions',
+          baseUrl,
+          reasoning,
+          ...(reasoning ? { thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' } } : {}),
+          input: reasoning ? ['text', 'image'] : ['text'],
+          contextWindow: 262144,
+          maxTokens: 32768,
+          cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 },
+          compat: { supportsStore: false, maxTokensField: 'max_tokens' },
+        }],
+      },
+    },
+  });
+}

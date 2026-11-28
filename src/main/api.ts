@@ -1,0 +1,216 @@
+/**
+ * Bridge call handlers. Each handler pairs a `Check` for its untrusted argument with the code that
+ * runs on the validated value; `dispatch` always validates before running, and turns `AppFailure`
+ * into a typed `Result` (unexpected exceptions become `internal`). Handlers only validate and call
+ * the services: what a settings, key or trust change needs (pi restarts, settings sync) follows
+ * from the stores' change events in `SessionService`. Electron-only actions (dialogs, revealing a
+ * folder) are injected, so this module has no `electron` import.
+ */
+import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo } from '../shared/api.ts';
+import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
+import type { CheckpointService } from './checkpoints.ts';
+import type { FileService } from './files.ts';
+import { ProjectRegistry } from './projects.ts';
+import type { SecretStore } from './secrets.ts';
+import type { SessionIndex } from './sessions/session-index.ts';
+import type { SessionService } from './sessions/service.ts';
+import type { AppSettingsStore } from './settings.ts';
+import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, modelId, none, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
+
+/** Services and host actions the handlers use. */
+export interface ApiDeps {
+  sessions: SessionService;
+  index: SessionIndex;
+  settings: AppSettingsStore;
+  secrets: SecretStore;
+  catalog: { state: CatalogState; refresh(): Promise<{ state: CatalogState; changed: boolean }> };
+  files: FileService;
+  checkpoints: CheckpointService;
+  systemInfo: () => SystemInfo;
+  /** System folder dialog; null when cancelled. */
+  pickFolder: () => Promise<string | null>;
+  /** System file dialog; [] when cancelled. */
+  pickFiles: () => Promise<string[]>;
+  revealDataFolder: () => Promise<void>;
+  /** Opens a URL in the default browser (called only with an `EXTERNAL_URLS` entry). */
+  openExternal: (url: string) => Promise<void>;
+  /** Writes the system clipboard. */
+  writeClipboard: (text: string) => Promise<void>;
+}
+
+/** One bridge call: the argument check and the code that runs on the checked value. */
+export interface Handler<R> {
+  check: Check<unknown>;
+  run(arg: never): Promise<R>;
+}
+
+/** Every handler, by call name. */
+export type Handlers = { [K in CallName]: Handler<CallResult<K>> };
+
+/** Pairs a check with its handler, typing `run`'s argument from the check. */
+function on<A, R>(check: Check<A>, run: (arg: A) => Promise<R>): Handler<R> {
+  return { check, run };
+}
+
+const attachment = variant('kind', {
+  upload: obj({ kind: oneOf(['upload'] as const), token: str({ max: 64, pattern: /^[0-9a-f-]{36}$/ }) }),
+  file: obj({ kind: oneOf(['file'] as const), path: str({ min: 1, max: 4096 }) }),
+  chat: obj({ kind: oneOf(['chat'] as const), sessionId }),
+});
+
+const modelChoice = { modelId: optional(modelId), effort: optional(thinkingLevel) };
+const agentPatch = patchOf(AGENT_FIELDS);
+
+/**
+ * Creates every handler.
+ * @param d Dependencies.
+ * @returns Handlers by call name.
+ */
+export function createHandlers(d: ApiDeps): Handlers {
+  const projects = new ProjectRegistry(d.settings, d.index);
+  /** A project folder the user picked or that has sessions. */
+  const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
+  const session = obj({ sessionId });
+  const agentState = () => ({ values: d.settings.agent(), defaults: { ...AGENT_DEFAULTS } });
+
+  return {
+    'system.info': on(none, async () => d.systemInfo()),
+    'system.revealDataFolder': on(none, async () => {
+      await d.revealDataFolder();
+      return null;
+    }),
+    'system.openExternal': on(obj({ url: oneOf(EXTERNAL_URLS) }), async ({ url }) => {
+      await d.openExternal(url);
+      return null;
+    }),
+    'clipboard.writeText': on(obj({ text: str({ max: CLIPBOARD_MAX_CHARS }) }), async ({ text }) => {
+      await d.writeClipboard(text);
+      return null;
+    }),
+
+    'sessions.list': on(none, async () => ({ sessions: d.sessions.list(), projects: await projects.infos() })),
+    'sessions.search': on(obj({ query: str({ max: 500 }), limit: optional(int(1, 200)) }), async (a) => d.index.search(a.query, a.limit ?? 50)),
+    'sessions.open': on(session, async (a) => d.sessions.open(a.sessionId)),
+    'sessions.create': on(obj({ projectPath: knownProject, ...modelChoice }), async ({ projectPath, ...model }) => d.sessions.create(projectPath, model)),
+    'sessions.createChat': on((value, name) => obj(modelChoice)(value ?? {}, name), async (model) => d.sessions.createChat(model)),
+    'sessions.close': on(session, async (a) => {
+      await d.sessions.close(a.sessionId);
+      return null;
+    }),
+    'sessions.rename': on(obj({ sessionId, name: str({ min: 1, max: 200, trim: true }) }), async (a) => {
+      await d.sessions.rename(a.sessionId, a.name);
+      return null;
+    }),
+    'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
+    'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
+
+    'turn.prompt': on(
+      obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)) }),
+      async (a) => {
+        if (!a.text.trim() && !a.attachments?.length) throw new AppFailure('invalid-argument', 'empty prompt');
+        return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? []);
+      },
+    ),
+    'turn.abort': on(session, async (a) => {
+      await d.sessions.abort(a.sessionId);
+      return null;
+    }),
+    'turn.compact': on(obj({ sessionId, instructions: optional(str({ max: 10_000 })) }), async (a) => {
+      await d.sessions.compact(a.sessionId, a.instructions);
+      return null;
+    }),
+    'turn.setModel': on(obj({ sessionId, modelId }), async (a) => d.sessions.setModel(a.sessionId, a.modelId)),
+    'turn.setEffort': on(obj({ sessionId, level: thinkingLevel }), async (a) => d.sessions.setEffort(a.sessionId, a.level)),
+    'turn.state': on(session, async (a) => d.sessions.state(a.sessionId)),
+    'turn.stats': on(session, async (a) => d.sessions.stats(a.sessionId)),
+    'turn.commands': on(session, async (a) => d.sessions.commands(a.sessionId)),
+    'turn.respondUi': on(
+      obj({ sessionId, id: str({ min: 1, max: 128 }), value: optional(str({ max: 1_000_000 })), confirmed: optional(bool), cancelled: optional(bool) }),
+      async ({ sessionId: target, ...response }) => {
+        d.sessions.respondUi(target, response);
+        return null;
+      },
+    ),
+
+    'models.list': on(none, async () => d.catalog.state),
+    'models.refresh': on(none, async () => (await d.catalog.refresh()).state),
+
+    'secrets.status': on(none, () => d.secrets.status()),
+    'secrets.set': on(obj({ provider: str({ max: 64 }), key: str({ min: 1, max: 512, trim: true }) }), async (a) => {
+      await d.secrets.set(a.provider, a.key);
+      return d.secrets.status();
+    }),
+    'secrets.remove': on(obj({ provider: str({ max: 64 }) }), async (a) => {
+      await d.secrets.remove(a.provider);
+      return d.secrets.status();
+    }),
+
+    'settings.get': on(none, async () => d.settings.get()),
+    'settings.set': on(patchOf(SETTINGS_FIELDS), (patch) => d.settings.update(patch)),
+    'agentSettings.get': on(none, async () => agentState()),
+    'agentSettings.set': on(agentPatch, async (patch) => {
+      await d.settings.updateAgent(patch);
+      return agentState();
+    }),
+    'agentSettings.reset': on(none, async () => {
+      await d.settings.updateAgent(null);
+      return agentState();
+    }),
+
+    'projects.list': on(none, () => projects.infos()),
+    'projects.pick': on(none, async () => {
+      const folder = await d.pickFolder();
+      if (!folder) return null;
+      return projects.info(projects.resolve(await d.settings.touchProject(folder)));
+    }),
+    'projects.setTrust': on(obj({ path: knownProject, trusted: bool }), async (a) => {
+      await d.settings.setTrust(a.path, a.trusted);
+      return projects.info(a.path);
+    }),
+
+    'files.list': on(obj({ projectPath: knownProject, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
+    'files.pickAttachments': on(none, async () => {
+      const files = await d.pickFiles();
+      if (files.length === 0) return [];
+      const { attachments, rejected } = await d.files.register(files);
+      if (attachments.length === 0 && rejected.length > 0) {
+        const first = rejected[0]!;
+        throw new AppFailure(first.reason === 'too-large' ? 'too-large' : 'unsupported-file', `${first.name}: ${first.reason}`);
+      }
+      return attachments;
+    }),
+    'files.discardAttachment': on(obj({ token: str({ max: 64 }) }), async (a) => {
+      d.files.discard(a.token);
+      return null;
+    }),
+
+    'checkpoints.list': on(session, async (a) => d.checkpoints.list(a.sessionId)),
+    'checkpoints.revert': on(obj({ sessionId, path: absPath, force: optional(bool) }), async (a) => d.checkpoints.revert(a.sessionId, a.path, a.force === true)),
+    'checkpoints.content': on(obj({ sessionId, checkpointId: str({ min: 1, max: 256 }) }), async (a) => d.checkpoints.content(a.sessionId, a.checkpointId)),
+  };
+}
+
+/**
+ * Runs code and converts failures to a `Result`.
+ * @param run The work.
+ * @returns `ok(value)` or a typed failure (`internal` for unexpected exceptions, which are logged).
+ */
+export async function toResult<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return ok(await run());
+  } catch (error) {
+    if (error instanceof AppFailure) return { ok: false, error: error.error };
+    console.error('nullcode: call failed', error);
+    return fail('internal', errorMessage(error));
+  }
+}
+
+/**
+ * Validates a raw IPC argument and runs a handler on it.
+ * @param handler One of `createHandlers`.
+ * @param arg The raw IPC argument.
+ * @returns `ok(value)` or a typed failure.
+ */
+export function dispatch<T>(handler: Handler<T>, arg: unknown): Promise<Result<T>> {
+  return toResult(() => handler.run(handler.check(arg, 'arg') as never));
+}

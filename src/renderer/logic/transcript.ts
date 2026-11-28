@@ -1,0 +1,660 @@
+/**
+ * Transcript model: the items the chat shows, built two ways.
+ *
+ * - `fromEntries` reads a session's saved entries (active branch from root to leaf): user
+ *   messages, assistant text and thinking, tool calls joined with their results, compactions,
+ *   provider errors. Items carry entry ids, which "Branch from here" needs.
+ * - `applyEvent` folds live pi events (src/main/pi/pi-rpc.md §4) into the same items while a turn
+ *   streams. Live events carry no entry ids, so the app rebuilds from entries once the turn settles.
+ *
+ * Pure and immutable: every change returns a new `Transcript`; unchanged items keep their
+ * identity, so the UI re-renders only what changed (a fold of many events copies the item array
+ * once; a rebuild reuses the items of entries it built before). Text the user sees is produced by
+ * the UI (items carry codes and data, not localized strings).
+ */
+import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
+import type { AppError } from '../../shared/errors.ts';
+import { activeBranch } from '../../shared/fork.ts';
+import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { baseOf } from './format.ts';
+
+/** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
+export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image'; name: string; path: string }
+
+export interface UserItem { kind: 'user'; id: string; entryId: string | null; text: string; chips: Chip[] }
+export interface TextItem { kind: 'text'; id: string; entryId: string | null; text: string; streaming: boolean }
+export interface ThinkingItem { kind: 'thinking'; id: string; text: string; live: boolean; durationMs: number | null; startedAt: number | null }
+export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'cancelled';
+export interface ToolItem {
+  kind: 'tool';
+  id: string;
+  toolCallId: string;
+  name: string;
+  args: Record<string, unknown>;
+  status: ToolStatus;
+  output: string;
+  details: unknown;
+  durationMs: number | null;
+  startedAt: number | null;
+}
+export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string; live: boolean }
+/** Service lines; the UI maps `code` to localized text. */
+export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued';
+export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
+/** A failure shown with guidance (no key, crash, provider error). */
+export interface ErrorItem { kind: 'error'; id: string; error: AppError }
+/** An extension dialog (`select`, `confirm`, `input`, `editor`) waiting for `turn.respondUi`. */
+export interface ExtUiItem { kind: 'ext-ui'; id: string; request: ExtensionUiRequest; answer: { value?: string; confirmed?: boolean; cancelled?: boolean } | null }
+
+/** Everything the transcript shows. */
+export type Item = UserItem | TextItem | ThinkingItem | ToolItem | CompactionItem | NoticeItem | ErrorItem | ExtUiItem;
+
+/** Transcript state of one session. */
+export interface Transcript {
+  items: Item[];
+  /** Streaming assistant message: content index → item id. */
+  blocks: Record<number, string> | null;
+  /** Timestamp of the streaming assistant message (keys thinking durations). */
+  messageTs: number | null;
+  streaming: boolean;
+  /** Provider usage (total tokens) reported so far for the response that is streaming; may be partial. */
+  live: number | null;
+  /**
+   * Context size the model saw in the latest completed request (its total tokens), or the
+   * estimate after a compaction; null when unknown (no response yet, or compacted without an
+   * estimate). See `contextTokens`.
+   */
+  ctx: number | null;
+  /** Estimated context after the latest compaction seen live, kept across rebuilds (entries do not store it). */
+  compactedTo: number | null;
+  /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
+  thinkDur: Record<string, number>;
+  /** Counter for ids of live items. */
+  seq: number;
+}
+
+/** An empty transcript. */
+export function emptyTranscript(): Transcript {
+  return { items: [], blocks: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, thinkDur: {}, seq: 0 };
+}
+
+/**
+ * Splits the attachment blocks the main process puts before the typed text
+ * (src/shared/attachment-blocks.ts).
+ * @param text Full user message text.
+ * @returns Chips and the text the user typed.
+ */
+export function parseUserText(text: string): { chips: Chip[]; text: string } {
+  const chips: Chip[] = [];
+  let rest = text;
+  for (;;) {
+    const m = BLOCK_START.exec(rest);
+    if (!m) break;
+    const tag = m[1]!;
+    const close = `</${tag}>\n`;
+    const afterOpen = rest.slice(m[0].length);
+    let end: number;
+    if (afterOpen.startsWith(close)) end = m[0].length + close.length;
+    else {
+      const at = afterOpen.indexOf(`\n${close}`);
+      if (at < 0) break;
+      end = m[0].length + at + 1 + close.length;
+    }
+    const body = afterOpen.slice(0, Math.max(0, end - m[0].length - close.length));
+    if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(m[2]!, 'title') || blockAttr(m[2]!, 'session'), path: blockAttr(m[2]!, 'session') });
+    else {
+      const full = blockAttr(m[2]!, 'name');
+      const folder = /[/\\]$/.test(full);
+      const name = baseOf(full);
+      chips.push({ kind: folder ? 'folder' : body === '' ? 'image' : 'file', name: folder && !name.endsWith('/') ? `${name}/` : name, path: full });
+    }
+    rest = rest.slice(end);
+  }
+  return { chips, text: rest };
+}
+
+
+/** Text of a tool result or partial result (`{content: [...]}`, a string, or anything else). */
+export function resultText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  return value && typeof value === 'object' ? messageText((value as { content?: unknown }).content) : '';
+}
+
+function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
+  const parsed = parseUserText(messageText(message.content));
+  const images = Array.isArray(message.content) ? message.content.filter((c) => c.type === 'image').length : 0;
+  const imageChips = parsed.chips.filter((c) => c.kind === 'image').length;
+  for (let i = imageChips; i < images; i++) parsed.chips.push({ kind: 'image', name: `image ${i + 1}`, path: '' });
+  return { kind: 'user', id, entryId, text: parsed.text, chips: parsed.chips };
+}
+
+const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
+  kind: 'tool',
+  id: `t:${toolCallId}`,
+  toolCallId,
+  name,
+  args,
+  status: 'pending',
+  output: '',
+  details: undefined,
+  durationMs: null,
+  startedAt: null,
+});
+
+/** Applies a tool result message to its tool item. */
+function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
+  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+}
+
+const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';
+
+/**
+ * Tokens a response's usage accounts for: the provider total, else the sum of its parts (pi's
+ * `calculateContextTokens`).
+ * @param usage Usage of one response.
+ * @returns Tokens, 0 when nothing was reported.
+ */
+export function usageTokens(usage: Usage | undefined): number {
+  if (!usage) return 0;
+  return usage.totalTokens || (usage.input || 0) + (usage.output || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
+}
+
+/** Context tokens of a finished assistant message, or null when its usage does not count (pi skips errors and aborts). */
+function contextOf(message: AssistantMessage): number | null {
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') return null;
+  const tokens = usageTokens(message.usage);
+  return tokens > 0 ? tokens : null;
+}
+
+/**
+ * The context meter value: the latest known context size (`Transcript.ctx`, else pi's
+ * `contextUsage.tokens` from the session stats), and while a response streams the larger of that
+ * and the live usage, so a partial count never makes the meter drop.
+ * @param t Transcript.
+ * @param statsTokens `get_session_stats().contextUsage.tokens` (null after a compaction until the next response).
+ * @returns Tokens to show.
+ */
+export function contextTokens(t: Pick<Transcript, 'streaming' | 'live' | 'ctx'>, statsTokens: number | null | undefined): number {
+  const known = t.ctx ?? statsTokens ?? 0;
+  return t.streaming ? Math.max(known, t.live ?? 0) : known;
+}
+
+const thinkKey = (message: AssistantMessage, index: number) => (message.timestamp !== undefined ? `${message.timestamp}:${index}` : null);
+
+/** Items of an assistant message; `idOf(index)` names text and thinking items. */
+function assistantItems(message: AssistantMessage, idOf: (index: number) => string, entryId: string | null, thinkDur: Record<string, number>): Item[] {
+  const out: Item[] = [];
+  message.content.forEach((block, index) => {
+    if (block.type === 'text') {
+      if (block.text) out.push({ kind: 'text', id: idOf(index), entryId, text: block.text, streaming: false });
+    } else if (block.type === 'thinking') {
+      if (block.thinking || block.redacted) {
+        const key = thinkKey(message, index);
+        out.push({ kind: 'thinking', id: idOf(index), text: block.thinking, live: false, durationMs: (key !== null ? thinkDur[key] : undefined) ?? null, startedAt: null });
+      }
+    } else if (block.type === 'toolCall') {
+      out.push(toolItem(block.id, block.name, block.arguments ?? {}));
+    }
+  });
+  return out;
+}
+
+/** Error or abort line after an assistant message that ended badly. */
+function endItems(message: AssistantMessage, id: string): Item[] {
+  if (message.stopReason === 'error') return [{ kind: 'error', id, error: { code: 'pi-error', message: message.errorMessage ?? 'provider error' } }];
+  if (message.stopReason === 'aborted') return [{ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }];
+  if (message.stopReason === 'length') return [{ kind: 'notice', id, code: 'length', tone: 'warning', data: {} }];
+  return [];
+}
+
+/**
+ * Items an entry produced in an earlier rebuild, with what they depended on besides the entry:
+ * whether a user message came before it, and the thinking durations it looked up.
+ */
+interface BuiltEntry { sawUser: boolean; durations: Array<number | undefined>; items: Item[] }
+const builtEntries = new WeakMap<SessionEntry, BuiltEntry>();
+/** Tool items joined with a result, by result message: reused while the call item is the same object. */
+const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: ToolItem }>();
+/** Cancelled copies of unfinished tool items. */
+const cancelledTools = new WeakMap<ToolItem, ToolItem>();
+
+/** Items of one entry (empty for entries the transcript skips and for tool results). */
+function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>): Item[] {
+  const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
+  const durations: Array<number | undefined> = [];
+  if (message?.role === 'assistant') {
+    message.content.forEach((b, i) => {
+      const key = b.type === 'thinking' ? thinkKey(message, i) : null;
+      if (b.type === 'thinking') durations.push(key !== null ? thinkDur[key] : undefined);
+    });
+  }
+  const known = builtEntries.get(entry);
+  if (known && known.sawUser === sawUser && known.durations.length === durations.length && known.durations.every((d, i) => d === durations[i])) return known.items;
+  let items: Item[] = [];
+  if (message?.role === 'user') items = [userItem(`e:${entry.id}`, entry.id, message)];
+  else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, thinkDur), ...endItems(message, `e:${entry.id}:end`)];
+  else if (entry.type === 'compaction') {
+    const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
+    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '', live: false }];
+  } else if (sawUser && entry.type === 'model_change') {
+    items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'model-change', tone: 'info', data: { model: String((entry as Extract<SessionEntry, { type: 'model_change' }>).modelId) } }];
+  } else if (sawUser && entry.type === 'thinking_level_change') {
+    items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'effort-change', tone: 'info', data: { level: String((entry as Extract<SessionEntry, { type: 'thinking_level_change' }>).thinkingLevel) } }];
+  }
+  builtEntries.set(entry, { sawUser, durations, items });
+  return items;
+}
+
+/**
+ * Builds the transcript of a saved session. Entries built before (the same objects, as
+ * `appendEntries` keeps them) give back their previous item objects, so a rebuild after a turn
+ * creates items only for new entries and for tool calls whose result arrived.
+ * @param entries All entries of the session.
+ * @param leafId Leaf of the active branch.
+ * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimate).
+ * @returns A settled transcript.
+ */
+export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript): Transcript {
+  const thinkDur = prev?.thinkDur ?? {};
+  const items: Item[] = [];
+  const tools = new Map<string, number>();
+  let sawUser = false;
+  let ctx: number | null = null;
+  let compacted = false;
+  for (const entry of activeBranch(entries, leafId)) {
+    const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
+    if (message?.role === 'toolResult') {
+      const at = tools.get(message.toolCallId);
+      if (at === undefined) continue;
+      const call = items[at] as ToolItem;
+      let join = joinedTools.get(message);
+      if (!join || join.call !== call) joinedTools.set(message, (join = { call, joined: withResult(call, message) }));
+      items[at] = join.joined;
+      continue;
+    }
+    if (message?.role === 'assistant') {
+      const tokens = contextOf(message);
+      if (tokens !== null) {
+        ctx = tokens;
+        compacted = false;
+      }
+    } else if (entry.type === 'compaction') {
+      ctx = null;
+      compacted = true;
+    }
+    for (const item of entryItems(entry, sawUser, thinkDur)) {
+      if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
+      items.push(item);
+    }
+    if (message?.role === 'user') sawUser = true;
+  }
+  for (const at of tools.values()) {
+    const item = items[at] as ToolItem;
+    if (!unfinished(item)) continue;
+    let cancelled = cancelledTools.get(item);
+    if (!cancelled) cancelledTools.set(item, (cancelled = { ...item, status: 'cancelled' }));
+    items[at] = cancelled;
+  }
+  const compactedTo = prev?.compactedTo ?? null;
+  return {
+    items,
+    blocks: null,
+    messageTs: null,
+    streaming: false,
+    live: null,
+    ctx: compacted ? compactedTo : ctx,
+    compactedTo,
+    thinkDur,
+    seq: prev?.seq ?? 0,
+  };
+}
+
+/** Session entries the renderer holds for incremental rebuilds (`sessions.entries` with `since`). */
+export interface EntryLog { entries: SessionEntry[]; leafId: string | null }
+
+/**
+ * Adds the entries pi appended since the log's last entry.
+ * @param log Entries known so far.
+ * @param delta `sessions.entries` result with `since` = the last known id.
+ * @returns The new log (entries already known are skipped).
+ */
+export function appendEntries(log: EntryLog, delta: EntryLog): EntryLog {
+  if (delta.entries.length === 0) return { entries: log.entries, leafId: delta.leafId };
+  const known = new Set(log.entries.map((e) => e.id));
+  return { entries: [...log.entries, ...delta.entries.filter((e) => !known.has(e.id))], leafId: delta.leafId };
+}
+
+/**
+ * Id to pass as `since`.
+ * @param log Entries known so far.
+ * @returns The last entry id, or null when the log is empty (fetch everything).
+ */
+export function lastEntryId(log: EntryLog | null): string | null {
+  return log?.entries[log.entries.length - 1]?.id ?? null;
+}
+
+/**
+ * A transcript being changed by one fold: one copy of the item array, changed in place. Item
+ * objects are never mutated (rows compare them by identity); a changed item is a new object.
+ * Live items are at the end, so lookups search from the end.
+ */
+class Fold {
+  readonly t: Transcript;
+  changed = false;
+  constructor(src: Transcript) {
+    this.t = { ...src, items: src.items.slice() };
+  }
+  get items(): Item[] {
+    return this.t.items;
+  }
+  set<K extends Exclude<keyof Transcript, 'items'>>(key: K, value: Transcript[K]): void {
+    if (this.t[key] === value) return;
+    this.t[key] = value;
+    this.changed = true;
+  }
+  nextId(): string {
+    this.set('seq', this.t.seq + 1);
+    return `l:${this.t.seq}`;
+  }
+  push(...items: Item[]): void {
+    if (items.length === 0) return;
+    this.items.push(...items);
+    this.changed = true;
+  }
+  /** Appends a local item with a fresh id. */
+  add(make: (id: string) => Item): void {
+    this.push(make(this.nextId()));
+  }
+  indexOf(id: string): number {
+    for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.id === id) return i;
+    return -1;
+  }
+  /** Replaces the item with `id` (no-op when missing). */
+  update<I extends Item>(id: string, fn: (item: I) => I): void {
+    const at = this.indexOf(id);
+    if (at < 0) return;
+    const next = fn(this.items[at] as I);
+    if (next === this.items[at]) return;
+    this.items[at] = next;
+    this.changed = true;
+  }
+  removeAt(at: number): void {
+    this.items.splice(at, 1);
+    this.changed = true;
+  }
+  /** Ensures the streaming block item of a content index exists; returns its id. */
+  block(index: number, make: (id: string) => Item): string {
+    const known = this.t.blocks?.[index];
+    if (known && this.indexOf(known) >= 0) return known;
+    const id = this.nextId();
+    this.set('blocks', { ...(this.t.blocks ?? {}), [index]: id });
+    this.push(make(id));
+    return id;
+  }
+  /** Updates the tool item of a call, creating it first when no event announced it. */
+  tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem): void {
+    if (this.indexOf(`t:${toolCallId}`) < 0) this.push(toolItem(toolCallId, name, {}));
+    this.update<ToolItem>(`t:${toolCallId}`, fn);
+  }
+}
+
+const newText = (id: string): TextItem => ({ kind: 'text', id, entryId: null, text: '', streaming: true });
+const newThinking = (now: number) => (id: string): ThinkingItem => ({ kind: 'thinking', id, text: '', live: true, durationMs: null, startedAt: now });
+
+/** Folds one assistant streaming delta. */
+function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now: number): void {
+  const tokens = usageTokens(e.usage);
+  if (tokens > 0) f.set('live', tokens);
+  const ev = e.assistantMessageEvent;
+  switch (ev.type) {
+    case 'text_start':
+      f.block(ev.contentIndex, newText);
+      return;
+    case 'text_delta': {
+      const id = f.block(ev.contentIndex, newText);
+      if (ev.delta) f.update<TextItem>(id, (i) => ({ ...i, text: i.text + ev.delta }));
+      return;
+    }
+    case 'text_end': {
+      const id = f.block(ev.contentIndex, newText);
+      f.update<TextItem>(id, (i) => ({ ...i, text: ev.content ?? i.text }));
+      return;
+    }
+    case 'thinking_start':
+      f.block(ev.contentIndex, newThinking(now));
+      return;
+    case 'thinking_delta': {
+      const id = f.block(ev.contentIndex, newThinking(now));
+      if (ev.delta) f.update<ThinkingItem>(id, (i) => ({ ...i, text: i.text + ev.delta }));
+      return;
+    }
+    case 'thinking_end': {
+      const id = f.block(ev.contentIndex, newThinking(now));
+      let durationMs = 0;
+      f.update<ThinkingItem>(id, (i) => {
+        durationMs = i.startedAt !== null ? now - i.startedAt : 0;
+        return { ...i, text: ev.content ?? i.text, live: false, durationMs };
+      });
+      if (f.t.messageTs !== null) f.set('thinkDur', { ...f.t.thinkDur, [`${f.t.messageTs}:${ev.contentIndex}`]: durationMs });
+      return;
+    }
+    case 'toolcall_start':
+      if (!ev.id) return;
+      if (f.indexOf(`t:${ev.id}`) < 0) f.push(toolItem(ev.id, ev.toolName ?? 'tool', {}));
+      f.set('blocks', { ...(f.t.blocks ?? {}), [ev.contentIndex]: `t:${ev.id}` });
+      return;
+    case 'toolcall_end': {
+      const call = ev.toolCall;
+      if (call) f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {} }));
+      return;
+    }
+    case 'start':
+    case 'toolcall_delta':
+    case 'done':
+    case 'error':
+      return;
+  }
+}
+
+/** Folds one live pi event. */
+function fold(f: Fold, event: PiEvent, now: number): void {
+  switch (event.type) {
+    case 'agent_start':
+      f.set('streaming', true);
+      return;
+    case 'message_start': {
+      const message = event.message;
+      if (message.role === 'user') {
+        f.set('streaming', true);
+        f.add((id) => userItem(id, null, message));
+      } else if (message.role === 'assistant') {
+        f.set('blocks', {});
+        f.set('messageTs', message.timestamp ?? null);
+        f.set('streaming', true);
+        f.set('live', null);
+      }
+      return;
+    }
+    case 'message_update':
+      foldDelta(f, event, now);
+      return;
+    case 'message_end': {
+      const message = event.message;
+      if (message.role === 'toolResult') {
+        f.update<ToolItem>(`t:${message.toolCallId}`, (i) => (i.status === 'done' || i.status === 'error' ? i : withResult(i, message)));
+        return;
+      }
+      if (message.role !== 'assistant') return;
+      const blocks = f.t.blocks ?? {};
+      message.content.forEach((block, index) => {
+        if (block.type === 'toolCall') {
+          f.tool(block.id, block.name, (i) => ({ ...i, name: block.name, args: block.arguments ?? i.args }));
+          return;
+        }
+        const known = blocks[index];
+        const live = known !== undefined && f.indexOf(known) >= 0 ? known : null;
+        if (block.type === 'text') {
+          if (live) f.update<TextItem>(live, (i) => ({ ...i, text: block.text, streaming: false }));
+          else if (block.text) f.add((id) => ({ kind: 'text', id, entryId: null, text: block.text, streaming: false }));
+        } else if (block.type === 'thinking') {
+          if (live) f.update<ThinkingItem>(live, (i) => ({ ...i, text: block.thinking, live: false, durationMs: i.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null) }));
+          else if (block.thinking) f.add((id) => ({ kind: 'thinking', id, text: block.thinking, live: false, durationMs: null, startedAt: null }));
+        }
+      });
+      f.set('blocks', null);
+      f.set('messageTs', null);
+      f.set('live', null);
+      f.set('ctx', contextOf(message) ?? f.t.ctx);
+      const end = endItems(message, `l:${f.t.seq + 1}`);
+      if (end.length) {
+        f.nextId();
+        f.push(...end);
+      }
+      return;
+    }
+    case 'tool_execution_start':
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }));
+      return;
+    case 'tool_execution_update': {
+      const output = resultText(event.partialResult);
+      f.tool(event.toolCallId, event.toolName, (i) => (output ? { ...i, status: 'running', output } : { ...i, status: 'running' }));
+      return;
+    }
+    case 'tool_execution_end':
+      f.tool(event.toolCallId, event.toolName, (i) => ({
+        ...i,
+        status: event.isError ? 'error' : 'done',
+        output: resultText(event.result),
+        details: event.result?.details,
+        durationMs: event.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null),
+      }));
+      return;
+    case 'agent_settled': {
+      const items = f.items;
+      for (let at = 0; at < items.length; at++) {
+        const i = items[at]!;
+        let next: Item = i;
+        if (i.kind === 'tool' && unfinished(i)) next = { ...i, status: 'cancelled' };
+        else if (i.kind === 'text' && i.streaming) next = { ...i, streaming: false };
+        else if ((i.kind === 'thinking' || i.kind === 'compaction') && i.live) next = { ...i, live: false };
+        if (next !== i) {
+          items[at] = next;
+          f.changed = true;
+        }
+      }
+      f.set('streaming', false);
+      f.set('blocks', null);
+      f.set('messageTs', null);
+      const last = items[items.length - 1];
+      if (event.aborted && !(last?.kind === 'notice' && last.code === 'aborted')) f.add((id) => ({ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }));
+      return;
+    }
+    case 'compaction_start': {
+      const reason = event.reason ?? 'manual';
+      f.add((id) => ({ kind: 'compaction', id, reason, tokensBefore: null, tokensAfter: null, summary: '', live: true }));
+      return;
+    }
+    case 'compaction_end': {
+      let at = f.items.length - 1;
+      while (at >= 0 && !(f.items[at]!.kind === 'compaction' && (f.items[at] as CompactionItem).live)) at--;
+      const live = at >= 0 ? (f.items[at] as CompactionItem) : null;
+      const result = event.result as { summary?: string; tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
+      if (result) {
+        const after = typeof result.estimatedTokensAfter === 'number' ? result.estimatedTokensAfter : null;
+        f.set('ctx', after);
+        f.set('compactedTo', after);
+        if (live) {
+          f.update<CompactionItem>(live.id, (i) => ({ ...i, live: false, summary: result.summary ?? '', tokensBefore: result.tokensBefore ?? null, tokensAfter: result.estimatedTokensAfter ?? null }));
+          return;
+        }
+      }
+      if (live) f.removeAt(at);
+      if (event.aborted && !event.errorMessage) return;
+      f.add((id) => ({ kind: 'notice', id, code: 'compaction-failed', tone: 'warning', data: { message: event.errorMessage ?? null } }));
+      return;
+    }
+    case 'auto_retry_start':
+      f.add((id) => ({ kind: 'notice', id, code: 'retry', tone: 'warning', data: { attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs, message: event.errorMessage } }));
+      return;
+    case 'auto_retry_end':
+      if (!event.success) f.add((id) => ({ kind: 'notice', id, code: 'retry-failed', tone: 'error', data: { attempt: event.attempt, message: event.finalError ?? null } }));
+      return;
+    case 'extension_error':
+      f.add((id) => ({ kind: 'notice', id, code: 'ext-error', tone: 'error', data: { message: event.error, extension: event.extensionPath } }));
+      return;
+    case 'extension_ui_request': {
+      const req = event;
+      if (req.method === 'notify') {
+        const tone = req.notifyType === 'error' ? 'error' : req.notifyType === 'warning' ? 'warning' : 'info';
+        f.add((id) => ({ kind: 'notice', id, code: 'ext-notify', tone, data: { message: req.message ?? '' } }));
+      } else if (req.method === 'select' || req.method === 'confirm' || req.method === 'input' || req.method === 'editor') {
+        f.add((id) => ({ kind: 'ext-ui', id, request: req, answer: null }));
+      }
+      return;
+    }
+    default:
+      // Other events (turn and queue updates, entry appends, records of an unknown type) change no item.
+      return;
+  }
+}
+
+/**
+ * Folds live pi events into the transcript, copying the item array once.
+ * @param t Current transcript.
+ * @param events Events of this session with their receive times in ms (thinking and tool durations).
+ * @returns The new transcript (the same object when the events change nothing).
+ */
+export function applyEvents(t: Transcript, events: ReadonlyArray<readonly [PiEvent, number]>): Transcript {
+  const f = new Fold(t);
+  for (const [event, now] of events) fold(f, event, now);
+  return f.changed ? f.t : t;
+}
+
+/**
+ * Folds one live pi event into the transcript.
+ * @param t Current transcript.
+ * @param event A pi event of this session.
+ * @param now Receive time in ms (thinking and tool durations).
+ * @returns The new transcript (the same object when the event changes nothing).
+ */
+export function applyEvent(t: Transcript, event: PiEvent, now: number): Transcript {
+  return applyEvents(t, [[event, now]]);
+}
+
+/**
+ * Appends a local item (an error or notice that is not in the session log).
+ * @param t Transcript.
+ * @param make Builds the item from a fresh id.
+ * @returns The new transcript.
+ */
+export function addLocal(t: Transcript, make: (id: string) => Item): Transcript {
+  const f = new Fold(t);
+  f.add(make);
+  return f.t;
+}
+
+/**
+ * Marks an extension dialog answered.
+ * @param t Transcript.
+ * @param requestId `extension_ui_request.id`.
+ * @param answer What was sent with `turn.respondUi`.
+ * @returns The new transcript.
+ */
+export function answerUi(t: Transcript, requestId: string, answer: NonNullable<ExtUiItem['answer']>): Transcript {
+  const item = t.items.find((i): i is ExtUiItem => i.kind === 'ext-ui' && i.request.id === requestId);
+  if (!item) return t;
+  const f = new Fold(t);
+  f.update<ExtUiItem>(item.id, (i) => ({ ...i, answer }));
+  return f.t;
+}
+
+/**
+ * Tool items by call id (changes panel: diffs of checkpointed calls).
+ * @param t Transcript.
+ * @returns Map of tool call id to item.
+ */
+export function toolsById(t: Transcript): Map<string, ToolItem> {
+  const out = new Map<string, ToolItem>();
+  for (const i of t.items) if (i.kind === 'tool') out.set(i.toolCallId, i);
+  return out;
+}

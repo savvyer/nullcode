@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { before, test } from 'node:test';
+import { build } from '../scripts/build.mjs';
+import { tempDir } from './helpers/temp.ts';
+
+const outDir = await tempDir('nullcode-build-test-');
+
+before(async () => {
+  await build({ outDir });
+});
+
+const read = (file: string) => readFile(path.join(outDir, file), 'utf8');
+
+test('build writes the bundles, the pi extensions and the renderer static files', async () => {
+  const files = (await readdir(outDir, { recursive: true })).map((f) => f.split(path.sep).join('/')).sort();
+  for (const file of ['main/index.js', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js', 'renderer/styles.css', 'pi-extensions/checkpoints.js', 'pi-extensions/runtime-env.js']) {
+    assert.ok(files.includes(file), `missing ${file}; got ${files.join(', ')}`);
+  }
+});
+
+test('preload is CommonJS and requires only electron', async () => {
+  const preload = await read('preload/index.cjs');
+  assert.doesNotMatch(preload, /^\s*(import|export)\s/m);
+  const required = [...preload.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(required)], ['electron']);
+  assert.match(preload, /exposeInMainWorld\(\s*"nullcode"/);
+});
+
+test('main is ESM that imports only electron and node: builtins', async () => {
+  const main = await read('main/index.js');
+  const imported = [...main.matchAll(/^import\s[^'"]*["']([^"']+)["']/gm)].map((m) => m[1] ?? '');
+  assert.ok(imported.includes('electron'));
+  for (const name of imported) assert.ok(name === 'electron' || name.startsWith('node:'), `unexpected import ${name}`);
+  assert.doesNotMatch(main, /\brequire\(/);
+});
+
+test('renderer bundle is self-contained and the page loads only local files', async () => {
+  const bundle = await read('renderer/index.js');
+  assert.doesNotMatch(bundle, /^\s*import\s/m, 'renderer bundle must not import at runtime');
+  assert.doesNotMatch(bundle, /\brequire\(/);
+  const page = await read('renderer/index.html');
+  assert.match(page, /<script type="module" src="\.\/index\.js"><\/script>/);
+  assert.match(page, /<link rel="stylesheet" href="\.\/styles\.css">/);
+  assert.doesNotMatch(page, /https?:\/\//);
+  assert.doesNotMatch(page, /<script>(?!<\/script>)/, 'no inline scripts');
+});
+
+test('pi extensions are ESM with a default export and import only node: builtins', async () => {
+  for (const name of ['checkpoints', 'runtime-env']) {
+    const code = await read(`pi-extensions/${name}.js`);
+    const imported = [...code.matchAll(/^import\s[^'"]*["']([^"']+)["']/gm)].map((m) => m[1] ?? '');
+    for (const spec of imported) assert.ok(spec.startsWith('node:'), `${name} imports ${spec}`);
+    assert.match(code, /export\s*\{[^}]*\bas default\b|export default/);
+    assert.doesNotMatch(code, /\brequire\(/);
+  }
+});

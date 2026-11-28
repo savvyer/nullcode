@@ -1,0 +1,280 @@
+/**
+ * Transcript item components registered in `ui.items` by the plugins (user and assistant
+ * messages, thinking, tool cards, compaction dividers, notices, errors, extension dialogs).
+ */
+import { html } from 'htm/preact';
+import type { VNode } from 'preact';
+import { useState } from 'preact/hooks';
+import { EXTERNAL_URLS } from '../../shared/api.ts';
+import type { ThinkingLevel } from '../../shared/pi-types.ts';
+import { call } from '../bridge.ts';
+import { reg, svc } from '../ctx.ts';
+import { L, locale, T, tx, type Tx } from '../i18n.ts';
+import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
+import { errorText, showsDetail } from '../logic/errors.ts';
+import { fmtDuration, fmtK } from '../logic/format.ts';
+import type { CompactionItem, ErrorItem, ExtUiItem, Item, NoticeItem, TextItem, ThinkingItem, ToolItem, UserItem } from '../logic/transcript.ts';
+import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
+import { I, IC } from './icons.ts';
+import { Markdown } from './md.ts';
+import { toast } from './state.ts';
+import { CopyButton, DiffText, Status } from './widgets.ts';
+
+/** Effort level names (only levels the model supports are offered). */
+export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
+  off: T('Без размышлений', 'Off'),
+  minimal: T('Минимальный', 'Minimal'),
+  low: T('Низкий', 'Low'),
+  medium: T('Средний', 'Medium'),
+  high: T('Высокий', 'High'),
+  xhigh: T('Очень высокий', 'Extra high'),
+  max: T('Максимальный', 'Max'),
+};
+
+const secs = (ms: number | null) => fmtDuration(ms, locale.value);
+const chipIcon = (kind: string) => (kind === 'chat' ? IC.chat : kind === 'folder' ? IC.folder : kind === 'image' ? IC.image : IC.file);
+
+export function UserItemView({ it }: ItemProps): VNode {
+  const u = it as UserItem;
+  return html`<div class="u"><div class="u-b">
+    ${u.chips.length > 0 && html`<div class="att-row in-msg">${u.chips.map((c, i) => html`<span class="att" key=${i} title=${c.path}><${I} d=${chipIcon(c.kind)} /><span class="att-n">${c.name}</span></span>`)}</div>`}
+    ${u.text}</div></div>`;
+}
+
+export function TextItemView({ it }: ItemProps): VNode {
+  return html`<${Markdown} text=${(it as TextItem).text} />`;
+}
+
+export function ThinkingItemView({ it }: ItemProps): VNode {
+  const th = it as ThinkingItem;
+  const [open, setOpen] = useState(false);
+  const took = secs(th.durationMs);
+  const label = th.live ? L('Размышляю…', 'Thinking…') : took ? L(`Размышления · ${took}`, `Thought for ${took}`) : L('Размышления', 'Thoughts');
+  return html`<div class="think">
+    <button class="think-h" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      ${th.live && !open ? html`<span class="spin"></span>` : html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}${label}
+    </button>
+    ${(open || th.live) && th.text && html`<div class=${'think-b' + (th.live && !open ? ' tail' : '')}>${th.text}</div>`}
+  </div>`;
+}
+
+const MAX_BODY = 200_000;
+/** A string argument, else ''. */
+export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** Diff lines of edit calls by tool item (items keep their identity while unchanged). */
+const editLines = new WeakMap<ToolItem, DiffLine[] | null>();
+
+/** Diff lines of an edit call: pi's patch, else a diff of each `oldText` → `newText`. */
+export function editDiff(t: ToolItem): DiffLine[] | null {
+  if (editLines.has(t)) return editLines.get(t)!;
+  const patch = str((t.details as { patch?: unknown } | undefined)?.patch);
+  let lines: DiffLine[] | null = patch ? parsePatch(patch) : null;
+  if (!lines && Array.isArray(t.args['edits'])) {
+    lines = (t.args['edits'] as Array<{ oldText?: unknown; newText?: unknown }>).flatMap((e, i) => [
+      ...(i > 0 ? [{ kind: 'hunk' as const, text: '…' }] : []),
+      ...foldContext(lineDiff(str(e.oldText), str(e.newText))),
+    ]);
+  }
+  editLines.set(t, lines);
+  return lines;
+}
+
+/** How a tool call is presented: label, target, body and whether it starts open. */
+export function toolView(t: ToolItem): { label: string; target: string; kind: 'code' | 'term' | 'diff'; text: string; lines: DiffLine[] | null; open: boolean } {
+  const a = t.args;
+  const path = str(a['path']) || str(a['file_path']);
+  const failed = t.status === 'error';
+  switch (t.name) {
+    case 'read': {
+      const range = typeof a['offset'] === 'number' ? `:${a['offset']}${typeof a['limit'] === 'number' ? `+${a['limit']}` : ''}` : '';
+      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed };
+    }
+    case 'write':
+      return { label: L('Запись', 'Write'), target: path, kind: 'code', text: failed ? t.output : str(a['content']), lines: null, open: failed };
+    case 'edit':
+      return { label: L('Правка', 'Edit'), target: path, kind: failed ? 'code' : 'diff', text: t.output, lines: failed ? null : editDiff(t), open: true };
+    case 'bash':
+      return { label: L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + t.output.replace(/\n$/, '') : ''}`, lines: null, open: failed || t.status === 'running' };
+    case 'grep':
+    case 'find':
+    case 'ls':
+      return { label: t.name === 'ls' ? L('Файлы', 'Files') : L('Поиск', 'Search'), target: [str(a['pattern']), path].filter(Boolean).join('  '), kind: 'code', text: t.output, lines: null, open: failed };
+    case 'codemode': {
+      const code = str(a['code']) || str(a['script']);
+      return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
+    }
+    default: {
+      const json = JSON.stringify(a);
+      return { label: t.name, target: json === '{}' ? '' : json.slice(0, 160), kind: 'code', text: t.output, lines: null, open: failed };
+    }
+  }
+}
+
+export function ToolItemView({ it }: ItemProps): VNode {
+  const t = it as ToolItem;
+  const v = toolView(t);
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = toggled ?? v.open;
+  const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
+  const hasBody = !!(v.lines?.length || body);
+  return html`<div class=${'tool ' + t.status}>
+    <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
+      <span class="tool-st"><${Status} st=${t.status} /></span>
+      <span class="tool-n">${v.label}</span>
+      <code class="tool-t" title=${v.target}>${v.target}</code>
+      <span class="tool-d">${t.status === 'cancelled' ? L('прервано', 'interrupted') : t.status === 'error' ? L('ошибка', 'failed') : secs(t.durationMs)}</span>
+      <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
+    </button>
+    ${open && hasBody && html`<pre class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
+  </div>`;
+}
+
+export function CompactionItemView({ it }: ItemProps): VNode {
+  const c = it as CompactionItem;
+  const [open, setOpen] = useState(false);
+  if (c.live) return html`<div class="compact"><span class="rule"></span><span class="working"><span class="spin"></span>${L('Сжимаю контекст…', 'Compacting the context…')}</span><span class="rule"></span></div>`;
+  const auto = c.reason === 'threshold' || c.reason === 'overflow';
+  const sizes = c.tokensBefore !== null ? `: ${fmtK(c.tokensBefore)}${c.tokensAfter !== null ? ` → ${fmtK(c.tokensAfter)}` : ''} ${L('токенов', 'tokens')}` : '';
+  return html`<div>
+    <div class="compact"><span class="rule"></span>
+      <button aria-expanded=${open} onClick=${() => setOpen(!open)}>${auto ? L('Автосжатие', 'Auto-compacted') : L('Контекст сжат', 'Context compacted')}${sizes} <${I} d=${IC.chev} cls=${open ? 'rot' : ''} /></button>
+    <span class="rule"></span></div>
+    ${open && html`<div class="compact-b">
+      <div class="p-note">${L('Сводка заменяет старые сообщения в запросе к модели; исходные записи остаются в журнале сессии.', 'The summary replaces older messages in the model request; the original entries stay in the session log.')}</div>
+      ${c.summary && html`<${Markdown} text=${c.summary} />`}
+    </div>`}
+  </div>`;
+}
+
+function noticeText(n: NoticeItem): string {
+  const d = n.data;
+  switch (n.code) {
+    case 'aborted':
+      return L('Остановлено.', 'Stopped.');
+    case 'length':
+      return L('Ответ оборван: модель достигла лимита длины.', 'The reply was cut off: the model hit its length limit.');
+    case 'retry':
+      return L(`Ошибка провайдера, повтор ${d['attempt']} из ${d['maxAttempts']} через ${secs(Number(d['delayMs']) || 0)}`, `Provider error, retry ${d['attempt']} of ${d['maxAttempts']} in ${secs(Number(d['delayMs']) || 0)}`);
+    case 'retry-failed':
+      return L(`Повторы не помогли${d['message'] ? `: ${d['message']}` : '.'}`, `Retries failed${d['message'] ? `: ${d['message']}` : '.'}`);
+    case 'compaction-failed':
+      return L(`Сжатие не удалось${d['message'] ? `: ${d['message']}` : '.'}`, `Compaction failed${d['message'] ? `: ${d['message']}` : '.'}`);
+    case 'model-change':
+      return L(`Модель: ${d['model']}`, `Model: ${d['model']}`);
+    case 'effort-change': {
+      const label = tx(EFFORT_LABEL[String(d['level']) as ThinkingLevel]) || String(d['level']);
+      return L(`Уровень усилий: ${label.toLowerCase()}`, `Effort: ${label.toLowerCase()}`);
+    }
+    case 'ext-notify':
+      return String(d['message'] ?? '');
+    case 'ext-error':
+      return L(`Ошибка расширения: ${d['message']}`, `Extension error: ${d['message']}`);
+    case 'queued':
+      return L('Сообщение в очереди: агент получит его после текущего шага.', 'Message queued: the agent gets it after the current step.');
+  }
+}
+
+export function NoticeItemView({ it }: ItemProps): VNode {
+  const n = it as NoticeItem;
+  const extra = n.code === 'retry' && n.data['message'] ? String(n.data['message']) : '';
+  return html`<div class=${'note ' + n.tone}>${noticeText(n)}${extra && html`<code class="note-x">${extra.slice(0, 300)}</code>`}</div>`;
+}
+
+/** Busy state of an action button that runs something asynchronous. */
+function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return [busy, run];
+}
+
+/** `open-keys`: Settings → Keys and providers (registered by the credentials plugin). */
+export function OpenKeysAction(): VNode | null {
+  const settings = svc('settings');
+  if (!settings) return null;
+  return html`<button class="btn sm primary" onClick=${() => settings.open('keys')}><${I} d=${IC.key} />${L('Открыть настройки ключей', 'Open key settings')}</button>`;
+}
+
+/** `restart`: re-opens the session, which starts pi again. */
+export function RestartAction({ s }: ErrorActionProps): VNode | null {
+  const sessions = svc('sessions');
+  const [busy, run] = useRun();
+  if (!sessions || !s || !isLive(s)) return null;
+  return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => sessions.reopen(s))}><${I} d=${IC.refresh} />${L('Перезапустить pi', 'Restart pi')}</button>`;
+}
+
+/** `install-git-bash`: the Git for Windows download page and its link. */
+export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
+  const [busy, run] = useRun();
+  // Only allowlisted URLs can be opened (`system.openExternal`); the detail carries the same one.
+  const installUrl = EXTERNAL_URLS.find((u) => u === error.detail?.['installUrl']) ?? EXTERNAL_URLS[0];
+  const open = () => run(async () => {
+    const r = await call('system.openExternal', { url: installUrl });
+    if (!r.ok) toast(r.error);
+  });
+  return html`<button class="btn sm primary" disabled=${busy} onClick=${open}><${I} d=${IC.external} />${L('Открыть страницу загрузки', 'Open the download page')}</button><${CopyButton} text=${installUrl} cls="btn sm" label=${L('Копировать ссылку', 'Copy link')} />`;
+}
+
+/** `retry-models`: fetches the model list again. */
+export function RetryModelsAction(): VNode | null {
+  const app = svc('app');
+  const [busy, run] = useRun();
+  if (!app) return null;
+  return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => app.refreshModels())}><${I} d=${IC.refresh} />${L('Обновить список', 'Refresh the list')}</button>`;
+}
+
+/** An error with its localized guidance and the button its action registered (`ui.errorActions`); used in the transcript and the empty chat. */
+export function ErrorCard({ error, s }: ErrorActionProps): VNode {
+  const text = errorText(error);
+  const Action = text.action ? reg('ui.errorActions')?.get(text.action)?.component : undefined;
+  return html`<div class=${'err-card' + (error.code === 'no-api-key' ? ' first-run' : '')} role="alert">
+    <div class="err-h"><${I} d=${error.code === 'no-api-key' ? IC.key : IC.warn} /><b>${tx(text.title)}</b></div>
+    ${text.hint && html`<div class="err-hint">${tx(text.hint)}</div>`}
+    ${showsDetail(error) && html`<code class="err-detail">${error.message.slice(0, 1200)}</code>`}
+    ${Action && html`<div class="row"><${Action} error=${error} s=${s} /></div>`}
+  </div>`;
+}
+
+export function ErrorItemView({ it, s }: ItemProps): VNode {
+  return html`<${ErrorCard} error=${(it as ErrorItem).error} s=${s} />`;
+}
+
+/** Extension dialogs: select (option buttons), confirm (yes/no), input and editor (text). */
+export function ExtUiItemView({ it, s }: ItemProps): VNode {
+  const x = it as ExtUiItem;
+  const agent = svc('agent');
+  const r = x.request;
+  const [value, setValue] = useState(typeof r['prefill'] === 'string' ? r['prefill'] : '');
+  const answer = (a: { value?: string; confirmed?: boolean; cancelled?: boolean }) => (isLive(s) ? agent?.respondUi(s, r.id, a) : undefined);
+  const options = Array.isArray(r.options) ? (r.options as unknown[]).map((o) => (typeof o === 'string' ? o : String((o as { label?: unknown })?.label ?? o))) : [];
+  const done = x.answer;
+  return html`<div class=${'ext' + (done ? ' done' : '')}>
+    <div class="ext-h"><${I} d=${IC.puzzle} />${r.title || L('Запрос расширения', 'Extension request')}</div>
+    ${r.message && html`<div class="ext-m">${r.message}</div>`}
+    ${done
+      ? html`<div class="ext-r">${done.cancelled ? L('Отменено', 'Cancelled') : done.confirmed !== undefined ? (done.confirmed ? L('Да', 'Yes') : L('Нет', 'No')) : done.value}</div>`
+      : r.method === 'select'
+        ? html`<div class="row">${options.map((o) => html`<button class="btn sm" onClick=${() => answer({ value: o })}>${o}</button>`)}<button class="btn sm" onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}</button></div>`
+        : r.method === 'confirm'
+          ? html`<div class="row"><button class="btn sm primary" onClick=${() => answer({ confirmed: true })}>${L('Да', 'Yes')}</button><button class="btn sm" onClick=${() => answer({ confirmed: false })}>${L('Нет', 'No')}</button></div>`
+          : html`<div class="ext-f">
+              ${r.method === 'editor'
+                ? html`<textarea class="txt area" rows="6" value=${value} onInput=${(e: Event) => setValue((e.target as HTMLTextAreaElement).value)}></textarea>`
+                : html`<input class="txt" placeholder=${typeof r['placeholder'] === 'string' ? r['placeholder'] : ''} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') answer({ value }); }} />`}
+              <div class="row"><button class="btn sm primary" onClick=${() => answer({ value })}>${L('Ответить', 'Submit')}</button><button class="btn sm" onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}</button></div>
+            </div>`}
+  </div>`;
+}
+
+/** Shown for an item kind whose plugin is off. */
+export function FallbackItemView({ it }: { it: Item }): VNode {
+  const what = it.kind === 'tool' ? `${it.name} ${JSON.stringify(it.args).slice(0, 80)}` : '';
+  return html`<div class="fallback">[${it.kind}] ${what} — ${L('нет плагина для отображения', 'no plugin renders this')}</div>`;
+}

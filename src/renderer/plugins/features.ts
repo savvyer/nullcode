@@ -1,0 +1,298 @@
+/**
+ * Feature plugins (each can be switched off in Settings → Plugins): keys, agent settings,
+ * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
+ * project trust, extension dialogs.
+ */
+import { signal } from '@preact/signals';
+import { html } from 'htm/preact';
+import type { VNode } from 'preact';
+import type { CheckpointContent } from '../../shared/api.ts';
+import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
+import { splitQuery } from '../../shared/fuzzy.ts';
+import { call } from '../bridge.ts';
+import { viewState } from '../ctx.ts';
+import { L, locale, T, tx } from '../i18n.ts';
+import type { PluginDef } from '../kernel.ts';
+import { baseName, mentionedPaths, parentOf, visibleEntries } from '../logic/completer.ts';
+import { errorText } from '../logic/errors.ts';
+import { fmtWhen } from '../logic/format.ts';
+import type { Item } from '../logic/transcript.ts';
+import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView } from '../types.ts';
+import { ChangesPanel } from '../ui/changes.ts';
+import { AttachButton, attachmentId } from '../ui/composer.ts';
+import { IC } from '../ui/icons.ts';
+import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from '../ui/items.ts';
+import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
+import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
+import { MOD, searchOpen, toast } from '../ui/state.ts';
+import { CopyButton } from '../ui/widgets.ts';
+import { G } from './groups.ts';
+
+/** Old file contents kept for the changes panel (most recently used last). */
+const CONTENT_CACHE = 20;
+
+export const credentials: PluginDef = {
+  id: 'credentials',
+  name: T('Ключи и провайдеры', 'Keys and providers'),
+  group: G.core,
+  deps: ['settings', 'agent-loop'],
+  desc: T('Раздел настроек с API-ключами и карточка первого запуска. Ключи хранятся в системном хранилище секретов и передаются pi при запуске, не попадая на диск в открытом виде.',
+    'Settings section for API keys and the first-run card. Keys live in the OS secret store and are handed to pi at launch without touching disk in plain text.'),
+  apply(ctx) {
+    ctx.register('ui.settings', 'keys', { order: 15, label: T('Ключи и провайдеры', 'Keys and providers'), component: KeysSettings });
+    ctx.register('ui.empty', 'first-run', { order: 10, component: FirstRunCard });
+    ctx.register('ui.errorActions', 'open-keys', { component: OpenKeysAction });
+  },
+};
+
+export const piSettings: PluginDef = {
+  id: 'pi-settings',
+  name: T('Настройки агента', 'Agent settings'),
+  group: G.core,
+  deps: ['settings', 'agent-loop'],
+  desc: T('Раздел «Агент»: модель по умолчанию и настройки pi (сжатие, повторы, оболочка, code mode). Приложение записывает их в settings.json папки pi внутри своей папки данных.',
+    'The Agent section: the default model and pi settings (compaction, retries, shell, code mode). The app writes them to settings.json in the pi folder inside its data folder.'),
+  apply(ctx) {
+    ctx.register('ui.settings', 'agent', { order: 18, label: T('Агент', 'Agent'), component: AgentSettingsSection });
+    ctx.register('ui.empty', 'system', { order: 20, component: SystemCards });
+  },
+};
+
+export const compaction: PluginDef = {
+  id: 'compaction',
+  name: T('Сжатие контекста', 'Compaction'),
+  group: G.agent,
+  deps: ['agent-loop'],
+  desc: T('Разделитель «Контекст сжат» со сводкой и команда /compact. Само сжатие делает pi: вручную и автоматически у предела окна.', 'The "Context compacted" divider with its summary and the /compact command. pi does the compaction: manually and automatically near the window limit.'),
+  apply(ctx) {
+    ctx.register('ui.items', 'compaction', CompactionItemView);
+    ctx.register('commands', '/compact', {
+      desc: T('Сжать контекст в сводку: /compact [что сохранить]', 'Compact the context into a summary: /compact [what to keep]'),
+      async run(s, args) {
+        if (!isLive(s)) return;
+        // The context meter updates from the `session.stats` that follows the compaction.
+        const r = await call('turn.compact', { sessionId: s.id, ...(args ? { instructions: args } : {}) });
+        if (!r.ok && r.error.code !== 'pi-error') ctx.need('sessions').fail(s, r.error);
+      },
+    });
+  },
+};
+
+export const checkpoints: PluginDef = {
+  id: 'checkpoints',
+  name: T('Снимки файлов', 'File checkpoints'),
+  group: G.agent,
+  deps: ['agent-loop'],
+  desc: T('Снимки, которые расширение pi делает перед edit и write, и откат последней правки файла без git.', 'Snapshots the pi extension takes before edit and write, and reverting the last change of a file without git.'),
+  apply(ctx) {
+    const lists = viewState(() => signal<CheckpointInfo[] | null>(null));
+    const contents = new Map<string, CheckpointContent>();
+    const timers = new Map<LiveView, ReturnType<typeof setTimeout>>();
+    const svc: CheckpointsService = {
+      list: lists,
+      async refresh(v) {
+        const r = await call('checkpoints.list', { sessionId: v.id });
+        if (r.ok) lists(v).value = r.value;
+      },
+      revert: (v, path, force) => call('checkpoints.revert', { sessionId: v.id, path, ...(force ? { force: true } : {}) }),
+      async content(v, checkpointId) {
+        const known = contents.get(checkpointId);
+        if (known) {
+          contents.delete(checkpointId);
+          contents.set(checkpointId, known);
+          return { ok: true, value: known };
+        }
+        const r = await call('checkpoints.content', { sessionId: v.id, checkpointId });
+        if (r.ok) {
+          contents.set(checkpointId, r.value);
+          for (const old of contents.keys()) {
+            if (contents.size <= CONTENT_CACHE) break;
+            contents.delete(old);
+          }
+        }
+        return r;
+      },
+    };
+    ctx.provide('checkpoints', svc);
+    const soon = (v: LiveView) => {
+      if (lists(v).value === null) return;
+      clearTimeout(timers.get(v));
+      timers.set(v, setTimeout(() => void svc.refresh(v), 200));
+    };
+    ctx.on('pi/event', ({ view, event }) => {
+      if (event.type !== 'entry_appended') return;
+      const entry = event.entry;
+      if (entry.type === 'custom' && 'customType' in entry && (entry.customType === CHECKPOINT_ENTRY || entry.customType === REVERT_ENTRY)) soon(view);
+    });
+    ctx.on('turn/settled', ({ view }) => soon(view));
+    ctx.effect(() => () => { for (const t of timers.values()) clearTimeout(t); });
+  },
+};
+
+export const toolCards: PluginDef = {
+  id: 'ui-tool-cards',
+  name: T('Карточки инструментов', 'Tool cards'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Сворачиваемые карточки вызовов: статус, время, вывод, дифф правки, содержимое записи. Без плагина вызовы видны служебными строками.', 'Collapsible call cards: status, time, output, edit diffs, written content. Without it, calls show as plain service lines.'),
+  apply(ctx) {
+    ctx.register('ui.items', 'tool', ToolItemView);
+  },
+};
+
+export const diffPanel: PluginDef = {
+  id: 'ui-diff',
+  name: T('Панель изменений', 'Changes panel'),
+  group: G.ui,
+  // Checkpoints are optional: without them the panel lists edit and write calls and cannot revert.
+  deps: ['ui-shell'],
+  desc: T('Вкладка «Изменения»: файлы, которые правил агент, дифф последней правки и откат по снимку. Разворачивается на весь экран.', 'The Changes tab: files the agent changed, the diff of the last change and revert from the checkpoint. Expands to full screen.'),
+  apply(ctx) {
+    ctx.register('ui.panels', 'diff', { label: T('Изменения', 'Changes'), icon: IC.diff, order: 10, component: ChangesPanel });
+  },
+};
+
+export const sessionSearch: PluginDef = {
+  id: 'session-search',
+  name: T('Поиск по сессиям', 'Session search'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Кнопка «Поиск» и ⌘K открывают окно поиска по названиям и тексту сессий.', 'The Search button and ⌘K open a dialog that searches session titles and text.'),
+  apply(ctx) {
+    ctx.register('ui.sidebar', 'search', { place: 'top', order: 20, label: T('Поиск', 'Search'), icon: IC.search, hint: `${MOD}K`, run: () => { searchOpen.value = true; } });
+    ctx.register('ui.overlays', 'search', { order: 20, component: SearchModal });
+    ctx.register('ui.keys', 'search', {
+      combo: 'mod+k',
+      run: (e) => {
+        e.preventDefault();
+        searchOpen.value = !searchOpen.value;
+        return true;
+      },
+    });
+    ctx.effect(() => () => { searchOpen.value = false; });
+  },
+};
+
+const hasEntry = (_s: SessionView, it: Item) => (it.kind === 'user' || it.kind === 'text') && it.entryId !== null;
+
+export const sessionForks: PluginDef = {
+  id: 'session-forks',
+  name: T('Ветки сессий', 'Session branches'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('«Ветка отсюда» под сообщениями: новая сессия с историей до этого места (fork в pi). Ветки видны под родителем в боковой панели, путь — в заголовке.',
+    '"Branch from here" under messages: a new session with history up to that point (pi fork). Branches appear under their parent in the sidebar, with the path in the title.'),
+  apply(ctx) {
+    async function fork(s: SessionView, it: Item) {
+      if (!isLive(s) || (it.kind !== 'user' && it.kind !== 'text') || !it.entryId) return;
+      const r = await call('sessions.fork', { sessionId: s.id, entryId: it.entryId });
+      if (!r.ok) {
+        toast(r.error);
+        return;
+      }
+      const sessions = ctx.need('sessions');
+      const v = sessions.adopt(r.value, { project: s.project.value, prev: s.t.value, prefill: r.value.prefill });
+      await sessions.refresh();
+      sessions.select(v.id);
+    }
+    ctx.register('ui.messageActions', 'fork', { order: 10, label: T('Ветка отсюда', 'Branch from here'), icon: IC.branch, kinds: ['user', 'text'], enabled: hasEntry, run: (s: SessionView, it: Item) => void fork(s, it) });
+  },
+};
+
+function CopyAction({ it }: ItemProps): VNode {
+  const text = it.kind === 'user' || it.kind === 'text' ? it.text : '';
+  return html`<${CopyButton} text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
+}
+
+export const messageCopy: PluginDef = {
+  id: 'message-copy',
+  name: T('Копирование сообщений', 'Copy messages'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Кнопка «Копировать» под вашими сообщениями и ответами агента; копирует текст в исходной разметке Markdown.', 'A Copy button under your messages and agent replies; copies the text as source Markdown.'),
+  apply(ctx) {
+    ctx.register('ui.messageActions', 'copy', { order: 5, kinds: ['user', 'text'], component: CopyAction });
+  },
+};
+
+export const attachments: PluginDef = {
+  id: 'attachments',
+  name: T('Файлы в контексте', 'Context files'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('«+» открывает системный выбор файлов; «@» — список файлов и папок проекта (папки раскрываются) и других чатов. Содержимое уходит вместе с сообщением.',
+    '"+" opens the system file picker; "@" lists project files and folders (folders drill in) and other chats. The content goes with the message.'),
+  apply(ctx) {
+    /** Paths inserted through the "@" list (sent as file attachments when mentioned). */
+    const picked = viewState(() => new Set<string>());
+    ctx.provide('attachments', {
+      mentions: (v, text) => mentionedPaths(text, picked(v)),
+      clear: (v) => picked(v).clear(),
+    });
+    const completer: Completer = {
+      prefix: '@',
+      order: 20,
+      async items(q, s) {
+        const out: Completion[] = [];
+        const { dir, rest } = splitQuery(q);
+        const project = s.project.value;
+        if (project) {
+          const r = await call('files.list', { projectPath: project, query: dir + rest, limit: 30 });
+          if (r.ok) {
+            for (const e of visibleEntries(r.value.entries, q, 30)) {
+              out.push({ key: e.path, section: L('Файлы и папки', 'Files and folders'), icon: e.dir ? IC.folder : IC.file, label: baseName(e.path), hint: parentOf(e.path) || './', insert: '@' + e.path + (e.dir ? '' : ' '), keepOpen: e.dir, after: () => picked(s).add(e.path) });
+            }
+          } else out.push({ key: 'files-error', section: L('Файлы и папки', 'Files and folders'), icon: IC.warn, label: tx(errorText(r.error).title), hint: r.error.code, disabled: true });
+        }
+        if (!dir) {
+          const sv = ctx.need('sessions');
+          const now = Date.now();
+          const chats = sv.list.value
+            .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.cwd === project : x.kind === 'chat') && sv.title(x.id).toLowerCase().includes(rest.toLowerCase()))
+            .slice(0, 6);
+          for (const c of chats) {
+            const title = sv.title(c.id);
+            out.push({ key: 'chat:' + c.id, section: project ? L('Чаты проекта', 'Project chats') : L('Чаты', 'Chats'), icon: IC.chat, label: title, hint: fmtWhen(c.modifiedAt, now, locale.value), pick: (api) => api.attach({ id: attachmentId(), kind: 'chat', sessionId: c.id, name: title }) });
+          }
+        }
+        return out;
+      },
+    };
+    ctx.register('ui.composer', 'attach', { place: 'inside', order: 10, component: AttachButton });
+    ctx.register('ui.completers', '@', completer);
+  },
+};
+
+export const projectTrust: PluginDef = {
+  id: 'project-trust',
+  name: T('Доверие проектам', 'Project trust'),
+  group: G.agent,
+  deps: ['ui-shell'],
+  desc: T('Один раз спрашивает, доверять ли каталогу .pi/ проекта (команды, навыки, расширения, настройки). Без доверия pi их не загружает.', 'Asks once whether to trust a project\'s .pi/ directory (commands, skills, extensions, settings). Without trust pi does not load them.'),
+  apply(ctx) {
+    const asked = new Set<string>();
+    const check = ({ view }: { view: SessionView }) => {
+      const path = view.project.value;
+      if (!path || asked.has(path)) return;
+      const p = ctx.need('sessions').project(path);
+      if (!p || p.trust !== 'unset') return;
+      asked.add(path);
+      trustAsk.value = p;
+    };
+    ctx.on('session/activated', check);
+    ctx.on('session/started', check);
+    ctx.register('ui.overlays', 'trust', { order: 30, component: TrustModal });
+    ctx.effect(() => () => { trustAsk.value = null; });
+  },
+};
+
+export const extensionDialogs: PluginDef = {
+  id: 'extension-dialogs',
+  name: T('Диалоги расширений', 'Extension dialogs'),
+  group: G.agent,
+  deps: ['agent-loop'],
+  desc: T('Запросы расширений pi (выбор, подтверждение, ввод текста) прямо в чате; ответ уходит в pi.', 'pi extension requests (select, confirm, text input) right in the chat; the answer goes back to pi.'),
+  apply(ctx) {
+    ctx.register('ui.items', 'ext-ui', ExtUiItemView);
+  },
+};

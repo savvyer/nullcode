@@ -1,0 +1,329 @@
+/**
+ * Pure renderer logic: the transcript reducer (live events and saved entries, against the
+ * recorded session of the mock mode), attachment chips, the sidebar tree and breadcrumbs,
+ * Markdown parsing (model text stays text), composer token parsing, diffs, formatting and the
+ * localized error table.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { AppErrorCode } from '../src/shared/errors.ts';
+import type { PiEvent, SessionEntry } from '../src/shared/pi-types.ts';
+import { locale } from '../src/renderer/i18n.ts';
+import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
+import { activeBranch } from '../src/shared/fork.ts';
+import { splitQuery } from '../src/shared/fuzzy.ts';
+import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
+import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
+import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
+import { inlineText, parseGrowing, parseInline, parseMarkdown, type Block, type MarkdownPrefix } from '../src/renderer/logic/markdown.ts';
+import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
+import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
+
+const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
+  prompt: string;
+  events: PiEvent[];
+  entries: { entries: SessionEntry[]; leafId: string };
+};
+
+const replay = (events: PiEvent[], start: Transcript = emptyTranscript()) => events.reduce((t, e, i) => applyEvent(t, e, 1000 + i * 10), start);
+const shape = (items: Item[]) => items.map((i) => (i.kind === 'tool' ? `tool:${i.name}:${i.status}` : i.kind === 'text' || i.kind === 'user' ? `${i.kind}:${i.text.slice(0, 20)}` : i.kind));
+
+test('live events of a recorded turn become user, thinking, text and tool items', () => {
+  const t = replay(fixture.events);
+  assert.equal(t.streaming, false);
+  assert.deepEqual(shape(t.items), [
+    'user:Add a section about ',
+    'thinking',
+    'text:Let me look at the p',
+    'tool:bash:done',
+    'tool:read:done',
+    'thinking',
+    'tool:write:done',
+    'tool:edit:done',
+    'text:Done. What changed:\n',
+  ]);
+  const thinking = t.items.filter((i) => i.kind === 'thinking');
+  assert.ok(thinking.every((i) => !i.live && i.durationMs !== null), 'thinking blocks end with a duration');
+  assert.equal(Object.keys(t.thinkDur).length, 2);
+  const bash = t.items.find((i) => i.kind === 'tool' && i.name === 'bash');
+  assert.ok(bash?.kind === 'tool' && bash.output.includes('package.json') && bash.args['command'] === 'ls -1 && cat package.json');
+  const edit = t.items.find((i) => i.kind === 'tool' && i.name === 'edit');
+  assert.ok(edit?.kind === 'tool' && typeof (edit.details as { patch?: string }).patch === 'string');
+  assert.ok(t.ctx !== null && t.ctx > 0, 'the last completed request sets the context size');
+  assert.equal(t.live, null);
+});
+
+test('context meter: never drops to a partial streaming count; newer requests and compaction update it', () => {
+  const usage = (totalTokens: number) => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+  let t: Transcript = { ...emptyTranscript(), ctx: 8800 };
+  assert.equal(contextTokens(t, 1000), 8800, 'the transcript value wins over older stats');
+  assert.equal(contextTokens(emptyTranscript(), 1234), 1234, 'stats when the transcript knows nothing');
+  assert.equal(contextTokens(emptyTranscript(), null), 0);
+  t = applyEvent(t, { type: 'agent_start' }, 0);
+  t = applyEvent(t, { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } }, 0);
+  t = applyEvent(t, { type: 'message_update', usage: usage(110), assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'x' } }, 0);
+  assert.equal(t.live, 110);
+  assert.equal(contextTokens(t, 8800), 8800, 'a smaller live count does not replace the known size');
+  t = applyEvent(t, { type: 'message_update', usage: usage(9500), assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'y' } }, 0);
+  assert.equal(contextTokens(t, 8800), 9500, 'a larger live count shows');
+  t = applyEvent(t, { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'xy' }], stopReason: 'toolUse', usage: usage(9600) } }, 0);
+  assert.equal(t.ctx, 9600);
+  assert.equal(contextTokens(t, 8800), 9600, 'the completed request replaces the known size');
+  t = applyEvent(t, { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'x', usage: usage(5) } }, 0);
+  assert.equal(t.ctx, 9600, 'failed responses do not count');
+  t = applyEvent(t, { type: 'compaction_start', reason: 'manual' }, 0);
+  t = applyEvent(t, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, result: { summary: 'S', tokensBefore: 9600, estimatedTokensAfter: 1700 } }, 0);
+  t = applyEvent(t, { type: 'agent_settled', aborted: false }, 0);
+  assert.equal(contextTokens(t, null), 1700, 'after compaction: the estimate');
+  const compacted: SessionEntry[] = [
+    { type: 'message', id: 'a0000001', parentId: null, timestamp: '', message: { role: 'user', content: 'q' } },
+    { type: 'message', id: 'a0000002', parentId: 'a0000001', timestamp: '', message: { role: 'assistant', content: [{ type: 'text', text: 'a' }], stopReason: 'stop', usage: usage(9600) } },
+    { type: 'compaction', id: 'a0000003', parentId: 'a0000002', timestamp: '', summary: 'S', firstKeptEntryId: 'a0000002', tokensBefore: 9600 } as SessionEntry,
+  ];
+  assert.equal(fromEntries(compacted, 'a0000003', t).ctx, 1700, 'a rebuild keeps the live compaction estimate');
+  assert.equal(fromEntries(compacted, 'a0000003').ctx, null, 'opened later: unknown until the next response');
+  assert.equal(fromEntries(compacted, 'a0000002').ctx, 9600);
+});
+
+test('a long session rebuilds incrementally: only new entries are added, unchanged items keep identity', () => {
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const entries: SessionEntry[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  const add = (message: unknown) => {
+    const id = (++n).toString(16).padStart(8, '0');
+    entries.push({ type: 'message', id, parentId: parent, timestamp: '', message } as SessionEntry);
+    parent = id;
+  };
+  const turn = (i: number) => {
+    add({ role: 'user', content: [{ type: 'text', text: `question ${i}` }] });
+    add({ role: 'assistant', content: [{ type: 'text', text: `let me look ${i}` }, { type: 'toolCall', id: `call_${i}`, name: 'read', arguments: { path: `f${i}.ts` } }], stopReason: 'toolUse', usage });
+    add({ role: 'toolResult', toolCallId: `call_${i}`, toolName: 'read', content: [{ type: 'text', text: `content ${i}\n`.repeat(20) }], isError: false, durationMs: 3 });
+    add({ role: 'assistant', content: [{ type: 'text', text: `**answer** ${i}` }], stopReason: 'stop', usage });
+  };
+  for (let i = 0; i < 2500; i++) turn(i);
+  const started = performance.now();
+  const first = fromEntries(entries, parent);
+  const log = { entries: entries.slice(), leafId: parent as string | null };
+  assert.equal(first.items.length, 2500 * 4);
+  assert.equal(lastEntryId(log), parent);
+  const before = entries.length;
+  turn(2500);
+  const delta = { entries: entries.slice(before), leafId: parent as string | null };
+  const merged = appendEntries(log, delta);
+  assert.equal(merged.entries.length, entries.length);
+  assert.equal(appendEntries(merged, delta).entries.length, entries.length, 'entries already known are skipped');
+  assert.equal(appendEntries(merged, { entries: [], leafId: 'x' }).leafId, 'x');
+  const next = fromEntries(merged.entries, merged.leafId, first);
+  const elapsed = performance.now() - started;
+  assert.equal(next.items.length, 2501 * 4);
+  const changed = next.items.filter((it, i) => it !== first.items[i]);
+  assert.equal(changed.length, 4, 'only the new turn has new item objects');
+  assert.deepEqual(next.items, fromEntries(entries, parent).items, 'same result as a full rebuild');
+  assert.ok(elapsed < 2000, `10k-entry rebuild took ${elapsed} ms`);
+  assert.equal(lastEntryId(null), null);
+});
+
+test('a transcript rebuilt from entries matches the live one and carries entry ids', () => {
+  const live = replay(fixture.events);
+  const saved = fromEntries(fixture.entries.entries, fixture.entries.leafId, live);
+  assert.deepEqual(shape(saved.items), shape(live.items));
+  const user = saved.items[0]!;
+  assert.ok(user.kind === 'user' && /^[0-9a-f]{8}$/.test(user.entryId ?? ''));
+  assert.ok(saved.items.filter((i) => i.kind === 'text').every((i) => i.kind === 'text' && i.entryId !== null));
+  assert.ok(saved.items.filter((i) => i.kind === 'thinking').every((i) => i.kind === 'thinking' && i.durationMs !== null), 'durations survive the rebuild');
+  const toolIds = (items: Item[]) => items.filter((i) => i.kind === 'tool').map((i) => i.id);
+  assert.deepEqual(toolIds(saved.items), toolIds(live.items), 'tool items keep their keys');
+  assert.deepEqual(fromEntries(fixture.entries.entries, null).items, []);
+  assert.equal(activeBranch(fixture.entries.entries, fixture.entries.leafId)[0]?.type, 'model_change');
+});
+
+test('streaming deltas build text and thinking incrementally; unchanged items keep identity', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'agent_start' }, 0);
+  t = applyEvent(t, { type: 'message_start', message: { role: 'user', content: 'hi' } }, 0);
+  t = applyEvent(t, { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending', timestamp: 7 } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: 'hm' } }, 100);
+  const user = t.items[0];
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'Hel' } }, 200);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'lo' } }, 300);
+  assert.equal(t.items[0], user);
+  assert.deepEqual(t.items.map((i) => [i.kind, 'text' in i ? i.text : '']), [['user', 'hi'], ['thinking', 'hm'], ['text', 'Hello']]);
+  assert.ok(t.items[1]?.kind === 'thinking' && t.items[1].live);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'thinking_end', contentIndex: 0, content: 'hmm' } }, 600);
+  assert.ok(t.items[1]?.kind === 'thinking' && !t.items[1].live && t.items[1].durationMs === 500);
+  assert.equal(t.thinkDur['7:0'], 500);
+});
+
+test('abort cancels running tools; provider errors, retries and compaction become items', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'bash', args: { command: 'sleep 9' } }, 0);
+  t = applyEvent(t, { type: 'tool_execution_update', toolCallId: 'c1', toolName: 'bash', partialResult: { content: [{ type: 'text', text: 'tick' }] } }, 50);
+  assert.ok(t.items[0]?.kind === 'tool' && t.items[0].status === 'running' && t.items[0].output === 'tick');
+  t = applyEvent(t, { type: 'agent_settled', aborted: true }, 100);
+  assert.deepEqual(shape(t.items), ['tool:bash:cancelled', 'notice']);
+
+  t = applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: '401: {"message":"Invalid API key"}' } }, 0);
+  assert.ok(t.items[0]?.kind === 'error' && t.items[0].error.code === 'pi-error' && t.items[0].error.message.startsWith('401'));
+
+  t = applyEvent(emptyTranscript(), { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: '500' }, 0);
+  t = applyEvent(t, { type: 'auto_retry_end', success: false, attempt: 3, finalError: 'gave up' }, 0);
+  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['retry', 'retry-failed']);
+
+  t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'threshold' }, 0);
+  assert.ok(t.items[0]?.kind === 'compaction' && t.items[0].live);
+  t = applyEvent(t, { type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false, result: { summary: 'S', tokensBefore: 3910, estimatedTokensAfter: 1707 } }, 0);
+  assert.deepEqual(t.items[0], { kind: 'compaction', id: t.items[0]!.id, reason: 'threshold', tokensBefore: 3910, tokensAfter: 1707, summary: 'S', live: false });
+  t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'manual' }, 0);
+  t = applyEvent(t, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, errorMessage: 'Compaction failed: Nothing to compact' }, 0);
+  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['compaction-failed']);
+});
+
+test('extension dialogs become items and record answers; notify becomes a notice', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'extension_ui_request', id: 'u1', method: 'confirm', title: 'Clear?' }, 0);
+  t = applyEvent(t, { type: 'extension_ui_request', id: 'u2', method: 'notify', message: 'blocked', notifyType: 'warning' }, 0);
+  t = applyEvent(t, { type: 'extension_ui_request', id: 'u3', method: 'setStatus' }, 0);
+  assert.deepEqual(t.items.map((i) => i.kind), ['ext-ui', 'notice']);
+  t = answerUi(t, 'u1', { confirmed: true });
+  assert.ok(t.items[0]?.kind === 'ext-ui' && t.items[0].answer?.confirmed === true);
+  t = addLocal(t, (id) => ({ kind: 'error', id, error: { code: 'no-api-key', message: 'x' } }));
+  assert.equal(t.items.at(-1)?.kind, 'error');
+});
+
+test('attachment blocks of a user message become chips', () => {
+  const text = '<file name="/p/src/a.ts">\nconst a = 1;\n</file>\n<file name="/p/docs/">\nx.md\n</file>\n<file name="/tmp/shot.png"></file>\n<chat title="Old &quot;plan&quot;" session="s-1">\nuser: hi\n</chat>\nPlease review';
+  const parsed = parseUserText(text);
+  assert.equal(parsed.text, 'Please review');
+  assert.deepEqual(parsed.chips.map((c) => [c.kind, c.name]), [['file', 'a.ts'], ['folder', 'docs/'], ['image', 'shot.png'], ['chat', 'Old "plan"']]);
+  assert.deepEqual(parseUserText('plain <file name="x"> text'), { chips: [], text: 'plain <file name="x"> text' });
+});
+
+const session = (id: string, parentId: string | null, minutesAgo: number, cwd = '/p/app'): TreeSession => {
+  const iso = new Date(Date.UTC(2026, 10, 28, 12, 0) - minutesAgo * 60_000).toISOString();
+  return { id, parentId, cwd, kind: cwd === 'chat' ? 'chat' : 'project', createdAt: iso, modifiedAt: iso };
+};
+const flat = (nodes: TreeNode[], indent = 0): string[] => nodes.flatMap((n) => [`${'  '.repeat(indent)}${n.id}@${n.depth}${n.metaParent ? `<${n.metaParent}` : ''}${n.hasKids && !n.open ? `+${n.descendants}` : ''}`, ...flat(n.children, indent + 1)]);
+
+test('sidebar tree caps indentation at two levels and names deeper parents', () => {
+  const sessions = [session('a', null, 60), session('b', 'a', 50), session('c', 'b', 40), session('d', 'c', 30), session('e', 'd', 20), session('f', 'a', 10), session('x', null, 5, '/p/other'), session('chat1', null, 1, 'chat')];
+  const groups = buildTree(sessions, null, new Set());
+  assert.deepEqual(groups.map((g) => g.key), ['chat', '/p/other', '/p/app']);
+  assert.deepEqual(flat(groups[2]!.nodes), ['a@0', '  b@1', '    c@2', '    d@3<c', '    e@4<d', '  f@1']);
+});
+
+test('collapsed branches show a hidden count; the active path stays expanded', () => {
+  const sessions = [session('a', null, 60), session('b', 'a', 50), session('c', 'b', 40), session('f', 'a', 10)];
+  assert.deepEqual(flat(buildTree(sessions, null, new Set(['a']))[0]!.nodes), ['a@0+3']);
+  assert.deepEqual(flat(buildTree(sessions, 'c', new Set(['a', 'b']))[0]!.nodes), ['a@0', '  b@1', '    c@2', '  f@1']);
+  assert.deepEqual(flat(buildTree(sessions, 'a', new Set(['a']))[0]!.nodes), ['a@0+3'], 'the active session itself can stay collapsed');
+  const orphan = buildTree([session('k', 'gone', 1)], null, new Set());
+  assert.deepEqual(flat(orphan[0]!.nodes), ['k@0']);
+});
+
+test('breadcrumbs collapse the middle beyond four entries', () => {
+  const byId = new Map(['a', 'b', 'c', 'd', 'e'].map((id, i, all) => [id, { id, parentId: i ? all[i - 1]! : null }]));
+  const chain = chainOf('e', byId).map((s) => s.id);
+  assert.deepEqual(chain, ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(crumbs(chain, false), ['a', null, 'd', 'e']);
+  assert.deepEqual(crumbs(chain, true), chain);
+  assert.deepEqual(crumbs(['a', 'b', 'c', 'd'], false), ['a', 'b', 'c', 'd']);
+  const cyclic = new Map([['p', { id: 'p', parentId: 'q' }], ['q', { id: 'q', parentId: 'p' }]]);
+  assert.deepEqual(chainOf('p', cyclic).map((s) => s.id), ['q', 'p']);
+});
+
+test('markdown keeps HTML as text and parses blocks and inline marks', () => {
+  const blocks = parseMarkdown('<script>alert(1)</script> **b** `<i>`\n\n```js\nconst a = "<b>";\n```\n- one\n- two *em*\n\n1. first\n\n# Title\n> quote');
+  assert.deepEqual(blocks.map((b) => b.t), ['p', 'code', 'ul', 'ol', 'h', 'quote']);
+  const p = blocks[0] as Extract<Block, { t: 'p' }>;
+  assert.equal(inlineText(p.c), '<script>alert(1)</script> b <i>');
+  assert.deepEqual(p.c.map((n) => n.t), ['text', 'strong', 'text', 'code']);
+  assert.equal((blocks[1] as Extract<Block, { t: 'code' }>).v, 'const a = "<b>";');
+  assert.deepEqual(parseMarkdown('```\nopen fence\nstill code'), [{ t: 'code', lang: '', v: 'open fence\nstill code' }]);
+  assert.deepEqual(parseInline('snake_case_name and [docs](https://x.y/z)').map((n) => n.t), ['text', 'link']);
+  assert.deepEqual(parseInline('a * b * c'), [{ t: 'text', v: 'a * b * c' }]);
+});
+
+test('a growing reply parses to the same blocks as a full parse at every length', () => {
+  const text = 'Intro **bold**\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n- one\n- two\n\n> q\n\n1. x\n2. y\n\nend';
+  let prefix: MarkdownPrefix | null = null;
+  for (let n = 0; n <= text.length; n++) {
+    const parsed = parseGrowing(text.slice(0, n), prefix);
+    assert.deepEqual(parsed.blocks, parseMarkdown(text.slice(0, n)), `at length ${n}`);
+    prefix = parsed.prefix;
+  }
+  assert.ok(prefix !== null && prefix.prefix.length > 0 && prefix.blocks.length > 0, 'complete blocks are kept');
+});
+
+test('folding a batch of events equals folding them one by one, with one new item array', () => {
+  const events = fixture.events.map((e, i) => [e, 1000 + i * 10] as const);
+  const batched = applyEvents(emptyTranscript(), events);
+  assert.deepEqual(batched, replay(fixture.events));
+  const start = emptyTranscript();
+  assert.equal(applyEvents(start, [[{ type: 'turn_start' }, 0], [{ type: 'unknown', record: { type: 'future_event' } }, 0]]), start, 'events that change nothing keep the transcript');
+});
+
+test('composer tokens: triggers, "@" folders, mentions and slash commands', () => {
+  assert.deepEqual(tokenAt('fix @src/ma', 11), { token: '@src/ma', start: 4 });
+  assert.equal(tokenAt('fix ', 4), null);
+  const triggers = [{ prefix: '/', atStart: true }, { prefix: '@' }];
+  assert.equal(matchTrigger({ token: '/com', start: 0 }, triggers)?.query, 'com');
+  assert.equal(matchTrigger({ token: '/com', start: 3 }, triggers), null);
+  assert.equal(matchTrigger({ token: '@', start: 5 }, triggers)?.query, '');
+  assert.equal(parentOf('src/a/b.ts'), 'src/a/');
+  assert.equal(parentOf('src/'), '');
+  assert.equal(baseName('src/a/'), 'a/');
+  assert.deepEqual(splitQuery('src/ma'), { dir: 'src/', rest: 'ma' });
+  const entries = ['README.md', 'src/', 'src/main.ts', 'src/lib/', 'src/lib/x.ts', 'docs/'].map((p) => ({ path: p }));
+  assert.deepEqual(visibleEntries(entries, '', 10).map((e) => e.path), ['README.md', 'src/', 'docs/']);
+  assert.deepEqual(visibleEntries(entries, 'src/', 10).map((e) => e.path), ['src/main.ts', 'src/lib/']);
+  assert.deepEqual(visibleEntries(entries, 'src/l', 10).map((e) => e.path), ['src/lib/']);
+  assert.deepEqual(mentionedPaths('see @src/main.ts, and @docs/ plus @nope', new Set(['src/main.ts', 'docs/'])), ['src/main.ts', 'docs/']);
+  assert.deepEqual(slashCommand('/compact keep tests'), { name: '/compact', args: 'keep tests' });
+  assert.equal(slashCommand('/'), null);
+  assert.equal(slashCommand('use /tmp'), null);
+});
+
+test('diffs: unified patches, line diffs and folding', () => {
+  const lines = parsePatch('--- a\n+++ a\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n');
+  assert.deepEqual(lines.map((l) => l.kind), ['hunk', 'ctx', 'del', 'add']);
+  assert.deepEqual(diffStats(lines), { add: 1, del: 1 });
+  const d = lineDiff('a\nb\nc\n', 'a\nB\nc\nd\n');
+  assert.deepEqual(d.map((l) => `${l.kind}:${l.text}`), ['ctx:a', 'del:b', 'add:B', 'ctx:c', 'add:d']);
+  assert.deepEqual(lineDiff(null, 'x\ny').map((l) => l.kind), ['add', 'add']);
+  const long = lineDiff(Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n'), Array.from({ length: 20 }, (_, i) => (i === 10 ? 'X' : `l${i}`)).join('\n'));
+  assert.deepEqual(foldContext(long, 1).map((l) => l.kind), ['hunk', 'ctx', 'del', 'add', 'ctx', 'hunk']);
+});
+
+test('formatting of tokens, sizes, durations and sidebar times', () => {
+  assert.equal(fmtK(950), '950');
+  assert.equal(fmtK(8800), '8.8k');
+  assert.equal(fmtK(128000), '128k');
+  assert.equal(fmtSize(1536, 'ru'), '1.5 КБ');
+  assert.equal(fmtDuration(400, 'ru'), '0,4 с');
+  assert.equal(fmtDuration(400, 'en'), '0.4s');
+  assert.equal(fmtDuration(15, 'ru'), '<0,1 с', 'fast tools do not read as 0,0 с');
+  assert.equal(fmtDuration(null, 'ru'), '', 'unknown durations show nothing');
+  assert.equal(fmtDuration(undefined, 'en'), '');
+  assert.equal(fmtDuration(Number.NaN, 'en'), '');
+  const now = Date.parse('2026-11-28T12:00:00');
+  assert.equal(fmtWhen(new Date(now - 20_000).toISOString(), now, 'ru'), 'сейчас');
+  assert.equal(fmtWhen(new Date(now - 5 * 60_000).toISOString(), now, 'en'), '5m');
+  assert.equal(fmtWhen(new Date(now - 2 * 3_600_000).toISOString(), now, 'ru'), '2 ч');
+  assert.equal(fmtWhen(new Date(now - 24 * 3_600_000).toISOString(), now, 'ru'), 'вчера');
+});
+
+test('every error code has Russian and English text', () => {
+  const codes = Object.keys(ERROR_TEXT) as AppErrorCode[];
+  assert.ok(codes.length >= 19);
+  for (const code of codes) {
+    const { title, hint } = ERROR_TEXT[code];
+    for (const v of [title, ...(hint ? [hint] : [])]) {
+      assert.ok(v.ru.trim() && v.en.trim(), `${code} has both texts`);
+      assert.match(v.ru, /[а-яё]/i, `${code} ru is Russian`);
+      assert.doesNotMatch(v.en, /[а-яё]/i, `${code} en is English`);
+    }
+  }
+  assert.equal(errorText({ code: 'no-api-key', message: '' }).action, 'open-keys');
+  locale.value = 'en';
+  assert.equal(locale.value, 'en');
+});

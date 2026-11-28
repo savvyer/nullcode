@@ -1,0 +1,193 @@
+/** "@" listing with the bundled fd, attachments and prompt assembly, argument validation. */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { before, test } from 'node:test';
+import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
+import { classifyFile, FileService, fuzzyPattern } from '../src/main/files.ts';
+import { rankEntries } from '../src/shared/fuzzy.ts';
+import { isPathInside } from '../src/main/fs-util.ts';
+import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
+import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
+import { AppFailure } from '../src/shared/errors.ts';
+import { tempDir } from './helpers/temp.ts';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const FD = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`, process.platform === 'win32' ? 'fd.exe' : 'fd');
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c50000000049454e44ae426082', 'hex');
+
+const tmp = await tempDir('nullcode-files-');
+let project = '';
+
+before(async () => {
+  project = path.join(tmp, 'proj');
+  await mkdir(path.join(project, 'src', 'deep'), { recursive: true });
+  await mkdir(path.join(project, 'build'), { recursive: true });
+  await writeFile(path.join(project, '.gitignore'), 'build/\n*.log\n');
+  await writeFile(path.join(project, 'src', 'parser.ts'), 'export const parse = 1;\n');
+  await writeFile(path.join(project, 'src', 'deep', 'lexer.ts'), 'lex\n');
+  await writeFile(path.join(project, 'build', 'out.js'), 'x');
+  await writeFile(path.join(project, 'debug.log'), 'x');
+  await writeFile(path.join(project, 'image.png'), PNG);
+  await writeFile(path.join(project, 'blob.bin'), Buffer.from([1, 0, 2, 3]));
+  await writeFile(path.join(tmp, 'secret.txt'), 'outside');
+  await symlink(path.join(tmp, 'secret.txt'), path.join(project, 'link.txt'));
+});
+
+test('rankEntries: match quality, then shallow, then recently changed', () => {
+  const entries = [{ path: 'a/xparser.ts', dir: false }, { path: 'src/parser.ts', dir: false }, { path: 'p/a/r/s/e/r', dir: false }, { path: 'parsers/', dir: true }, { path: 'other.ts', dir: false }];
+  assert.deepEqual(rankEntries(entries, 'parser', 10).map((e) => e.path), ['parsers/', 'src/parser.ts', 'a/xparser.ts', 'p/a/r/s/e/r']);
+  assert.equal(rankEntries(entries, '', 2).length, 2);
+  const timed = [{ path: 'old.md', dir: false, mtimeMs: 1 }, { path: 'deep/new.md', dir: false, mtimeMs: 9 }, { path: 'new.md', dir: false, mtimeMs: 5 }, { path: 'docs/', dir: true, mtimeMs: 3 }];
+  assert.deepEqual(rankEntries(timed, '', 10).map((e) => e.path), ['new.md', 'docs/', 'old.md', 'deep/new.md']);
+  assert.deepEqual(rankEntries(timed, 'md', 10).map((e) => e.path), ['new.md', 'old.md', 'deep/new.md'], 'substring class, shallow first, newest first');
+  assert.deepEqual(rankEntries(entries, 'PARSER', 1)[0], { path: 'parsers/', dir: true }, 'case-insensitive and without mtimeMs');
+  assert.equal(fuzzyPattern('a.b(c'), 'a.*\\..*b.*\\(.*c');
+});
+
+test('fd listing: top level by default, folder children, fuzzy search narrowed by fd, .gitignore honored', { skip: !existsSync(FD) && 'fd not fetched (node scripts/fetch-tools.mjs)' }, async () => {
+  const files = new FileService(FD);
+  const top = await files.list(project, '', 100);
+  const paths = top.entries.map((e) => e.path);
+  assert.equal(top.truncated, false);
+  assert.ok(paths.includes('src/') && paths.includes('.gitignore'), paths.join(','));
+  assert.ok(!paths.some((p) => p.includes('/') && !p.endsWith('/')), 'only top-level entries without a query');
+  assert.ok(!paths.some((p) => p.startsWith('build')), 'ignored dir hidden');
+  assert.ok(!paths.includes('debug.log'), 'ignored file hidden');
+  assert.ok(top.entries.find((e) => e.path === 'src/')?.dir);
+  assert.deepEqual((await files.list(project, 'src/', 10)).entries.map((e) => e.path).sort(), ['src/deep/', 'src/parser.ts']);
+  assert.equal((await files.list(project, 'lexer', 5)).entries[0]?.path, 'src/deep/lexer.ts');
+  assert.equal((await files.list(project, 'lxr', 5)).entries[0]?.path, 'src/deep/lexer.ts', 'subsequence match');
+  assert.deepEqual((await files.list(project, 'src/pa', 5)).entries.map((e) => e.path), ['src/parser.ts']);
+  assert.deepEqual((await files.list(project, 'out', 5)).entries, [], 'ignored files are not searched');
+  assert.equal((await files.list(project, 'l', 20)).entries.some((e) => e.path === 'src/deep/lexer.ts'), true);
+  assert.deepEqual((await files.list(project, 'lex', 5)).entries.map((e) => e.path), ['src/deep/lexer.ts'], 'a longer filter of a listing is filtered in memory');
+  const outside = await toResult(() => files.list(project, '../', 5));
+  assert.equal(!outside.ok && outside.error.code, 'outside-project');
+});
+
+test('fd listing ranks a recently changed top-level file first and searches past the first candidates', { skip: !existsSync(FD) && 'fd not fetched (node scripts/fetch-tools.mjs)' }, async () => {
+  const big = path.join(tmp, 'big');
+  await mkdir(path.join(big, 'a'), { recursive: true });
+  for (let i = 0; i < 1200; i++) await writeFile(path.join(big, 'a', `f${i}.txt`), '');
+  await writeFile(path.join(big, 'zz-needle.md'), '');
+  await writeFile(path.join(big, 'old.md'), '');
+  const past = new Date(Date.now() - 86_400_000);
+  await utimes(path.join(big, 'old.md'), past, past);
+  await utimes(path.join(big, 'a'), past, past);
+  const files = new FileService(FD);
+  const top = (await files.list(big, '', 10)).entries.map((e) => e.path);
+  assert.equal(top[0], 'zz-needle.md', top.join(','));
+  assert.deepEqual(new Set(top), new Set(['zz-needle.md', 'old.md', 'a/']));
+  assert.deepEqual((await files.list(big, 'needle', 5)).entries.map((e) => e.path), ['zz-needle.md']);
+  assert.equal((await files.list(big, 'f1199', 5)).entries[0]?.path, 'a/f1199.txt');
+});
+
+test('a missing fd is a typed tool-missing failure', async () => {
+  const result = await toResult(() => new FileService(null).list(project, '', 10));
+  assert.equal(!result.ok && result.error.code, 'tool-missing');
+});
+
+test('attachments: images, text, binary rejection, inline format, project containment', async () => {
+  assert.equal((await classifyFile(path.join(project, 'image.png'))).kind, 'image');
+  await assert.rejects(classifyFile(path.join(project, 'blob.bin')), (e: AppFailure) => e.error.code === 'unsupported-file');
+  const files = new FileService(existsSync(FD) ? FD : null);
+  const { attachments, rejected } = await files.register([path.join(project, 'image.png'), path.join(project, 'src', 'parser.ts'), path.join(project, 'blob.bin')]);
+  assert.deepEqual(attachments.map((a) => [a.name, a.kind]), [['image.png', 'image'], ['parser.ts', 'text']]);
+  assert.deepEqual(rejected, [{ name: 'blob.bin', reason: 'unsupported-file' }]);
+  const transcript = async (id: string) => (id === '01a220c8-44c3-77b4-bf2f-af9327bb033c' ? { title: 'Old "chat"', text: 'we decided X' } : null);
+  const built = await files.buildPrompt('Review this', [
+    { kind: 'upload', token: attachments[0]!.token },
+    { kind: 'upload', token: attachments[1]!.token },
+    { kind: 'chat', sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c' },
+  ], { cwd: project, transcript });
+  assert.equal(built.images.length, 1);
+  assert.equal(built.images[0]?.mimeType, 'image/png');
+  assert.equal(built.images[0]?.data, PNG.toString('base64'));
+  assert.ok(built.message.includes(`<file name="${path.join(project, 'src', 'parser.ts')}">\nexport const parse = 1;\n\n</file>\n`));
+  assert.ok(built.message.includes('<chat title="Old &quot;chat&quot;" session="01a220c8-44c3-77b4-bf2f-af9327bb033c">\nwe decided X\n</chat>\n'));
+  assert.ok(built.message.endsWith('Review this'));
+  await assert.rejects(files.buildPrompt('x', [{ kind: 'upload', token: attachments[0]!.token }], { cwd: project, transcript }), (e: AppFailure) => e.error.code === 'not-found', 'tokens are single-use');
+  for (const bad of ['../secret.txt', '/etc/passwd', 'link.txt']) {
+    await assert.rejects(files.buildPrompt('x', [{ kind: 'file', path: bad }], { cwd: project, transcript }), (e: AppFailure) => e.error.code === 'outside-project', bad);
+  }
+  const fromProject = await files.buildPrompt('x', [{ kind: 'file', path: 'src/parser.ts' }], { cwd: project, transcript });
+  assert.match(fromProject.message, /export const parse/);
+  if (existsSync(FD)) {
+    const folder = await files.buildPrompt('x', [{ kind: 'file', path: 'src/' }], { cwd: project, transcript });
+    assert.ok(folder.message.includes('\nsrc/deep/\nsrc/deep/lexer.ts\nsrc/parser.ts\n') || /src\/deep\/lexer\.ts/.test(folder.message), folder.message);
+  }
+});
+
+test('isPathInside is lexical and case-folds on Windows', () => {
+  assert.ok(isPathInside('/a/b', '/a/b/c'));
+  assert.ok(isPathInside('/a/b', '/a/b'));
+  assert.ok(!isPathInside('/a/b', '/a/bc'));
+  assert.ok(!isPathInside('/a/b', '/a/b/../c'));
+  assert.ok(isPathInside('C:\\Users\\Me', 'c:\\users\\me\\x', 'win32'));
+});
+
+test('validators reject unknown fields, wrong types and malformed ids', () => {
+  const check = obj({ sessionId, name: optional(str({ max: 5 })) });
+  assert.deepEqual(check({ sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, 'arg'), { sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c' });
+  for (const bad of [null, [], { sessionId: '../x' }, { sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c', extra: 1 }, { sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c', name: 'toolong' }, { sessionId: 7 }]) {
+    assert.throws(() => check(bad, 'arg'), (e: AppFailure) => e.error.code === 'invalid-argument', JSON.stringify(bad));
+  }
+  assert.throws(() => absPath('relative/path', 'p'), (e: AppFailure) => e.error.code === 'invalid-argument');
+  const shape = variant('kind', { a: obj({ kind: oneOf(['a'] as const), n: str({ max: 3 }) }), b: obj({ kind: oneOf(['b'] as const) }) });
+  assert.deepEqual(shape({ kind: 'b' }, 'x'), { kind: 'b' });
+  for (const bad of [{ kind: 'c' }, { kind: 'a' }, { kind: 'toString' }, null]) assert.throws(() => shape(bad, 'x'), (e: AppFailure) => e.error.code === 'invalid-argument', JSON.stringify(bad));
+  assert.deepEqual(validFields(AGENT_FIELDS, { maxRetries: 4, reserveTokens: -1, codemode: 'nope', extra: 1, shellPath: '/no/such/shell' }), { maxRetries: 4 }, 'stored values: valid fields kept, the rest dropped');
+});
+
+test('handlers validate before touching services and only accept known projects', async () => {
+  const touched: string[] = [];
+  const stub = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(String(prop)); return Promise.resolve(args); }) });
+  const handlers = createHandlers({
+    sessions: stub as never,
+    index: { list: () => [{ kind: 'project', cwd: project }] } as never,
+    settings: { get: () => ({ projects: [] }), trustOf: () => undefined } as never,
+    secrets: stub as never,
+    catalog: stub as never,
+    files: stub as never,
+    checkpoints: stub as never,
+    systemInfo: () => { throw new Error('unused'); },
+    pickFolder: async () => null,
+    pickFiles: async () => [],
+    revealDataFolder: async () => {},
+    openExternal: async (url) => { touched.push(`open ${url}`); },
+    writeClipboard: async (text) => { touched.push(`clip ${text.length}`); },
+  });
+  const bad = await dispatch(handlers['sessions.open'], { sessionId: 'x' });
+  assert.equal(!bad.ok && bad.error.code, 'invalid-argument');
+  const unknown = await dispatch(handlers['files.list'], { projectPath: tmp });
+  assert.equal(!unknown.ok && unknown.error.code, 'not-found');
+  const emptyPrompt = await dispatch(handlers['turn.prompt'], { sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c', text: '  ' });
+  assert.equal(!emptyPrompt.ok && emptyPrompt.error.code, 'invalid-argument');
+  assert.deepEqual(touched, []);
+  const listed = await dispatch(handlers['files.list'], { projectPath: project, query: 'p' });
+  assert.equal(listed.ok, true);
+  assert.deepEqual(touched, ['list']);
+  const picked = await dispatch(handlers['projects.pick'], undefined);
+  assert.deepEqual(picked, { ok: true, value: null });
+});
+
+test('openExternal accepts only the allowlisted URLs; the clipboard call checks type and size', async () => {
+  const touched: string[] = [];
+  const handlers = createHandlers({
+    openExternal: async (url: string) => { touched.push(`open ${url}`); },
+    writeClipboard: async (text: string) => { touched.push(`clip ${text.length}`); },
+  } as never);
+  for (const url of ['https://git-scm.com/download/win/../evil', 'https://example.com/', 'file:///etc/passwd', 'javascript:alert(1)', 'HTTPS://git-scm.com/download/win', 7]) {
+    const r = await dispatch(handlers['system.openExternal'], { url });
+    assert.equal(!r.ok && r.error.code, 'invalid-argument', String(url));
+  }
+  assert.deepEqual(await dispatch(handlers['system.openExternal'], { url: 'https://git-scm.com/download/win' }), { ok: true, value: null });
+  assert.deepEqual(await dispatch(handlers['clipboard.writeText'], { text: 'привет' }), { ok: true, value: null });
+  for (const bad of [{ text: 5 }, { text: 'x'.repeat(CLIPBOARD_MAX_CHARS + 1) }, { text: 'a', extra: true }, null]) {
+    const r = await dispatch(handlers['clipboard.writeText'], bad);
+    assert.equal(!r.ok && r.error.code, 'invalid-argument');
+  }
+  assert.deepEqual(touched, ['open https://git-scm.com/download/win', 'clip 6']);
+});

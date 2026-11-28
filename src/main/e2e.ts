@@ -1,0 +1,265 @@
+/**
+ * End-to-end mode (`NULLCODE_E2E=<scenario>`, run by scripts/e2e.ts): drives the real window the
+ * way a user does (typing into the composer, clicking buttons; the copy button gets a real mouse
+ * click through `sendInputEvent`), with the real backend and real pi processes, and checks what
+ * the UI shows and what happened on disk and in the clipboard. Prints one `e2e: ok` or
+ * `e2e: FAIL` line; index.ts exits 0 or 1.
+ *
+ * Scenarios:
+ * - `keyless`: no key. A session in the project from the sidebar menu, a prompt shows the
+ *   first-run key card, settings (keys, the idle setting, language switch), the changes panel,
+ *   search, the title shows only the breadcrumb.
+ * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
+ *   catalog cache). A real pi turn with write and edit tool calls, tool cards, the file on disk,
+ *   the context meter, copy, the changes panel and revert from the checkpoint, branching (clone and
+ *   fork with prefill), search.
+ * - `real`: the user's `OPENCODE_API_KEY` and the default model; one short real turn.
+ *
+ * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; it must be in the
+ * app settings' project list) and `NULLCODE_USER_DATA` (a temporary profile).
+ */
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { WebContents } from 'electron';
+
+/** Scenarios of the e2e mode. */
+export type E2eScenario = 'keyless' | 'turn' | 'real';
+
+/** Whole-run limit of the e2e mode. */
+export const E2E_TIMEOUT_MS = 180_000;
+
+/** What the run needs besides the window. */
+export interface E2eOptions {
+  scenario: E2eScenario;
+  /** Project folder (absolute). */
+  project: string;
+  clipboard: { read(): Promise<string>; write(text: string): Promise<void> };
+  /** Progress output. */
+  log(line: string): void;
+}
+
+/** Page-side helpers, prepended to every step (runs in the page's main world, like smoke mode). */
+const PRELUDE = `
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const text = (el) => (el ? el.textContent || '' : '');
+async function until(fn, what, ms = 20000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+    await sleep(50);
+  }
+}
+const byText = (sel, re, root) => $$(sel, root).find((e) => re.test(text(e)));
+function click(el, what) {
+  if (!el) throw new Error('missing ' + what);
+  el.click();
+}
+function typeInto(el, value) {
+  el.focus();
+  el.value = value;
+  el.selectionStart = el.selectionEnd = value.length;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
+}
+function press(el, key, extra = {}) {
+  el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }));
+}
+const prompt = () => $('.composer textarea#prompt');
+const idle = () => !$('.send.stop') && !$$('.col > .working').length;
+async function send(value) {
+  typeInto(prompt(), value);
+  await sleep(30);
+  press(prompt(), 'Enter');
+}
+`;
+
+/** A failed check with the step it belongs to. */
+class StepError extends Error {}
+
+/**
+ * Runs a scenario against the live window.
+ * @param contents The main window's web contents (after the renderer ready signal).
+ * @param options Scenario, project and clipboard.
+ * @returns A one-line summary; rejects with the failed step.
+ */
+export async function runE2e(contents: WebContents, options: E2eOptions): Promise<string> {
+  const done: string[] = [];
+  const page = async <T>(name: string, body: string): Promise<T> => {
+    try {
+      // One async function per step: the helpers are redeclared in its scope, not in the page's global one.
+      const value = (await contents.executeJavaScript(`(async () => {\n${PRELUDE}\n${body}\n})()`)) as T;
+      done.push(name);
+      options.log(`e2e: ✓ ${name}`);
+      return value;
+    } catch (error) {
+      throw new StepError(`${name}: ${error instanceof Error ? error.message.replace(/^Error: /, '') : String(error)}`);
+    }
+  };
+  const check = (name: string, ok: boolean, detail: string) => {
+    if (!ok) throw new StepError(`${name}: ${detail}`);
+    done.push(name);
+    options.log(`e2e: ✓ ${name}`);
+  };
+  /** A trusted mouse click at the centre of the element the page expression returns. */
+  const realClick = async (name: string, element: string) => {
+    const rect = await page<{ x: number; y: number } | null>(`${name} (locate)`, `
+      const el = ${element};
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center' });
+      await sleep(50);
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };`);
+    if (!rect) throw new StepError(`${name}: element not found`);
+    contents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
+    contents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+    contents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  };
+  const projectName = path.basename(options.project);
+
+  await page('the window shows the sidebar and the composer in the seeded project', `
+    await until(() => $('aside.side .sess-list') && prompt(), 'the shell');
+    await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the project picker showing ${projectName}');
+    return true;`);
+
+  if (options.scenario === 'keyless') {
+    await page('a session starts in the project from the sidebar menu', `
+      click($('.side-more'), 'the new-session menu');
+      const item = await until(() => byText('.menu .pop-i', /${escapeRe(projectName)}/), 'the recent project');
+      click(item, 'the recent project');
+      await until(() => $$('.sess-list .sess').length === 1, 'the new session in the sidebar');
+      return true;`);
+    await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
+      const top = $('.top-title');
+      if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
+      if (top.textContent.includes('/')) throw new Error('a path in the title: ' + top.textContent);
+      const pick = $('.c-below .pick[title]');
+      if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
+      return true;`);
+    await page('a prompt without a key shows the first-run key card and keeps the text', `
+      await send('hello without a key');
+      await until(() => $('.col .err-card.first-run'), 'the key card');
+      if (prompt().value !== 'hello without a key') throw new Error('the composer lost the text: ' + prompt().value);
+      return true;`);
+    await page('the card opens Settings → Keys and providers', `
+      click(byText('.err-card.first-run button', /ключ|key/i), 'the open-keys button');
+      const modal = await until(() => $('.modal.settings'), 'the settings dialog');
+      await until(() => $('#key-opencode-go', modal), 'the OpenCode Go key field');
+      return true;`);
+    await page('General has the idle pi setting (default 15 min) and saving it reaches the app settings', `
+      click(byText('.set-nav button', /Общие|General/), 'the General section');
+      const select = await until(() => $('#idle-stop'), 'the idle setting');
+      if (select.value !== '15') throw new Error('default is ' + select.value);
+      if (![...select.options].map((o) => o.value).join(',').startsWith('5,15,30,60,0')) throw new Error('options ' + [...select.options].map((o) => o.value));
+      select.value = '30';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(async () => { const r = await window.nullcode.call('settings.get'); return r.ok && r.value.idleStopMinutes === 30; }, 'the saved setting');
+      return true;`);
+    await page('switching the language changes the UI at once', `
+      click(byText('.seg button', /English/), 'English');
+      await until(() => text($('.side-acts')).includes('New session'), 'English UI');
+      click(byText('.seg button', /Русский/), 'Русский');
+      await until(() => text($('.side-acts')).includes('Новая сессия'), 'Russian UI');
+      press(window, 'Escape');
+      await until(() => !$('.modal.settings'), 'the dialog to close');
+      return true;`);
+    await page('the changes panel opens and is empty', `
+      click(byText('.tabs .tab', /Изменения|Changes/), 'the Changes tab');
+      await until(() => $('aside.panel') && /Правок в этой сессии пока нет|No edits/.test(text($('aside.panel'))), 'the empty changes panel');
+      click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
+      return true;`);
+    await page('search opens with ⌘K and answers a query', `
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+      const input = await until(() => $('.modal input'), 'the search dialog');
+      typeInto(input, 'nothing-matches-this');
+      await sleep(400);
+      press(window, 'Escape');
+      await until(() => !$('.modal input'), 'the dialog to close');
+      return true;`);
+  }
+
+  if (options.scenario === 'turn') {
+    const file = path.join(options.project, 'hello.txt');
+    await page('a prompt in the draft starts a session and runs a pi turn with tools', `
+      await send('SCENARIO_EDIT create and edit hello.txt');
+      await until(() => {
+        if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
+        return $$('.col .tool.done').length >= 2 && /Edited\\./.test(text($('.col'))) && idle();
+      }, 'the finished turn', 60000);
+      const names = $$('.col .tool .tool-n').map(text);
+      if (names.join(',') !== 'Запись,Правка') throw new Error('tool cards ' + names);
+      if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
+      return true;`);
+    check('the edit is on disk', (await readFile(file, 'utf8')) === 'hello pi\n', 'hello.txt is not "hello pi"');
+    await page('history items are rebuilt with entry ids (branch actions) and known durations', `
+      await until(() => byText('.col .msg-act', /Ветка отсюда/), 'branch actions');
+      const durations = $$('.col .tool .tool-d').map(text);
+      if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
+      return true;`);
+    await page('the context meter shows the size of the last request', `
+      const v = text($('.c-below .ctx span'));
+      const n = Number((v.split(' / ')[0] || '').replace('k', 'e3'));
+      if (!(n > 100)) throw new Error('meter shows ' + v);
+      return true;`);
+    const saved = await options.clipboard.read();
+    let copied = '';
+    try {
+      await options.clipboard.write('before copy');
+      await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
+      await page('the copy button confirms', `await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), 'Скопировано'); return true;`);
+      copied = await options.clipboard.read();
+    } finally {
+      await options.clipboard.write(saved);
+    }
+    check('the clipboard holds the reply', copied === 'Edited.', `clipboard is "${copied.slice(0, 60)}"`);
+    await page('the changes panel shows the edit; revert restores the old content', `
+      click(byText('.tabs .tab', /Изменения/), 'the Changes tab');
+      const panel = await until(() => $('aside.panel'), 'the panel');
+      await until(() => /hello\\.txt/.test(text(panel)) && $('.diff', panel), 'the diff of hello.txt');
+      click(await until(() => byText('button', /^Откатить$/, panel), 'the revert button'), 'revert');
+      return true;`);
+    let content = '';
+    for (let i = 0; i < 100 && content !== 'hello world\n'; i++) {
+      content = await readFile(file, 'utf8');
+      if (content !== 'hello world\n') await new Promise((r) => setTimeout(r, 100));
+    }
+    check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}`);
+    await page('branch from the last reply clones the session; the title shows the branch path', `
+      click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
+      const acts = $$('.msg-wrap.text .msg-act').filter((b) => /Ветка отсюда/.test(text(b)));
+      click(acts[acts.length - 1], 'branch from the last reply');
+      await until(() => $('.crumbs') && $$('.sess-list .sess').length === 2, 'the branch in the sidebar and the breadcrumb');
+      await until(() => /Edited\\./.test(text($('.col'))), 'the cloned history');
+      return true;`);
+    await page('branch from the user message forks before it and prefills the composer', `
+      click(byText('.msg-wrap.user .msg-act', /Ветка отсюда/), 'branch from the user message');
+      await until(() => prompt().value === 'SCENARIO_EDIT create and edit hello.txt', 'the prefilled composer');
+      await until(() => $$('.sess-list .sess').length === 3 && $$('.crumbs .crumb, .crumbs .crumb-cur').length >= 3, 'the second branch');
+      return true;`);
+    await page('search finds the session by its text and opens it', `
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+      const input = await until(() => $('.modal input'), 'the search dialog');
+      typeInto(input, 'Edited');
+      const hit = await until(() => $('.modal .m-item'), 'a search hit');
+      click(hit, 'the hit');
+      await until(() => !$('.modal input') && /Edited\\./.test(text($('.col'))), 'the opened session');
+      return true;`);
+  }
+
+  if (options.scenario === 'real') {
+    await page('a real OpenCode turn answers', `
+      await send('Reply with the single word: pong');
+      await until(() => $$('.col .md').length > 0 && idle(), 'the reply', 120000);
+      if ($('.col .err-card')) throw new Error(text($('.col .err-card')));
+      return true;`);
+  }
+
+  return `${options.scenario}: ${done.filter((d) => !d.endsWith('(locate)')).length} steps`;
+}
+
+function escapeRe(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+}

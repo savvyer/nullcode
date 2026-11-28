@@ -1,0 +1,157 @@
+/**
+ * Model catalog mapping, checked on a saved copy of the live OpenCode list
+ * (test/fixtures/opencode-go-models.json, fetched 2026-11-28) against pi's bundled models.
+ */
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { ModelCatalog } from '../src/main/catalog/catalog.ts';
+import { buildCatalog, mapCost, mapModel, parseBuiltins, supportedLevels, type OpenCodeModel, type PiModelEntry } from '../src/main/catalog/map.ts';
+import { findPackageFile, resolvePiEntry } from '../src/main/paths.ts';
+import { tempDir } from './helpers/temp.ts';
+
+const PI_DIR = path.resolve(path.dirname(resolvePiEntry()), '..', '..');
+const BUILTINS_FILE = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/providers/data/opencode-go.json');
+const FIXTURE = path.join(import.meta.dirname, 'fixtures', 'opencode-go-models.json');
+
+let list: OpenCodeModel[] = [];
+let builtins = new Map<string, PiModelEntry>();
+const tmp = await tempDir('nullcode-catalog-');
+
+before(async () => {
+  assert.ok(BUILTINS_FILE, 'pi-ai opencode-go data not found');
+  list = (JSON.parse(await readFile(FIXTURE, 'utf8')) as { data: OpenCodeModel[] }).data;
+  builtins = parseBuiltins(JSON.parse(await readFile(BUILTINS_FILE, 'utf8')));
+});
+
+test('base URLs must be https; loopback http only when the e2e mode allows it', () => {
+  const kimi = list.find((m) => m.id === 'kimi-k3.1-pro')!;
+  const at = (url: string) => ({ ...kimi, api: { 'chat-completions': { base_url: url } } }) as typeof kimi;
+  assert.equal(mapModel(at('http://127.0.0.1:4000/v1')), null);
+  assert.equal(mapModel(at('http://example.com/v1'), { allowLoopbackHttp: true }), null);
+  assert.equal(mapModel(at('http://127.0.0.1.evil.com/v1'), { allowLoopbackHttp: true }), null);
+  assert.equal(mapModel(at('http://127.0.0.1:4000/v1'), { allowLoopbackHttp: true })?.baseUrl, 'http://127.0.0.1:4000/v1');
+});
+
+test('only chat models with a known API are kept', () => {
+  const kept = list.map((m) => mapModel(m)).filter((m) => m !== null);
+  assert.ok(kept.length >= 25);
+  for (const entry of list) {
+    if (entry.type !== 'chat') assert.equal(mapModel(entry), null, entry.id);
+  }
+  assert.ok(kept.some((m) => m.id === 'kimi-k3.1-pro'));
+});
+
+test('API and base URL match pi built-ins for every built-in id, including messages and interactions', () => {
+  let compared = 0;
+  const apis = new Set<string>();
+  for (const entry of list) {
+    const mapped = mapModel(entry);
+    const builtin = mapped && builtins.get(mapped.id);
+    if (!mapped || !builtin) continue;
+    compared++;
+    apis.add(mapped.api);
+    assert.equal(mapped.api, builtin.api, `${mapped.id} api`);
+    assert.equal(mapped.baseUrl, builtin.baseUrl, `${mapped.id} baseUrl`);
+    assert.equal(mapped.reasoning, builtin.reasoning, `${mapped.id} reasoning`);
+    assert.deepEqual(mapped.input, builtin.input, `${mapped.id} input`);
+  }
+  assert.ok(compared >= 25, `compared ${compared}`);
+  assert.deepEqual([...apis].sort(), ['anthropic-messages', 'google-generative-ai', 'openai-completions', 'openai-responses']);
+});
+
+test('costs and tiers match pi built-ins', () => {
+  let same = 0;
+  for (const entry of list) {
+    const mapped = mapModel(entry);
+    const builtin = mapped && builtins.get(mapped.id);
+    if (!mapped || !builtin) continue;
+    assert.deepEqual(mapped.cost, builtin.cost, `${mapped.id} cost`);
+    same++;
+  }
+  assert.ok(same >= 25);
+  assert.deepEqual(mapCost({ text: { input: { price: 0.1, cache: { read: 0.01, write: 0.125 }, overrides: [{ when: { context: { gt: 100000 } }, price: 0.5, cache: { read: 0.05, write: 0.625 } }] }, output: { price: 0.5, overrides: [{ when: { context: { gt: 100000 } }, price: 2.5 }] } } }), {
+    input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125,
+    tiers: [{ inputTokensAbove: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }],
+  });
+});
+
+test('derived effort maps agree with pi built-ins for completions models', () => {
+  for (const id of ['deepseek-v4.1-flash', 'glm-5.3', 'hy3', 'hy4', 'kimi-k3', 'kimi-k3.1-pro', 'minimax-m3.1-flash', 'step-5-preview', 'grok-4.7', 'gpt-6-luna', 'gemini-4-argon']) {
+    const mapped = mapModel(list.find((m) => m.id === id)!);
+    assert.deepEqual(mapped?.thinkingLevelMap, builtins.get(id)?.thinkingLevelMap, id);
+  }
+});
+
+test('supportedLevels follows pi-ai getSupportedThinkingLevels', async () => {
+  const modelsJs = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/models.js');
+  assert.ok(modelsJs);
+  const piAi = (await import(pathToFileURL(modelsJs).href)) as { getSupportedThinkingLevels: (m: unknown) => string[] };
+  for (const model of builtins.values()) assert.deepEqual(supportedLevels(model), piAi.getSupportedThinkingLevels(model), model.id);
+  for (const entry of list) {
+    const mapped = mapModel(entry);
+    if (mapped) assert.deepEqual(supportedLevels(mapped), piAi.getSupportedThinkingLevels(mapped), mapped.id);
+  }
+});
+
+test('buildCatalog overrides built-ins with data only and adds new ids in full', () => {
+  const { modelsJson, models } = buildCatalog(list, builtins);
+  const provider = modelsJson.providers['opencode-go'];
+  const kimi = provider.modelOverrides['kimi-k3.1-pro'];
+  assert.deepEqual(Object.keys(kimi ?? {}).sort(), ['contextWindow', 'cost', 'input', 'maxTokens', 'name']);
+  for (const added of provider.models) {
+    assert.ok(!builtins.has(added.id), `${added.id} is built in`);
+    assert.match(added.baseUrl, /^https:\/\/opencode\.ai\/inference\/go\//);
+  }
+  assert.ok(provider.models.some((m) => m.id === 'longcat-2.5'), 'new id from the live list');
+  const picked = models.find((m) => m.id === 'kimi-k3.1-pro');
+  assert.deepEqual(picked?.effortLevels, ['low', 'high', 'max']);
+  assert.equal(picked?.defaultEffort, 'max');
+  assert.equal(picked?.contextWindow, 1048576);
+  assert.equal(models.find((m) => m.id === 'hy4-flash-free')?.free, true);
+  assert.equal(models.length, new Set(models.map((m) => m.id)).size);
+});
+
+function fakeFetch(response: () => Promise<Response>) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  return { calls, fetch: async (url: string, init: RequestInit) => { calls.push({ url, init }); return response(); } };
+}
+
+test('catalog: built-ins without cache, live fetch writes cache and models.json, failure keeps the cache', async () => {
+  const dir = await mkdtemp(path.join(tmp, 'c-'));
+  const files = { cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsFile: BUILTINS_FILE };
+  const body = await readFile(FIXTURE, 'utf8');
+  const ok = fakeFetch(async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+  const first = new ModelCatalog({ ...files, fetch: ok.fetch });
+  assert.equal(await first.init(), true);
+  assert.equal(first.state.source, 'builtin');
+  assert.ok(first.state.models.some((m) => m.id === 'kimi-k3.1-pro'));
+  const updates: string[] = [];
+  first.on('updated', (s) => updates.push(s.source));
+  first.on('modelsJsonChanged', () => updates.push('models.json'));
+  const live = await first.refresh();
+  assert.equal(live.changed, true);
+  assert.equal(live.state.source, 'live');
+  assert.deepEqual(updates, ['live', 'models.json']);
+  assert.equal(ok.calls[0]?.url, 'https://opencode.ai/inference/go/v1/models');
+  assert.equal(ok.calls[0]?.init.credentials, 'omit');
+  const written = JSON.parse(await readFile(files.modelsJsonFile, 'utf8'));
+  assert.ok(written.providers['opencode-go'].modelOverrides['kimi-k3.1-pro']);
+  assert.equal((await first.refresh()).changed, false, 'same list, same models.json');
+  assert.deepEqual(updates, ['live', 'models.json', 'live'], 'an unchanged models.json is not announced');
+
+  const offline = fakeFetch(async () => { throw new TypeError('getaddrinfo ENOTFOUND opencode.ai'); });
+  const second = new ModelCatalog({ ...files, fetch: offline.fetch });
+  assert.equal(await second.init(), false);
+  assert.equal(second.state.source, 'cache');
+  const failed = await second.refresh();
+  assert.equal(failed.state.source, 'cache');
+  assert.equal(failed.state.error?.code, 'network');
+  assert.ok(failed.state.models.length > 25);
+
+  const broken = new ModelCatalog({ ...files, cacheFile: path.join(dir, 'none.json'), fetch: fakeFetch(async () => new Response('{"data":[]}')).fetch });
+  await broken.init();
+  assert.equal((await broken.refresh()).state.error?.code, 'network');
+});

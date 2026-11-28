@@ -1,0 +1,388 @@
+/**
+ * The bridge API between renderer and main process: every call with its argument and result, and
+ * every event the main process pushes. Calls go through `window.nullcode.call(name, arg)` and
+ * resolve to `Result<T>` (src/shared/errors.ts); events arrive through `window.nullcode.on(name, fn)`.
+ * Channel names live in src/shared/ipc.ts.
+ */
+import type { CheckpointInfo } from './checkpoints.ts';
+import type { AppError, Result } from './errors.ts';
+import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
+
+/** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
+export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
+/** The only URLs `system.openExternal` opens. */
+export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL] as const;
+
+/** The only provider nullcode drives; `--model` always names it (OPENCODE_API_KEY also unlocks OpenCode Zen). */
+export const PROVIDER = 'opencode-go';
+/** Default model of new sessions (plan: OpenCode Go `kimi-k3.1-pro`). */
+export const DEFAULT_MODEL = 'kimi-k3.1-pro';
+/** Default effort of new sessions (pi clamps it to the model's levels). */
+export const DEFAULT_EFFORT: ThinkingLevel = 'high';
+/** A model id as OpenCode lists them (at most 128 characters). */
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** UI languages. */
+export const LANGUAGES = ['ru', 'en'] as const;
+/** One UI language. */
+export type Language = (typeof LANGUAGES)[number];
+
+/** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
+export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
+/** Default idle-stop timeout in minutes. */
+export const DEFAULT_IDLE_STOP_MINUTES = 15;
+
+/** Values of the Agent setting `codemode`. */
+export const CODEMODES = ['on', 'only', 'off'] as const;
+
+/** Providers of the Keys section (prototype list). Only `supported` ones reach pi in this version. */
+export const KEY_PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; supported: boolean }> = [
+  { id: PROVIDER, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', supported: true },
+  { id: 'deepseek', name: 'DeepSeek', env: 'DEEPSEEK_API_KEY', supported: false },
+  { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', supported: false },
+  { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', supported: false },
+  { id: 'openai', name: 'OpenAI', env: 'OPENAI_API_KEY', supported: false },
+  { id: 'google', name: 'Google Gemini', env: 'GEMINI_API_KEY', supported: false },
+];
+
+/** Longest text `clipboard.writeText` accepts (characters). */
+export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
+
+/** Git Bash on Windows; other platforms need none. */
+export type GitBashStatus =
+  | { status: 'not-needed' }
+  | { status: 'found'; path: string }
+  | { status: 'missing'; installUrl: string; searched: string[] };
+
+/** Facts about the running app (Settings, About, error states). */
+export interface SystemInfo {
+  platform: string;
+  arch: string;
+  appVersion: string;
+  piVersion: string;
+  versions: { electron: string; chrome: string; node: string };
+  /** userData: every file the app writes lives here. */
+  dataDir: string;
+  gitBash: GitBashStatus;
+  /** Whether the bundled fd and rg were found (`scripts/fetch-tools.mjs`). */
+  tools: { fd: boolean; rg: boolean };
+}
+
+/** Run state of a session's pi process. */
+export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming';
+
+/** One session for the sidebar, search and "@" chats. */
+export interface SessionSummary {
+  id: string;
+  /** Session name, else the first user message (trimmed), else "". */
+  title: string;
+  name: string | null;
+  firstMessage: string | null;
+  /** Working directory from the session header. */
+  cwd: string;
+  /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/chats). */
+  kind: 'project' | 'chat';
+  /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
+  parentId: string | null;
+  createdAt: string;
+  /** Latest user or assistant message time, else header time. */
+  modifiedAt: string;
+  /** User and assistant messages. */
+  messageCount: number;
+  /** Last model and effort recorded in the file. */
+  model: { provider: string; id: string } | null;
+  thinkingLevel: ThinkingLevel | null;
+  /** False while a new session has no user message yet (pi writes the file only then). */
+  persisted: boolean;
+  status: SessionRunStatus;
+}
+
+/** A project folder. */
+export interface ProjectInfo {
+  path: string;
+  /** Folder name for display. */
+  name: string;
+  exists: boolean;
+  /** The folder has `.pi/` (project prompts, skills, extensions, settings) and needs a trust decision. */
+  hasPiDir: boolean;
+  /** `not-needed` without `.pi/`; `unset` means pi ignores `.pi/` until the user decides. */
+  trust: 'trusted' | 'denied' | 'unset' | 'not-needed';
+}
+
+/** One OpenCode Go model for the pickers. */
+export interface ModelInfo {
+  id: string;
+  name: string;
+  provider: typeof PROVIDER;
+  /** pi API (`openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`). */
+  api: string;
+  reasoning: boolean;
+  /** Effort levels pi accepts for this model, lowest first (`off` when not reasoning). */
+  effortLevels: ThinkingLevel[];
+  /** The catalog's default effort, when it names one. */
+  defaultEffort: ThinkingLevel | null;
+  contextWindow: number;
+  maxTokens: number;
+  input: Array<'text' | 'image'>;
+  /** USD per million tokens. */
+  cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  free: boolean;
+}
+
+/** The model list and where it came from. */
+export interface CatalogState {
+  models: ModelInfo[];
+  /** `live`: fetched now; `cache`: last successful fetch; `builtin`: pi's bundled list (never fetched). */
+  source: 'live' | 'cache' | 'builtin';
+  fetchedAt: string | null;
+  /** Why the last fetch failed, if it did. */
+  error: AppError | null;
+}
+
+/** Key storage backend as Electron safeStorage reports it. `basic_text` (Linux without a keyring) is nearly plain text. */
+export type SecretBackend = 'keychain' | 'dpapi' | 'libsecret' | 'kwallet' | 'basic_text' | 'unknown';
+
+/** Key state of one provider; the key itself never leaves the main process. */
+export interface ProviderKeyStatus {
+  id: string;
+  name: string;
+  /** Environment variable pi reads. */
+  env: string;
+  /** pi gets this key now (only OpenCode Go in this version). */
+  supported: boolean;
+  configured: boolean;
+  last4: string | null;
+  savedAt: string | null;
+  /** The variable is set in the app's own environment (used when no key is saved). */
+  fromEnvironment: boolean;
+}
+
+/** Secret store status for Settings → Keys and providers. */
+export interface SecretsStatus {
+  backend: SecretBackend;
+  encryptionAvailable: boolean;
+  /** True for `basic_text`: warn the user. */
+  weak: boolean;
+  /** Whether pi gets an OpenCode Go key (saved or from the app's environment). */
+  hasKey: boolean;
+  providers: ProviderKeyStatus[];
+}
+
+/** App settings (userData/settings.json). Panel widths are renderer-local and not stored here. */
+export interface AppSettings {
+  language: Language;
+  defaultModel: string;
+  defaultEffort: ThinkingLevel;
+  /** Known project folders, most recently used first. */
+  projects: string[];
+  /** Trust decisions for projects with `.pi/`. */
+  trust: Record<string, 'trusted' | 'denied'>;
+  /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */
+  idleStopMinutes: number;
+}
+
+/** The app settings `settings.set` changes. */
+export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes'>>;
+
+/** pi settings of the Agent section (written to `<agent dir>/settings.json`). */
+export interface AgentSettings {
+  /** `compaction.enabled` */
+  compactionEnabled: boolean;
+  /** `compaction.keepRecentTokens` */
+  keepRecentTokens: number;
+  /** `compaction.reserveTokens` */
+  reserveTokens: number;
+  /** `retry.enabled` */
+  retryEnabled: boolean;
+  /** `retry.maxRetries` */
+  maxRetries: number;
+  /** `retry.baseDelayMs` */
+  baseDelayMs: number;
+  /** `shellPath`; empty uses pi's default (on Windows the detected Git Bash). */
+  shellPath: string;
+  /** `enableSkillCommands` */
+  skillCommands: boolean;
+  /** `codemode.mode`, plus `off` = codemode not loaded. */
+  codemode: (typeof CODEMODES)[number];
+}
+
+/** pi 1.6.0 defaults of the Agent keys (core/settings-defaults.js; test/stores.test.ts compares them). */
+export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
+  compactionEnabled: true,
+  keepRecentTokens: 20000,
+  reserveTokens: 16384,
+  retryEnabled: true,
+  maxRetries: 3,
+  baseDelayMs: 2000,
+  shellPath: '',
+  skillCommands: true,
+  codemode: 'on',
+});
+
+/** A file picked with the "+" dialog; content stays in the main process until the prompt. */
+export interface AttachmentInfo {
+  /** Opaque handle for `turn.prompt`. */
+  token: string;
+  name: string;
+  size: number;
+  kind: 'image' | 'text';
+  mimeType: string;
+}
+
+/** Context attached to a prompt. */
+export type PromptAttachment =
+  /** A file from the "+" dialog. */
+  | { kind: 'upload'; token: string }
+  /** A project file or folder from "@" (path relative to the session cwd, `/` separators). */
+  | { kind: 'file'; path: string }
+  /** Another session's transcript from "@". */
+  | { kind: 'chat'; sessionId: string };
+
+/** One "@" completion. */
+export interface FileEntry {
+  /** Relative to the project folder, `/` separators; directories end with `/`. */
+  path: string;
+  dir: boolean;
+}
+
+/** One ⌘K search result. */
+export interface SearchHit {
+  sessionId: string;
+  title: string;
+  /** Text around the first match (or the title). */
+  snippet: string;
+  field: 'title' | 'text';
+}
+
+/** What `sessions.open` and `sessions.create*` return. */
+export interface OpenedSession {
+  sessionId: string;
+  state: PiState;
+  /** All entries (all branches, append order); `leafId` ends the active branch. */
+  entries: SessionEntry[];
+  leafId: string | null;
+}
+
+/** Result of a revert. */
+export interface RevertResult {
+  checkpoint: CheckpointInfo;
+  restored: 'written' | 'deleted';
+}
+
+/** Old content of a checkpoint for the diff view. */
+export interface CheckpointContent {
+  /** UTF-8 text, or null for binary or missing content. */
+  text: string | null;
+  binary: boolean;
+  size: number;
+  existed: boolean;
+}
+
+/** Every bridge call: argument and result types. `undefined` means no argument. */
+export interface CallMap {
+  'system.info': { arg: undefined; result: SystemInfo };
+  'system.revealDataFolder': { arg: undefined; result: null };
+  /** Opens one of `EXTERNAL_URLS` in the default browser; any other URL is rejected. */
+  'system.openExternal': { arg: { url: string }; result: null };
+  /** Writes text to the system clipboard (the renderer has no clipboard permission). */
+  'clipboard.writeText': { arg: { text: string }; result: null };
+
+  'sessions.list': { arg: undefined; result: { sessions: SessionSummary[]; projects: ProjectInfo[] } };
+  'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
+  'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
+  'sessions.create': { arg: { projectPath: string; modelId?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.createChat': { arg: { modelId?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.close': { arg: { sessionId: string }; result: null };
+  'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
+  /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
+  'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
+  /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
+  'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
+
+  /** Sends a prompt; while pi streams the main process queues it as a follow-up. */
+  'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[] }; result: { disposition: 'started' | 'queued' | 'handled' } };
+  'turn.abort': { arg: { sessionId: string }; result: null };
+  'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
+  'turn.setModel': { arg: { sessionId: string; modelId: string }; result: PiState };
+  'turn.setEffort': { arg: { sessionId: string; level: ThinkingLevel }; result: PiState };
+  'turn.state': { arg: { sessionId: string }; result: PiState };
+  'turn.stats': { arg: { sessionId: string }; result: PiSessionStats };
+  /** Slash commands: pi prompt templates ("команды"), skills and extension commands (internal `nc-*` removed). */
+  'turn.commands': { arg: { sessionId: string }; result: PiSlashCommand[] };
+  'turn.respondUi': { arg: { sessionId: string; id: string; value?: string; confirmed?: boolean; cancelled?: boolean }; result: null };
+
+  'models.list': { arg: undefined; result: CatalogState };
+  'models.refresh': { arg: undefined; result: CatalogState };
+
+  'secrets.status': { arg: undefined; result: SecretsStatus };
+  'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };
+  'secrets.remove': { arg: { provider: string }; result: SecretsStatus };
+
+  'settings.get': { arg: undefined; result: AppSettings };
+  'settings.set': { arg: SettingsPatch; result: AppSettings };
+  'agentSettings.get': { arg: undefined; result: { values: AgentSettings; defaults: AgentSettings } };
+  'agentSettings.set': { arg: Partial<AgentSettings>; result: { values: AgentSettings; defaults: AgentSettings } };
+  'agentSettings.reset': { arg: undefined; result: { values: AgentSettings; defaults: AgentSettings } };
+
+  'projects.list': { arg: undefined; result: ProjectInfo[] };
+  /** System folder picker; null when cancelled. */
+  'projects.pick': { arg: undefined; result: ProjectInfo | null };
+  'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
+
+  /** "@" list: files and folders of a project, honoring .gitignore. */
+  'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
+  /** "+" system file dialog; [] when cancelled. */
+  'files.pickAttachments': { arg: undefined; result: AttachmentInfo[] };
+  'files.discardAttachment': { arg: { token: string }; result: null };
+
+  'checkpoints.list': { arg: { sessionId: string }; result: CheckpointInfo[] };
+  /** Reverts the last change of a file. `conflict` when it changed since; retry with `force`. */
+  'checkpoints.revert': { arg: { sessionId: string; path: string; force?: boolean }; result: RevertResult };
+  'checkpoints.content': { arg: { sessionId: string; checkpointId: string }; result: CheckpointContent };
+}
+
+/** A call name. */
+export type CallName = keyof CallMap;
+/** Argument type of a call. */
+export type CallArg<K extends CallName> = CallMap[K]['arg'];
+/** Result type of a call. */
+export type CallResult<K extends CallName> = CallMap[K]['result'];
+
+/** Every event the main process pushes. */
+export interface EventMap {
+  /** A pi record of a running session (streaming deltas, tool calls, compaction, extension dialogs). */
+  'pi.event': { sessionId: string; event: PiEvent };
+  'session.status': { sessionId: string; status: SessionRunStatus };
+  /** pi's state of a running session changed (start, settle, model, effort, name, fork). */
+  'session.state': { sessionId: string; state: PiState };
+  /** Fresh session stats (context meter) after a turn settled or compaction ended. */
+  'session.stats': { sessionId: string; stats: PiSessionStats };
+  /** The process now runs another session (after fork or clone, or when a restart re-created an unsaved session). */
+  'session.replaced': { previousId: string; sessionId: string; reason: 'fork' | 'clone' | 'restart' };
+  /** pi exited unexpectedly; the next call on the session starts it again. */
+  'pi.crashed': { sessionId: string; code: number | null; signal: string | null; stderr: string };
+  /** Session files changed on disk (new session, turn ended, rename, fork): reload `sessions.list`. */
+  'sessions.changed': Record<string, never>;
+  'catalog.updated': CatalogState;
+}
+
+/** An event name. */
+export type EventName = keyof EventMap;
+
+/** Calls and events of `window.nullcode` (`ready` is declared in src/shared/ipc.ts). */
+export interface BridgeCalls {
+  /**
+   * Calls the main process.
+   * @param name Call name.
+   * @param arg Its argument (`undefined` for calls without one).
+   * @returns The typed result; never rejects for expected failures.
+   */
+  call<K extends CallName>(name: K, ...arg: CallArg<K> extends undefined ? [] | [undefined] : [CallArg<K>]): Promise<Result<CallResult<K>>>;
+  /**
+   * Subscribes to a main-process event.
+   * @param name Event name.
+   * @param listener Receives the payload.
+   * @returns Unsubscribe function.
+   */
+  on<K extends EventName>(name: K, listener: (payload: EventMap[K]) => void): () => void;
+}

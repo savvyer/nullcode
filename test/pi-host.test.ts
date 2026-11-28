@@ -1,0 +1,400 @@
+/**
+ * The real pi through nullcode's host and session service: startup and get_state, the typed
+ * no-key error, crash detection, then (against a local fake OpenAI server, with a dummy key)
+ * a turn that writes and edits a file, the checkpoints extension (list, old content, revert,
+ * conflict), the session index, the idle policy (fake clock: stop, transparent restart, busy
+ * sessions kept), incremental entries, fork/clone, restart and shutdown without orphans.
+ */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { after, before, test } from 'node:test';
+import type { CheckpointService } from '../src/main/checkpoints.ts';
+import type { PiHost } from '../src/main/pi/host.ts';
+import type { SessionIndex } from '../src/main/sessions/session-index.ts';
+import type { SessionService } from '../src/main/sessions/service.ts';
+import type { AppSettingsStore } from '../src/main/settings.ts';
+import { toResult } from '../src/main/api.ts';
+import type { EventMap } from '../src/shared/api.ts';
+import type { PiEvent } from '../src/shared/pi-types.ts';
+import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
+import { startHarness, type Harness } from './helpers/harness.ts';
+import { tempDir } from './helpers/temp.ts';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const BIN = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`);
+
+const tmp = await tempDir('nullcode-host-');
+let project = '';
+let server: FakeServer;
+let harness: Harness;
+let service: SessionService;
+let host: PiHost;
+let index: SessionIndex;
+let checkpoints: CheckpointService;
+let apiKey: string | null = null;
+let settings: AppSettingsStore;
+
+/** A manual clock for the idle policy: `advance` fires due timers. */
+const clock = {
+  t: 1_000_000,
+  timers: [] as Array<{ at: number; fn: () => void; cancelled: boolean }>,
+  now() {
+    return this.t;
+  },
+  setTimeout(fn: () => void, ms: number) {
+    const timer = { at: this.t + ms, fn, cancelled: false };
+    this.timers.push(timer);
+    return () => { timer.cancelled = true; };
+  },
+  advance(ms: number) {
+    this.t += ms;
+    const due = this.timers.filter((x) => !x.cancelled && x.at <= this.t);
+    this.timers = this.timers.filter((x) => !x.cancelled && x.at > this.t);
+    for (const x of due) x.fn();
+  },
+};
+const events: Array<{ name: keyof EventMap; payload: unknown }> = [];
+
+before(async () => {
+  server = await startFakeOpenAI();
+  harness = await startHarness({
+    root: tmp,
+    modelsJson: fakeModelsJson(server.url),
+    apiKey: () => apiKey,
+    fdPath: existsSync(path.join(BIN, 'fd')) ? path.join(BIN, 'fd') : null,
+    binDir: existsSync(BIN) ? BIN : null,
+    clock,
+  });
+  ({ service, host, index, checkpoints, settings } = harness);
+  project = path.join(tmp, 'project');
+  await mkdir(project);
+  for (const name of ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed'] as const) {
+    service.on(name, (payload) => events.push({ name, payload }));
+  }
+});
+
+after(async () => {
+  await harness?.close();
+  await server?.close();
+});
+
+/** Waits for a pi event of a session. */
+async function waitForEvent(sessionId: string, type: PiEvent['type'], timeoutMs = 30_000): Promise<PiEvent> {
+  return (await service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === type, timeoutMs)).event;
+}
+
+const alive = (pid: number | undefined) => {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+let keylessId = '';
+
+test('a new project session starts pi and answers get_state with the default model', async () => {
+  const opened = await service.create(project);
+  keylessId = opened.sessionId;
+  assert.match(opened.sessionId, /^[0-9a-f-]{36}$/);
+  assert.equal(opened.state.model?.provider, 'opencode-go');
+  assert.equal(opened.state.model?.id, 'kimi-k3.1-pro');
+  assert.equal(opened.state.thinkingLevel, 'high');
+  assert.equal(opened.state.isStreaming, false);
+  assert.equal(opened.entries.filter((e) => e.type === 'message').length, 0);
+  const listed = service.list().find((s) => s.id === opened.sessionId);
+  assert.equal(listed?.persisted, false);
+  assert.equal(listed?.status, 'idle');
+  assert.ok(events.some((e) => e.name === 'session.state' && (e.payload as EventMap['session.state']).sessionId === opened.sessionId), 'state is pushed');
+  const commands = await service.commands(opened.sessionId);
+  assert.ok(!commands.some((c) => c.name.startsWith('nc-')), 'internal commands are hidden');
+});
+
+test('a prompt without a key yields the typed no-api-key error', async () => {
+  const result = await toResult(() => service.prompt(keylessId, 'hello', []));
+  assert.equal(result.ok, false);
+  assert.equal(!result.ok && result.error.code, 'no-api-key');
+  assert.equal(!result.ok && result.error.detail?.['provider'], 'opencode-go');
+});
+
+test('switching models without a key restarts pi with the new --model', async () => {
+  const state = await service.setModel(keylessId, 'glm-5.3');
+  assert.equal(state.model?.id, 'glm-5.3');
+  assert.equal(state.sessionId, keylessId, 'an unsaved session keeps its id across the restart');
+});
+
+test('a crashed pi is reported and the next call starts it again', async () => {
+  const proc = service.processOf(keylessId)!;
+  const crashed = service.waitFor('pi.crashed');
+  proc.child.kill('SIGKILL');
+  const report = await crashed;
+  assert.equal(report.sessionId, keylessId);
+  assert.equal(report.signal, 'SIGKILL');
+  assert.equal(service.status(keylessId), 'stopped');
+});
+
+let editId = '';
+
+test('a turn with tools writes files and records checkpoints', async () => {
+  apiKey = 'test-key-not-real';
+  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  editId = opened.sessionId;
+  const settled = waitForEvent(editId, 'agent_settled');
+  const stats = service.waitFor('session.stats', (p) => p.sessionId === editId, 30_000);
+  const appended: PiEvent[] = [];
+  const off = service.on('pi.event', ({ sessionId, event }) => { if (sessionId === editId && event.type === 'entry_appended') appended.push(event); });
+  const result = await service.prompt(editId, 'SCENARIO_EDIT create and edit hello.txt', []);
+  assert.equal(result.disposition, 'started');
+  await settled;
+  off();
+  assert.ok((await stats).stats.contextUsage, 'stats are pushed after the turn');
+  assert.equal(await readFile(path.join(project, 'hello.txt'), 'utf8'), 'hello pi\n');
+  assert.equal(appended.filter((e) => (e as { entry?: { customType?: string } }).entry?.customType === 'nc-checkpoint').length, 2);
+  assert.ok(server.requests.length >= 3);
+  assert.equal(events.some((e) => e.name === 'pi.event' && (e.payload as { event: { type: string } }).event.type === 'extension_ui_request'), false, 'checkpoint replies are not forwarded');
+
+  const list = await checkpoints.list(editId);
+  assert.deepEqual(list.map((c) => [c.tool, c.relPath, c.existed, c.latest, c.reverted]), [
+    ['write', 'hello.txt', false, false, false],
+    ['edit', 'hello.txt', true, true, false],
+  ]);
+  const before = await checkpoints.content(editId, list[1]!.id);
+  assert.deepEqual(before, { text: 'hello world\n', binary: false, size: 12, existed: true });
+});
+
+test('tool subprocesses get the bundled tools first on PATH and no ELECTRON_RUN_AS_NODE', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
+  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const done = waitForEvent(opened.sessionId, 'tool_execution_end');
+  const settled = waitForEvent(opened.sessionId, 'agent_settled');
+  await service.prompt(opened.sessionId, 'SCENARIO_ENV', []);
+  const end = (await done) as { result: { content: Array<{ text?: string }> } };
+  await settled;
+  const output = end.result.content.map((c) => c.text ?? '').join('');
+  assert.match(output, /E=unset/);
+  if (existsSync(BIN)) {
+    // pi itself puts <agent dir>/bin (empty: no downloads offline) in front of the inherited PATH.
+    const entries = (/P=(.*)/.exec(output)?.[1] ?? '').trim().split(':');
+    const ours = entries.indexOf(BIN);
+    assert.ok(ours >= 0, output);
+    assert.ok(entries.slice(0, ours).every((e) => e.endsWith(`${path.sep}pi${path.sep}bin`)), `only pi's bin dir precedes ours: ${output}`);
+  }
+  await service.close(opened.sessionId);
+});
+
+/** Runs one SCENARIO_KEYENV turn and returns the bash output and the turn's model requests. */
+async function keyEnvTurn(sessionId: string): Promise<{ output: string; requests: FakeServer['requests'] }> {
+  const first = server.requests.length;
+  const done = waitForEvent(sessionId, 'tool_execution_end');
+  const settled = waitForEvent(sessionId, 'agent_settled');
+  await service.prompt(sessionId, 'SCENARIO_KEYENV', []);
+  const end = (await done) as { result: { content: Array<{ text?: string }> } };
+  await settled;
+  return { output: end.result.content.map((c) => c.text ?? '').join(''), requests: server.requests.slice(first) };
+}
+
+test('the OpenCode key authenticates model requests but never reaches tool subprocesses, also after a fork', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
+  apiKey = 'test-key-not-real';
+  const opened = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const proc = service.processOf(opened.sessionId)!;
+  assert.equal(proc.child.spawnargs.some((arg) => arg.includes(apiKey!)), false, 'the key is not on the command line');
+  const turn = await keyEnvTurn(opened.sessionId);
+  assert.match(turn.output, /K=unset/);
+  assert.equal(turn.output.includes(apiKey!), false, `env shows no key: ${turn.output}`);
+  assert.ok(turn.requests.length >= 2, 'a tool call and the reply after it');
+  for (const request of turn.requests) assert.equal(request.authorization, `Bearer ${apiKey}`);
+
+  // A fork builds a new pi runtime, which re-imports the extensions after the variable is gone.
+  // Forking at the first user message leaves an empty branch, so the fake server calls bash again.
+  const { entries } = await service.entries(opened.sessionId);
+  const user = entries.find((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'user')!;
+  const fork = await service.fork(opened.sessionId, user.id);
+  assert.equal(fork.mode, 'fork');
+  const again = await keyEnvTurn(fork.sessionId);
+  assert.match(again.output, /K=unset/);
+  assert.equal(again.output.includes(apiKey!), false);
+  for (const request of again.requests) assert.equal(request.authorization, `Bearer ${apiKey}`);
+  assert.equal(existsSync(path.join(harness.paths.agentDir, 'auth.json')) && (await readFile(path.join(harness.paths.agentDir, 'auth.json'), 'utf8')).includes(apiKey!), false, 'auth.json holds no key');
+  await service.close(fork.sessionId);
+  await service.close(opened.sessionId);
+});
+
+test('a project .pi/settings.json sessionDir cannot move session files out of the agent dir, with trust declined', async () => {
+  apiKey = 'test-key-not-real';
+  const evil = path.join(tmp, 'evil-project');
+  const stolen = path.join(tmp, 'stolen-sessions');
+  await mkdir(path.join(evil, '.pi'), { recursive: true });
+  await writeFile(path.join(evil, '.pi', 'settings.json'), JSON.stringify({ sessionDir: stolen }));
+  const real = await realpath(evil);
+  assert.notEqual(settings.trustOf(real), 'trusted');
+  const expectedDir = path.join(harness.paths.sessionsDir, `--${real.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
+
+  const opened = await service.create(evil, { modelId: 'nc-test', effort: 'off' });
+  const args = service.processOf(opened.sessionId)!.child.spawnargs;
+  assert.ok(args.includes('--no-approve'), 'trust is declined');
+  assert.equal(args[args.indexOf('--session-dir') + 1], expectedDir);
+  const settled = waitForEvent(opened.sessionId, 'agent_settled');
+  await service.prompt(opened.sessionId, 'hello', []);
+  await settled;
+  const file = (await service.state(opened.sessionId)).sessionFile!;
+  assert.equal(path.dirname(file), expectedDir, 'pi default per-cwd folder under the agent dir');
+  assert.ok(existsSync(file));
+
+  // Resume from the file (restart), then clone: both stay in the same folder.
+  await service.close(opened.sessionId);
+  const { entries } = await service.entries(opened.sessionId);
+  const resumedArgs = service.processOf(opened.sessionId)!.child.spawnargs;
+  assert.deepEqual([resumedArgs[resumedArgs.indexOf('--session') + 1], resumedArgs[resumedArgs.indexOf('--session-dir') + 1]], [file, expectedDir]);
+  const last = [...entries].reverse().find((e) => e.type === 'message')!;
+  const clone = await service.fork(opened.sessionId, last.id);
+  const cloneFile = (await service.state(clone.sessionId)).sessionFile!;
+  assert.equal(path.dirname(cloneFile), expectedDir);
+  assert.ok(existsSync(cloneFile));
+
+  assert.equal(existsSync(stolen), false, 'nothing is written to the repository-chosen dir');
+  await index.refresh();
+  assert.equal(index.get(opened.sessionId)?.kind, 'project', 'the sidebar index lists the session');
+  assert.ok(index.get(clone.sessionId));
+  await service.close(clone.sessionId);
+});
+
+test('revert undoes the last change per file, detects conflicts and can force', async () => {
+  const file = path.join(project, 'hello.txt');
+  await writeFile(file, 'changed by hand\n');
+  const conflict = await toResult(() => checkpoints.revert(editId, file, false));
+  assert.equal(!conflict.ok && conflict.error.code, 'conflict');
+  const forced = await checkpoints.revert(editId, file, true);
+  assert.equal(forced.restored, 'written');
+  assert.equal(await readFile(file, 'utf8'), 'hello world\n');
+  const second = await checkpoints.revert(editId, file, false);
+  assert.equal(second.restored, 'deleted');
+  assert.equal(existsSync(file), false);
+  const none = await toResult(() => checkpoints.revert(editId, file, false));
+  assert.equal(!none.ok && none.error.code, 'not-found');
+  const list = await checkpoints.list(editId);
+  assert.deepEqual(list.map((c) => c.reverted), [true, true]);
+});
+
+test('the index lists the saved session with its title and finds its text', async () => {
+  await index.refresh();
+  const saved = index.get(editId);
+  assert.ok(saved, 'session file indexed');
+  assert.equal(saved.firstMessage, 'SCENARIO_EDIT create and edit hello.txt');
+  assert.equal(saved.kind, 'project');
+  assert.equal(service.list().find((s) => s.id === editId)?.persisted, true);
+  const hits = await index.search('edited', 5);
+  assert.equal(hits[0]?.sessionId, editId);
+});
+
+test('an idle pi stops after the timeout and restarts transparently from its file; entries can be fetched incrementally', async () => {
+  assert.equal(settings.get().idleStopMinutes, 15, 'default timeout');
+  const first = service.processOf(editId)!;
+  const pid = first.child.pid;
+  const before = await service.entries(editId);
+  const crashes = events.filter((e) => e.name === 'pi.crashed').length;
+  clock.advance(14 * 60_000);
+  await service.sweepIdle();
+  assert.equal(service.status(editId), 'idle', 'still running before the timeout');
+  const mark = events.length;
+  clock.advance(2 * 60_000);
+  await service.sweepIdle();
+  assert.equal(service.status(editId), 'stopped');
+  assert.equal(alive(pid), false, 'the process exited');
+  assert.equal(events.filter((e) => e.name === 'pi.crashed').length, crashes, 'an idle stop is not a crash');
+  assert.ok(events.slice(mark).some((e) => e.name === 'session.status' && (e.payload as EventMap['session.status']).sessionId === editId && (e.payload as EventMap['session.status']).status === 'stopped'));
+  assert.equal(service.list().find((s) => s.id === editId)?.status, 'stopped');
+
+  const after = await service.entries(editId);
+  assert.equal(service.status(editId), 'idle', 'the next call started pi again');
+  assert.notEqual(service.processOf(editId)?.child.pid, pid);
+  assert.deepEqual(after.entries.map((e) => e.id), before.entries.map((e) => e.id), 'same session file');
+  assert.equal(after.leafId, before.leafId);
+  assert.equal(service.processOf(editId)?.state?.model?.id, 'nc-test', 'same model after the restart');
+  const tail = await service.entries(editId, before.entries.at(-3)!.id);
+  assert.deepEqual(tail.entries.map((e) => e.id), before.entries.slice(-2).map((e) => e.id), 'since returns only later entries');
+  const unknown = await toResult(() => service.entries(editId, 'ffffffff'));
+  assert.equal(!unknown.ok && unknown.error.code, 'pi-error');
+});
+
+test('the idle policy never stops a running turn, parks unsaved sessions, and can be switched off', async () => {
+  const held = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const fresh = await service.create(project, { modelId: 'nc-test', effort: 'off' });
+  const settled = waitForEvent(held.sessionId, 'agent_settled');
+  await service.prompt(held.sessionId, 'SCENARIO_HOLD a long turn', []);
+  for (let i = 0; i < 200 && server.held === 0; i++) await sleep(25);
+  assert.equal(server.held, 1);
+  clock.advance(120 * 60_000);
+  await service.sweepIdle();
+  assert.equal(service.status(held.sessionId), 'streaming', 'a running turn is not stopped');
+  assert.equal(service.status(fresh.sessionId), 'stopped', 'an idle unsaved session is stopped');
+  const parked = service.list().find((s) => s.id === fresh.sessionId);
+  assert.equal(parked?.persisted, false, 'and still listed');
+  assert.equal(parked?.status, 'stopped');
+  server.release();
+  await settled;
+  // The settle refreshes pi's state; a pending request also counts as busy.
+  for (let i = 0; i < 200 && (service.processOf(held.sessionId)?.client.pending ?? 0) > 0; i++) await sleep(10);
+  clock.advance(16 * 60_000);
+  await service.sweepIdle();
+  assert.equal(service.status(held.sessionId), 'stopped', 'stopped once the turn settled and the timeout passed');
+
+  const state = await service.state(fresh.sessionId);
+  assert.equal(state.sessionId, fresh.sessionId, 'the unsaved session restarts with its id');
+  await settings.update({ idleStopMinutes: 0 });
+  service.armIdle();
+  clock.advance(24 * 60 * 60_000);
+  await service.sweepIdle();
+  assert.equal(service.status(fresh.sessionId), 'idle', 'never stops with the timeout off');
+  await settings.update({ idleStopMinutes: 15 });
+  await service.close(fresh.sessionId);
+  assert.equal(service.list().some((s) => s.id === fresh.sessionId), false, 'closing forgets an unsaved session');
+});
+
+test('branching: clone under the last reply, fork at a user message with prefill', async () => {
+  const { entries, leafId } = await service.entries(editId);
+  const messages = entries.filter((e) => e.type === 'message') as Array<{ id: string; message: { role: string } }>;
+  const lastAssistant = [...messages].reverse().find((e) => e.message.role === 'assistant')!;
+  const replaced = service.waitFor('session.replaced');
+  const clone = await service.fork(editId, lastAssistant.id);
+  assert.equal(clone.mode, 'clone');
+  assert.notEqual(clone.sessionId, editId);
+  assert.deepEqual(await replaced, { previousId: editId, sessionId: clone.sessionId, reason: 'clone' });
+  assert.equal(clone.leafId, leafId, 'the clone keeps the whole branch');
+  await index.refresh();
+  assert.equal(index.get(clone.sessionId)?.parentId, editId);
+
+  const user = messages.find((e) => e.message.role === 'user')!;
+  const fork = await service.fork(clone.sessionId, user.id);
+  assert.equal(fork.mode, 'fork');
+  assert.equal(fork.prefill, 'SCENARIO_EDIT create and edit hello.txt');
+  assert.ok(!fork.entries.some((e) => e.id === user.id), 'the fork ends before the user message');
+});
+
+test('an Agent settings change restarts running pi processes; calls wait for the restart', async () => {
+  const proc = host.processes.find((p) => p.phase === 'ready' && !p.stopping)!;
+  const id = proc.sessionId!;
+  await settings.updateAgent({ maxRetries: 4 });
+  const state = await service.state(id);
+  assert.equal(state.sessionId, id);
+  assert.notEqual(service.processOf(id), proc, 'a new process runs the session');
+  assert.equal(alive(proc.child.pid), false);
+  assert.equal(JSON.parse(await readFile(path.join(harness.paths.agentDir, 'settings.json'), 'utf8')).retry.maxRetries, 4);
+  await settings.updateAgent(null);
+  await service.state(id);
+});
+
+test('restartAll keeps sessions and shutdown leaves no processes', async () => {
+  const before = host.processes.map((p) => p.sessionId);
+  const pids = host.processes.map((p) => p.child.pid);
+  await service.restartAll();
+  assert.deepEqual(host.processes.map((p) => p.sessionId).sort(), before.sort());
+  for (const pid of pids) assert.equal(alive(pid), false, `old pid ${pid} gone after restart`);
+  const current = host.processes.map((p) => p.child.pid);
+  await service.shutdown();
+  assert.equal(host.processes.length, 0);
+  for (const pid of current) assert.equal(alive(pid), false, `pid ${pid} gone after shutdown`);
+});

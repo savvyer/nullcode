@@ -1,0 +1,75 @@
+# nullcode
+
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a folderless chat, with sessions grouped by project, branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+
+## Development
+
+Requirements: Node 24 (`>=24.9`) and pnpm 12. On Windows the agent's shell is Git Bash: install [Git for Windows](https://git-scm.com/download/win); without it the app shows a notice with a button that opens that page.
+
+```sh
+pnpm install          # exact versions, 3-day minimum release age, no dependency build scripts
+pnpm fetch-tools      # fd and rg for this platform into resources/bin/ (pinned versions, SHA256-checked); --all for every target
+pnpm dev              # esbuild watch + Electron; renderer edits reload the window, main/preload edits restart it
+pnpm start            # build once and launch
+pnpm build            # bundle into out/
+pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
+pnpm test             # node --test over test/**/*.test.ts (includes the real pi against a local fake model server)
+NULLCODE_SMOKE=1 pnpm start   # open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
+pnpm e2e              # drive the real app end to end (see below)
+pnpm gate             # everything above in order (Node versions, build, typecheck, test, smoke, e2e); CI runs it too
+pnpm mock             # the renderer in a normal browser at http://localhost:8766 with a mock bridge (no Electron, no pi)
+pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recorded-session.json) against a local fake model server
+```
+
+The first Electron launch downloads the Electron binary into `node_modules/electron/dist` (the `electron` package verifies it against its bundled checksums).
+
+### End-to-end run
+
+`pnpm e2e` (scripts/e2e.ts) launches the real app with a temporary profile and project and lets it drive its own window (src/main/e2e.ts): typing into the composer, clicking buttons, a real mouse click on "Копировать", and checks on the UI, the files and the clipboard. Scenarios: `keyless` (no key: session from the sidebar, first-run key card, settings incl. the idle setting and the language switch, changes panel, search), `turn` (a dummy key and a model that the seeded catalog cache points at a local fake OpenAI server: a real pi turn with write and edit, tool cards, context meter, copy, changes panel and revert, branches, search) and `real` (only with `OPENCODE_API_KEY` in the environment: one short OpenCode Go turn). `--scenario <name>` picks one; `--app <executable>` runs a packaged app instead of the checkout.
+
+### Browser mock mode
+
+`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a folderless chat) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
+
+## Packages
+
+```sh
+pnpm package                                  # this machine's target
+node scripts/package.mjs --target linux-x64   # or --all
+```
+
+Releases: nullcode has its own semantic version in package.json (pi's and Electron's versions are listed in Settings). Pushing the tag `v<version>` runs CI for every target and publishes the packages as a GitHub release.
+
+scripts/package.mjs uses no packaging dependency: it takes the Electron release zip of the installed version (verified against `node_modules/electron/checksums.json`; downloaded from GitHub once into `dist/cache/` unless Electron's own download cache has it), renames it to nullcode as Electron's rebranding guide describes, and adds `resources/app/` (the build, a minimal package.json and the production dependencies installed from the lockfile with the same overrides, as a flat folder without asar) and `resources/bin/<target>/` (fd and rg). Output in `dist/`:
+
+| Target | Archive | Notes |
+|---|---|---|
+| macOS arm64 | `nullcode-<version>-darwin-arm64.zip` (nullcode.app) | Ad-hoc signed (`codesign --sign -`), not notarized: macOS asks for confirmation on first open (right-click → Open, or remove the quarantine attribute). Built on macOS only. Set `NULLCODE_SIGN_IDENTITY` to a code signing certificate (a self-signed one works) so the Keychain keeps "Always Allow" across rebuilds; CI signs with the same certificate from the `MACOS_CERT_P12` (base64 .p12) and `MACOS_CERT_PASSWORD` secrets. |
+| Linux x64, arm64 | `nullcode-<version>-linux-<arch>.tar.gz` | Unpack and run `./nullcode`. Where unprivileged user namespaces are disabled (Ubuntu 24.04 AppArmor), give the sandbox helper its setuid bit: `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. |
+| Windows x64 | `nullcode-<version>-win32-x64.zip` | Unpack and run `nullcode.exe`. Unsigned: SmartScreen warns on first start. Needs Git for Windows. |
+
+A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. [.github/workflows/build.yml](.github/workflows/build.yml) does this on every target (tag `v*` or manual run): frozen install, fetch-tools, typecheck, test, package, smoke and e2e of the packaged app, upload of the archive.
+
+## Data
+
+Everything lives in Electron's userData folder: macOS `~/Library/Application Support/nullcode`, Windows `%APPDATA%\nullcode`, Linux `~/.config/nullcode` (`$XDG_CONFIG_HOME/nullcode`). It is not configurable (`NULLCODE_USER_DATA` overrides it for development and tests). Contents: `settings.json` (app settings), `secrets.json` (encrypted API keys), `catalog.json` (cached OpenCode model list), `checkpoints/` (old file contents for revert), `chats/` (empty working folders of folderless chats) and `pi/` (pi's agent dir: its settings.json, models.json and session files; a project's `.pi/settings.json` cannot move session files elsewhere). Settings → General → "Show the data folder" opens it.
+
+Each open session runs its own pi process (about 45 MB). An idle process stops after the time set in Settings → General ("Stop idle pi after": 5, 15 (default), 30, 60 minutes or never) and starts again from its session file on the next action; a running turn is never stopped.
+
+## Keys
+
+Settings → Keys and providers stores the OpenCode Go key. It is encrypted with Electron safeStorage (macOS Keychain, Windows DPAPI, Linux libsecret or KWallet; with Linux's `basic_text` fallback the UI warns that the key is almost plain text) and only the encrypted blob is written to `secrets.json`. The key is decrypted in the main process only and handed to pi as the `OPENCODE_API_KEY` environment variable when a pi process starts. nullcode's pi extension then moves it into pi's memory and deletes the variable, so commands the agent runs (npm scripts, tests, their dependencies) do not inherit it; it is never written to pi's `auth.json`, never put on a command line, and the UI sees only its last 4 characters. An `OPENCODE_API_KEY` in the app's own environment is used when no key is saved. Saving or removing a key restarts the pi processes.
+
+## Privacy
+
+nullcode aims for privacy: no telemetry, no analytics and no background requests.
+
+## Docs
+
+- [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
+- [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
+- [todo.md](todo.md): features deferred past the first version (task list, app updates, parallel sessions, worktrees, subagents, MCP, built-in browser, sandbox).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

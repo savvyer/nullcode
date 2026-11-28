@@ -1,0 +1,130 @@
+# Builds, tests and packages nullcode for every target; smoke-tests and e2e-tests the packaged app.
+# A `v<version>` tag (matching package.json) also publishes the packages as a GitHub release;
+# a manual run only uploads them as workflow artifacts. Actions are pinned by commit SHA (tag in
+# the comment).
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: darwin-arm64, exe: nullcode.app/Contents/MacOS/nullcode, archive: zip }
+          - { os: ubuntu-24.04, target: linux-x64, exe: nullcode, archive: tar.gz }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: nullcode, archive: tar.gz }
+          - { os: windows-2025, target: win32-x64, exe: nullcode.exe, archive: zip }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # pnpm 12.8.1 from package.json "packageManager".
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+      - name: The tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "tag $GITHUB_REF_NAME, package.json $version"; exit 1; fi
+      - name: Install (frozen lockfile, 3-day release-age gate from pnpm-workspace.yaml)
+        run: pnpm install --frozen-lockfile
+      - name: Fetch fd and rg for the target (pinned SHA256)
+        run: node scripts/fetch-tools.mjs --target ${{ matrix.target }}
+      - name: Linux display and sandbox prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Chromium SUID sandbox helper of the dev Electron (downloaded on first require)
+        if: runner.os == 'Linux'
+        run: |
+          sandbox="$(dirname "$(node -p "require('electron')")")/chrome-sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+      - name: Gate (node versions, build, typecheck, test, smoke, e2e from the checkout)
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
+          $run pnpm gate
+      # The same code signing certificate as local builds (base64 .p12 in MACOS_CERT_P12), so the
+      # Keychain's "Always Allow" for the app's safe storage key survives updates. Without the
+      # secret the app is signed ad-hoc. The certificate goes into a throwaway keychain.
+      - name: Import the code signing certificate
+        if: runner.os == 'macOS'
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$CERT_P12" ]; then echo "MACOS_CERT_P12 is not set: ad-hoc signing"; exit 0; fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -p codesigning "$keychain" | awk '/^ *1\)/ { print $2; exit }')"
+          if [ -z "$identity" ]; then echo "no code signing identity in MACOS_CERT_P12"; exit 1; fi
+          echo "NULLCODE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Package
+        run: node scripts/package.mjs --target ${{ matrix.target }}
+      - name: Locate the packaged app
+        id: app
+        run: |
+          version=$(node -p "require('./package.json').version")
+          dir="dist/nullcode-$version-${{ matrix.target }}"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "exe=$dir/${{ matrix.exe }}" >> "$GITHUB_OUTPUT"
+          echo "archive=dist/nullcode-$version-${{ matrix.target }}.${{ matrix.archive }}" >> "$GITHUB_OUTPUT"
+      - name: Chromium SUID sandbox helper (unprivileged user namespaces are restricted on Ubuntu 24.04)
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root "${{ steps.app.outputs.dir }}/chrome-sandbox"
+          sudo chmod 4755 "${{ steps.app.outputs.dir }}/chrome-sandbox"
+      - name: Smoke the packaged app
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
+          NULLCODE_SMOKE=1 $run "${{ steps.app.outputs.exe }}"
+      - name: End-to-end run of the packaged app (keyless and a fake-model turn)
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
+          $run node scripts/e2e.ts --app "${{ steps.app.outputs.exe }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nullcode-${{ matrix.target }}
+          path: ${{ steps.app.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "nullcode ${GITHUB_REF_NAME#v}" --generate-notes

@@ -1,0 +1,22 @@
+# Supply-chain policy: exact versions in package.json, and no version newer than 3 days.
+saveExact: true
+minimumReleaseAge: 4320
+
+# pnpm 12 runs no dependency build script unless it is listed here with true, and
+# fails the install for unlisted packages that have one. None is needed:
+# - electron 45 has no install script; `require('electron')` downloads the
+#   binary on first use (node_modules/electron/install.js, checked against checksums.json).
+# - esbuild's postinstall only swaps its JS shim for the native binary; the JS API
+#   finds the binary in the @esbuild/<platform> optional package.
+allowBuilds:
+  esbuild: false
+  # preinstall is an echo no-op.
+  "@google/genai": false
+  # postinstall only prints a version-scheme warning.
+  protobufjs: false
+
+# Drop only the AWS Bedrock SDK from pi-ai (pi loads it lazily for the Bedrock provider only).
+overrides:
+  "@earendil-works/pi-ai>@aws-sdk/client-bedrock-runtime": "-"
+  "@earendil-works/pi-ai>@aws-sdk/credential-provider-node": "-"
+  "@earendil-works/pi-ai>@smithy/node-http-handler": "-"

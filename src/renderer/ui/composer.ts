@@ -1,0 +1,312 @@
+/**
+ * The composer: one row with "+" (and other `inside` controls), the textarea and the send/stop
+ * button; completion lists for registered triggers ("/" commands, "@" files and chats);
+ * attachment chips; and the `below` row (project, model, effort, context meter).
+ */
+import { html } from 'htm/preact';
+import type { VNode } from 'preact';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ThinkingLevel } from '../../shared/pi-types.ts';
+import { call } from '../bridge.ts';
+import { reg, sorted, svc } from '../ctx.ts';
+import { L, locale, tx } from '../i18n.ts';
+import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
+import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
+import { contextTokens } from '../logic/transcript.ts';
+import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
+import { I, IC } from './icons.ts';
+import { EFFORT_LABEL } from './items.ts';
+import { toast } from './state.ts';
+import { Pick, type PickOption } from './widgets.ts';
+
+let attSeq = 0;
+/** A fresh id for a composer attachment. */
+export const attachmentId = () => `a${++attSeq}`;
+
+export function Composer({ s }: ViewProps): VNode {
+  const val = s.draft.value;
+  const [caret, setCaret] = useState(0);
+  const [sel, setSel] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [found, setFound] = useState<{ token: string; start: number; list: Completion[] } | null>(null);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const agent = svc('agent');
+  const busy = s.busy.value;
+  const atts = s.attachments.value;
+  const completers = sorted(reg('ui.completers'));
+  const tok = tokenAt(val, caret);
+  const triggerKey = completers.map(([k]) => k).join(',');
+
+  useEffect(() => {
+    const t = tokenAt(val, caret);
+    const m = t ? matchTrigger(t, completers.map(([, c]) => c)) : null;
+    if (!t || !m) {
+      setFound(null);
+      return;
+    }
+    let live = true;
+    const run = async () => {
+      const list = await m.trigger.items(m.query, s);
+      if (live) setFound(list.length ? { token: t.token, start: t.start, list } : null);
+    };
+    const timer = setTimeout(() => void run(), m.trigger.prefix === '@' ? 80 : 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [tok?.token, tok?.start, s, triggerKey, s.commands.value]);
+
+  const pop = found && tok && found.token === tok.token && found.start === tok.start && tok.token !== dismissed ? found : null;
+  useEffect(() => setSel(0), [pop?.token]);
+  useEffect(() => {
+    popRef.current?.querySelector('.pop-i.on')?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
+
+  const fit = () => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  };
+  useLayoutEffect(fit, [val, locale.value]);
+  useEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    let w = 0;
+    const ro = new ResizeObserver(([e]) => {
+      const nw = Math.round(e?.contentRect.width ?? 0);
+      if (nw !== w) {
+        w = nw;
+        fit();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    ta.current?.focus();
+  }, [s]);
+
+  const place = (p: number) => requestAnimationFrame(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(p, p);
+    setCaret(p);
+  });
+  const setText = (text: string) => { s.draft.value = text; };
+  // One object per view, so the composer controls do not re-render with every keystroke.
+  const api = useMemo<ComposerApi>(() => ({
+    insert(text) {
+      const el = ta.current;
+      const cur = s.draft.value;
+      const pos = el?.selectionStart ?? cur.length;
+      const pre = cur.slice(0, pos);
+      const add = (pre && !/\s$/.test(pre) ? ' ' : '') + text;
+      s.draft.value = pre + add + cur.slice(pos);
+      place(pos + add.length);
+    },
+    attach(a: ComposerAttachment) {
+      const list = s.attachments.value;
+      const same = (x: ComposerAttachment) => (a.kind === 'chat' ? x.kind === 'chat' && x.sessionId === a.sessionId : x.kind === 'upload' && x.token === a.token);
+      if (!list.some(same)) s.attachments.value = [...list, a];
+      requestAnimationFrame(() => ta.current?.focus());
+    },
+    focus: () => ta.current?.focus(),
+  }), [s]);
+
+  function choose(e: Completion) {
+    if (!pop || e.disabled) return;
+    const cur = s.draft.value;
+    const before = cur.slice(0, pop.start);
+    const rest = cur.slice(caret).replace(/^\S*/, '');
+    if (e.pick) {
+      e.pick(api);
+      setText(before + rest.replace(/^\s/, ''));
+      place(before.length);
+      return;
+    }
+    const insert = e.insert ?? '';
+    setText(before + insert + rest);
+    place(before.length + insert.length);
+    e.after?.();
+    if (!e.keepOpen) setDismissed(insert.trim() || null);
+  }
+
+  async function submit() {
+    const text = s.draft.value.trim();
+    const attachments = s.attachments.value;
+    if (!text && attachments.length === 0) return;
+    const cmd = slashCommand(text);
+    const def = cmd ? reg('commands')?.get(cmd.name) : undefined;
+    if (cmd && def) {
+      setText('');
+      setCaret(0);
+      await def.run(s, cmd.args);
+      return;
+    }
+    if (!agent) return;
+    const picked = svc('attachments');
+    const mentions = picked?.mentions(s, text) ?? [];
+    setText('');
+    setCaret(0);
+    s.attachments.value = [];
+    if (await agent.send(s, text, attachments, mentions)) picked?.clear(s);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (pop && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : pop.list.length - 1)) % pop.list.length);
+      return;
+    }
+    if (pop && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+      e.preventDefault();
+      const item = pop.list[Math.min(sel, pop.list.length - 1)];
+      if (item) choose(item);
+      return;
+    }
+    if (pop && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(pop.token);
+      return;
+    }
+    if (e.key === 'Escape' && busy && isLive(s)) {
+      e.preventDefault();
+      e.stopPropagation();
+      void agent?.abort(s);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      void submit();
+    }
+  }
+  const track = (e: Event) => setCaret((e.target as HTMLTextAreaElement).selectionStart);
+  const slots = (where: 'inside' | 'below') => sorted(reg('ui.composer')).filter(([, t]) => t.place === where);
+  const slot = ([k, t]: [string, ComposerSlot]) => html`<${t.component} key=${k} s=${s} api=${api} />`;
+  const below = slots('below');
+  const hints = [completers.some(([, c]) => c.prefix === '/') && L('/ — команды', '/ for commands'), completers.some(([, c]) => c.prefix === '@') && L('@ — файлы и чаты', '@ for files and chats')].filter(Boolean).join(',  ');
+  let section: string | undefined;
+  const removeAtt = (a: ComposerAttachment) => {
+    s.attachments.value = s.attachments.value.filter((x) => x !== a);
+    if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
+  };
+  const empty = !val.trim() && atts.length === 0;
+  return html`<div class="composer-wrap"><div class="composer">
+    ${pop && html`<div class="pop" role="listbox" ref=${popRef}>${pop.list.map((x, i) => {
+      const head = x.section && x.section !== section ? html`<div class="pop-h">${x.section}</div>` : null;
+      section = x.section;
+      return html`${head}<button key=${x.key} role="option" aria-selected=${i === sel} disabled=${!!x.disabled} class=${'pop-i' + (i === sel ? ' on' : '')}
+        onMouseDown=${(ev: MouseEvent) => { ev.preventDefault(); choose(x); }} onMouseMove=${() => { if (i !== sel) setSel(i); }}>
+        ${x.icon && html`<${I} d=${x.icon} />`}<span class="pop-l">${x.label}</span><span class="pop-d">${x.hint ?? ''}</span></button>`;
+    })}</div>`}
+    ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id}>
+      <${I} d=${a.kind === 'chat' ? IC.chat : a.fileKind === 'image' ? IC.image : IC.file} /><span class="att-n">${a.name}</span>
+      ${a.kind === 'upload' && html`<span class="att-s">${fmtSize(a.size, locale.value)}</span>`}
+      <button class="att-x" aria-label=${L('Убрать ', 'Remove ') + a.name} onClick=${() => removeAtt(a)}><${I} d=${IC.x} /></button>
+    </span>`)}</div>`}
+    <div class="c-line">
+      ${slots('inside').map(slot)}
+      <textarea id="prompt" ref=${ta} rows="1" aria-label=${L('Сообщение агенту', 'Message to the agent')} placeholder=${L('Опишите задачу', 'Describe the task') + (hints ? '.  ' + hints : '')}
+        value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
+      ${busy && empty && isLive(s)
+        ? html`<button class="send stop" onClick=${() => agent?.abort(s)} title=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
+        : html`<button class="send" onClick=${() => void submit()} disabled=${empty} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} title=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
+    </div>
+  </div>
+  ${below.length > 0 && html`<div class="c-below">
+    ${below.filter(([, t]) => (t.order ?? 50) < 60).map(slot)}<span class="grow"></span>${below.filter(([, t]) => (t.order ?? 50) >= 60).map(slot)}
+  </div>`}</div>`;
+}
+
+/** Project under the input: switches projects (a new session there) or a folderless chat. */
+export function ProjectPicker({ s }: ComposerSlotProps): VNode {
+  const sessions = svc('sessions');
+  const app = svc('app');
+  const cur = s.project.value;
+  const known = new Set<string>(app?.settings.value?.projects);
+  for (const p of sessions?.projects.value ?? []) known.add(p.path);
+  const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
+  const options: PickOption[] = [
+    ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),
+    ['__chat', L('Без папки', 'No folder')],
+    ['__pick', L('Другая папка…', 'Another folder…')],
+  ];
+  async function change(v: string) {
+    if (!sessions || v === (cur ?? '__chat')) return;
+    if (s.id === null) {
+      if (v === '__pick') {
+        const r = await call('projects.pick');
+        if (!r.ok) toast(r.error);
+        else if (r.value) {
+          s.project.value = r.value.path;
+          await sessions.refresh();
+        }
+      } else s.project.value = v === '__chat' ? null : v;
+      return;
+    }
+    if (v === '__pick') await sessions.newSession();
+    else await sessions.startIn(v === '__chat' ? null : v);
+  }
+  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Чат без папки: без файлов и команд', 'Folderless chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
+    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
+}
+
+/** Model of the session (OpenCode Go catalog); the choice also becomes the default. */
+export function ModelPicker({ s }: ComposerSlotProps): VNode {
+  const app = svc('app');
+  const agent = svc('agent');
+  const catalog = app?.catalog.value;
+  const cur = agent?.effectiveModel(s) ?? '';
+  const info = app?.model(cur);
+  const lang = locale.value;
+  const models = useMemo(() => {
+    const sortedModels = [...(catalog?.models ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    return { ids: new Set(sortedModels.map((m) => m.id)), opts: sortedModels.map((m): [string, string] => [m.id, m.free ? `${m.name} · ${L('бесплатно', 'free')}` : m.name]) };
+  }, [catalog, lang]);
+  const opts = cur && !models.ids.has(cur) ? [[cur, cur] as [string, string], ...models.opts] : models.opts;
+  const offline = catalog?.error ? ` · ${L('список моделей не обновился, используется ', 'the model list was not updated; using the ')}${catalog.source === 'cache' ? L('сохранённый', 'saved one') : L('встроенный', 'built-in one')}` : '';
+  return html`<${Pick} id="model" label=${L('Модель', 'Model')} title=${`${cur}${info ? ` · ${fmtK(info.contextWindow)}` : ''}${offline}`} value=${cur} text=${info?.name ?? (cur || L('нет моделей', 'no models'))}
+    options=${[['OpenCode Go', opts, true]] as PickOption[]} onChange=${(v: string) => void agent?.setModel(s, v)} />`;
+}
+
+/** Effort levels the model supports. */
+export function EffortPicker({ s }: ComposerSlotProps): VNode {
+  const app = svc('app');
+  const agent = svc('agent');
+  const levels: ThinkingLevel[] = app?.model(agent?.effectiveModel(s))?.effortLevels ?? ['off'];
+  const cur: ThinkingLevel = s.state.value?.thinkingLevel ?? app?.settings.value?.defaultEffort ?? 'medium';
+  const text = tx(EFFORT_LABEL[cur]);
+  if (levels.length <= 1) return html`<span class="pick static" title=${L('Модель не поддерживает уровни размышлений', 'The model has no thinking levels')}>${tx(EFFORT_LABEL[levels[0] ?? 'off'])}</span>`;
+  return html`<${Pick} id="effort" label=${L('Уровень усилий', 'Effort')} value=${cur} text=${text}
+    options=${levels.map((l): PickOption => [l, tx(EFFORT_LABEL[l])])} onChange=${(v: string) => void agent?.setEffort(s, v as ThinkingLevel)} />`;
+}
+
+/** Context meter: tokens in the model window ("8.8k / 128k"). */
+export function CtxMeter({ s }: ComposerSlotProps): VNode {
+  const app = svc('app');
+  const agent = svc('agent');
+  const t = s.t.value;
+  const usage = s.stats.value?.contextUsage;
+  const window = usage?.contextWindow || s.state.value?.model?.contextWindow || app?.model(agent?.effectiveModel(s))?.contextWindow || 0;
+  const tokens = contextTokens(t, usage?.tokens);
+  const pct = window ? Math.min(1, tokens / window) : 0;
+  const title = window ? L(`Занято ${fmtK(tokens)} из ${fmtK(window)} токенов окна модели (${(pct * 100).toFixed(1)}%). pi сжимает контекст автоматически у предела.`, `${fmtK(tokens)} of ${fmtK(window)} tokens of the model window (${(pct * 100).toFixed(1)}%). pi compacts automatically near the limit.`) : '';
+  return html`<div class="ctx" title=${title}><div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div><span>${fmtK(tokens)} / ${window ? fmtK(window) : '—'}</span></div>`;
+}
+
+/** "+": the system file dialog; picked files become attachment chips. */
+export function AttachButton({ api }: ComposerSlotProps): VNode {
+  async function pick() {
+    const r = await call('files.pickAttachments');
+    if (!r.ok) {
+      toast(r.error);
+      return;
+    }
+    for (const a of r.value) api.attach({ id: attachmentId(), kind: 'upload', token: a.token, name: a.name, size: a.size, fileKind: a.kind });
+  }
+  return html`<button class="icon-btn" title=${L('Добавить файлы', 'Add files')} aria-label=${L('Добавить файлы', 'Add files')} onClick=${() => void pick()}><${I} d=${IC.plus} /></button>`;
+}

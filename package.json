@@ -1,0 +1,40 @@
+{
+  "name": "nullcode",
+  "productName": "nullcode",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop coding agent: an Electron and Preact UI over the pi coding agent in RPC mode",
+  "license": "MIT",
+  "author": "Anton Savvyer",
+  "type": "module",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": "24.22.3"
+  },
+  "packageManager": "pnpm@12.8.1",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/build.mjs && electron .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/renderer/tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "e2e": "node scripts/e2e.ts",
+    "gate": "node scripts/gate.mjs",
+    "fetch-tools": "node scripts/fetch-tools.mjs",
+    "package": "node scripts/package.mjs",
+    "mock": "node scripts/mock.mjs",
+    "record-mock": "node scripts/record-mock-session.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.0"
+  },
+  "devDependencies": {
+    "@preact/signals": "2.11.4",
+    "@types/node": "24.19.2",
+    "electron": "45.5.0",
+    "esbuild": "0.28.2",
+    "htm": "3.1.1",
+    "preact": "11.2.0",
+    "typescript": "7.0.2"
+  }
+}

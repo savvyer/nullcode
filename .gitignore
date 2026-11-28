@@ -1,0 +1,9 @@
+node_modules/
+out/
+out-mock/
+dist/
+resources/bin/
+# Electron userData when NULLCODE_USER_DATA points inside the checkout, and stray logs
+.userdata/
+*.log
+.DS_Store

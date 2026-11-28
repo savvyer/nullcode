@@ -1,0 +1,162 @@
+/** Secrets, app settings and the pi settings writer. */
+import assert from 'node:assert/strict';
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { resolvePiEntry } from '../src/main/paths.ts';
+import { backendName, SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
+import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
+import { AGENT_DEFAULTS } from '../src/shared/api.ts';
+import { tempDir } from './helpers/temp.ts';
+
+const tmp = await tempDir('nullcode-stores-');
+
+/** Reversible fake "encryption" so tests can check that the file holds no plain key. */
+function fakeCrypto(available = true, backend: ReturnType<SecretCrypto['backend']> = 'keychain'): SecretCrypto {
+  return {
+    isEncryptionAvailable: async () => available,
+    encryptString: async (plain) => Buffer.from([...Buffer.from(plain)].map((b) => b ^ 0x5a)),
+    decryptString: async (enc) => ({ result: Buffer.from([...enc].map((b) => b ^ 0x5a)).toString(), shouldReEncrypt: false }),
+    backend: () => backend,
+  };
+}
+
+test('secrets: encrypted on disk, status shows only last 4, env gets supported keys only', async () => {
+  const file = path.join(tmp, 'secrets.json');
+  const store = new SecretStore(file, fakeCrypto(), {});
+  await store.load();
+  await store.set('opencode-go', 'sk-test-1234567890abcd');
+  await store.set('anthropic', 'sk-ant-zzzz-9999');
+  const onDisk = await readFile(file, 'utf8');
+  assert.doesNotMatch(onDisk, /sk-test-1234567890abcd/);
+  const status = await store.status();
+  const go = status.providers.find((p) => p.id === 'opencode-go');
+  assert.equal(go?.configured, true);
+  assert.equal(go?.last4, 'abcd');
+  assert.doesNotMatch(JSON.stringify(status), /sk-test/);
+  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd' });
+  assert.equal(status.hasKey, true);
+  const counting = fakeCrypto();
+  let decrypted = 0;
+  const decrypt = counting.decryptString;
+  counting.decryptString = (enc) => { decrypted++; return decrypt(enc); };
+  const cached = new SecretStore(file, counting, {});
+  await cached.load();
+  const changes: number[] = [];
+  cached.on('changed', () => changes.push(1));
+  await cached.envKeys();
+  await cached.envKeys();
+  assert.equal(decrypted, 1, 'decrypted once until the keys change');
+  await cached.set('opencode-go', 'sk-test-0000000000wxyz');
+  assert.deepEqual(await cached.envKeys(), { OPENCODE_API_KEY: 'sk-test-0000000000wxyz' });
+  assert.equal(decrypted, 2);
+  assert.equal(changes.length, 1);
+  const reloaded = new SecretStore(file, fakeCrypto(), {});
+  await reloaded.load();
+  assert.equal((await reloaded.status()).providers.find((p) => p.id === 'anthropic')?.last4, '9999');
+  await reloaded.remove('opencode-go');
+  assert.deepEqual(await reloaded.envKeys(), {});
+  assert.equal(reloaded.hasKey('opencode-go'), false);
+});
+
+test('secrets: validation, unavailable encryption, environment keys, backends', async () => {
+  const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { OPENCODE_API_KEY: 'env-key' });
+  await store.load();
+  await assert.rejects(store.set('opencode-go', 'short'), /8-512/);
+  await assert.rejects(store.set('opencode-go', 'has a space key'), /8-512/);
+  await assert.rejects(store.set('nope', 'abcdefghij'), /unknown provider/);
+  await assert.rejects(store.set('opencode-go', 'abcdefghijkl'), (e: { error?: { code?: string } }) => e.error?.code === 'encryption-unavailable');
+  const status = await store.status();
+  assert.equal(status.weak, true);
+  assert.equal(status.providers[0]?.fromEnvironment, true);
+  assert.equal(store.hasKey('opencode-go'), true);
+  assert.equal(backendName('darwin'), 'keychain');
+  assert.equal(backendName('win32'), 'dpapi');
+  assert.equal(backendName('linux', 'gnome_libsecret'), 'libsecret');
+  assert.equal(backendName('linux', 'kwallet6'), 'kwallet');
+  assert.equal(backendName('linux', 'basic_text'), 'basic_text');
+});
+
+test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
+  const piDir = path.resolve(path.dirname(resolvePiEntry()), '..', '..');
+  const { SETTINGS_DEFAULTS: d } = (await import(pathToFileURL(path.join(piDir, 'dist', 'core', 'settings-defaults.js')).href)) as { SETTINGS_DEFAULTS: Record<string, any> };
+  assert.deepEqual(
+    { ...AGENT_DEFAULTS },
+    {
+      compactionEnabled: d['compaction'].enabled,
+      keepRecentTokens: d['compaction'].keepRecentTokens,
+      reserveTokens: d['compaction'].reserveTokens,
+      retryEnabled: d['retry'].enabled,
+      maxRetries: d['retry'].maxRetries,
+      baseDelayMs: d['retry'].baseDelayMs,
+      shellPath: '',
+      skillCommands: d['enableSkillCommands'],
+      codemode: d['codemode'].mode,
+    },
+  );
+});
+
+test('app settings: defaults, sanitizing a hand-edited file, projects and trust', async () => {
+  const file = path.join(tmp, 'settings.json');
+  await writeFile(file, JSON.stringify({ language: 'de', defaultModel: '../x', defaultEffort: 'max', projects: ['rel', '/a'], trust: { '/a': 'trusted', '/b': 'maybe' }, agent: { maxRetries: -1, keepRecentTokens: 5000, codemode: 'off' } }));
+  const store = new AppSettingsStore(file, 'ru');
+  await store.load();
+  const s = store.get();
+  assert.equal(s.language, 'ru');
+  assert.equal(s.defaultModel, 'kimi-k3.1-pro');
+  assert.equal(s.defaultEffort, 'max');
+  assert.deepEqual(s.projects, ['/a']);
+  assert.deepEqual(s.trust, { '/a': 'trusted' });
+  assert.equal(store.agent().maxRetries, 3);
+  assert.equal(store.agent().keepRecentTokens, 5000);
+  assert.equal(store.agent().codemode, 'off');
+  await store.touchProject('/b');
+  await store.touchProject('/a');
+  assert.deepEqual(store.get().projects, ['/a', '/b']);
+  await store.setTrust('/b', false);
+  assert.equal(store.trustOf('/b'), 'denied');
+  await store.updateAgent({ keepRecentTokens: 20000 });
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.agent, { codemode: 'off' }, 'values equal to defaults are not stored');
+  await store.updateAgent(null);
+  assert.deepEqual(store.agent(), AGENT_DEFAULTS);
+});
+
+test('pi settings writer merges managed keys and keeps the rest', async () => {
+  const file = path.join(tmp, 'pi-settings.json');
+  await writeFile(file, JSON.stringify({ steeringMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old' }));
+  const patch = piSettingsPatch({ defaultModel: 'glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false, codemode: 'only' }, null);
+  assert.equal(await writePiSettings(file, patch), true);
+  const written = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(written.steeringMode, 'all');
+  assert.deepEqual(written.compaction, { enabled: true, custom: 1, keepRecentTokens: 20000, reserveTokens: 16384 });
+  assert.equal(written.retry.enabled, false);
+  assert.equal(written.shellPath, undefined);
+  assert.equal(written.defaultProvider, 'opencode-go');
+  assert.equal(written.defaultModel, 'glm-5.3');
+  assert.equal(written.defaultThinkingLevel, 'low');
+  assert.equal(written.enableInstallTelemetry, false);
+  assert.equal(written.enableAnalytics, false);
+  assert.deepEqual(written.codemode, { mode: 'only' });
+  assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');
+  const win = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
+  assert.equal(win['shellPath'], 'C:\\Program Files\\Git\\bin\\bash.exe');
+  const custom = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');
+  assert.equal(custom['shellPath'], 'D:\\bash.exe');
+});
+
+test('app settings: a project picked through a symlink is stored as its realpath', async () => {
+  const real = path.join(tmp, 'real-project');
+  const link = path.join(tmp, 'linked-project');
+  await mkdir(real, { recursive: true });
+  await symlink(real, link, 'dir');
+  const store = new AppSettingsStore(path.join(tmp, 'settings-link.json'), 'en');
+  await store.load();
+  const stored = await store.touchProject(link);
+  assert.equal(stored, await realpath(real));
+  await store.touchProject(real);
+  assert.deepEqual(store.get().projects, [stored], 'one project, not two');
+  await store.setTrust(stored, true);
+  assert.equal(store.trustOf(await realpath(link)), 'trusted', 'trust matches the folder pi runs in');
+});
