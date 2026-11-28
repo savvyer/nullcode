@@ -52,9 +52,9 @@ export interface CatalogEvents {
 /** Catalog with cache and models.json writer. */
 export class ModelCatalog extends Emitter<CatalogEvents> {
   readonly #options: CatalogOptions;
-  /** pi's bundled OpenCode Go models by id. */
-  #builtins = new Map<string, PiModelEntry>();
-  /** pi's bundled models of the other providers, in `PROVIDERS` order. */
+  /** pi's bundled models by provider, then id. */
+  #builtins = new Map<string, Map<string, PiModelEntry>>();
+  /** Picker entries of every provider but OpenCode Go (whose list comes from OpenCode), in `PROVIDERS` order. */
   #others: ModelInfo[] = [];
   #state: CatalogState = { models: [], source: 'builtin', fetchedAt: null, error: null };
   #inflight: Promise<{ state: CatalogState; changed: boolean }> | null = null;
@@ -71,14 +71,15 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
 
   /**
    * Looks up a model of the current list.
-   * @param ref `provider/id` (a bare id names an OpenCode Go model).
-   * @returns The model, or undefined.
+   * @param ref `provider/id`.
+   * @returns The model (also one pi bundles but the fetched list lacks), or undefined.
    */
   find(ref: string): ModelInfo | undefined {
+    const listed = this.#state.models.find((m) => m.ref === ref);
+    if (listed) return listed;
     const { provider, id } = parseModelRef(ref);
-    const listed = this.#state.models.find((m) => m.provider === provider && m.id === id);
-    if (listed || provider !== OPENCODE_GO) return listed;
-    return this.#builtins.has(id) ? toModelInfo(this.#builtins.get(id)!) : undefined;
+    const builtin = this.#builtins.get(provider)?.get(id);
+    return builtin ? toModelInfo(builtin, null, provider) : undefined;
   }
 
   /**
@@ -88,15 +89,15 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   async init(): Promise<boolean> {
     const dir = this.#options.builtinsDir;
     if (dir) {
-      this.#builtins = await readBuiltins(dir, OPENCODE_GO);
-      const others = await Promise.all(PROVIDERS.filter((p) => p.id !== OPENCODE_GO).map(async (p) => [...(await readBuiltins(dir, p.id)).values()].map((m) => toModelInfo(m, null, p.id))));
-      this.#others = others.flat();
+      this.#builtins = new Map(await Promise.all(PROVIDERS.map(async (p) => [p.id, await readBuiltins(dir, p.id)] as const)));
+      this.#others = PROVIDERS.filter((p) => p.id !== OPENCODE_GO).flatMap((p) => [...(this.#builtins.get(p.id)?.values() ?? [])].map((m) => toModelInfo(m, null, p.id)));
     }
     const cache = await readJson(this.#options.cacheFile);
     if (isRecord(cache) && cache['version'] === 1 && Array.isArray(cache['list']) && typeof cache['fetchedAt'] === 'string') {
       return this.#apply((cache as unknown as CacheFile).list, 'cache', cache['fetchedAt'], null);
     }
-    this.#state = { models: [...[...this.#builtins.values()].map((m) => toModelInfo(m)), ...this.#others], source: 'builtin', fetchedAt: null, error: null };
+    const go = [...(this.#builtins.get(OPENCODE_GO)?.values() ?? [])].map((m) => toModelInfo(m, null, OPENCODE_GO));
+    this.#state = { models: [...go, ...this.#others], source: 'builtin', fetchedAt: null, error: null };
     return this.#writeModelsJson({ providers: { [OPENCODE_GO]: { modelOverrides: {}, models: [] } } });
   }
 
@@ -153,7 +154,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #apply(list: OpenCodeModel[], source: CatalogState['source'], fetchedAt: string, error: AppError | null): Promise<boolean> {
-    const { modelsJson, models } = buildCatalog(list, this.#builtins, { allowLoopbackHttp: this.#options.allowLoopbackHttp === true });
+    const { modelsJson, models } = buildCatalog(list, this.#builtins.get(OPENCODE_GO) ?? new Map(), { allowLoopbackHttp: this.#options.allowLoopbackHttp === true });
     this.#state = { models: [...models, ...this.#others], source, fetchedAt, error };
     return this.#writeModelsJson(modelsJson);
   }

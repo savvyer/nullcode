@@ -63,8 +63,10 @@ export interface AppService {
   secrets: Signal<SecretsStatus | null>;
   catalog: Signal<CatalogState | null>;
   system: Signal<SystemInfo | null>;
-  /** Some provider has a key, saved or in the environment (`SecretsStatus.hasKey`). */
+  /** Some provider has a key, saved or in the environment. */
   hasKey: ReadonlySignal<boolean>;
+  /** Ids of the providers with a key (saved or in the environment). */
+  keyed: ReadonlySignal<ReadonlySet<string>>;
   load(): Promise<void>;
   setSettings(patch: SettingsPatch): Promise<void>;
   refreshSecrets(): Promise<void>;

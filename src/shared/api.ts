@@ -19,7 +19,7 @@ export const OPENCODE_GO = 'opencode-go';
 /**
  * Providers nullcode offers, each authenticated by one API key that reaches pi as `env`
  * (pi-ai `env-api-keys.js`). `defaultModel` is pi's own default for the provider
- * (`defaultModelPerProvider`, core/model-resolver.js); test/catalog.test.ts checks it exists.
+ * (`defaultModelPerProvider`, core/model-resolver.js); test/catalog.test.ts compares both with pi.
  */
 export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; defaultModel: string }> = [
   { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
@@ -29,9 +29,14 @@ export const PROVIDERS: ReadonlyArray<{ id: string; name: string; env: string; d
   { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
 ];
 
+/** The `PROVIDERS` entry of an id, if nullcode offers that provider. */
+export function providerById(id: string): (typeof PROVIDERS)[number] | undefined {
+  return PROVIDERS.find((p) => p.id === id);
+}
+
 /** Display name of a provider id. */
 export function providerName(id: string): string {
-  return PROVIDERS.find((p) => p.id === id)?.name ?? id;
+  return providerById(id)?.name ?? id;
 }
 
 /**
@@ -47,19 +52,17 @@ export function modelRef(provider: string, id: string): string {
 }
 
 /**
- * Splits a model reference at its first `/`. A bare id (settings saved before other providers
- * existed) names an OpenCode Go model.
- * @param ref `provider/id` or a bare OpenCode Go id.
+ * Splits a model reference at its first `/`.
+ * @param ref `provider/id`; without a `/` the provider is `''` (no provider offers it).
  * @returns Provider and id.
  */
 export function parseModelRef(ref: string): { provider: string; id: string } {
   const slash = ref.indexOf('/');
-  if (slash < 0) return { provider: OPENCODE_GO, id: ref };
-  return { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
+  return slash < 0 ? { provider: '', id: ref } : { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
 }
 
-/** Default model of new sessions. */
-export const DEFAULT_MODEL = modelRef(OPENCODE_GO, 'kimi-k3.1-pro');
+/** Default model of new sessions: OpenCode Go's default. */
+export const DEFAULT_MODEL = modelRef(OPENCODE_GO, PROVIDERS[0]!.defaultModel);
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
 

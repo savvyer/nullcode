@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { parseModelRef, PROVIDERS, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -74,10 +74,7 @@ const INTERNAL_COMMAND = /^nc-/;
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
-/** Whether nullcode offers a provider (a session saved with another one resumes on the default model). */
-function offered(provider: string): boolean {
-  return PROVIDERS.some((p) => p.id === provider);
-}
+
 
 /** What the service keeps per running process. */
 interface ProcRecord {
@@ -566,7 +563,7 @@ export class SessionService extends Emitter<EventMap> {
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): LaunchSpec {
     const state = proc.state;
-    const model = state?.model && offered(state.model.provider) ? { provider: state.model.provider, id: state.model.id, level: state.thinkingLevel } : rec.spec.model;
+    const model = state?.model && providerById(state.model.provider) ? { provider: state.model.provider, id: state.model.id, level: state.thinkingLevel } : rec.spec.model;
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session };
   }
@@ -603,7 +600,8 @@ export class SessionService extends Emitter<EventMap> {
       }
       const settings = this.#d.settings.get();
       const model: LaunchModel = {
-        ...(saved!.model && offered(saved!.model.provider) ? saved!.model : parseModelRef(settings.defaultModel)),
+        // A session saved with a provider nullcode does not offer resumes on the default model.
+        ...(saved!.model && providerById(saved!.model.provider) ? saved!.model : parseModelRef(settings.defaultModel)),
         level: saved!.thinkingLevel ?? settings.defaultEffort,
       };
       return this.#spawn(this.#spec(saved!.kind, saved!.cwd, model, { file: saved!.file }));

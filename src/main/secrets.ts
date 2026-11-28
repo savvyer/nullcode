@@ -5,7 +5,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once. The crypto backend is injected so tests run without Electron.
  */
-import { PROVIDERS, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { providerById, PROVIDERS, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -72,7 +72,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     this.#envKeys = null;
     if (!isRecord(raw) || !isRecord(raw['providers'])) return;
     for (const [id, value] of Object.entries(raw['providers'])) {
-      if (!PROVIDERS.some((p) => p.id === id) || !isRecord(value)) continue;
+      if (!providerById(id) || !isRecord(value)) continue;
       const { blob, last4, savedAt } = value;
       if (typeof blob === 'string' && typeof last4 === 'string' && typeof savedAt === 'string') this.#keys.set(id, { blob, last4: last4.slice(-4), savedAt });
     }
@@ -105,7 +105,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
    * @param key The key text (trimmed by the caller's validator).
    */
   async set(provider: string, key: string): Promise<void> {
-    if (!PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!providerById(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
     if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
     const blob = (await this.#crypto.encryptString(key)).toString('base64');
@@ -118,14 +118,14 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
    * @param provider A `PROVIDERS` id.
    */
   async remove(provider: string): Promise<void> {
-    if (!PROVIDERS.some((p) => p.id === provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!providerById(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     this.#keys.delete(provider);
     await this.#changed();
   }
 
   /** Whether a provider has a key (saved or in the environment). */
   hasKey(provider: string): boolean {
-    const p = PROVIDERS.find((x) => x.id === provider);
+    const p = providerById(provider);
     return !!p && (this.#keys.has(provider) || (typeof this.#env[p.env] === 'string' && this.#env[p.env] !== ''));
   }
 

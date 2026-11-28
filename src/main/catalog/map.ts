@@ -232,7 +232,7 @@ export function buildCatalog(list: OpenCodeModel[], builtins: ReadonlyMap<string
       added.push(mapped);
       effective = mapped;
     }
-    models.push(toModelInfo(effective, defaultEffort(entry)));
+    models.push(toModelInfo(effective, defaultEffort(entry), OPENCODE_GO));
   }
   return { modelsJson: { providers: { [OPENCODE_GO]: { modelOverrides: overrides, models: added } } }, models };
 }
@@ -244,7 +244,7 @@ export function buildCatalog(list: OpenCodeModel[], builtins: ReadonlyMap<string
  * @param provider pi provider id.
  * @returns The `ModelInfo`.
  */
-export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel | null = null, provider: string = OPENCODE_GO): ModelInfo {
+export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel | null, provider: string): ModelInfo {
   const effortLevels = supportedLevels(model);
   return {
     ref: modelRef(provider, model.id),

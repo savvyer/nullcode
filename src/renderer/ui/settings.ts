@@ -4,8 +4,8 @@
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, modelRef, OPENCODE_GO, parseModelRef, providerById, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
@@ -148,8 +148,9 @@ export function AgentSettingsSection(): VNode {
   };
   const settings = app?.settings.value;
   const catalog = app?.catalog.value;
-  const keyed = new Set((app?.secrets.value?.providers ?? []).filter((x) => x.configured || x.fromEnvironment).map((x) => x.id));
-  const groups = modelGroups(catalog?.models ?? [], keyed, settings?.defaultModel ?? '', '');
+  const keyed = app?.keyed.value;
+  const defaultRef = settings?.defaultModel ?? '';
+  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], keyed, defaultRef, '') : []), [catalog, keyed, defaultRef]);
   const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const defModel = app?.model(settings?.defaultModel);
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
@@ -256,7 +257,7 @@ async function switchDefaultTo(provider: string): Promise<void> {
   const app = svc('app');
   const current = app?.settings.value?.defaultModel;
   if (!app || !current || app.keyFor(parseModelRef(current).provider)) return;
-  const fallback = PROVIDERS.find((p) => p.id === provider)?.defaultModel;
+  const fallback = providerById(provider)?.defaultModel;
   const ref = fallback ? modelRef(provider, fallback) : undefined;
   if (ref && app.model(ref)) await app.setSettings({ defaultModel: ref });
 }

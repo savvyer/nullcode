@@ -6,6 +6,7 @@
  * screen also comes back maximized.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { isRecord } from './fs-util.ts';
 
 export interface Rect { x: number; y: number; width: number; height: number }
 
@@ -16,8 +17,8 @@ export interface WindowState { bounds: Rect; maximized: boolean }
 export const MIN_SIZE = { width: 720, height: 480 } as const;
 
 function isRect(v: unknown): v is Rect {
-  if (typeof v !== 'object' || v === null) return false;
-  const r = v as Record<string, unknown>;
+  if (!isRecord(v)) return false;
+  const r = v;
   return [r['x'], r['y'], r['width'], r['height']].every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
@@ -27,8 +28,8 @@ function isRect(v: unknown): v is Rect {
  * @returns The state, or null when it is malformed.
  */
 export function parseWindowState(raw: unknown): WindowState | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const r = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const r = raw;
   if (!isRect(r['bounds']) || typeof r['maximized'] !== 'boolean') return null;
   const { x, y, width, height } = r['bounds'];
   return { bounds: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, maximized: r['maximized'] };

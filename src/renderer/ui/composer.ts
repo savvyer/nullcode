@@ -271,26 +271,24 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const listRef = useRef<HTMLDivElement>(null);
   const queryRef = useRef<HTMLInputElement>(null);
   const catalog = app?.catalog.value;
-  const secrets = app?.secrets.value;
   const cur = agent?.effectiveModel(s) ?? '';
   const info = app?.model(cur);
-  const groups = useMemo(() => {
-    const keyed = new Set((secrets?.providers ?? []).filter((p) => p.configured || p.fromEnvironment).map((p) => p.id));
-    return modelGroups(catalog?.models ?? [], keyed, cur, query);
-  }, [catalog, secrets, cur, query]);
-  const flat = groups.flatMap((g) => g.models);
+  const keyed = app?.keyed.value;
+  // Built only while the popover is open.
+  const groups = useMemo(() => (open && keyed ? modelGroups(catalog?.models ?? [], keyed, cur, query) : []), [open, catalog, keyed, cur, query]);
+  const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [open]);
-  useEffect(() => { setActive(0); }, [query]);
+  // On open the selected model is active; a new query starts at the top.
+  useEffect(() => { setActive(query ? 0 : Math.max(0, flat.findIndex((m) => m.ref === cur))); }, [open, query]);
   useLayoutEffect(() => { listRef.current?.querySelector('.mp-i.on')?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
   useLayoutEffect(() => { if (open) queryRef.current?.focus(); }, [open]);
   const show = () => {
     setQuery('');
-    setActive(Math.max(0, flat.findIndex((m) => m.ref === cur)));
     setOpen(true);
   };
   const choose = (ref: string) => {
@@ -327,7 +325,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
             n += 1;
             const i = n;
             return html`<button key=${m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === active ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
-              onMouseMove=${() => { if (active !== i) setActive(i); }} onClick=${() => choose(m.ref)}>
+              onClick=${() => choose(m.ref)}>
               <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
           })}`)}
         ${flat.length === 0 && html`<div class="mp-empty">${L('Ничего не найдено', 'Nothing found')}</div>`}

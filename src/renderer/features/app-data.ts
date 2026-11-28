@@ -22,13 +22,16 @@ export const appData: FeatureDef = {
     const secrets = signal<SecretsStatus | null>(null);
     const catalog = signal<CatalogState | null>(null);
     const system = signal<SystemInfo | null>(null);
-    const hasKey = computed(() => secrets.value?.hasKey ?? false);
+    const keyed = computed(() => new Set((secrets.value?.providers ?? []).filter((p) => p.configured || p.fromEnvironment).map((p) => p.id)));
+    const hasKey = computed(() => keyed.value.size > 0);
+    const byRef = computed(() => new Map((catalog.value?.models ?? []).map((m) => [m.ref, m])));
     const svc: AppService = {
       settings,
       secrets,
       catalog,
       system,
       hasKey,
+      keyed,
       async load() {
         const [s, k, m, i] = await Promise.all([call('settings.get'), call('secrets.status'), call('models.list'), call('system.info')]);
         if (s.ok) {
@@ -55,8 +58,8 @@ export const appData: FeatureDef = {
         }
         return r.error;
       },
-      model: (ref) => (ref ? catalog.value?.models.find((m) => m.ref === ref) : undefined),
-      keyFor: (provider) => secrets.value?.providers.some((p) => p.id === provider && (p.configured || p.fromEnvironment)) ?? false,
+      model: (ref) => (ref ? byRef.value.get(ref) : undefined),
+      keyFor: (provider) => keyed.value.has(provider),
     };
     ctx.provide('app', svc);
     ctx.effect(() => onEvent('catalog.updated', (state) => { catalog.value = state; }));

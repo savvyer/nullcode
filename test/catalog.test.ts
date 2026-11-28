@@ -167,7 +167,7 @@ test('catalog: every offered provider has bundled models, and pi\'s default mode
     assert.equal(found?.provider, p.id, `${p.id} default ${p.defaultModel}`);
     assert.equal(found?.ref, modelRef(p.id, p.defaultModel));
   }
-  assert.equal(catalog.find('kimi-k3.1-pro')?.provider, OPENCODE_GO, 'a bare id is an OpenCode Go model');
+  assert.equal(catalog.find('kimi-k3.1-pro'), undefined, 'a ref needs its provider');
   assert.equal(catalog.find('anthropic/claude-x'), undefined, 'providers nullcode does not offer are not listed');
   assert.ok(catalog.state.models.filter((m) => m.provider === 'openrouter').every((m) => !/image|classifier/i.test(m.api)), 'OpenRouter image and classifier models are dropped');
   assert.ok(catalog.state.models.every((m) => MODEL_REF.test(m.ref)), 'every ref passes the bridge validator');
@@ -175,8 +175,19 @@ test('catalog: every offered provider has bundled models, and pi\'s default mode
 
 test('model refs split at the first slash; ids may contain slashes and colons', () => {
   assert.deepEqual(parseModelRef('openrouter/moonshotai/kimi-k2.7-code:free'), { provider: 'openrouter', id: 'moonshotai/kimi-k2.7-code:free' });
-  assert.deepEqual(parseModelRef('glm-5.3'), { provider: OPENCODE_GO, id: 'glm-5.3' });
+  assert.deepEqual(parseModelRef('glm-5.3'), { provider: '', id: 'glm-5.3' });
   assert.ok(MODEL_REF.test('huggingface/moonshotai/Kimi-K2.7-Code'));
   assert.ok(!MODEL_REF.test('opencode-go/../x'));
   assert.ok(!MODEL_REF.test('Bad/x'));
+});
+
+test('PROVIDERS agree with pi: the key variable pi reads and pi\'s default model per provider', async () => {
+  const envKeysJs = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/env-api-keys.js');
+  assert.ok(envKeysJs, 'pi-ai env-api-keys.js not found');
+  const { getEnvApiKey } = (await import(pathToFileURL(envKeysJs).href)) as { getEnvApiKey: (provider: string, env: Record<string, string>) => string | undefined };
+  const { defaultModelPerProvider } = (await import(pathToFileURL(path.join(PI_DIR, 'dist', 'core', 'model-resolver.js')).href)) as { defaultModelPerProvider: Record<string, string> };
+  for (const p of PROVIDERS) {
+    assert.equal(getEnvApiKey(p.id, { [p.env]: 'k' }), 'k', `${p.id} reads ${p.env}`);
+    assert.equal(defaultModelPerProvider[p.id], p.defaultModel, `${p.id} default model`);
+  }
 });

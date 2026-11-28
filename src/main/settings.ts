@@ -9,7 +9,7 @@
  */
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
 import { AGENT_FIELDS, SETTINGS_FIELDS, validFields } from './validate.ts';
@@ -47,7 +47,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     if (!isRecord(raw)) return;
     const d = this.#data;
     // Files written before other providers existed hold a bare OpenCode Go id.
-    if (typeof raw['defaultModel'] === 'string' && !raw['defaultModel'].includes('/')) raw['defaultModel'] = modelRef(parseModelRef(raw['defaultModel']).provider, raw['defaultModel']);
+    if (typeof raw['defaultModel'] === 'string' && !raw['defaultModel'].includes('/')) raw['defaultModel'] = modelRef(OPENCODE_GO, raw['defaultModel']);
     Object.assign(d, validFields(SETTINGS_FIELDS, raw));
     if (Array.isArray(raw['projects'])) d.projects = raw['projects'].filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_PROJECTS);
     if (isRecord(raw['trust'])) {
