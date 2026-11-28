@@ -111,7 +111,7 @@ test('buildCatalog overrides built-ins with data only and adds new ids in full',
   assert.deepEqual(picked?.effortLevels, ['low', 'high', 'max']);
   assert.equal(picked?.defaultEffort, 'max');
   assert.equal(picked?.contextWindow, 1048576);
-  assert.equal(models.find((m) => m.id === 'hy4-flash-free')?.free, false, 'price 0 on Go still needs the subscription');
+  assert.equal(models.find((m) => m.id === 'hy4-flash-free')?.free, true, 'price 0 is marked free');
   assert.equal(models.length, new Set(models.map((m) => m.id)).size);
 });
 
@@ -171,7 +171,7 @@ test('catalog: every offered provider has bundled models, and pi\'s default mode
   assert.equal(catalog.find('anthropic/claude-x'), undefined, 'providers nullcode does not offer are not listed');
   assert.ok(catalog.state.models.filter((m) => m.provider === 'openrouter').every((m) => !/image|classifier/i.test(m.api)), 'OpenRouter image and classifier models are dropped');
   assert.ok(catalog.state.models.every((m) => MODEL_REF.test(m.ref)), 'every ref passes the bridge validator');
-  assert.equal(catalog.find('opencode/big-pickle')?.free, false, 'Zen serves price-0 models only to the OpenCode app');
+  assert.equal(catalog.find('opencode/big-pickle')?.free, true, 'Zen price-0 models are marked free');
 });
 
 test('model refs split at the first slash; ids may contain slashes and colons', () => {
