@@ -435,7 +435,6 @@ const handlers: { [K in CallName]: Handler<K> } = {
     agent = { ...AGENT_DEFAULTS };
     return ok({ values: agent, defaults: AGENT_DEFAULTS });
   },
-  'projects.list': () => ok(projects()),
   'projects.pick': () => {
     const p = '/home/demo/new-project';
     if (!picked.includes(p)) picked = [p, ...picked];

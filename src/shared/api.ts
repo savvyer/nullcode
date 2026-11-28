@@ -391,7 +391,6 @@ export interface CallMap {
   'agentSettings.set': { arg: Partial<AgentSettings>; result: { values: AgentSettings; defaults: AgentSettings } };
   'agentSettings.reset': { arg: undefined; result: { values: AgentSettings; defaults: AgentSettings } };
 
-  'projects.list': { arg: undefined; result: ProjectInfo[] };
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };

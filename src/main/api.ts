@@ -161,7 +161,6 @@ export function createHandlers(d: ApiDeps): Handlers {
       return agentState();
     }),
 
-    'projects.list': on(none, () => projects.infos()),
     'projects.pick': on(none, async () => {
       const folder = await d.pickFolder();
       if (!folder) return null;

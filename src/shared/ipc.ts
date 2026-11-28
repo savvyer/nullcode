@@ -57,7 +57,6 @@ export const CALL_NAMES = [
   'agentSettings.get',
   'agentSettings.set',
   'agentSettings.reset',
-  'projects.list',
   'projects.pick',
   'projects.setTrust',
   'files.list',
