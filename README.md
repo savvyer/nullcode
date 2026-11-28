@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a folderless chat, with sessions grouped by project, branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project, branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -28,7 +28,7 @@ The first Electron launch downloads the Electron binary into `node_modules/elect
 
 ### End-to-end run
 
-`pnpm e2e` (scripts/e2e.ts) launches the real app with a temporary profile and project and lets it drive its own window (src/main/e2e.ts): typing into the composer, clicking buttons, a real mouse click on "Копировать", and checks on the UI, the files and the clipboard. Scenarios: `keyless` (no key: session from the sidebar, first-run key card, settings incl. the idle setting and the language switch, changes panel, search), `turn` (a dummy key and a model that the seeded catalog cache points at a local fake OpenAI server: a real pi turn with write and edit, tool cards, context meter, copy, changes panel and revert, branches, search) and `real` (only with `OPENCODE_API_KEY` in the environment: one short OpenCode Go turn). `--scenario <name>` picks one; `--app <executable>` runs a packaged app instead of the checkout.
+`pnpm e2e` (scripts/e2e.ts) launches the real app with a temporary profile and project and lets it drive its own window, kept minimized like the smoke run's (src/main/e2e.ts): typing into the composer, clicking buttons, a real mouse click on "Копировать", and checks on the UI, the files and the clipboard. Scenarios: `keyless` (no key: session from the sidebar, first-run key card, settings incl. the idle setting and the language switch, changes panel, search), `turn` (a dummy key and a model that the seeded catalog cache points at a local fake OpenAI server: a real pi turn with write and edit, tool cards, context meter, copy, changes panel and revert, branches, search, the group + button, rename and delete from the session and group menus) and `real` (only with `OPENCODE_API_KEY` in the environment: one short OpenCode Go turn). `--scenario <name>` picks one; `--app <executable>` runs a packaged app instead of the checkout.
 
 ### Browser mock mode
 

@@ -130,17 +130,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     return true;`);
 
   if (options.scenario === 'keyless') {
-    await page('New session opens an empty chat in the project without creating a session', `
-      click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');
-      await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}) && $('.col .empty'), 'the empty chat in the project');
-      if ($$('.sess-list .sess').length !== 0) throw new Error('a session was created before the first message');
-      return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
       if (top.textContent.includes('/')) throw new Error('a path in the title: ' + top.textContent);
       const pick = $('.c-below .pick[title]');
       if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
+      return true;`);
+    await page('New session opens an empty "Just chat" without creating a session', `
+      click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');
+      await until(() => text($('.c-below')).includes('Просто чат') && $('.col .empty'), 'the empty folderless chat');
+      if ($$('.sess-list .sess').length !== 0) throw new Error('a session was created before the first message');
       return true;`);
     await page('a prompt without a key shows the first-run key card and keeps the text', `
       await send('hello without a key');
@@ -262,6 +262,34 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       const hit = await until(() => $('.modal .m-item'), 'a search hit');
       click(hit, 'the hit');
       await until(() => !$('.modal input') && /Edited\\./.test(text($('.col'))), 'the opened session');
+      return true;`);
+    await page('the + of the project group opens an empty chat in that folder', `
+      click(await until(() => $('.grp-h .grp-b[aria-label^="Новая сессия в"]'), 'the group + button'), 'the group + button');
+      await until(() => !$('.sess.on') && $('.col .empty') && text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the draft in the project');
+      return true;`);
+    await page('Rename from the "…" menu of a session renames it', `
+      const n = $$('.sess-list .sess').length;
+      click($('.sess-list .sess-more'), 'the "…" button of the first session');
+      click(await until(() => byText('.menu button', /Переименовать/), 'Rename'), 'Rename');
+      const input = await until(() => $('.sess-rename'), 'the title field');
+      input.value = 'Renamed in e2e';
+      press(input, 'Enter');
+      await until(() => !$('.sess-rename') && $$('.sess-list .sess-t').some((t) => text(t) === 'Renamed in e2e'), 'the new title');
+      if ($$('.sess-list .sess').length !== n) throw new Error('the session count changed');
+      return true;`);
+    await page('Delete from the right-click menu removes the session and its file after a confirmation', `
+      const before = (await window.nullcode.call('sessions.list')).value.sessions.length;
+      const row = $$('.sess-list .sess-row').find((r) => text(r).includes('Renamed in e2e'));
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 200 }));
+      click(await until(() => byText('.menu button', /Удалить/), 'Delete'), 'Delete');
+      click(await until(() => byText('.modal.confirm button', /^Удалить$/), 'the confirmation'), 'confirm');
+      await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.length === before - 1 && !$$('.sess-list .sess-t').some((t) => text(t) === 'Renamed in e2e'), 'the session gone from disk and the sidebar');
+      return true;`);
+    await page('Delete all sessions from the group menu empties the project', `
+      click($('.grp-h .grp-b[aria-label^="Действия"]'), 'the group "…" button');
+      click(await until(() => byText('.menu button', /Удалить все сессии/), 'Delete all sessions'), 'Delete all sessions');
+      click(await until(() => byText('.modal.confirm button', /^Удалить$/), 'the confirmation'), 'confirm');
+      await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.length === 0 && !$('.sess-list .sess'), 'no sessions left');
       return true;`);
   }
 

@@ -361,6 +361,8 @@ export interface CallMap {
   'sessions.createChat': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
+  /** Stops the sessions and deletes their files (and a folderless chat's folder) for good. */
+  'sessions.delete': { arg: { sessionIds: string[] }; result: null };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */

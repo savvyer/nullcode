@@ -12,6 +12,7 @@ import type { CommandDef, Completer, KeyBinding } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
+import { ConfirmModal, Menu } from '../ui/menu.ts';
 import { SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings, FeaturesPanel } from '../ui/settings.ts';
 import { panelMax, settingsOpen, toast } from '../ui/state.ts';
@@ -69,6 +70,8 @@ export const uiShell: FeatureDef = {
     ctx.register('ui.errorActions', 'install-git-bash', { component: InstallGitBashAction });
     ctx.register('ui.errorActions', 'retry-models', { component: RetryModelsAction });
     ctx.register('ui.composer', 'project', { place: 'below', order: 5, component: ProjectPicker });
+    ctx.register('ui.overlays', 'confirm', { order: 40, component: ConfirmModal });
+    ctx.register('ui.overlays', 'menu', { order: 50, component: Menu });
     ctx.register('ui.overlays', 'toasts', { order: 99, component: Toasts });
   },
 };
@@ -144,7 +147,7 @@ export const commandsFeature: FeatureDef = {
     };
     ctx.register('ui.completers', '/', completer);
     ctx.register('commands', '/new', { desc: T('Новая сессия в другой папке', 'New session in another folder'), run: () => sessions().newSession() });
-    ctx.register('commands', '/chat', { desc: T('Новый чат без папки', 'New folderless chat'), run: async () => { await sessions().startIn(null); } });
+    ctx.register('commands', '/chat', { desc: T('Новый «Просто чат» без файлов и команд', 'New "Just chat" without files or commands'), run: async () => { await sessions().startIn(null); } });
     ctx.register('commands', '/name', {
       desc: T('Переименовать сессию: /name <название>', 'Rename the session: /name <title>'),
       async run(s, args) {

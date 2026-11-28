@@ -325,6 +325,11 @@ const handlers: { [K in CallName]: Handler<K> } = {
     emit('sessions.changed', {});
     return ok(null);
   },
+  'sessions.delete': ({ sessionIds }) => {
+    for (const id of sessionIds) sessions.delete(id);
+    emit('sessions.changed', {});
+    return ok(null);
+  },
   'sessions.fork': async ({ sessionId, entryId: target }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');

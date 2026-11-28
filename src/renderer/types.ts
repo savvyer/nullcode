@@ -107,6 +107,12 @@ export interface SessionsService {
   init(): Promise<void>;
   /** Asks for a folder and starts a session there. */
   newSession(): Promise<void>;
+  /** Opens the empty draft in a project folder, or as a folderless chat for null. */
+  newDraft(project: string | null): void;
+  /** Renames a session; failures show as a toast. */
+  rename(id: string, name: string): Promise<boolean>;
+  /** Deletes sessions and their files for good (the caller asks first); failures show as a toast. */
+  remove(ids: readonly string[]): Promise<boolean>;
   /** Starts a session in a project, or a folderless chat for null; it becomes active. */
   startIn(project: string | null): Promise<LiveView | null>;
   /** Fills the view of an opened session (open, start, fork): entries, state, status, commands and stats. */

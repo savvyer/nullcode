@@ -8,14 +8,15 @@ import { html } from 'htm/preact';
 import { Component, type VNode } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { reg, sorted, svc } from '../ctx.ts';
-import { L, locale, tx } from '../i18n.ts';
+import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
-import { buildTree, chainOf, crumbs, type TreeNode } from '../logic/tree.ts';
+import { buildTree, chainOf, crumbs, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Composer } from './composer.ts';
 import { I, IC } from './icons.ts';
 import { ErrorCard, FallbackItemView } from './items.ts';
+import { confirmAsk, openMenu } from './menu.ts';
 import { closePanel, collapsed, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
 import { Resizer } from './widgets.ts';
 
@@ -53,11 +54,11 @@ function Empty({ s }: ViewProps): VNode {
     <h2>${L('С чего начнём?', 'Where do we start?')}</h2>
     <p>${s.project.value
       ? L(`Агент работает в папке ${baseOf(s.project.value)}: читает и правит файлы, запускает команды.`, `The agent works in ${baseOf(s.project.value)}: it reads and edits files and runs commands.`)
-      : L('Чат без папки: модель отвечает без доступа к файлам и командам.', 'A folderless chat: the model answers without access to files or commands.')}</p>
+      : L('Просто чат: модель отвечает без доступа к файлам и командам.', 'Just chat: the model answers without access to files or commands.')}</p>
     ${cards.map(([k, c]) => html`<${c.component} key=${k} s=${s} />`)}
     ${sessions && html`<div class="chips">
       <button class="btn" onClick=${() => void sessions.newSession()}><${I} d=${IC.folder} />${L('Открыть папку…', 'Open a folder…')}</button>
-      ${s.project.value && html`<button class="btn" onClick=${() => void sessions.startIn(null)}><${I} d=${IC.chat} />${L('Чат без папки', 'Folderless chat')}</button>`}
+      ${s.project.value && html`<button class="btn" onClick=${() => void sessions.startIn(null)}><${I} d=${IC.chat} />${L('Просто чат', 'Just chat')}</button>`}
     </div>`}
   </div>`;
 }
@@ -92,10 +93,38 @@ function Transcript({ s }: ViewProps): VNode {
   </div></div>`;
 }
 
+/** Inline title editor of a sidebar row: Enter or leaving the field saves, Esc cancels. */
+function RenameField({ id, title, done }: { id: string; title: string; done: () => void }): VNode {
+  const sessions = svc('sessions');
+  const ref = useRef<HTMLInputElement>(null);
+  const finished = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    const name = ref.current?.value.trim() ?? '';
+    done();
+    if (save && name && name !== title) void sessions?.rename(id, name);
+  };
+  return html`<input class="sess-rename" ref=${ref} value=${title} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
+    onKeyDown=${(e: KeyboardEvent) => {
+      if (e.key === 'Enter') finish(true);
+      else if (e.key === 'Escape') finish(false);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }}
+    onBlur=${() => finish(true)} />`;
+}
+
 /** Sidebar: new session (opens the empty draft), links, the session tree. */
 function Sidebar(): VNode {
   const sessions = svc('sessions');
   const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value) : []));
+  const [renaming, setRenaming] = useState<string | null>(null);
   if (!sessions) return html`<aside class="side"></aside>`;
   const byId = sessions.byId.value;
   const activeId = sessions.activeId.value;
@@ -107,16 +136,30 @@ function Sidebar(): VNode {
     else n.add(id);
     collapsed.value = n;
   };
+  const removeSessions = (ids: string[], title: string, text: string) => {
+    confirmAsk.value = { title, text, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
+  };
+  const sessionMenu = (e: MouseEvent, id: string) => {
+    const title = sessions.title(id);
+    openMenu(e, title, [
+      { label: T('Переименовать', 'Rename'), icon: IC.pencil, run: () => setRenaming(id) },
+      { label: T('Удалить', 'Delete'), icon: IC.trash, danger: true, run: () => removeSessions([id], L('Удалить сессию?', 'Delete the session?'),
+        L(`«${title}» и её файл будут удалены с диска. Это нельзя отменить.`, `"${title}" and its file will be deleted from disk. This cannot be undone.`)) },
+    ]);
+  };
   const row = (n: TreeNode) => {
     const x = byId.get(n.id)!;
     const title = sessions.title(n.id);
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
-    return html`<div class="sess-row">
+    const edit = renaming === n.id;
+    return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${(e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
         ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
         : html`<span class="sess-tog"></span>`}
-      <button class=${'sess' + (on ? ' on' : '')} aria-current=${on ? 'page' : null} title=${title} onClick=${() => sessions.select(n.id)}>
+      ${edit
+        ? html`<div class=${'sess' + (on ? ' on' : '')}><span class="dot"></span><${RenameField} id=${n.id} title=${x.name ?? title} done=${() => setRenaming(null)} /></div>`
+        : html`<button class=${'sess' + (on ? ' on' : '')} aria-current=${on ? 'page' : null} title=${title} onClick=${() => sessions.select(n.id)}>
         <span class=${'dot ' + (x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : '')}></span>
         <span class="sess-main"><span class="sess-t">${title}</span>
           ${parent && html`<span class="sess-meta">↳ ${L('от', 'from')} «${parent}»</span>`}</span>
@@ -124,18 +167,38 @@ function Sidebar(): VNode {
           ? html`<span class="sess-n" title=${L('Скрытых веток: ', 'Hidden branches: ') + n.descendants}>${n.descendants}</span>`
           : html`<span class="sess-w">${x.persisted ? fmtWhen(x.modifiedAt, now, locale.value) : ''}</span>`}
       </button>
+      <button class="sess-more" aria-label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)}><${I} d=${IC.more} /></button>`}
     </div>`;
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
+  const group = (g: TreeGroup) => {
+    const name = g.kind === 'chat' ? L('Просто чат', 'Just chat') : baseOf(g.key);
+    const project = g.kind === 'chat' ? null : g.key;
+    const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.cwd === g.key)).map((x) => x.id);
+    const newHere = () => sessions.newDraft(project);
+    const groupMenu = (e: MouseEvent) => openMenu(e, name, [
+      { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },
+      { label: T('Удалить все сессии', 'Delete all sessions'), icon: IC.trash, danger: true, run: () => removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`),
+        L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)) },
+    ]);
+    return html`<div class="grp" key=${g.key}>
+      <div class="grp-h" title=${project ?? ''} onContextMenu=${groupMenu}>
+        <span class="grp-n">${name}</span>
+        <button class="grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
+        <button class="grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
+      </div>
+      ${render(g.nodes)}
+    </div>`;
+  };
   const links = sorted(reg('ui.sidebar'));
   return html`<aside class="side">
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
-      <button class="side-act" onClick=${() => sessions.select(null)} title=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
+      <button class="side-act" onClick=${() => sessions.newDraft(null)} title=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
       ${links.filter(([, l]) => l.place === 'top').map(([k, l]) => html`<button key=${k} class="side-act" onClick=${l.run}><${I} d=${l.icon} />${tx(l.label)}${l.hint && html`<span class="side-hint">${l.hint}</span>`}</button>`)}
     </div>
     <nav class="sess-list" aria-label=${L('Сессии', 'Sessions')}>
-      ${groups.map((g) => html`<div class="grp" key=${g.key}><div class="grp-h" title=${g.kind === 'chat' ? '' : g.key}>${g.kind === 'chat' ? L('Без папки', 'No folder') : baseOf(g.key)}</div>${render(g.nodes)}</div>`)}
+      ${groups.map(group)}
       ${groups.length === 0 && html`<div class="side-empty">${L('Сессий пока нет.', 'No sessions yet.')}</div>`}
     </nav>
     <div class="side-foot">${links.filter(([, l]) => l.place !== 'top').map(([k, l]) => html`<button key=${k} class="link" onClick=${l.run}><${I} d=${l.icon} /> ${tx(l.label)}</button>`)}</div>

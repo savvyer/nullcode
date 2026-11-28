@@ -12,7 +12,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { mkdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -276,6 +276,40 @@ export class SessionService extends Emitter<EventMap> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_session_name', { name }));
     await this.#refreshIndex(proc);
+  }
+
+  /**
+   * Deletes sessions for good: stops their pi processes (a running turn too), removes their session
+   * files and, for folderless chats, their folder under chatsDir. Unknown ids are skipped. Checkpoint
+   * blobs stay: the store is shared by content hash across sessions.
+   * @param sessionIds Session ids.
+   */
+  async delete(sessionIds: readonly string[]): Promise<void> {
+    const sessionsDir = path.join(this.#d.paths.agentDir, 'sessions');
+    const files: string[] = [];
+    for (const sessionId of sessionIds) {
+      await this.#starting.get(sessionId)?.catch(() => {});
+      const proc = this.processOf(sessionId);
+      const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
+      const saved = this.#d.index.get(sessionId);
+      const file = proc?.state?.sessionFile ?? saved?.file;
+      this.#parked.delete(sessionId);
+      this.#forkParents.delete(sessionId);
+      if (proc) {
+        this.#procs.delete(proc);
+        await this.#d.host.stop(proc);
+      }
+      if (file && isPathInside(sessionsDir, file)) {
+        await rm(file, { force: true });
+        files.push(file);
+      }
+      const kind = saved?.kind ?? spec?.kind;
+      const cwd = saved?.cwd ?? spec?.cwd;
+      // pi reports the realpath of its cwd; chatsDir may sit behind a symlink (/var → /private/var).
+      if (kind === 'chat' && cwd && isPathInside(piCwd(this.#d.paths.chatsDir), piCwd(cwd))) await rm(cwd, { recursive: true, force: true });
+    }
+    // An unsaved session has no file, so no index change announces that it is gone.
+    if (!(await this.#d.index.refresh(files.length ? files : undefined))) this.emit('sessions.changed', {});
   }
 
   /**

@@ -234,7 +234,7 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
   const options: PickOption[] = [
     ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),
-    ['__chat', L('Без папки', 'No folder')],
+    ['__chat', L('Просто чат', 'Just chat')],
     ['__pick', L('Другая папка…', 'Another folder…')],
   ];
   async function change(v: string) {
@@ -253,8 +253,8 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     if (v === '__pick') await sessions.newSession();
     else await sessions.startIn(v === '__chat' ? null : v);
   }
-  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Чат без папки: без файлов и команд', 'Folderless chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
-    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
+  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Просто чат: без файлов и команд', 'Just chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
+    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Просто чат', 'Just chat')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
 /**

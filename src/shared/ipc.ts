@@ -35,6 +35,7 @@ export const CALL_NAMES = [
   'sessions.createChat',
   'sessions.close',
   'sessions.rename',
+  'sessions.delete',
   'sessions.fork',
   'sessions.entries',
   'turn.prompt',

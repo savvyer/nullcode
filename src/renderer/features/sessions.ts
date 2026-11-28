@@ -233,6 +233,37 @@ export const sessionLog: FeatureDef = {
         await refresh();
         await svc.startIn(r.value.path);
       },
+      newDraft(project) {
+        draft.project.value = project;
+        svc.select(null);
+      },
+      async rename(id, name) {
+        const r = await call('sessions.rename', { sessionId: id, name });
+        if (!r.ok) toast(r.error);
+        await refresh();
+        return r.ok;
+      },
+      async remove(ids) {
+        if (!ids.length) return true;
+        const gone = new Set(ids);
+        const current = activeId.value ? byId.value.get(activeId.value) : undefined;
+        // The draft takes the place of a deleted active session, in its folder.
+        if (current && gone.has(current.id)) svc.newDraft(current.kind === 'project' ? current.cwd : null);
+        const r = await call('sessions.delete', { sessionIds: [...ids] });
+        if (!r.ok) toast(r.error);
+        batch(() => {
+          for (const id of ids) {
+            const v = views.get(id);
+            views.delete(id);
+            queues.delete(v as LiveView);
+            const at = v ? recent.indexOf(v) : -1;
+            if (at >= 0) recent.splice(at, 1);
+          }
+          if (r.ok) list.value = list.value.filter((x) => !gone.has(x.id));
+        });
+        await refresh();
+        return r.ok;
+      },
       async startIn(project) {
         const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createChat', {});
         if (!r.ok) {

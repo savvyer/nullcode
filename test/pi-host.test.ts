@@ -395,6 +395,29 @@ test('an Agent settings change restarts running pi processes; calls wait for the
   await service.state(id);
 });
 
+test('delete stops sessions and removes their files and a chat folder; unsaved ones just vanish', async () => {
+  apiKey = 'test-key-not-real';
+  const chat = await service.createChat({ model: 'opencode-go/nc-test', effort: 'off' });
+  const chatId = chat.sessionId;
+  const settled = waitForEvent(chatId, 'agent_settled');
+  await service.prompt(chatId, 'hello', []);
+  await settled;
+  await index.refresh();
+  const saved = index.get(chatId);
+  assert.ok(saved && existsSync(saved.file), 'chat saved');
+  const pid = service.processOf(chatId)?.child.pid;
+  const unsaved = (await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' })).sessionId;
+  assert.ok(service.list().some((s) => s.id === unsaved && !s.persisted));
+
+  await service.delete([chatId, unsaved, 'not-a-session']);
+  assert.equal(existsSync(saved.file), false, 'session file deleted');
+  assert.equal(existsSync(saved.cwd), false, 'chat folder deleted');
+  assert.equal(alive(pid), false, 'pi stopped');
+  assert.equal(index.get(chatId), undefined);
+  assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved), []);
+  assert.ok(existsSync(project), 'a project folder is never touched');
+});
+
 test('restartAll keeps sessions and shutdown leaves no processes', async () => {
   const before = host.processes.map((p) => p.sessionId);
   const pids = host.processes.map((p) => p.child.pid);
