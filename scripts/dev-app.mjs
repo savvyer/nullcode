@@ -66,7 +66,9 @@ export async function devElectron() {
   for (const entry of await readdir(parent)) {
     const dir = path.join(parent, entry);
     if (entry === key) continue;
-    if (entry.startsWith('.new-') && Date.now() - (await stat(dir)).mtimeMs < STALE_WORK_MS) continue;
+    // A missing entry (stat fails) was renamed or removed by another run meanwhile.
+    const modified = await stat(dir).then((info) => info.mtimeMs, () => null);
+    if (modified === null || (entry.startsWith('.new-') && Date.now() - modified < STALE_WORK_MS)) continue;
     // pgrep -f takes an extended regex: the path is escaped to match literally.
     if (spawnSync('pgrep', ['-f', `${dir}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')], { stdio: 'ignore' }).status === 0) continue;
     await rm(dir, { recursive: true, force: true });
