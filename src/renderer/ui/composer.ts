@@ -282,7 +282,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     const filter = { keyed, current: cur, query };
     const head = extra?.group(app.model, filter);
     return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter)];
-  }, [open, catalog, keyed, cur, query, extra, extraVersion]);
+  }, [open, catalog, keyed, cur, query, extra, extraVersion, locale.value]);
   const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
   useEffect(() => {
     if (!open) return;
