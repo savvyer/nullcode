@@ -341,10 +341,10 @@ test('model picker: groups by provider in PROVIDERS order, only providers with a
   const m = pickerModel;
   const models = [m('openrouter', 'z/glm', 'Z: GLM'), m('opencode-go', 'kimi', 'Kimi K3'), m('openrouter', 'a/kimi', 'A: Kimi'), m('zai', 'glm-5.3', 'GLM-5.3')];
   const names = (groups: ReturnType<typeof modelGroups>) => groups.map((g) => `${g.key}:${g.models.map((x) => x.id).join(',')}`);
-  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter', 'opencode-go']), current: '', query: '' })), ['opencode-go:kimi', 'openrouter:a/kimi,z/glm']);
-  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter']), current: 'zai/glm-5.3', query: '' })), ['zai:glm-5.3', 'openrouter:a/kimi,z/glm'], 'the current model\'s provider stays');
-  assert.deepEqual(names(modelGroups(models, { keyed: new Set(), current: '', query: 'kimi' })), ['opencode-go:kimi', 'openrouter:a/kimi'], 'no keys: everything is offered');
-  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter']), current: '', query: 'Z glm' })), ['openrouter:z/glm'], 'every word must match');
+  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter', 'opencode-go']), query: '' })), ['opencode-go:kimi', 'openrouter:a/kimi,z/glm']);
+  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter']), query: '' })), ['openrouter:a/kimi,z/glm'], 'only providers with a key, also when the current model is elsewhere');
+  assert.deepEqual(names(modelGroups(models, { keyed: new Set(), query: '' })), [], 'no keys: no models');
+  assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter']), query: 'Z glm' })), ['openrouter:z/glm'], 'every word must match');
 });
 
 test('favorites: uses per day in a 30-day rolling window, most used first, only offered models', () => {
@@ -353,7 +353,7 @@ test('favorites: uses per day in a 30-day rolling window, most used first, only 
   const lookup = (ref: string) => models.find((x) => x.ref === ref);
   const day = 86_400_000;
   const now = new Date(2026, 10, 28, 12).getTime();
-  const all = { keyed: new Set<string>(), current: '', query: '' };
+  const all = { keyed: new Set(['opencode-go', 'zai', 'p']), query: '' };
   const ids = (list: ModelInfo[]) => list.map((x) => x.id);
   assert.deepEqual(favoriteModels({}, lookup, now, all), [], 'nothing used: no favorites');
 
@@ -367,6 +367,7 @@ test('favorites: uses per day in a 30-day rolling window, most used first, only 
   assert.deepEqual(ids(favoriteModels(usage, lookup, now + day, all)), ['a', 'b'], 'a day later the oldest use of b drops out: tie by name');
   assert.deepEqual(ids(favoriteModels(usage, lookup, now, { ...all, query: 'alp' })), ['a'], 'the search narrows favorites too');
   assert.deepEqual(ids(favoriteModels(usage, lookup, now, { ...all, keyed: new Set(['zai']) })), [], 'providers without a key are not offered');
+  assert.deepEqual(ids(favoriteModels(usage, lookup, now, { ...all, keyed: new Set() })), [], 'no keys: no favorites');
   assert.deepEqual(Object.keys(recordUse(usage, 'opencode-go/a', now + 40 * day)), ['opencode-go/a'], 'recording drops days and models outside the window');
 
   const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => m('p', id, id));
