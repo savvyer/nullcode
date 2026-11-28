@@ -13,6 +13,7 @@ import type { Tx } from './i18n.ts';
 import type { Host, Registry } from './kernel.ts';
 import type { ErrorAction } from './logic/errors.ts';
 import type { EntryLog, Item, Transcript } from './logic/transcript.ts';
+import type { ModelUsage } from './logic/models.ts';
 
 /** An attachment waiting in the composer. */
 export type ComposerAttachment =
@@ -124,6 +125,11 @@ export interface SessionsService {
 export interface PromptSend { view: LiveView; text: string; attachments: PromptAttachment[] }
 
 /** Turns (service `agent`). */
+/** Model use counts over a rolling window (service `favorites`, feature `model-favorites`). */
+export interface FavoritesService {
+  usage: ReadonlySignal<ModelUsage>;
+}
+
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
@@ -228,6 +234,7 @@ declare module './kernel.ts' {
     app: AppService;
     sessions: SessionsService;
     agent: AgentService;
+    favorites: FavoritesService;
     settings: SettingsDialogService;
     checkpoints: CheckpointsService;
     attachments: AttachmentsService;

@@ -147,7 +147,7 @@ export function AgentSettingsSection(): VNode {
   const catalog = app?.catalog.value;
   const keyed = app?.keyed.value;
   const defaultRef = settings?.defaultModel ?? '';
-  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], keyed, defaultRef, '') : []), [catalog, keyed, defaultRef]);
+  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, current: defaultRef, query: '' }) : []), [catalog, keyed, defaultRef]);
   const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const defModel = app?.model(settings?.defaultModel);
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
