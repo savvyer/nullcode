@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build, ICON_DIR, ROOT } from './build.mjs';
@@ -41,16 +41,30 @@ export async function devElectron() {
 
   // Built beside and swapped in, so a concurrent run never sees a half-made copy.
   const parent = path.join(ROOT, 'dist', 'dev');
+  const target = path.dirname(bundle);
   await mkdir(parent, { recursive: true });
   const work = await mkdtemp(path.join(parent, '.new-'));
-  const fresh = path.join(work, 'nullcode.app');
-  // -c clones on APFS (no extra disk space); -R keeps the frameworks' symlinks.
-  execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), fresh]);
-  await brandMacBundle(path.join(fresh, 'Contents'), DEV_PLIST);
-  execFileSync('codesign', ['--force', '--deep', '--sign', identity, fresh], { stdio: ['ignore', 'ignore', 'inherit'] });
-  await writeFile(path.join(work, 'stamp'), stamp);
-  await rm(path.dirname(bundle), { recursive: true, force: true });
-  await rename(work, path.dirname(bundle));
+  try {
+    const fresh = path.join(work, 'nullcode.app');
+    // -c clones on APFS (no extra disk space); -R keeps the frameworks' symlinks.
+    execFileSync('cp', ['-cR', path.resolve(binary, '..', '..', '..'), fresh]);
+    await brandMacBundle(path.join(fresh, 'Contents'), DEV_PLIST);
+    execFileSync('codesign', ['--force', '--deep', '--sign', identity, fresh], { stdio: ['ignore', 'ignore', 'inherit'] });
+    await writeFile(path.join(work, 'stamp'), stamp);
+    await rm(target, { recursive: true, force: true });
+    try {
+      await rename(work, target);
+    } catch (error) {
+      // Another run swapped in the same copy first.
+      if (!existsSync(stampFile) || (await readFile(stampFile, 'utf8')) !== stamp) throw error;
+    }
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+  // Copies for other Electron versions (.new-* may be another run's work in progress).
+  for (const entry of await readdir(parent)) {
+    if (entry !== path.basename(target) && !entry.startsWith('.new-')) await rm(path.join(parent, entry), { recursive: true, force: true });
+  }
   console.log(`dev-app: ${path.relative(ROOT, bundle)}`);
   return executable;
 }
