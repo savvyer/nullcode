@@ -301,7 +301,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
       if (flat.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : flat.length - 1)) % flat.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const m = flat[active];
+      const m = flat[Math.min(active, flat.length - 1)];
       if (m) choose(m.ref);
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -324,7 +324,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
           ${g.models.map((m) => {
             n += 1;
             const i = n;
-            return html`<button key=${m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === active ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
+            return html`<button key=${m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
               onClick=${() => choose(m.ref)}>
               <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
           })}`)}

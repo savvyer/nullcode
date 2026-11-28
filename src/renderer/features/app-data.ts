@@ -3,8 +3,8 @@
  * at startup and kept current (`catalog.updated`). Owns the UI locale's source of truth
  * (`settings.language`).
  */
-import { computed, signal } from '@preact/signals';
-import type { AppSettings, CatalogState, SecretsStatus, SystemInfo } from '../../shared/api.ts';
+import { computed, effect, signal } from '@preact/signals';
+import { modelRef, parseModelRef, PROVIDERS, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo } from '../../shared/api.ts';
 import { call, onEvent } from '../bridge.ts';
 import { locale, T } from '../i18n.ts';
 import type { FeatureDef } from '../kernel.ts';
@@ -63,5 +63,17 @@ export const appData: FeatureDef = {
     };
     ctx.provide('app', svc);
     ctx.effect(() => onEvent('catalog.updated', (state) => { catalog.value = state; }));
+    // When the default model's provider has no key but another provider has a saved one (also after
+    // a removal), the default becomes that provider's pi default, so the next message works without
+    // a trip to the model picker. A key only in the environment (HF_TOKEN set for other tools) never
+    // picks the provider by itself.
+    ctx.effect(() => effect(() => {
+      const current = settings.value?.defaultModel;
+      const models = byRef.value;
+      const saved = new Set((secrets.value?.providers ?? []).filter((p) => p.configured).map((p) => p.id));
+      if (!current || saved.size === 0 || keyed.value.has(parseModelRef(current).provider)) return;
+      const ref = PROVIDERS.filter((p) => saved.has(p.id)).map((p) => modelRef(p.id, p.defaultModel)).find((r) => models.has(r));
+      if (ref) void svc.setSettings({ defaultModel: ref });
+    }));
   },
 };

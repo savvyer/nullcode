@@ -5,7 +5,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, modelRef, OPENCODE_GO, parseModelRef, providerById, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
@@ -74,10 +74,7 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       setError(r.error);
       return;
     }
-    if (app) {
-      app.secrets.value = r.value;
-      await switchDefaultTo(p.id);
-    }
+    if (app) app.secrets.value = r.value;
     setError(null);
     setVal('');
     setEditing(false);
@@ -246,20 +243,6 @@ export function FirstRunCard(_: ViewProps): VNode | null {
   const app = svc('app');
   if (!app?.secrets.value || app.hasKey.value) return null;
   return html`<${ErrorCard} error=${{ code: 'no-api-key', message: '', detail: {} }} />`;
-}
-
-/**
- * After a key is saved: when the default model's provider has no key, the default becomes pi's
- * default model of the provider that just got one, so the next message works without a trip to
- * the model picker.
- */
-async function switchDefaultTo(provider: string): Promise<void> {
-  const app = svc('app');
-  const current = app?.settings.value?.defaultModel;
-  if (!app || !current || app.keyFor(parseModelRef(current).provider)) return;
-  const fallback = providerById(provider)?.defaultModel;
-  const ref = fallback ? modelRef(provider, fallback) : undefined;
-  if (ref && app.model(ref)) await app.setSettings({ defaultModel: ref });
 }
 
 /** Empty-chat cards for missing Git Bash (Windows) and an outdated model list. */
