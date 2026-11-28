@@ -224,13 +224,16 @@ export function Composer({ s }: ViewProps): VNode {
   </div>`}</div>`;
 }
 
-/** Project under the input: switches projects (a new session there) or a folderless chat. */
+/**
+ * Project under the input: switches projects (a new session there) or a folderless chat. Lists the
+ * folders that have sessions (most recent activity first) and the current one; any other folder
+ * comes through "Another folder…".
+ */
 export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const sessions = svc('sessions');
-  const app = svc('app');
   const cur = s.project.value;
-  const known = new Set<string>(app?.settings.value?.projects);
-  for (const p of sessions?.projects.value ?? []) known.add(p.path);
+  const known = new Set<string>();
+  for (const x of sessions?.list.value ?? []) if (x.kind === 'project') known.add(x.cwd);
   const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
   const options: PickOption[] = [
     ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),

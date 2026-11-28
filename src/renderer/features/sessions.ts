@@ -219,9 +219,8 @@ export const sessionLog: FeatureDef = {
       },
       refresh,
       async init() {
+        // The draft starts as a folderless chat; a group's + or New session opens it in a folder.
         await Promise.all([app.load(), refresh()]);
-        // The draft starts in the most recently used project (or as a folderless chat).
-        draft.project.value = app.settings.value?.projects[0] ?? null;
       },
       async newSession() {
         const r = await call('projects.pick');
