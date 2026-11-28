@@ -32,7 +32,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { errorMessage } from '../src/shared/errors.ts';
-import { build, ROOT } from './build.mjs';
+import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 
 /** Supported targets: Electron release platform-arch and the executable name. */
@@ -55,6 +55,17 @@ const FORBIDDEN = /^@(aws-sdk|smithy)$/;
 const WINDOWS_TAR = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
 
 /**
+ * Electron's resource editor, which rewrites the version strings and icon of nullcode.exe (Electron
+ * ships them as "Electron" / GitHub). It runs on Windows only, so win32 packages built elsewhere keep
+ * Electron's. The release publishes no checksums: the SHA256 was pinned from the first CI download
+ * (2026-11-28, trust on first use).
+ */
+const RCEDIT = {
+  url: 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe',
+  sha256: '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a',
+};
+
+/**
  * Runs a host tool.
  * @param {string} command
  * @param {string[]} args
@@ -67,6 +78,32 @@ function run(command, args, options = {}) {
 /** @returns {Promise<{ version: string, name: string, productName: string, description: string, license: string, author: string }>} */
 async function appManifest() {
   return JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+}
+
+/** @returns {Promise<string>} The installed Electron version. */
+export async function electronVersion() {
+  return JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
+}
+
+/**
+ * Returns a verified copy of a download: `dist/cache/<name>`, else the first matching `elsewhere`
+ * file, else a fresh download into `dist/cache/`.
+ * @param {string} name
+ * @param {string} url
+ * @param {string} sha256
+ * @param {string[]} [elsewhere] Other caches' copies, checked after dist/cache/.
+ * @returns {Promise<string>}
+ */
+async function cachedDownload(name, url, sha256, elsewhere = []) {
+  const cached = path.join(CACHE, name);
+  for (const file of [cached, ...elsewhere]) {
+    if (existsSync(file) && sha256Hex(await readFile(file)) === sha256) return file;
+  }
+  console.log(`package: downloading ${url}`);
+  const data = await downloadVerified(url, sha256, DOWNLOAD_TIMEOUT_MS);
+  await mkdir(CACHE, { recursive: true });
+  await writeFile(cached, data);
+  return cached;
 }
 
 /**
@@ -141,26 +178,13 @@ async function electronZip(version, target) {
   const checksums = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'checksums.json'), 'utf8'));
   const expected = checksums[name];
   if (!expected) throw new Error(`node_modules/electron/checksums.json has no ${name}`);
-  const verify = async (/** @type {string} */ file) => sha256Hex(await readFile(file)) === expected;
-  const cached = path.join(CACHE, name);
-  if (existsSync(cached) && (await verify(cached))) return cached;
   // @electron/get's cache from the first `electron` run (one subdirectory per download URL).
   const home = os.homedir();
   const shared = process.platform === 'darwin' ? path.join(home, 'Library', 'Caches', 'electron')
     : process.platform === 'win32' ? path.join(process.env['LOCALAPPDATA'] ?? home, 'electron', 'Cache')
     : path.join(process.env['XDG_CACHE_HOME'] ?? path.join(home, '.cache'), 'electron');
-  if (existsSync(shared)) {
-    for (const sub of await readdir(shared)) {
-      const candidate = path.join(shared, sub, name);
-      if (existsSync(candidate) && (await verify(candidate))) return candidate;
-    }
-  }
-  const url = `https://github.com/electron/electron/releases/download/v${version}/${name}`;
-  console.log(`package: downloading ${url}`);
-  const data = await downloadVerified(url, expected, DOWNLOAD_TIMEOUT_MS);
-  await mkdir(CACHE, { recursive: true });
-  await writeFile(cached, data);
-  return cached;
+  const candidates = existsSync(shared) ? (await readdir(shared)).map((sub) => path.join(shared, sub, name)) : [];
+  return cachedDownload(name, `https://github.com/electron/electron/releases/download/v${version}/${name}`, expected, candidates);
 }
 
 /**
@@ -193,16 +217,29 @@ async function setPlist(file, values) {
 }
 
 /**
- * Renames Electron.app, its executable and its helper apps (Electron's rebranding steps).
+ * Gives an Electron.app bundle nullcode's icon and display name (shared by the package and the
+ * checkout runs of scripts/dev-app.mjs).
+ * @param {string} contents The bundle's Contents folder.
+ * @param {Record<string, string>} plist Further Info.plist keys (the bundle id at least).
+ */
+export async function brandMacBundle(contents, plist) {
+  await rm(path.join(contents, 'Resources', 'electron.icns'), { force: true });
+  await cp(path.join(ICON_DIR, 'icon.icns'), path.join(contents, 'Resources', `${NAME}.icns`));
+  await setPlist(path.join(contents, 'Info.plist'), { CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIconFile: `${NAME}.icns`, ...plist });
+}
+
+/**
+ * Renames Electron.app, its executable and its helper apps and swaps in the icon (Electron's rebranding steps).
  * @param {string} dir Extracted release.
+ * @param {string} version The app's version (Finder shows it; the release says Electron's).
  * @returns {Promise<string>} The resources folder.
  */
-async function rebrandMac(dir) {
+async function rebrandMac(dir, version) {
   const appDir = path.join(dir, `${NAME}.app`);
   await rename(path.join(dir, 'Electron.app'), appDir);
   const contents = path.join(appDir, 'Contents');
   await rename(path.join(contents, 'MacOS', 'Electron'), path.join(contents, 'MacOS', NAME));
-  await setPlist(path.join(contents, 'Info.plist'), { CFBundleExecutable: NAME, CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIdentifier: BUNDLE_ID });
+  await brandMacBundle(contents, { CFBundleExecutable: NAME, CFBundleIdentifier: BUNDLE_ID, CFBundleShortVersionString: version, CFBundleVersion: version });
   const frameworks = path.join(contents, 'Frameworks');
   for (const entry of await readdir(frameworks)) {
     const match = /^Electron Helper( \((\w+)\))?\.app$/.exec(entry);
@@ -219,6 +256,39 @@ async function rebrandMac(dir) {
 }
 
 /**
+ * Gives nullcode.exe the app's icon and version strings (Windows hosts only; elsewhere a warning).
+ * @param {string} exe
+ * @param {{ version: string, productName: string, author: string }} manifest
+ */
+async function rebrandWindowsExe(exe, { version, productName, author }) {
+  if (process.platform !== 'win32') {
+    console.warn('package: the .exe icon and version strings are set on Windows only (rcedit); this one keeps Electron\'s');
+    return;
+  }
+  const rcedit = await cachedDownload('rcedit-v2.0.0-x64.exe', RCEDIT.url, RCEDIT.sha256);
+  const copyright = /^Copyright .*$/m.exec(await readFile(path.join(ROOT, 'LICENSE'), 'utf8'));
+  if (!copyright) throw new Error('LICENSE has no Copyright line for the .exe');
+  const strings = {
+    ProductName: productName,
+    FileDescription: productName,
+    ProductVersion: version,
+    InternalName: NAME,
+    OriginalFilename: `${NAME}.exe`,
+    CompanyName: author,
+    LegalCopyright: copyright[0],
+  };
+  // The numeric version fields take digits only: a prerelease suffix stays in the ProductVersion string.
+  const numeric = version.replace(/[-+].*$/, '');
+  run(rcedit, [
+    exe,
+    '--set-icon', path.join(ICON_DIR, 'icon.ico'),
+    '--set-file-version', numeric,
+    '--set-product-version', numeric,
+    ...Object.entries(strings).flatMap(([key, value]) => ['--set-version-string', key, value]),
+  ]);
+}
+
+/**
  * Packages one target.
  * @param {string} target
  * @param {string} app Staged app folder.
@@ -227,9 +297,9 @@ async function rebrandMac(dir) {
 export async function packageTarget(target, app) {
   const spec = TARGETS[/** @type {keyof typeof TARGETS} */ (target)];
   if (!spec) throw new Error(`unsupported target ${target}; known: ${Object.keys(TARGETS).join(', ')}`);
-  const { version } = await appManifest();
-  const electronVersion = JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-  const zip = await electronZip(electronVersion, target);
+  const manifest = await appManifest();
+  const { version } = manifest;
+  const zip = await electronZip(await electronVersion(), target);
   const base = `${NAME}-${version}-${target}`;
   const dir = path.join(DIST, base);
   await rm(dir, { recursive: true, force: true });
@@ -237,10 +307,11 @@ export async function packageTarget(target, app) {
   unzip(zip, dir);
   const [platform] = target.split('-');
   let resources;
-  if (platform === 'darwin') resources = await rebrandMac(dir);
+  if (platform === 'darwin') resources = await rebrandMac(dir, version);
   else {
     const exe = platform === 'win32' ? '.exe' : '';
     await rename(path.join(dir, `electron${exe}`), path.join(dir, `${NAME}${exe}`));
+    if (platform === 'win32') await rebrandWindowsExe(path.join(dir, `${NAME}.exe`), manifest);
     resources = path.join(dir, 'resources');
   }
   await rm(path.join(resources, 'default_app.asar'), { force: true });

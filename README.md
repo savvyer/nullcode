@@ -10,6 +10,8 @@ Requirements: Node 24 (`>=24.9`) and pnpm 12. On Windows the agent's shell is Gi
 pnpm install          # exact versions, 3-day minimum release age, no dependency build scripts
 pnpm fetch-tools      # fd and rg for this platform into resources/bin/ (pinned versions, SHA256-checked); --all for every target
 pnpm dev              # esbuild watch + Electron; renderer edits reload the window, main/preload edits restart it
+                      # (on macOS both dev and start run a copy of Electron.app named nullcode in dist/dev/, so the menu bar and Cmd+Tab say nullcode;
+                      #  it is signed with NULLCODE_SIGN_IDENTITY when set, else ad-hoc, which makes the Keychain ask again after each rebuild of the copy)
 pnpm start            # build once and launch
 pnpm build            # bundle into out/
 pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
@@ -18,6 +20,7 @@ NULLCODE_SMOKE=1 pnpm start   # open the window, check CSP, the rendered UI, rea
 pnpm e2e              # drive the real app end to end (see below)
 pnpm gate             # everything above in order (Node versions, build, typecheck, test, smoke, e2e); CI runs it too
 pnpm mock             # the renderer in a normal browser at http://localhost:8766 with a mock bridge (no Electron, no pi)
+node scripts/icons.mjs  # macOS: render resources/icon/icon.svg (+ icon-small.svg for 16–32 px) into the committed icon.icns, icon.ico, icon.png
 pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recorded-session.json) against a local fake model server
 ```
 
@@ -40,7 +43,7 @@ node scripts/package.mjs --target linux-x64   # or --all
 
 Releases: nullcode has its own semantic version in package.json (pi's and Electron's versions are listed in Settings). Pushing the tag `v<version>` runs CI for every target and publishes the packages as a GitHub release.
 
-scripts/package.mjs uses no packaging dependency: it takes the Electron release zip of the installed version (verified against `node_modules/electron/checksums.json`; downloaded from GitHub once into `dist/cache/` unless Electron's own download cache has it), renames it to nullcode as Electron's rebranding guide describes, and adds `resources/app/` (the build, a minimal package.json and the production dependencies installed from the lockfile with the same overrides, as a flat folder without asar) and `resources/bin/<target>/` (fd and rg). Output in `dist/`:
+scripts/package.mjs uses no packaging dependency: it takes the Electron release zip of the installed version (verified against `node_modules/electron/checksums.json`; downloaded from GitHub once into `dist/cache/` unless Electron's own download cache has it), renames it to nullcode as Electron's rebranding guide describes, and adds `resources/app/` (the build, a minimal package.json and the production dependencies installed from the lockfile with the same overrides, as a flat folder without asar) and `resources/bin/<target>/` (fd and rg). The macOS bundle gets `resources/icon/icon.icns`; on Linux and Windows the window takes `out/icon.png` at runtime. On a Windows host (CI) `nullcode.exe` also gets `icon.ico` and nullcode's version strings through Electron's rcedit (pinned by SHA256, cached in `dist/cache/`); a win32 package built on another host keeps Electron's. Output in `dist/`:
 
 | Target | Archive | Notes |
 |---|---|---|

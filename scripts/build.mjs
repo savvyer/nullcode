@@ -5,6 +5,7 @@
  * - out/preload/index.cjs   sandboxed preload (CommonJS, only `electron` external)
  * - out/renderer/           renderer bundle (ESM, browser platform) plus index.html and styles.css
  * - out/pi-extensions/      pi extensions loaded with `pi -e` (ESM, Node platform, built-ins only)
+ * - out/icon.png            window icon on Linux and Windows, from resources/icon/ (macOS uses the bundle's icns)
  *
  * Usage: node scripts/build.mjs [--out <dir>]. scripts/dev.mjs reuses these options in watch mode.
  */
@@ -16,6 +17,8 @@ import { errorMessage } from '../src/shared/errors.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
+/** Icon sources and the files scripts/icons.mjs renders from them. */
+export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 /** Renderer files copied verbatim next to the bundle. */
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
 /** pi extensions in pi-extensions/, bundled to out/pi-extensions/<name>.js. */
@@ -88,6 +91,15 @@ export async function copyRendererStatic(dir) {
 }
 
 /**
+ * Copies the window icon to `<out>/icon.png`.
+ * @param {string} outDir Output root.
+ */
+export async function copyIcon(outDir) {
+  await mkdir(outDir, { recursive: true });
+  await copyFile(path.join(ICON_DIR, 'icon.png'), path.join(outDir, 'icon.png'));
+}
+
+/**
  * Cleans outDir and builds all bundles.
  * @param {{ outDir?: string }} [options]
  * @returns {Promise<string>} The output root.
@@ -101,6 +113,7 @@ export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
     esbuild.build(options.renderer),
     esbuild.build(options.extensions),
     copyRendererStatic(path.join(outDir, 'renderer')),
+    copyIcon(outDir),
   ]);
   return outDir;
 }

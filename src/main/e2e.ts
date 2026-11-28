@@ -44,12 +44,13 @@ const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent || '' : '');
+/** \`what\` names the awaited state; a function is called on timeout, to describe the page then. */
 async function until(fn, what, ms = 20000) {
   const t0 = Date.now();
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + (typeof what === 'function' ? what() : what));
     await sleep(50);
   }
 }
@@ -112,7 +113,10 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       el.scrollIntoView({ block: 'center' });
       await sleep(50);
       const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };`);
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== el && !el.contains(hit)) throw new Error('the point ' + x + ',' + y + ' hits ' + (hit ? hit.tagName + '.' + hit.getAttribute('class') : 'nothing') + ', not the element');
+      return { x, y };`);
     if (!rect) throw new StepError(`${name}: element not found`);
     contents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
     contents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
@@ -209,7 +213,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     try {
       await options.clipboard.write('before copy');
       await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
-      await page('the copy button confirms', `await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), 'Скопировано'); return true;`);
+      await page('the copy button confirms', `
+        await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-act').map(text).join(' | ') + '; focus: ' + document.hasFocus());
+        return true;`);
       copied = await options.clipboard.read();
     } finally {
       await options.clipboard.write(saved);
