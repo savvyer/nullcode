@@ -16,7 +16,7 @@ import type { FeatureDef } from '../kernel.ts';
 import { baseName, mentionedPaths, parentOf, visibleEntries } from '../logic/completer.ts';
 import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
-import { pruneUsage, recordUse, type ModelUsage } from '../logic/models.ts';
+import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/favorites.ts';
 import type { Item } from '../logic/transcript.ts';
 import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
@@ -310,8 +310,14 @@ export const modelFavorites: FeatureDef = {
     'A Favorites group in the model picker: the models used most over the last 30 days, by messages sent. The counts stay in this app.'),
   apply(ctx) {
     const agent = ctx.need('agent');
-    const usage = signal<ModelUsage>(pruneUsage(store.get<unknown>(USAGE_KEY, {}), Date.now()));
-    ctx.provide('favorites', { usage });
+    const usage = signal<ModelUsage>(loadUsage(store.get<unknown>(USAGE_KEY, {}), Date.now()));
+    ctx.provide('favorites', {
+      version: usage,
+      group(lookup, filter) {
+        const models = favoriteModels(usage.value, lookup, Date.now(), filter);
+        return models.length > 0 ? { key: 'favorites', name: L('Избранное', 'Favorites'), models } : null;
+      },
+    });
     // Counts a message only once pi took it, under the model the session runs.
     ctx.hook('prompt/send', async (value, next) => {
       const sent = await next(value);

@@ -13,7 +13,7 @@ import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
-import { favoriteModels, modelGroups, type ModelGroup } from '../logic/models.ts';
+import { modelGroups } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
@@ -274,16 +274,15 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const cur = agent?.effectiveModel(s) ?? '';
   const info = app?.model(cur);
   const keyed = app?.keyed.value;
-  const usage = svc('favorites')?.usage.value;
-  // Built only while the popover is open; Favorites (when any model was used lately) come first.
+  const extra = svc('favorites');
+  const extraVersion = extra?.version.value;
+  // Built only while the popover is open; a feature's group (Favorites) comes first.
   const groups = useMemo(() => {
-    if (!open || !keyed) return [];
-    const models = catalog?.models ?? [];
+    if (!open || !keyed || !app) return [];
     const filter = { keyed, current: cur, query };
-    const favorites = usage ? favoriteModels(models, usage, Date.now(), filter) : [];
-    const head: ModelGroup[] = favorites.length > 0 ? [{ provider: '', name: L('Избранное', 'Favorites'), models: favorites }] : [];
-    return [...head, ...modelGroups(models, filter)];
-  }, [open, catalog, keyed, cur, query, usage]);
+    const head = extra?.group(app.model, filter);
+    return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter)];
+  }, [open, catalog, keyed, cur, query, extra, extraVersion]);
   const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
   useEffect(() => {
     if (!open) return;
@@ -328,11 +327,11 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
       <input class="mp-q" type="search" placeholder=${L('Поиск модели', 'Search models')} aria-label=${L('Поиск модели', 'Search models')} ref=${queryRef}
         value=${query} onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)} onKeyDown=${onKey} />
       <div class="mp-list" role="listbox" ref=${listRef}>
-        ${groups.map((g) => html`<div class="pop-h" key=${'h:' + g.provider}>${g.name}</div>
+        ${groups.map((g) => html`<div class="pop-h" key=${'h:' + g.key}>${g.name}</div>
           ${g.models.map((m) => {
             n += 1;
             const i = n;
-            return html`<button key=${g.provider + ':' + m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
+            return html`<button key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} class=${'mp-i' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
               onClick=${() => choose(m.ref)}>
               <span class="pop-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="pop-d">${fmtK(m.contextWindow)}</span></button>`;
           })}`)}

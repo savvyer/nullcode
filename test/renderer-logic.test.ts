@@ -20,7 +20,8 @@ import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/forma
 import { inlineText, parseGrowing, parseInline, parseMarkdown, type Block, type MarkdownPrefix } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
-import { FAVORITES_LIMIT, favoriteModels, modelGroups, pruneUsage, recordUse, type ModelUsage } from '../src/renderer/logic/models.ts';
+import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
+import { modelGroups } from '../src/renderer/logic/models.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
@@ -330,13 +331,16 @@ test('every error code has Russian and English text', () => {
   assert.equal(locale.value, 'en');
 });
 
+/** A picker model for the model-list tests. */
+const pickerModel = (provider: string, id: string, name: string): ModelInfo => ({
+  ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
+  contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,
+});
+
 test('model picker: groups by provider in PROVIDERS order, only providers with a key, search by name or id', () => {
-  const m = (provider: string, id: string, name: string): ModelInfo => ({
-    ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
-    contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,
-  });
+  const m = pickerModel;
   const models = [m('openrouter', 'z/glm', 'Z: GLM'), m('opencode-go', 'kimi', 'Kimi K3'), m('openrouter', 'a/kimi', 'A: Kimi'), m('zai', 'glm-5.3', 'GLM-5.3')];
-  const names = (groups: ReturnType<typeof modelGroups>) => groups.map((g) => `${g.provider}:${g.models.map((x) => x.id).join(',')}`);
+  const names = (groups: ReturnType<typeof modelGroups>) => groups.map((g) => `${g.key}:${g.models.map((x) => x.id).join(',')}`);
   assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter', 'opencode-go']), current: '', query: '' })), ['opencode-go:kimi', 'openrouter:a/kimi,z/glm']);
   assert.deepEqual(names(modelGroups(models, { keyed: new Set(['openrouter']), current: 'zai/glm-5.3', query: '' })), ['zai:glm-5.3', 'openrouter:a/kimi,z/glm'], 'the current model\'s provider stays');
   assert.deepEqual(names(modelGroups(models, { keyed: new Set(), current: '', query: 'kimi' })), ['opencode-go:kimi', 'openrouter:a/kimi'], 'no keys: everything is offered');
@@ -344,15 +348,14 @@ test('model picker: groups by provider in PROVIDERS order, only providers with a
 });
 
 test('favorites: uses per day in a 30-day rolling window, most used first, only offered models', () => {
-  const m = (provider: string, id: string, name: string): ModelInfo => ({
-    ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
-    contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,
-  });
+  const m = pickerModel;
   const models = [m('opencode-go', 'a', 'Alpha'), m('opencode-go', 'b', 'Beta'), m('zai', 'c', 'Gamma'), m('opencode-go', 'd', 'Delta')];
+  const lookup = (ref: string) => models.find((x) => x.ref === ref);
   const day = 86_400_000;
-  const now = Date.UTC(2026, 10, 28, 12);
+  const now = new Date(2026, 10, 28, 12).getTime();
   const all = { keyed: new Set<string>(), current: '', query: '' };
-  assert.deepEqual(favoriteModels(models, {}, now, all), [], 'nothing used: no favorites');
+  const ids = (list: ModelInfo[]) => list.map((x) => x.id);
+  assert.deepEqual(favoriteModels({}, lookup, now, all), [], 'nothing used: no favorites');
 
   let usage: ModelUsage = {};
   usage = recordUse(usage, 'opencode-go/b', now - 29 * day);
@@ -360,16 +363,14 @@ test('favorites: uses per day in a 30-day rolling window, most used first, only 
   usage = recordUse(usage, 'opencode-go/b', now);
   usage = recordUse(usage, 'zai/c', now - 30 * day);
   usage = recordUse(usage, 'gone/x', now);
-  const ids = (list: ModelInfo[]) => list.map((x) => x.id);
-  assert.deepEqual(ids(favoriteModels(models, usage, now, all)), ['b', 'a'], 'b twice (29 days ago counts), a once; c is outside the window; unknown refs skipped');
-  assert.deepEqual(ids(favoriteModels(models, usage, now + day, all)), ['a', 'b'], 'a day later the oldest use of b drops out: tie by name');
-  assert.deepEqual(ids(favoriteModels(models, usage, now, { ...all, query: 'alp' })), ['a'], 'the search narrows favorites too');
-  assert.deepEqual(ids(favoriteModels(models, usage, now, { ...all, keyed: new Set(['zai']) })), [], 'providers without a key are not offered');
-  assert.deepEqual(Object.keys(recordUse(usage, 'opencode-go/a', now + 40 * day)), ['opencode-go/a'], 'recording prunes old days and empty models');
+  assert.deepEqual(ids(favoriteModels(usage, lookup, now, all)), ['b', 'a'], 'b twice (29 days ago counts), a once; c is outside the window; unknown refs skipped');
+  assert.deepEqual(ids(favoriteModels(usage, lookup, now + day, all)), ['a', 'b'], 'a day later the oldest use of b drops out: tie by name');
+  assert.deepEqual(ids(favoriteModels(usage, lookup, now, { ...all, query: 'alp' })), ['a'], 'the search narrows favorites too');
+  assert.deepEqual(ids(favoriteModels(usage, lookup, now, { ...all, keyed: new Set(['zai']) })), [], 'providers without a key are not offered');
+  assert.deepEqual(Object.keys(recordUse(usage, 'opencode-go/a', now + 40 * day)), ['opencode-go/a'], 'recording drops days and models outside the window');
 
-  let many: ModelUsage = {};
-  for (const [i, id] of ['a', 'b', 'c', 'd', 'e', 'f'].entries()) for (let k = 0; k <= i; k++) many = recordUse(many, `p/${id}`, now);
-  const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => m('p', id, id.toUpperCase()));
-  assert.equal(favoriteModels(six, many, now, all).length, FAVORITES_LIMIT);
-  assert.deepEqual(pruneUsage({ 'p/a': { '2026-11-28': 'x', bad: 1 }, 'p/b': [1], 'p/c': null }, now), {}, 'malformed storage is dropped');
+  const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => m('p', id, id));
+  const many: ModelUsage = Object.fromEntries(six.map((x, i) => [x.ref, { '2026-11-28': i + 1 }]));
+  assert.deepEqual(ids(favoriteModels(many, (ref) => six.find((x) => x.ref === ref), now, all)), ['f', 'e', 'd', 'c', 'b'].slice(0, FAVORITES_LIMIT));
+  assert.deepEqual(loadUsage({ 'p/a': { '2026-11-28': 'x', bad: 1 }, 'p/b': [1], 'p/c': null, 'p/d': { '2026-11-28': 2, '2025-01-01': 3 } }, now), { 'p/d': { '2026-11-28': 2 } }, 'malformed and old entries are dropped on load');
 });

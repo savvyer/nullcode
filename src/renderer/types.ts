@@ -13,7 +13,7 @@ import type { Tx } from './i18n.ts';
 import type { Host, Registry } from './kernel.ts';
 import type { ErrorAction } from './logic/errors.ts';
 import type { EntryLog, Item, Transcript } from './logic/transcript.ts';
-import type { ModelUsage } from './logic/models.ts';
+import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
 /** An attachment waiting in the composer. */
 export type ComposerAttachment =
@@ -124,12 +124,15 @@ export interface SessionsService {
 /** Value of the `prompt/send` hook. */
 export interface PromptSend { view: LiveView; text: string; attachments: PromptAttachment[] }
 
-/** Turns (service `agent`). */
-/** Model use counts over a rolling window (service `favorites`, feature `model-favorites`). */
+/** Extra groups on top of the model picker (service `favorites`, feature `model-favorites`). */
 export interface FavoritesService {
-  usage: ReadonlySignal<ModelUsage>;
+  /** Changes whenever the group may change (a picker recomputes on it). */
+  version: ReadonlySignal<unknown>;
+  /** The Favorites group for the picker's filter, or null when nothing was used lately. */
+  group(lookup: (ref: string) => ModelInfo | undefined, filter: PickerFilter): ModelGroup | null;
 }
 
+/** Turns (service `agent`). */
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
