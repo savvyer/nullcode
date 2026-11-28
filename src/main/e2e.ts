@@ -215,18 +215,29 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await options.clipboard.write(saved);
     }
     check('the clipboard holds the reply', copied === 'Edited.', `clipboard is "${copied.slice(0, 60)}"`);
-    await page('the changes panel shows the edit; revert restores the old content', `
+    await page('the changes panel shows the edit', `
       click(byText('.tabs .tab', /Изменения/), 'the Changes tab');
       const panel = await until(() => $('aside.panel'), 'the panel');
       await until(() => /hello\\.txt/.test(text(panel)) && $('.diff', panel), 'the diff of hello.txt');
-      click(await until(() => byText('button', /^Откатить$/, panel), 'the revert button'), 'revert');
       return true;`);
+    // The revert button is disabled until the checkpoint list arrives, and pi may still report the
+    // turn as running for a moment after the reply ends (a "busy" toast): click again until the
+    // file is restored.
     let content = '';
-    for (let i = 0; i < 100 && content !== 'hello world\n'; i++) {
-      content = await readFile(file, 'utf8');
-      if (content !== 'hello world\n') await new Promise((r) => setTimeout(r, 100));
+    let lastToast = '';
+    for (let attempt = 1; attempt <= 10 && content !== 'hello world\n'; attempt++) {
+      lastToast = await page<string>(`revert (attempt ${attempt})`, `
+        const panel = $('aside.panel');
+        click(await until(() => { const b = byText('button', /^Откатить$/, panel); return b && !b.disabled ? b : null; }, 'the enabled revert button'), 'revert');
+        await new Promise((r) => setTimeout(r, 300));
+        const toasts = $$('.toast');
+        return toasts.length ? text(toasts[toasts.length - 1]) : '';`);
+      for (let i = 0; i < 30 && content !== 'hello world\n'; i++) {
+        content = await readFile(file, 'utf8');
+        if (content !== 'hello world\n') await new Promise((r) => setTimeout(r, 100));
+      }
     }
-    check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}`);
+    check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}; last toast: ${lastToast}`);
     await page('branch from the last reply clones the session; the title shows the branch path', `
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
       const acts = $$('.msg-wrap.text .msg-act').filter((b) => /Ветка отсюда/.test(text(b)));
