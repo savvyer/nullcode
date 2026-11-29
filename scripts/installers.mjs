@@ -1,57 +1,83 @@
 /**
  * Release files made from an unpacked app (scripts/package.mjs), with the host's own tools and no
- * packaging dependency:
- * - macOS: `nullcode-<v>-mac-arm64.dmg` (`hdiutil`): the app and a link to /Applications.
- * - Windows: `nullcode-<v>-win-x64.exe` (Inno Setup's `ISCC`, preinstalled on GitHub's Windows
- *   runners): a per-user installer into `%LOCALAPPDATA%\Programs\nullcode`, no administrator rights,
- *   Start menu shortcut, uninstaller; installing over an older version updates it.
- * - Linux: `nullcode-<v>-linux-<arch>.deb` (`dpkg-deb`) and `.rpm` (`rpmbuild`): the app in
- *   /opt/nullcode, `nullcode` on PATH, a menu entry and icon, and `chrome-sandbox` setuid root, which
- *   Chromium's sandbox needs where unprivileged user namespaces are restricted (Ubuntu 24.04).
- *   The `.tar.gz` stays for other distributions.
- * Each builder runs only where its tool exists; callers skip the others with a warning.
- * Only Node built-ins and src/shared/release.ts are imported, so a Linux container with Node can
- * run this file on an unpacked app.
+ * packaging dependency. Which files a platform gets is `RELEASE_EXTS` (src/shared/release.ts):
+ * - macOS `.dmg` (`hdiutil`): the app and a link to /Applications.
+ * - Windows `.exe` (Inno Setup 6's `ISCC`, preinstalled on GitHub's Windows runners): a per-user
+ *   installer into `%LOCALAPPDATA%\Programs\nullcode`, no administrator rights, Start menu shortcut,
+ *   uninstaller; installing over an older version updates it.
+ * - Linux `.deb` (`dpkg-deb`) and `.rpm` (`rpmbuild`): the app in /opt/nullcode, `nullcode` on PATH,
+ *   a menu entry and icon, and `chrome-sandbox` setuid root, which Chromium's sandbox needs where
+ *   unprivileged user namespaces are restricted (Ubuntu 24.04); `.tar.gz` for other distributions.
+ * A file whose tool is missing on this host is skipped with a warning, or fails the run in strict
+ * mode (CI). Only Node built-ins and src/shared/release.ts are imported, so a Linux container with
+ * Node can run this file on an unpacked app.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { releaseFileName as fileName } from '../src/shared/release.ts';
+import { APP_NAME as NAME, RELEASE_EXTS, releaseFileName, REPO_URL } from '../src/shared/release.ts';
 
-const NAME = 'nullcode';
 /** Inno Setup AppId: identifies the installed app across versions; never change it. */
 const WINDOWS_APP_ID = 'AE1DCCF0-D519-4B72-83D0-B9A66F0CACDD';
-const HOMEPAGE = 'https://github.com/savvyer/nullcode';
+
+/** @typedef {{ version: string, description: string, author: string, license: string }} Manifest */
 
 /**
- * File name of a release file (src/shared/release.ts).
- * @param {string} version
- * @param {string} target Electron `<platform>-<arch>`.
- * @param {'dmg' | 'exe' | 'deb' | 'rpm' | 'tar.gz'} ext
- */
-export function releaseFileName(version, target, ext) {
-  const [platform = '', arch = ''] = target.split('-');
-  return fileName(version, platform, arch, ext);
-}
-
-/** @typedef {{ version: string, description: string, author: string, productName: string }} Manifest */
-
-/**
+ * Runs a host tool.
  * @param {string} command
  * @param {string[]} args
- * @param {{ cwd?: string }} [options]
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
  */
-function run(command, args, options = {}) {
+export function run(command, args, options = {}) {
   execFileSync(command, args, { stdio: 'inherit', ...options });
+}
+
+/**
+ * Size of a file or folder in bytes (symlinks not followed).
+ * @param {string} p
+ * @returns {Promise<number>}
+ */
+export async function sizeOf(p) {
+  const info = await stat(p);
+  if (!info.isDirectory()) return info.size;
+  let total = 0;
+  for (const entry of await readdir(p, { withFileTypes: true })) total += entry.isSymbolicLink() ? 0 : await sizeOf(path.join(p, entry.name));
+  return total;
+}
+
+/**
+ * A version's numeric part, for fields that take digits only (Windows version resources); a
+ * prerelease suffix stays in the version strings.
+ * @param {string} version
+ */
+export function numericVersion(version) {
+  return version.replace(/[-+].*$/, '');
+}
+
+/**
+ * Runs work in a fresh temporary folder under `parent`, removed afterwards.
+ * @template T
+ * @param {string} parent
+ * @param {(dir: string) => Promise<T>} work
+ * @returns {Promise<T>}
+ */
+async function inTempDir(parent, work) {
+  await mkdir(parent, { recursive: true });
+  const dir = await mkdtemp(path.join(parent, `${NAME}-`));
+  try {
+    return await work(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**
  * Whether a command is on PATH.
  * @param {string} command
  */
-export function hasTool(command) {
+function hasTool(command) {
   try {
     execFileSync(process.platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' });
     return true;
@@ -61,57 +87,58 @@ export function hasTool(command) {
 }
 
 /**
+ * Checks the manifest fields that go into installer scripts, control files and the spec unescaped.
+ * @param {Manifest} manifest
+ */
+function checkManifest(manifest) {
+  for (const key of /** @type {const} */ (['version', 'description', 'author', 'license'])) {
+    const value = manifest[key];
+    if (/["%\r\n]/.test(value)) throw new Error(`package.json ${key} must not contain a double quote, % or a line break: ${JSON.stringify(value)}`);
+  }
+}
+
+/**
  * Builds the macOS disk image.
  * @param {string} dir The unpacked package (holds nullcode.app).
  * @param {string} out The .dmg path.
  */
-export async function buildDmg(dir, out) {
-  const stage = await mkdtemp(path.join(os.tmpdir(), 'nullcode-dmg-'));
-  try {
-    // ditto keeps the bundle's symlinks, extended attributes and signature.
-    run('ditto', [path.join(dir, `${NAME}.app`), path.join(stage, `${NAME}.app`)]);
+async function buildDmg(dir, out) {
+  await inTempDir(os.tmpdir(), async (stage) => {
+    // A copy-on-write clone on APFS: instant, and it keeps the bundle's symlinks, attributes and signature.
+    run('cp', ['-Rc', path.join(dir, `${NAME}.app`), stage]);
     await symlink('/Applications', path.join(stage, 'Applications'));
-    await rm(out, { force: true });
     // hdiutil sometimes fails with "Resource busy" right after a copy (seen on CI runners).
     for (let attempt = 1; ; attempt++) {
       try {
         run('hdiutil', ['create', '-volname', NAME, '-srcfolder', stage, '-fs', 'HFS+', '-format', 'ULFO', '-ov', out]);
-        break;
+        return;
       } catch (error) {
         if (attempt === 3) throw error;
         await new Promise((resolve) => setTimeout(resolve, 3000 * attempt));
       }
     }
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  });
 }
 
-/** Inno Setup's compiler: on PATH, else its default install folder. */
+/** Inno Setup's compiler: on PATH, else its default install folder; null when absent. */
 function isccPath() {
+  if (process.platform !== 'win32') return null;
   if (hasTool('iscc')) return 'iscc';
   const candidates = [process.env['ProgramFiles(x86)'], process.env['ProgramFiles']].flatMap((base) => (base ? [path.join(base, 'Inno Setup 6', 'ISCC.exe')] : []));
   return candidates.find((file) => existsSync(file)) ?? null;
 }
 
-/** Whether the Windows installer can be built here. */
-export function canBuildWindowsInstaller() {
-  return process.platform === 'win32' && isccPath() !== null;
-}
-
 /**
  * Builds the Windows installer.
+ * @param {string} iscc
  * @param {string} dir The unpacked package (holds nullcode.exe).
  * @param {string} out The .exe path.
  * @param {Manifest} manifest
  * @param {string} icon icon.ico.
  */
-export async function buildWindowsInstaller(dir, out, manifest, icon) {
-  const iscc = isccPath();
-  if (!iscc) throw new Error('Inno Setup (ISCC.exe) not found');
-  const numeric = manifest.version.replace(/[-+].*$/, '');
-  // Inno Setup strings are not escaped: none of these values may contain a double quote.
-  for (const value of [dir, out, icon, manifest.version, manifest.author]) {
+async function buildWindowsInstaller(iscc, dir, out, manifest, icon) {
+  // Inno Setup strings are not escaped (the manifest is checked in buildReleaseFiles).
+  for (const value of [dir, out, icon]) {
     if (value.includes('"')) throw new Error(`a double quote in ${value}`);
   }
   const script = `; Generated by scripts/installers.mjs
@@ -121,10 +148,10 @@ AppName=${NAME}
 AppVersion=${manifest.version}
 AppVerName=${NAME} ${manifest.version}
 AppPublisher=${manifest.author}
-AppPublisherURL=${HOMEPAGE}
-AppSupportURL=${HOMEPAGE}/issues
-AppUpdatesURL=${HOMEPAGE}/releases
-VersionInfoVersion=${numeric}
+AppPublisherURL=${REPO_URL}
+AppSupportURL=${REPO_URL}/issues
+AppUpdatesURL=${REPO_URL}/releases
+VersionInfoVersion=${numericVersion(manifest.version)}
 ; Per-user: {autopf} is %LOCALAPPDATA%\\Programs, no administrator rights.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\\${NAME}
@@ -137,8 +164,11 @@ OutputBaseFilename=${path.basename(out, '.exe')}
 SetupIconFile=${icon}
 UninstallDisplayIcon={app}\\${NAME}.exe
 UninstallDisplayName=${NAME}
+; One solid LZMA2 stream compressed in parallel blocks: minutes faster than one thread for a few percent of size.
 Compression=lzma2
 SolidCompression=yes
+LZMANumBlockThreads=4
+LZMAUseSeparateProcess=yes
 WizardStyle=modern
 ; A running nullcode is closed before its files are replaced.
 CloseApplications=yes
@@ -165,32 +195,39 @@ Name: "{autodesktop}\\${NAME}"; Filename: "{app}\\${NAME}.exe"; Tasks: desktopic
 [Run]
 Filename: "{app}\\${NAME}.exe"; Description: "{cm:LaunchProgram,${NAME}}"; Flags: nowait postinstall skipifsilent
 `;
-  const stage = await mkdtemp(path.join(os.tmpdir(), 'nullcode-iss-'));
-  try {
+  await inTempDir(os.tmpdir(), async (stage) => {
     const file = path.join(stage, `${NAME}.iss`);
     // ISCC reads a BOM-marked file as UTF-8.
     await writeFile(file, `﻿${script}`);
-    await rm(out, { force: true });
     run(iscc, ['/Q', file]);
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  });
 }
 
-/** Debian and RPM names of Electron's Linux architectures. */
-const LINUX_ARCH = /** @type {const} */ ({ x64: { deb: 'amd64', rpm: 'x86_64' }, arm64: { deb: 'arm64', rpm: 'aarch64' } });
-
 /**
- * Libraries Electron loads that a minimal desktop install may lack (electron-builder's list for
- * the same Electron, plus libgbm and ALSA). Ubuntu 24.04's `t64` packages provide the old names,
- * except ALSA: there apt satisfies a bare `libasound2` with an OSS stub (liboss4-salsa-asound2)
- * that lacks symbols Electron needs, so the real package comes first.
+ * Debian and RPM names of each Electron Linux architecture, and of the libraries Electron loads
+ * that a minimal desktop install may lack (electron-builder's list for the same Electron, plus
+ * libgbm and ALSA; re-check on an Electron update). Ubuntu 24.04's `t64` packages provide the old
+ * names, except ALSA: there apt satisfies a bare `libasound2` with an OSS stub
+ * (liboss4-salsa-asound2) that lacks symbols Electron needs, so the real package comes first.
  */
-const DEB_DEPENDS = ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libgbm1', 'libasound2t64 | libasound2 (>= 1.0.17)'];
-const RPM_REQUIRES = ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', 'libXtst', 'xdg-utils', 'at-spi2-core', 'libuuid', 'libsecret', 'mesa-libgbm', 'alsa-lib'];
+const LINUX_ARCH = /** @type {const} */ ({ x64: { deb: 'amd64', rpm: 'x86_64' }, arm64: { deb: 'arm64', rpm: 'aarch64' } });
+const LINUX_LIBS = [
+  { deb: 'libgtk-3-0', rpm: 'gtk3' },
+  { deb: 'libnotify4', rpm: 'libnotify' },
+  { deb: 'libnss3', rpm: 'nss' },
+  { deb: 'libxss1', rpm: 'libXScrnSaver' },
+  { deb: 'libxtst6', rpm: 'libXtst' },
+  { deb: 'xdg-utils', rpm: 'xdg-utils' },
+  { deb: 'libatspi2.0-0', rpm: 'at-spi2-core' },
+  { deb: 'libuuid1', rpm: 'libuuid' },
+  { deb: 'libsecret-1-0', rpm: 'libsecret' },
+  { deb: 'libgbm1', rpm: 'mesa-libgbm' },
+  { deb: 'libasound2t64 | libasound2 (>= 1.0.17)', rpm: 'alsa-lib' },
+];
 
 /**
- * Lays out the installed file tree shared by the .deb and the .rpm.
+ * Lays out the installed file tree shared by the .deb and the .rpm: hard links to the unpacked
+ * app (same filesystem, nothing copied) except chrome-sandbox, a real copy that becomes setuid.
  * @param {string} dir The unpacked package.
  * @param {string} root Empty folder that becomes `/`.
  * @param {Manifest} manifest
@@ -199,8 +236,11 @@ const RPM_REQUIRES = ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', 'libXtst', 'x
 async function linuxTree(dir, root, manifest, iconPng) {
   const app = path.join(root, 'opt', NAME);
   await mkdir(path.dirname(app), { recursive: true });
-  await cp(dir, app, { recursive: true, verbatimSymlinks: true });
-  await chmod(path.join(app, 'chrome-sandbox'), 0o4755);
+  run('cp', ['-al', dir, app]);
+  const sandbox = path.join(app, 'chrome-sandbox');
+  await rm(sandbox);
+  await cp(path.join(dir, 'chrome-sandbox'), sandbox);
+  await chmod(sandbox, 0o4755);
   await mkdir(path.join(root, 'usr', 'bin'), { recursive: true });
   await symlink(`/opt/${NAME}/${NAME}`, path.join(root, 'usr', 'bin', NAME));
   const icons = path.join(root, 'usr', 'share', 'icons', 'hicolor', '512x512', 'apps');
@@ -221,127 +261,159 @@ StartupWMClass=${NAME}
 }
 
 /**
- * Total size of regular files under a folder, in KiB (the .deb's Installed-Size).
- * @param {string} dir
- */
-async function sizeKiB(dir) {
-  let bytes = 0;
-  /** @param {string} at */
-  const walk = async (at) => {
-    for (const entry of await readdir(at, { withFileTypes: true })) {
-      const full = path.join(at, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile()) bytes += (await stat(full)).size;
-    }
-  };
-  await walk(dir);
-  return Math.ceil(bytes / 1024);
-}
-
-/**
- * Builds the .deb.
- * @param {string} dir The unpacked package.
+ * Builds the .deb from the tree (adds and removes its DEBIAN folder).
+ * @param {string} root The tree.
  * @param {string} out The .deb path.
- * @param {string} arch Electron arch (`x64`, `arm64`).
+ * @param {'amd64' | 'arm64'} arch
  * @param {Manifest} manifest
- * @param {string} iconPng
  */
-export async function buildDeb(dir, out, arch, manifest, iconPng) {
-  const debArch = LINUX_ARCH[/** @type {keyof typeof LINUX_ARCH} */ (arch)]?.deb;
-  if (!debArch) throw new Error(`no Debian architecture for ${arch}`);
-  const root = await mkdtemp(path.join(os.tmpdir(), 'nullcode-deb-'));
-  try {
-    await linuxTree(dir, root, manifest, iconPng);
-    await mkdir(path.join(root, 'DEBIAN'));
-    await writeFile(path.join(root, 'DEBIAN', 'control'), `Package: ${NAME}
+async function buildDeb(root, out, arch, manifest) {
+  const control = path.join(root, 'DEBIAN');
+  await mkdir(control);
+  await writeFile(path.join(control, 'control'), `Package: ${NAME}
 Version: ${manifest.version}
-Architecture: ${debArch}
-Maintainer: ${manifest.author} <${HOMEPAGE}>
-Installed-Size: ${await sizeKiB(path.join(root, 'opt'))}
-Depends: ${DEB_DEPENDS.join(', ')}
+Architecture: ${arch}
+Maintainer: ${manifest.author} <${REPO_URL}>
+Installed-Size: ${Math.ceil(await sizeOf(path.join(root, 'opt')) / 1024)}
+Depends: ${LINUX_LIBS.map((lib) => lib.deb).join(', ')}
 Section: devel
 Priority: optional
-Homepage: ${HOMEPAGE}
+Homepage: ${REPO_URL}
 Description: ${manifest.description}
 `);
-    await rm(out, { force: true });
-    // --root-owner-group: every file root:root in the package, so chrome-sandbox is setuid root.
-    run('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', root, out]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  // --root-owner-group: every file root:root in the package, so chrome-sandbox is setuid root.
+  run('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', root, out]);
+  await rm(control, { recursive: true });
 }
 
 /**
- * Builds the .rpm.
- * @param {string} dir The unpacked package.
+ * Builds the .rpm from the tree, which it moves into its build root (buildReleaseFiles lays out a
+ * new tree for any builder after it).
+ * @param {string} root The tree.
  * @param {string} out The .rpm path.
- * @param {string} arch Electron arch.
+ * @param {'x86_64' | 'aarch64'} arch
  * @param {Manifest} manifest
- * @param {string} iconPng
+ * @param {string} work Scratch folder for rpmbuild.
  */
-export async function buildRpm(dir, out, arch, manifest, iconPng) {
-  const rpmArch = LINUX_ARCH[/** @type {keyof typeof LINUX_ARCH} */ (arch)]?.rpm;
-  if (!rpmArch) throw new Error(`no RPM architecture for ${arch}`);
+async function buildRpm(root, out, arch, manifest, work) {
   // RPM versions take no hyphen: a prerelease `1.0.0-rc.1` becomes `1.0.0~rc.1`, which sorts before 1.0.0.
-  const rpmVersion = manifest.version.replace('-', '~');
-  const top = await mkdtemp(path.join(os.tmpdir(), 'nullcode-rpm-'));
-  try {
-    const tree = path.join(top, 'tree');
-    await linuxTree(dir, tree, manifest, iconPng);
-    // Every path, so chrome-sandbox can carry its own %attr without being listed twice.
-    /** @type {string[]} */
-    const files = [];
-    /** @param {string} at */
-    const walk = async (at) => {
-      for (const entry of await readdir(at, { withFileTypes: true })) {
-        const full = path.join(at, entry.name);
-        const installed = `/${path.relative(tree, full).split(path.sep).join('/')}`;
-        if (/["\n%]/.test(installed)) throw new Error(`a path rpm cannot list: ${installed}`);
-        if (entry.isDirectory()) {
-          files.push(`%dir "${installed}"`);
-          await walk(full);
-        } else files.push(installed === `/opt/${NAME}/chrome-sandbox` ? `%attr(4755, root, root) "${installed}"` : `"${installed}"`);
-      }
-    };
-    for (const owned of [path.join(tree, 'opt', NAME)]) {
-      files.push(`%dir "/opt/${NAME}"`);
-      await walk(owned);
-    }
-    files.push(`"/usr/bin/${NAME}"`, `"/usr/share/applications/${NAME}.desktop"`, `"/usr/share/icons/hicolor/512x512/apps/${NAME}.png"`);
-    const spec = `Name: ${NAME}
-Version: ${rpmVersion}
+  const version = manifest.version.replace('-', '~');
+  const spec = `Name: ${NAME}
+Version: ${version}
 Release: 1
 Summary: ${manifest.description}
-License: MIT
-URL: ${HOMEPAGE}
-Requires: ${RPM_REQUIRES.join(', ')}
-# The app ships prebuilt Electron and node_modules: no dependency scan, stripping or debug package.
+License: ${manifest.license}
+URL: ${REPO_URL}
+Requires: ${LINUX_LIBS.map((lib) => lib.rpm).join(', ')}
+# Prebuilt Electron and node_modules: no dependency scan, no post-install processing, no debug package.
 AutoReqProv: no
 %global debug_package %{nil}
-%global __strip /bin/true
-%global __brp_strip %{nil}
-%global __brp_strip_static_archive %{nil}
-%global __brp_mangle_shebangs %{nil}
-%global __brp_check_rpaths %{nil}
+%global __os_install_post %{nil}
 %global _build_id_links none
+# Multithreaded xz, not the distribution's default payload compression.
+%global _binary_payload w6T.xzdio
 
 %description
 ${manifest.description}
 
 %install
-cp -a "${tree}/." "%{buildroot}/"
+mkdir -p %{buildroot}
+mv "${root}/opt" "${root}/usr" %{buildroot}/
 
 %files
+# The tree's own modes (chrome-sandbox 4755), every file owned by root.
 %defattr(-, root, root, -)
-${files.join('\n')}
+/opt/${NAME}
+/usr/bin/${NAME}
+/usr/share/applications/${NAME}.desktop
+/usr/share/icons/hicolor/512x512/apps/${NAME}.png
 `;
-    const specFile = path.join(top, `${NAME}.spec`);
-    await writeFile(specFile, spec);
-    run('rpmbuild', ['-bb', '--target', `${rpmArch}-linux`, '--define', `_topdir ${path.join(top, 'build')}`, '--define', '_rpmfilename out.rpm', specFile]);
-    await rm(out, { force: true });
-    await cp(path.join(top, 'build', 'RPMS', 'out.rpm'), out);
-  } finally {
-    await rm(top, { recursive: true, force: true });
-  }
+  const specFile = path.join(work, `${NAME}.spec`);
+  await writeFile(specFile, spec);
+  run('rpmbuild', ['-bb', '--target', `${arch}-linux`, '--define', `_topdir ${path.join(work, 'build')}`, '--define', `_rpmdir ${path.dirname(out)}`, '--define', `_rpmfilename ${path.basename(out)}`, specFile]);
+}
+
+/**
+ * @typedef {object} ReleaseInput
+ * @property {string} dir The unpacked package.
+ * @property {string} distDir Where release files go (and the Linux tree is staged, on the same filesystem).
+ * @property {string} platform Electron platform.
+ * @property {string} arch Electron arch.
+ * @property {Manifest} manifest
+ * @property {string} iconDir resources/icon.
+ * @property {(base: string, out: string) => void} tarGz Writes `<distDir>/<base>` (the unpacked package) as a .tar.gz.
+ */
+
+/**
+ * Builds every release file of a platform (`RELEASE_EXTS`) that this host can build.
+ * @param {ReleaseInput} input
+ * @param {{ strict: boolean }} options strict: a file this host cannot build fails the run.
+ * @returns {Promise<string[]>} The files built.
+ */
+export async function buildReleaseFiles(input, { strict }) {
+  const { dir, distDir, platform, arch, manifest, iconDir } = input;
+  checkManifest(manifest);
+  /** @type {string[]} */
+  const files = [];
+  const out = (/** @type {string} */ ext) => path.join(distDir, releaseFileName(manifest.version, platform, arch, ext));
+  const linuxArch = LINUX_ARCH[/** @type {keyof typeof LINUX_ARCH} */ (arch)];
+  const linuxHost = process.platform === 'linux';
+  /** The shared .deb/.rpm tree, laid out on first use and again after the .rpm consumed it. */
+  let tree = '';
+  let trees = 0;
+  const ensureTree = async (/** @type {string} */ stage) => {
+    if (tree) return tree;
+    tree = path.join(stage, `root-${++trees}`);
+    await mkdir(tree);
+    await linuxTree(dir, tree, manifest, path.join(iconDir, 'icon.png'));
+    return tree;
+  };
+
+  /** Per file type: why this host cannot build it (null when it can), and the builder. */
+  /** @type {Record<string, { unavailable: () => string | null, build: (file: string, stage: string) => Promise<void> }>} */
+  const builders = {
+    dmg: {
+      unavailable: () => (process.platform === 'darwin' ? null : 'macOS images are made on macOS only (hdiutil)'),
+      build: (file) => buildDmg(dir, file),
+    },
+    exe: {
+      unavailable: () => (isccPath() ? null : 'the installer is built on Windows with Inno Setup 6 (ISCC.exe) only'),
+      build: (file) => buildWindowsInstaller(/** @type {string} */ (isccPath()), dir, file, manifest, path.join(iconDir, 'icon.ico')),
+    },
+    deb: {
+      unavailable: () => (!linuxArch ? `no Debian architecture for ${arch}` : linuxHost && hasTool('dpkg-deb') ? null : 'it is built on Linux with dpkg-deb only'),
+      build: async (file, stage) => buildDeb(await ensureTree(stage), file, linuxArch.deb, manifest),
+    },
+    rpm: {
+      unavailable: () => (!linuxArch ? `no RPM architecture for ${arch}` : linuxHost && hasTool('rpmbuild') ? null : 'it is built on Linux with rpmbuild only'),
+      build: async (file, stage) => {
+        await buildRpm(await ensureTree(stage), file, linuxArch.rpm, manifest, stage);
+        tree = '';
+      },
+    },
+    'tar.gz': {
+      unavailable: () => null,
+      build: async (file) => input.tarGz(path.basename(dir), file),
+    },
+  };
+
+  // Staged in distDir so the Linux tree can hard-link the unpacked app.
+  const stageParent = path.join(distDir, 'stage-release');
+  await inTempDir(stageParent, async (stage) => {
+    for (const ext of RELEASE_EXTS[platform] ?? []) {
+      const builder = builders[ext];
+      if (!builder) throw new Error(`no builder for .${ext}`);
+      const reason = builder.unavailable();
+      if (reason) {
+        if (strict) throw new Error(`cannot build the .${ext}: ${reason}`);
+        console.warn(`package: skipping the .${ext}: ${reason}`);
+        continue;
+      }
+      const file = out(ext);
+      await builder.build(file, stage);
+      files.push(file);
+    }
+  });
+  await rm(stageParent, { recursive: true, force: true });
+  return files;
 }

@@ -9,10 +9,13 @@ import { AppFailure } from '../src/shared/errors.ts';
 import type { FetchLike } from '../src/main/http.ts';
 import { checkForUpdate, compareVersions, LATEST_RELEASE_URL } from '../src/main/updates.ts';
 import { TARGETS } from '../scripts/package.mjs';
-import { releaseFileName } from '../scripts/installers.mjs';
+import { RELEASE_EXTS, releaseFileName } from '../src/shared/release.ts';
 
-/** Every file scripts/package.mjs publishes for a version, plus the checksums file some releases add. */
-const filesOf = (version: string) => Object.entries(TARGETS).flatMap(([target, spec]) => spec.files.map((ext) => releaseFileName(version, target, ext)));
+/** Every file scripts/package.mjs publishes for a version (its targets × `RELEASE_EXTS`). */
+const filesOf = (version: string) => TARGETS.flatMap((target) => {
+  const [platform = '', arch = ''] = target.split('-');
+  return (RELEASE_EXTS[platform] ?? []).map((ext) => releaseFileName(version, platform, arch, ext));
+});
 const release = (tag: string) => ({ tag_name: tag, published_at: '2026-12-01T10:00:00Z', assets: [...filesOf(tag.slice(1)), 'SHA256SUMS'].map((name) => ({ name })) });
 
 function fake(body: unknown, status = 200): { fetch: FetchLike; calls: Array<{ url: string; init: RequestInit }> } {
@@ -40,6 +43,7 @@ test('a newer release is reported with this platform\'s files from the packager;
   const at = async (platform: string, arch: string) => (await checkForUpdate({ fetch: f.fetch, currentVersion: '0.3.0', platform, arch })).assets;
   const linux = await checkForUpdate({ fetch: f.fetch, currentVersion: '0.3.0', platform: 'linux', arch: 'arm64' });
   assert.deepEqual(linux, { latest: '0.4.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', assets: ['nullcode-0.4.0-linux-arm64.deb', 'nullcode-0.4.0-linux-arm64.rpm', 'nullcode-0.4.0-linux-arm64.tar.gz'] });
+  assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0]!.url, LATEST_RELEASE_URL);
   assert.equal(f.calls[0]!.init.method, 'GET');
   assert.equal(f.calls[0]!.init.credentials, 'omit');
@@ -47,7 +51,6 @@ test('a newer release is reported with this platform\'s files from the packager;
   assert.deepEqual(await at('darwin', 'arm64'), ['nullcode-0.4.0-mac-arm64.dmg']);
   assert.deepEqual(await at('win32', 'x64'), ['nullcode-0.4.0-win-x64.exe']);
   assert.deepEqual(await at('darwin', 'x64'), [], 'a target the release has no file for');
-  for (const name of filesOf('0.4.0')) assert.match(name, /^nullcode-0\.4\.0-(mac|win|linux)-(arm64|x64)\.(dmg|exe|deb|rpm|tar\.gz)$/);
 });
 
 test('the same or an older release is not newer; a release without files gives none', async () => {

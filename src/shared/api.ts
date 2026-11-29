@@ -7,15 +7,14 @@
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
+import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
-/** GitHub repository whose releases carry nullcode's packages (.github/workflows/build.yml). */
-export const RELEASES_REPO = 'savvyer/nullcode';
 /** Page of the latest release, where the user downloads a new version by hand. */
-export const LATEST_RELEASE_PAGE = `https://github.com/${RELEASES_REPO}/releases/latest`;
+export const LATEST_RELEASE_PAGE = `${REPO_URL}/releases/latest`;
 /** The only URLs `system.openExternal` opens. */
 export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL, LATEST_RELEASE_PAGE] as const;
 

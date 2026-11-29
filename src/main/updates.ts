@@ -3,9 +3,9 @@
  * "Check for updates" in Settings (no check at start, no polling). Nothing is downloaded or
  * installed: the UI opens the release page and the user replaces the app by hand.
  */
-import { RELEASES_REPO, type UpdateCheck } from '../shared/api.ts';
+import type { UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
-import { RELEASE_EXTS, releaseFileName } from '../shared/release.ts';
+import { RELEASE_EXTS, RELEASES_REPO, releaseFileName } from '../shared/release.ts';
 import { isRecord } from './fs-util.ts';
 import { fetchJson, type FetchLike } from './http.ts';
 
