@@ -21,6 +21,13 @@ import { tempDir } from './helpers/temp.ts';
 
 interface Req { who: 'session' | 'child' | 'grand'; tools: string[]; users: string[]; system: string; authorization: string | undefined }
 
+// Registered before `tempDir`, whose removal is also an `after` hook: hooks run in order, and on
+// Windows the folder cannot be removed while pi still has files in it open.
+after(async () => {
+  await harness?.close();
+  await server?.close();
+});
+
 const tmp = await tempDir('nullcode-subagents-');
 const requests: Req[] = [];
 let server: FakeServer;
@@ -76,10 +83,6 @@ before(async () => {
   await mkdir(project);
 });
 
-after(async () => {
-  await harness?.close();
-  await server?.close();
-});
 
 /** Next snapshot of a session that matches. */
 function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
