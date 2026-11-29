@@ -171,7 +171,7 @@ export function SubagentPanel({ s }: ViewProps): VNode {
   const send = async () => {
     const message = text.trim();
     if (!message || !o.id || !isLive(s) || !subs) return;
-    if (await subs.send(s, o.id, message, file)) setText('');
+    if (await subs.send(s, o.id, message)) setText('');
   };
   return html`<div class="sub-panel">
     <div class="sub-p-h">

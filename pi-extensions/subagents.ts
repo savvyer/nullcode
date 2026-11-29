@@ -11,9 +11,10 @@
  *   as a `nc-subagent-result` custom message that starts a turn when the caller is idle
  *   (`pi.sendMessage`, `triggerTurn`). The caller can write to a running subagent (it is steered
  *   into the running turn) or to a finished or stopped one (a new run with the whole history).
- * - A subagent is a session file like any other. Its call options are stored in it (a
- *   `nc-subagent` custom entry), its pi session is freed when a run ends, and writing to it later,
- *   after a restart too, opens the file again (`SessionManager.open`) with the same options.
+ * - A subagent is a session file like any other, named by the subagent's id (pi's session id) in
+ *   `<agent dir>/subagents/<session id>/`. Its call options are stored in it (a `nc-subagent`
+ *   custom entry), its pi session is freed when a run ends, and writing to it later, after a
+ *   restart too, finds the file (`SessionManager.findById`) and opens it with the same options.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
@@ -25,10 +26,12 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, Ses
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { isPathInside } from '../src/main/fs-util.ts';
+import { modelRef, parseModelRef } from '../src/shared/api.ts';
 import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { isRecord } from '../src/shared/guards.ts';
-import { messageText, THINKING_LEVELS, type ThinkingLevel } from '../src/shared/pi-types.ts';
+import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
 import {
   depthFromEnv,
   LIST_COMMAND,
@@ -54,7 +57,7 @@ import runtimeEnv from './runtime-env.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
-/** Custom entry in a subagent's session file with its id and call options. */
+/** Custom entry in a subagent's session file with its call options. */
 const CONFIG_ENTRY = 'nc-subagent';
 
 /** pi's `AgentSession`, as far as this extension uses it. */
@@ -89,14 +92,14 @@ interface Child {
   env: ChildEnv;
   /** The live pi session while it runs; null between runs. */
   session: ChildSession | null;
-  /** Opening the session again, while that is in progress. */
+  /** Its file, already read while finding it, for the next session to start from. */
+  loaded: SessionManager | null;
+  /** Opening the session, while that is in progress. */
   opening: Promise<ChildSession> | null;
   unsubscribe: (() => void) | null;
-  /** Whom a background result goes to. */
-  owner: ExtensionAPI;
   /** Assistant turns of the current run (for `maxTurns`). */
   runTurns: number;
-  /** Final reply of the last run. */
+  /** Final reply of the last run, clipped. */
   lastText: string;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -112,6 +115,8 @@ let starting = 0;
 let shutdowns = 0;
 /** The depth setting, read by the session's own instance. */
 let maxDepth = 0;
+/** The top-level session: where results of the subagents it started go. */
+let topPi: ExtensionAPI | null = null;
 /** Notify function of the top-level session (subagent sessions have no UI). */
 let publishNotify: ((message: string) => void) | null = null;
 
@@ -119,6 +124,17 @@ function running(): number {
   let n = starting;
   for (const c of children.values()) if (c.snapshot.status === 'running') n++;
   return n;
+}
+
+/** `<agent dir>/subagents`: every subagent file lives below it. */
+function subagentsRoot(): string {
+  const agentDir = process.env['PI_CODING_AGENT_DIR'];
+  if (!agentDir) throw new Error('PI_CODING_AGENT_DIR is not set');
+  return path.join(agentDir, 'subagents');
+}
+
+function envOf(ctx: ExtensionContext): ChildEnv {
+  return { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry };
 }
 
 /** Sends a snapshot now, or within `SNAPSHOT_INTERVAL_MS` when `now` is false. */
@@ -132,13 +148,10 @@ function publish(child: Child, now = false): void {
   publishNotify?.(eventMessage(SUBAGENT_CHANNEL, child.snapshot));
 }
 
-/** Text of the last assistant message of a session. */
+/** Text of the last assistant message, clipped to what the caller gets. */
 function lastAssistantText(messages: readonly unknown[]): string {
   const last = messages.findLast((m) => (m as { role: string }).role === 'assistant') as { content?: unknown } | undefined;
-  return messageText(last?.content);
-}
-
-function clip(text: string): string {
+  const text = messageText(last?.content);
   return text.length <= MAX_RESULT_CHARS ? text : `${text.slice(0, MAX_RESULT_CHARS)}\n\n[truncated: the full reply is in the subagent's session file]`;
 }
 
@@ -151,10 +164,8 @@ function resultText(child: Child): string {
   const s = child.snapshot;
   const head = `<subagent_result id="${s.id}" status="${s.status}"${s.partial ? ' partial="true"' : ''}>`;
   const body = s.status === 'error' ? `Error: ${s.error ?? 'unknown'}` : s.status === 'stopped' ? 'Stopped before it finished.' : child.lastText;
-  return `${head}\n${clip(body)}\n</subagent_result>`;
+  return `${head}\n${body}\n</subagent_result>`;
 }
-
-type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } };
 
 /** Adds an assistant message's usage to a snapshot. */
 function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
@@ -164,6 +175,27 @@ function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
   s.usage.cacheRead += usage.cacheRead;
   s.usage.cacheWrite += usage.cacheWrite;
   s.usage.cost += usage.cost.total;
+}
+
+/** A subagent record; its snapshot follows from its options. */
+function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<SubagentSnapshot, 'file' | 'status' | 'background' | 'startedAt'>): Child {
+  const snapshot: SubagentSnapshot = {
+    id,
+    parentId: config.parentId,
+    toolCallId: config.toolCallId,
+    depth: config.depth,
+    description: config.description,
+    model: config.model,
+    thinking: config.thinking,
+    partial: false,
+    turns: 0,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+    activity: null,
+    endedAt: null,
+    error: null,
+    ...init,
+  };
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, runTurns: 0, lastText: '', timer: null };
 }
 
 /** Folds a session event into the snapshot. */
@@ -199,19 +231,17 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
 
 /**
  * Creates the pi session of a subagent from its options.
- * @param sessionManager A new session in the subagents folder, or its file opened again.
  * @param id The subagent's id (nested subagents name it as their parent).
+ * @param sessionManager A new session in the subagents folder, or its file opened again.
  */
 async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessionManager: SessionManager): Promise<ChildSession> {
-  const agentDir = process.env['PI_CODING_AGENT_DIR'];
-  if (!agentDir) throw new Error('PI_CODING_AGENT_DIR is not set');
+  const agentDir = path.dirname(subagentsRoot());
   let model;
   if (config.model) {
-    const slash = config.model.indexOf('/');
-    model = slash > 0 ? env.registry.find(config.model.slice(0, slash), config.model.slice(slash + 1)) : undefined;
+    const ref = parseModelRef(config.model);
+    model = env.registry.find(ref.provider, ref.id);
     if (!model) throw new Error(`unknown model ${config.model}; use provider/id`);
   }
-  const nests = config.depth < maxDepth;
   const factories: InlineExtension[] = [
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
     { name: 'nullcode-checkpoints', factory: checkpoints },
@@ -238,7 +268,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
-    tools: nests ? [...config.tools, ...SUBAGENT_TOOLS] : config.tools,
+    tools: config.depth < maxDepth ? [...config.tools, ...SUBAGENT_TOOLS] : config.tools,
     resourceLoader: loader,
     settingsManager,
     sessionManager,
@@ -250,19 +280,11 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   return session;
 }
 
-/** Makes sure a subagent has a live pi session, opening its file again after an earlier run. */
-function ensureSession(child: Child): Promise<ChildSession> {
-  if (child.session) return Promise.resolve(child.session);
-  const file = child.snapshot.file;
-  if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
-  child.opening ??= openSession(child.snapshot.id, child.config, child.env, SessionManager.open(file))
-    .then((session) => {
-      child.session = session;
-      child.unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
-      return session;
-    })
-    .finally(() => { child.opening = null; });
-  return child.opening;
+/** Connects a live session to its subagent record; `release` undoes it. */
+function attach(child: Child, session: ChildSession): ChildSession {
+  child.session = session;
+  child.unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
+  return session;
 }
 
 /** Frees a subagent's pi session; its file and snapshot stay. */
@@ -273,11 +295,22 @@ function release(child: Child): void {
   child.session = null;
 }
 
+/** Makes sure a subagent has a live pi session, opening its file again after an earlier run. */
+function ensureSession(child: Child): Promise<ChildSession> {
+  if (child.session) return Promise.resolve(child.session);
+  const file = child.snapshot.file;
+  if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
+  const sessionManager = child.loaded ?? SessionManager.open(file);
+  child.loaded = null;
+  child.opening ??= openSession(child.snapshot.id, child.config, child.env, sessionManager)
+    .then((session) => attach(child, session))
+    .finally(() => { child.opening = null; });
+  return child.opening;
+}
+
 /**
  * Runs a subagent, settles its snapshot when the run ends and frees its session; a background
  * subagent then reports to its caller (a stopped one already did).
- * @param child The subagent.
- * @param text The prompt.
  */
 function startRun(child: Child, text: string): Promise<void> {
   const s = child.snapshot;
@@ -305,124 +338,119 @@ function startRun(child: Child, text: string): Promise<void> {
     s.endedAt = Date.now();
     release(child);
     publish(child, true);
-    if (s.status !== 'stopped' && s.background) notifyOwner(child, true);
+    if (s.status !== 'stopped' && s.background) void notifyOwner(child, true);
   })();
 }
 
-/**
- * Hands a background subagent's result to its caller as a message.
- * @param wake Start a turn when the caller is idle (a stopped subagent only leaves a note).
- */
-function notifyOwner(child: Child, wake: boolean): void {
-  const s = child.snapshot;
-  const message = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
-  const parent = s.parentId ? children.get(s.parentId) : undefined;
-  if (!parent) {
-    // The session itself, or (for a subagent continued from its file) whoever continued it.
-    child.owner.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
-    return;
-  }
-  if (parent.snapshot.status === 'stopped') return;
-  if (parent.session) {
-    void parent.session.sendCustomMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
-    return;
-  }
-  // A finished parent subagent continues through `startRun`, so its run is tracked and its own
-  // reply goes on up; a note that should not wake it is dropped.
-  if (wake) {
-    parent.snapshot.background = true;
-    void startRun(parent, resultText(child));
-  }
+/** A new run of a finished or stopped subagent; it reports back, since nobody waits on a tool call for it. */
+function continueRun(child: Child, text: string): void {
+  child.snapshot.background = true;
+  void startRun(child, text);
 }
 
-/** Stops a subagent's current run; it can be continued later. */
-async function stopChild(child: Child): Promise<void> {
+/**
+ * Hands a background subagent's result to whoever started it: the session, or its parent
+ * subagent, which is found again from its file if needed.
+ * @param wake Start a turn when the caller is idle (a stopped subagent only leaves a note).
+ */
+async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   const s = child.snapshot;
-  if (s.status !== 'running') return;
+  const message = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
+  if (!s.parentId) {
+    topPi?.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
+    return;
+  }
+  const parent = children.get(s.parentId) ?? (s.file ? loadChild(s.parentId, path.dirname(s.file), child.env) : null);
+  if (!parent) return;
+  if (parent.snapshot.status === 'running') {
+    // A parent run that is still opening its file has its session a moment later.
+    await (await ensureSession(parent)).sendCustomMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
+    return;
+  }
+  // A finished parent continues through `startRun`, so its run is tracked and its own reply goes
+  // on up. A stopped parent stays stopped, and a note that should not wake anyone is dropped.
+  if (wake && parent.snapshot.status !== 'stopped') continueRun(parent, resultText(child));
+}
+
+/** Marks a subagent's run stopped and reports it at once. */
+function markStopped(child: Child): void {
+  const s = child.snapshot;
   s.status = 'stopped';
   s.activity = null;
   s.endedAt = Date.now();
   publish(child, true);
+}
+
+/** Stops a subagent's current run; it can be continued later. */
+async function stopChild(child: Child): Promise<void> {
+  if (child.snapshot.status !== 'running') return;
+  markStopped(child);
   // Its own subagents report to it, so they stop with it.
-  for (const c of [...children.values()]) if (c.snapshot.parentId === s.id) await stopChild(c);
+  for (const c of [...children.values()]) if (c.snapshot.parentId === child.snapshot.id) await stopChild(c);
   await child.session?.abort();
-  if (s.background) notifyOwner(child, false);
+  if (child.snapshot.background) void notifyOwner(child, false);
 }
 
 /**
- * Finds a subagent: in memory, or from its session file, located through the `subagent` tool
- * result in the caller's session (forks and clones copy it) or given by the main process.
- * @returns The subagent, or null when there is no such subagent.
+ * Reads a subagent from its session file into memory.
+ * @param dir Subagents folder of the session tree it belongs to.
+ * @param file Where it is, when known; otherwise it is found by id in `dir`.
+ * @returns The subagent, or null when there is no readable file with its options.
  */
-async function findChild(id: string, ctx: ExtensionContext, owner: ExtensionAPI, file?: string): Promise<Child | null> {
-  const known = children.get(id);
-  if (known) return known;
-  file ??= fileOf(id, ctx);
-  if (!file) return null;
-  const sessionManager = SessionManager.open(file);
-  const entries = sessionManager.getEntries();
-  const stored = entries.find((e) => e.type === 'custom' && (e as { customType?: string }).customType === CONFIG_ENTRY) as { data?: { id?: unknown; config?: ChildConfig } } | undefined;
-  if (stored?.data?.id !== id || !stored.data.config) return null;
-  const config = stored.data.config;
-  const snapshot: SubagentSnapshot = {
-    id,
-    parentId: config.parentId,
-    toolCallId: config.toolCallId,
-    depth: config.depth,
-    description: config.description,
-    background: true,
-    status: 'idle',
-    partial: false,
-    file,
-    model: config.model,
-    thinking: config.thinking,
-    turns: 0,
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
-    activity: null,
-    startedAt: Date.parse((entries[0] as { timestamp?: string } | undefined)?.timestamp ?? '') || Date.now(),
-    endedAt: null,
-    error: null,
-  };
-  const messages = entries.flatMap((e) => (e.type === 'message' ? [(e as { message: unknown }).message] : []));
-  for (const m of messages as Array<{ role: string; usage?: Usage }>) {
-    if (m.role !== 'assistant') continue;
-    snapshot.turns++;
-    addUsage(snapshot, m.usage);
+function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
+  const found = file ?? SessionManager.findById(env.cwd, id, dir);
+  if (!found || !isPathInside(subagentsRoot(), found)) return null;
+  let sessionManager: SessionManager;
+  try {
+    sessionManager = SessionManager.open(found);
+  } catch {
+    return null;
   }
-  const child: Child = {
-    snapshot,
-    config,
-    env: { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry },
-    session: null,
-    opening: null,
-    unsubscribe: null,
-    owner,
-    runTurns: 0,
-    lastText: lastAssistantText(messages),
-    timer: null,
-  };
+  const stored = sessionManager.getEntries().find((e) => e.type === 'custom' && e.customType === CONFIG_ENTRY);
+  const data = stored?.type === 'custom' && isRecord(stored.data) ? stored.data : null;
+  if (!data || sessionManager.getSessionId() !== id) return null;
+  const header = sessionManager.getHeader();
+  const child = newChild(id, data as unknown as ChildConfig, env, { file: found, status: 'idle', background: true, startedAt: Date.parse(header?.timestamp ?? '') || Date.now() });
+  const messages = sessionManager.buildSessionContext().messages;
+  for (const m of messages) {
+    if (m.role !== 'assistant') continue;
+    child.snapshot.turns++;
+    addUsage(child.snapshot, m.usage as Usage);
+  }
+  child.lastText = lastAssistantText(messages);
+  child.loaded = sessionManager;
   children.set(id, child);
   return child;
 }
 
-/** The session file of a subagent the caller started, from its `subagent` tool result. */
+/**
+ * Finds a subagent the caller started: in memory, or from its file, by id in the caller's
+ * subagents folder or (in a fork or clone, whose folder is new) through its `subagent` tool result.
+ */
+function findChild(id: string, ctx: ExtensionContext, dir: string): Child | null {
+  const known = children.get(id);
+  if (known) return known;
+  const env = envOf(ctx);
+  return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
+}
+
+/** The session file of a subagent, from the caller's `subagent` tool result. */
 function fileOf(id: string, ctx: ExtensionContext): string | undefined {
   for (const e of ctx.sessionManager.getEntries()) {
-    if (e.type !== 'message') continue;
-    const m = (e as { message: { role: string; toolName?: string; details?: unknown } }).message;
-    if (m.role !== 'toolResult' || m.toolName !== SUBAGENT_TOOL || !isRecord(m.details)) continue;
-    if (m.details['id'] === id && typeof m.details['file'] === 'string') return m.details['file'];
+    if (e.type !== 'message' || e.message.role !== 'toolResult' || e.message.toolName !== SUBAGENT_TOOL) continue;
+    const details = e.message.details;
+    if (isRecord(details) && details['id'] === id && typeof details['file'] === 'string') return details['file'];
   }
   return undefined;
 }
 
 /**
  * Writes to a subagent: into its running turn, or as a new run of a finished or stopped one.
- * @param file Its session file, when the caller knows it (the main process does).
+ * @param dir Subagents folder of the caller's session tree.
  * @returns How the message was delivered, or an error.
  */
-async function sendTo(id: string, message: string, ctx: ExtensionContext, owner: ExtensionAPI, file?: string): Promise<{ ok: true; how: 'steered' | 'resumed'; child: Child } | SubagentErrorReply> {
-  const child = await findChild(id, ctx, owner, file);
+async function sendTo(id: string, message: string, ctx: ExtensionContext, dir: string): Promise<{ ok: true; how: 'steered' | 'resumed'; child: Child } | SubagentErrorReply> {
+  const child = findChild(id, ctx, dir);
   if (!child) return { ok: false, code: 'not-found', message: `no subagent ${id}` };
   if (child.snapshot.status === 'running') {
     // A run that is still opening its file has its session a moment later.
@@ -430,9 +458,7 @@ async function sendTo(id: string, message: string, ctx: ExtensionContext, owner:
     return { ok: true, how: 'steered', child };
   }
   if (running() >= MAX_RUNNING_SUBAGENTS) return { ok: false, code: 'limit', message: `${MAX_RUNNING_SUBAGENTS} subagents are already running` };
-  // A continued run always reports back like a background one: its caller is not waiting on a tool call.
-  child.snapshot.background = true;
-  void startRun(child, message);
+  continueRun(child, message);
   return { ok: true, how: 'resumed', child };
 }
 
@@ -520,7 +546,7 @@ interface Level {
   depth: number;
   /** The subagent this instance belongs to. */
   parentId: string | null;
-  /** Folder of subagent session files; null for the session's own instance (named after its session). */
+  /** Folder of the tree's subagent files; null for the session's own instance (named after its session). */
   dir: string | null;
 }
 
@@ -534,18 +560,16 @@ export function createSubagents(level: Level): ExtensionFactory {
     // `/command` sent with RPC `prompt` would reach the model as text); tools only below the depth limit.
     const canSpawn = level.depth < maxDepth;
     if (!canSpawn && level.depth > 0) return;
+    const dirOf = (ctx: ExtensionContext) => level.dir ?? path.join(subagentsRoot(), ctx.sessionManager.getSessionId());
 
     async function spawn(params: SpawnParams, toolCallId: string, ctx: ExtensionContext): Promise<Child> {
-      const agentDir = process.env['PI_CODING_AGENT_DIR'];
-      if (!agentDir) throw new Error('PI_CODING_AGENT_DIR is not set');
       const id = `sa-${randomBytes(5).toString('hex')}`;
-      const model = params.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null);
       const config: ChildConfig = {
         depth: level.depth + 1,
         parentId: level.parentId,
         toolCallId,
         description: params.description ?? params.prompt.slice(0, 80),
-        model,
+        model: params.model ?? (ctx.model ? modelRef(ctx.model.provider, ctx.model.id) : null),
         thinking: params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
         tools: (params.tools ?? pi.getActiveTools()).filter((name) => !SUBAGENT_TOOLS.includes(name)),
         contextFiles: params.contextFiles !== false,
@@ -553,32 +577,13 @@ export function createSubagents(level: Level): ExtensionFactory {
         systemPrompt: params.systemPrompt ?? null,
         maxTurns: params.maxTurns ?? null,
       };
-      const env: ChildEnv = { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry };
-      const dir = level.dir ?? path.join(agentDir, 'subagents', ctx.sessionManager.getSessionId());
-      const session = await openSession(id, config, env, SessionManager.create(ctx.cwd, dir));
+      const env = envOf(ctx);
+      // The session id is the subagent's id, so `SessionManager.findById` finds its file later.
+      const session = await openSession(id, config, env, SessionManager.create(ctx.cwd, dirOf(ctx), { id }));
       // Not part of the model's context; read back when the subagent is continued from its file.
-      session.sessionManager.appendCustomEntry(CONFIG_ENTRY, { id, config });
-      const snapshot: SubagentSnapshot = {
-        id,
-        parentId: config.parentId,
-        toolCallId,
-        depth: config.depth,
-        description: config.description,
-        background: params.background !== false,
-        status: 'running',
-        partial: false,
-        file: session.sessionFile ?? null,
-        model: session.model ? `${session.model.provider}/${session.model.id}` : null,
-        thinking: session.thinkingLevel,
-        turns: 0,
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
-        activity: null,
-        startedAt: Date.now(),
-        endedAt: null,
-        error: null,
-      };
-      const child: Child = { snapshot, config, env, session, opening: null, unsubscribe: null, owner: pi, runTurns: 0, lastText: '', timer: null };
-      child.unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
+      session.sessionManager.appendCustomEntry(CONFIG_ENTRY, config);
+      const child = newChild(id, config, env, { file: session.sessionFile ?? null, status: 'running', background: params.background !== false, startedAt: Date.now() });
+      attach(child, session);
       children.set(id, child);
       return child;
     }
@@ -631,7 +636,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         parameters: SEND_PARAMS as never,
         async execute(_toolCallId, raw, _signal, _onUpdate, ctx) {
           const { id, message } = raw as { id: string; message: string };
-          const result = await sendTo(id, message, ctx, pi);
+          const result = await sendTo(id, message, ctx, dirOf(ctx));
           if (!result.ok) throw new Error(result.message);
           return textResult(result.how === 'steered' ? `Delivered to running subagent ${id}.` : `Subagent ${id} continues; its reply will arrive as a message.`, { id });
         },
@@ -660,12 +665,8 @@ export function createSubagents(level: Level): ExtensionFactory {
     pi.on('session_shutdown', async () => {
       shutdowns++;
       for (const child of children.values()) {
-        const s = child.snapshot;
-        if (s.status === 'running') {
-          s.status = 'stopped';
-          s.activity = null;
-          s.endedAt = Date.now();
-          publish(child, true);
+        if (child.snapshot.status === 'running') {
+          markStopped(child);
           await child.session?.abort();
         }
         if (child.timer) clearTimeout(child.timer);
@@ -676,7 +677,8 @@ export function createSubagents(level: Level): ExtensionFactory {
       publishNotify = null;
     });
 
-    // The session's own instance: snapshots and the card commands of the main process.
+    // The session's own instance: results, snapshots and the card commands of the main process.
+    topPi = pi;
     pi.on('session_start', (_event, ctx) => {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
     });
@@ -716,16 +718,13 @@ export function createSubagents(level: Level): ExtensionFactory {
         } catch {
           return reply(ctx, nonce, invalid('malformed argument'));
         }
-        const r: { id?: unknown; message?: unknown; file?: unknown } = isRecord(request) ? request : {};
-        if (typeof r.id !== 'string' || !SUBAGENT_ID.test(r.id) || typeof r.message !== 'string' || !r.message.trim() || (r.file !== undefined && typeof r.file !== 'string')) return reply(ctx, nonce, invalid('expected { id, message, file? }'));
-        const agentDir = process.env['PI_CODING_AGENT_DIR'] ?? '';
-        // The main process checked the path too; a file outside the subagents folder is never opened.
-        const file = typeof r.file === 'string' && path.resolve(r.file).startsWith(path.join(agentDir, 'subagents') + path.sep) ? r.file : undefined;
+        const r: { id?: unknown; message?: unknown } = isRecord(request) ? request : {};
+        if (typeof r.id !== 'string' || !SUBAGENT_ID.test(r.id) || typeof r.message !== 'string' || !r.message.trim()) return reply(ctx, nonce, invalid('expected { id, message }'));
         try {
-          const result = await sendTo(r.id, r.message, ctx, pi, file);
+          const result = await sendTo(r.id, r.message, ctx, dirOf(ctx));
           reply(ctx, nonce, result.ok ? { ok: true, snapshot: result.child.snapshot } : result);
         } catch (error) {
-          reply(ctx, nonce, { ok: false, code: 'not-found', message: errorMessage(error) });
+          reply(ctx, nonce, { ok: false, code: 'failed', message: errorMessage(error) });
         }
       },
     });

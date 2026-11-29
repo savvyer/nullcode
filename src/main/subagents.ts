@@ -19,7 +19,7 @@ import { unwrap } from './sessions/service.ts';
 
 const REPLY_CODES: Record<SubagentErrorReply['code'], AppErrorCode> = {
   'not-found': 'not-found',
-  stopped: 'conflict',
+  failed: 'pi-error',
   'invalid-argument': 'invalid-argument',
   limit: 'busy',
 };
@@ -41,10 +41,11 @@ export class SubagentService {
     this.#ensure = ensure;
   }
 
-  /** Whether a path is a subagent session file (inside the subagents folder). */
-  #isSubagentFile(file: string): boolean {
+  /** The resolved path of a subagent session file; throws for any other path. */
+  #subagentFile(file: string): string {
     const resolved = path.resolve(file);
-    return resolved.endsWith('.jsonl') && isPathInside(this.#root, resolved);
+    if (!resolved.endsWith('.jsonl') || !isPathInside(this.#root, resolved)) throw new AppFailure('invalid-argument', 'not a subagent session file');
+    return resolved;
   }
 
   async #call<T extends { ok: true }>(proc: PiProcess, command: string, args: string[] = []): Promise<T> {
@@ -66,7 +67,7 @@ export class SubagentService {
   }
 
   /**
-   * Stops a subagent; it cannot be continued afterwards.
+   * Stops a subagent's current run; it can be continued with `send`.
    * @param sessionId Session id.
    * @param id Subagent id.
    */
@@ -78,16 +79,15 @@ export class SubagentService {
 
   /**
    * Writes to a subagent from its card: into its running turn, or as a new run of a finished or
-   * stopped one, continued from its file when the session's pi has started since.
+   * stopped one, which the extension finds by its id and continues from its file (after the
+   * session's pi has started again too).
    * @param sessionId Session id.
    * @param id Subagent id.
    * @param message The user's text.
-   * @param file Its session file, when the card knows it.
    */
-  async send(sessionId: string, id: string, message: string, file?: string): Promise<SubagentSnapshot> {
-    if (file !== undefined && !this.#isSubagentFile(file)) throw new AppFailure('invalid-argument', 'not a subagent session file');
+  async send(sessionId: string, id: string, message: string): Promise<SubagentSnapshot> {
     const proc = await this.#ensure(sessionId);
-    return this.#action(proc, SEND_COMMAND, encodeArg(file ? { id, message, file } : { id, message }));
+    return this.#action(proc, SEND_COMMAND, encodeArg({ id, message }));
   }
 
   /**
@@ -98,8 +98,7 @@ export class SubagentService {
    * @returns The entries and the offset to continue from.
    */
   async entries(file: string, from: number): Promise<{ entries: SessionEntry[]; next: number }> {
-    if (!this.#isSubagentFile(file)) throw new AppFailure('invalid-argument', 'not a subagent session file');
-    const resolved = path.resolve(file);
+    const resolved = this.#subagentFile(file);
     const entries: SessionEntry[] = [];
     let next: number;
     try {

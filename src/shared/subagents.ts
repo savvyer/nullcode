@@ -82,8 +82,6 @@ export interface SubagentSnapshot {
 export interface SendRequest {
   id: string;
   message: string;
-  /** Its session file, when known: lets a subagent from an earlier pi process continue. */
-  file?: string;
 }
 
 /** Reply of the list command. */
@@ -93,7 +91,8 @@ export type ActionReply = { ok: true; snapshot: SubagentSnapshot } | SubagentErr
 /** Failure reply. */
 export interface SubagentErrorReply {
   ok: false;
-  code: 'not-found' | 'stopped' | 'invalid-argument' | 'limit';
+  /** `failed`: the subagent could not be opened or written to. */
+  code: 'not-found' | 'failed' | 'invalid-argument' | 'limit';
   message: string;
 }
 

@@ -415,7 +415,7 @@ export interface CallMap {
   /** Stops a subagent's current run. */
   'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
   /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
-  'subagents.send': { arg: { sessionId: string; id: string; message: string; file?: string }; result: SubagentSnapshot };
+  'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
   /** Entries of a subagent's session file (under `<agent dir>/subagents/`) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
 }

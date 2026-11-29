@@ -95,6 +95,16 @@ async function until(check: () => boolean, what: string): Promise<void> {
 
 type Msg = { role: string; content: unknown };
 const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
+/** Whether a subagent request after `since` ended with `text`. */
+const childGot = (text: string, since: number) => requests.slice(since).some((r) => r.who === 'child' && r.users.at(-1) === text);
+
+/** Kills a session's pi and waits for the crash report. */
+async function killPi(sessionId: string): Promise<void> {
+  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
+  harness.service.processOf(sessionId)!.child.kill('SIGKILL');
+  await crashed;
+}
+
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
@@ -164,8 +174,9 @@ test('subagent session files stay out of the session list and are readable for t
   assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
   assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));
   await harness.index.refresh();
-  const childSessionId = /_([0-9a-f-]{36})\.jsonl$/.exec(listed!.file!)?.[1];
-  assert.ok(childSessionId);
+  // The subagent's id is its pi session id, which names its file.
+  const childSessionId = /_(sa-[0-9a-f]+)\.jsonl$/.exec(listed!.file!)?.[1];
+  assert.equal(childSessionId, bgId);
   assert.ok(harness.service.list().some((s) => s.id === bgSession));
   assert.ok(!harness.service.list().some((s) => s.id === childSessionId), 'the subagent session is not listed');
   assert.deepEqual(await readdir(path.join(harness.paths.subagentsDir, bgSession)), [path.basename(listed!.file!)]);
@@ -189,22 +200,18 @@ test('the card continues a finished subagent, and a stopped one too', async () =
   const continued = snapshot(opened.sessionId, (x) => x.id === id && x.status === 'idle');
   await subagents.send(opened.sessionId, id, 'CONTINUE after stop');
   await continued;
-  await until(() => requests.some((r) => r.who === 'child' && r.users.at(-1) === 'CONTINUE after stop'), 'the continued run');
+  await until(() => childGot('CONTINUE after stop', 0), 'the continued run');
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
 });
 
 test('a subagent continues from its file after its pi process is gone, from the card and from the model', async () => {
-  const [listed] = await subagents.list(bgSession);
-  const file = listed!.file!;
-  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === bgSession);
-  harness.service.processOf(bgSession)!.child.kill('SIGKILL');
-  await crashed;
+  await killPi(bgSession);
   assert.deepEqual(await subagents.list(bgSession), [], 'nothing in memory without pi');
 
   // The card: starts pi again, which opens the subagent's file with its stored options.
   const before = requests.length;
-  await subagents.send(bgSession, bgId, 'AFTER restart', file);
-  await until(() => requests.slice(before).some((r) => r.who === 'child' && r.users.at(-1) === 'AFTER restart'), 'the continued run');
+  await subagents.send(bgSession, bgId, 'AFTER restart');
+  await until(() => childGot('AFTER restart', before), 'the continued run');
   const child = requests.slice(before).find((r) => r.who === 'child')!;
   assert.ok(child.users.includes('CHILD_HOLD do the thing') && child.users.includes('UPDATE: use port 8080'), 'the whole history is back');
   assert.ok(!child.tools.some((t) => t.startsWith('subagent')), 'stored options: still no subagent tools');
@@ -212,12 +219,10 @@ test('a subagent continues from its file after its pi process is gone, from the 
   await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('AFTER restart'))), 'the result in the session');
 
   // The model: finds the file through its own subagent tool result.
-  const crashed2 = harness.service.waitFor('pi.crashed', (p) => p.sessionId === bgSession);
-  harness.service.processOf(bgSession)!.child.kill('SIGKILL');
-  await crashed2;
+  await killPi(bgSession);
   const before2 = requests.length;
   await harness.service.prompt(bgSession, 'UPDATE: from the model after restart', []);
-  await until(() => requests.slice(before2).some((r) => r.who === 'child' && r.users.at(-1) === 'UPDATE: from the model after restart'), 'the model-continued run');
+  await until(() => childGot('UPDATE: from the model after restart', before2), 'the model-continued run');
   await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before2).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the model after restart'))), 'its result in the session');
   await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
 });
