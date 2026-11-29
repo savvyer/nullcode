@@ -23,6 +23,7 @@ import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory,
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { errorMessage } from '../src/shared/errors.ts';
+import { isRecord } from '../src/shared/guards.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel } from '../src/shared/pi-types.ts';
 import {
@@ -508,6 +509,8 @@ export function createSubagents(level: Level): ExtensionFactory {
         child.release();
       }
       children.clear();
+      // Runs that end after this would notify through the ended session's context.
+      publishNotify = null;
     });
 
     // The session's own instance: snapshots and the card commands of the main process.
@@ -550,7 +553,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         } catch {
           return reply(ctx, nonce, invalid('malformed argument'));
         }
-        const r = request as { id?: unknown; message?: unknown };
+        const r: { id?: unknown; message?: unknown } = isRecord(request) ? request : {};
         if (typeof r.id !== 'string' || !SUBAGENT_ID.test(r.id) || typeof r.message !== 'string' || !r.message.trim()) return reply(ctx, nonce, invalid('expected { id, message }'));
         const result = await sendTo(r.id, r.message);
         reply(ctx, nonce, result.ok ? { ok: true, snapshot: result.child.snapshot } : result);
