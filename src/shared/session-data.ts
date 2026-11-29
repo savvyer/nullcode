@@ -16,6 +16,8 @@
 
 /** Environment variable naming the folder for pi's extensions. */
 export const SESSIONS_DIR_ENV = 'NULLCODE_SESSIONS_DIR';
+/** Environment variable naming `<userData>/worktrees`, where the subagents extension makes subagent worktrees (src/main/worktrees.ts). */
+export const WORKTREES_DIR_ENV = 'NULLCODE_WORKTREES_DIR';
 
 /** A session id as a folder name: never `.`, `..` or a path. */
 export const SESSION_DIR_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;

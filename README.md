@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"; it keeps the web tools), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, web search and page reading (through Exa), the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch), context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"; it keeps the web tools), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, web search and page reading (through Exa), the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch) and for subagents that edit files, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -74,7 +74,7 @@ nullcode aims for privacy: no telemetry, no analytics and no background requests
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
 - [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
-- [todo.md](todo.md): features deferred past the first version (worktrees for subagents, MCP, built-in browser, sandbox, subscriptions, project memory).
+- [todo.md](todo.md): features deferred past the first version (MCP, built-in browser, sandbox, subscriptions, project memory).
 
 ## License
 

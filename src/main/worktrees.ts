@@ -26,13 +26,16 @@ export interface WorktreeRef extends SessionWorktree {
   project: string;
   /** Top level of that checkout. */
   repo: string;
+  /** A subagent's worktree: the top-level session it belongs to; null for a session's own worktree. */
+  owner: string | null;
 }
 
 /** `<name>.json` next to a worktree. */
-interface WorktreeRecord { repo: string; branch: string }
+interface WorktreeRecord { repo: string; branch: string; owner?: string }
 
 function parseRecord(value: unknown): WorktreeRecord | null {
-  return isRecord(value) && typeof value['repo'] === 'string' && path.isAbsolute(value['repo']) && typeof value['branch'] === 'string' ? { repo: value['repo'], branch: value['branch'] } : null;
+  if (!isRecord(value) || typeof value['repo'] !== 'string' || !path.isAbsolute(value['repo']) || typeof value['branch'] !== 'string') return null;
+  return { repo: value['repo'], branch: value['branch'], ...(typeof value['owner'] === 'string' ? { owner: value['owner'] } : {}) };
 }
 
 /** The worktrees folder of the app's data. */
@@ -66,7 +69,7 @@ export class WorktreeStore {
       this.#records.set(name, record);
     }
     if (!record) return null;
-    return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch };
+    return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner ?? null };
   }
 
   /** The folder a cwd's sessions are listed under: its project for a worktree, else the cwd. */
@@ -79,17 +82,18 @@ export class WorktreeStore {
    * @param cwd The project folder (realpath), the checkout's top level or a folder inside it.
    * @param repo The checkout's top level (`GitInfo.root`).
    * @param name From `worktreeName`.
-   * @param base Branch to start from (the default branch), else the current HEAD.
+   * @param base Branch to start from (the default branch), else the checkout's current HEAD.
+   * @param owner For a subagent's worktree: the top-level session it belongs to.
    * @returns The new cwd: the project folder's counterpart inside the worktree.
    */
-  async add(cwd: string, repo: string, name: string, base: string | null): Promise<string> {
+  async add(cwd: string, repo: string, name: string, base: string | null, owner?: string): Promise<string> {
     if (!NAME.test(name)) throw new Error(`invalid worktree name ${name}`);
     const root = path.join(this.#dir, name);
     if (existsSync(root) || existsSync(this.#record(name))) throw new Error(`worktree ${name} already exists`);
     const branch = WORKTREE_BRANCH_PREFIX + name;
     await mkdir(this.#dir, { recursive: true });
     // The record first: a session must never run in a worktree its project cannot be found for.
-    const record: WorktreeRecord = { repo, branch };
+    const record: WorktreeRecord = owner ? { repo, branch, owner } : { repo, branch };
     await writeFileAtomic(this.#record(name), JSON.stringify(record));
     this.#records.set(name, record);
     try {
@@ -102,7 +106,7 @@ export class WorktreeStore {
     const next = path.join(root, path.relative(repo, cwd));
     // A project subfolder that exists only on the current branch has no counterpart in a worktree made from the default one.
     if (!existsSync(next)) {
-      await this.remove({ project: cwd, repo, root, branch });
+      await this.remove({ project: cwd, repo, root, branch, owner: owner ?? null });
       throw new Error(`${path.relative(repo, cwd)} does not exist on ${base ?? 'HEAD'}`);
     }
     return next;

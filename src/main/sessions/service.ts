@@ -14,7 +14,8 @@
  * worktree of its own. The process restarts there with the same `--session-id` before the prompt,
  * so the session file is written with the worktree as its cwd. Deleting the last session of a
  * worktree removes it with its branch, in any state (`WorktreeStore.remove`); `sweepWorktrees` does
- * the same at startup for worktrees no session uses.
+ * the same at startup for worktrees no session uses. A subagent's worktree (pi-extensions/subagents.ts)
+ * belongs to its top-level session and goes with it.
  *
  * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
  * session wait for it rather than reach a process that is stopping.
@@ -55,7 +56,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string };
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string; worktreesDir: string };
   /** Session worktrees in `<userData>/worktrees`. */
   worktrees: WorktreeStore;
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
@@ -297,6 +298,8 @@ export class SessionService extends Emitter<EventMap> {
     const gone = new Set(sessionIds);
     const inUse = new Set(this.list().filter((s) => !gone.has(s.id)).flatMap((s) => [pathKey(s.cwd), ...(s.worktree ? [pathKey(s.worktree.root)] : [])]));
     const owned = new Map(results.flatMap((r) => (r.owned && !inUse.has(pathKey(r.owned.root)) ? [[pathKey(r.owned.root), r.owned] as const] : [])));
+    // Subagent worktrees first: one made from the session's own worktree runs its git there.
+    await this.#removeWorktrees((await this.#d.worktrees.all()).filter((ref) => ref.owner !== null && gone.has(ref.owner)));
     await Promise.all([...owned.values()].map(async ({ root, worktree }) => {
       if (!worktree) return rm(root, { recursive: true, force: true });
       const refused = await this.#d.worktrees.remove(worktree);
@@ -312,9 +315,18 @@ export class SessionService extends Emitter<EventMap> {
    */
   async sweepWorktrees(): Promise<void> {
     const all = await this.#d.worktrees.all();
-    const inUse = new Set(this.list().flatMap((s) => (s.worktree ? [pathKey(s.worktree.root)] : [])));
-    for (const ref of all) {
-      if (inUse.has(pathKey(ref.root))) continue;
+    const sessions = this.list();
+    const ids = new Set(sessions.map((s) => s.id));
+    const inUse = new Set(sessions.flatMap((s) => (s.worktree ? [pathKey(s.worktree.root)] : [])));
+    const unused = all.filter((ref) => (ref.owner !== null ? !ids.has(ref.owner) : !inUse.has(pathKey(ref.root))));
+    // Subagent worktrees first: one made from a session's worktree runs its git there.
+    await this.#removeWorktrees(unused.filter((ref) => ref.owner !== null));
+    await this.#removeWorktrees(unused.filter((ref) => ref.owner === null));
+  }
+
+  /** Removes worktrees one after another (they may share a repository), logging what git refused. */
+  async #removeWorktrees(refs: readonly WorktreeRef[]): Promise<void> {
+    for (const ref of refs) {
       const refused = await this.#d.worktrees.remove(ref);
       if (refused) console.error(`nullcode: removing worktree ${ref.root}: ${refused}`);
     }
@@ -642,6 +654,7 @@ export class SessionService extends Emitter<EventMap> {
       base: this.#d.baseEnv,
       agentDir: this.#d.paths.agentDir,
       sessionsDir: this.#d.paths.sessionsDir,
+      worktreesDir: this.#d.paths.worktreesDir,
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,

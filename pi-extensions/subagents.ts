@@ -24,6 +24,9 @@
  *   Agent setting `webTools` is on.
  * - A subagent trusts the project exactly when its caller does (`ctx.isProjectTrusted()`);
  *   `SettingsManager.create` would otherwise trust it.
+ * - `worktree: true` runs it in its own git worktree (src/main/worktrees.ts), made from the
+ *   caller's last commit on a new `nullcode/` branch; the caller merges that branch. The worktree
+ *   belongs to the top-level session and is removed with it.
  */
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
@@ -35,7 +38,9 @@ import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { isRecord } from '../src/shared/guards.ts';
 import { subagentsDir } from '../src/main/session-paths.ts';
-import { requireEnv, sessionsDirFromEnv } from './env.ts';
+import { requireEnv, sessionsDirFromEnv, worktreesDirFromEnv } from './env.ts';
+import { gitInfo, WorktreeStore } from '../src/main/worktrees.ts';
+import { worktreeName } from '../src/shared/worktrees.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -84,7 +89,12 @@ interface ChildConfig {
   skills: boolean;
   systemPrompt: string | null;
   maxTurns: number | null;
+  /** Its own git worktree (`worktree: true`); absent in files of older versions. */
+  worktree?: ChildWorktree | null;
 }
+
+/** A subagent's worktree: where it works, and the branch its caller merges. */
+interface ChildWorktree { cwd: string; branch: string }
 
 /** Where a subagent runs: what its caller's context provides. */
 interface ChildEnv {
@@ -171,7 +181,9 @@ function resultText(child: Child): string {
   const s = child.snapshot;
   const head = `<subagent_result id="${s.id}" status="${s.status}"${s.partial ? ' partial="true"' : ''}>`;
   const body = s.status === 'error' ? `Error: ${s.error ?? 'unknown'}` : s.status === 'stopped' ? 'Stopped before it finished.' : child.lastText;
-  return `${head}\n${body}\n</subagent_result>`;
+  const tree = child.config.worktree;
+  const where = tree ? `\n[It worked in its own worktree ${tree.cwd}, on the branch ${tree.branch}: its commits reach your checkout only when you merge that branch.]` : '';
+  return `${head}\n${body}${where}\n</subagent_result>`;
 }
 
 /** Adds an assistant message's usage to a snapshot. */
@@ -257,9 +269,11 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-web', factory: web },
   ];
   if (config.tools.includes('codemode')) factories.push(createCodemodeExtension());
-  const settingsManager = SettingsManager.create(env.cwd, agentDir, { projectTrusted: env.trusted });
+  const cwd = config.worktree?.cwd ?? env.cwd;
+  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: env.trusted });
+  const prompts = [CHILD_PROMPT, ...(config.worktree ? [worktreeNote(config.worktree)] : []), ...(config.systemPrompt ? [config.systemPrompt] : [])];
   const loader = new DefaultResourceLoader({
-    cwd: env.cwd,
+    cwd,
     agentDir,
     settingsManager,
     noExtensions: true,
@@ -268,12 +282,12 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     noContextFiles: !config.contextFiles,
     noPromptTemplates: true,
     noThemes: true,
-    appendSystemPrompt: config.systemPrompt ? [CHILD_PROMPT, config.systemPrompt] : [CHILD_PROMPT],
+    appendSystemPrompt: prompts,
   });
   const generation = shutdowns;
   await loader.reload();
   const { session } = await createAgentSession({
-    cwd: env.cwd,
+    cwd,
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
@@ -504,6 +518,25 @@ const SPAWN_GUIDELINES = [
   'Leave the subagent model and thinking options unset unless the user or a skill asks for them.',
 ];
 
+/** What a subagent in its own worktree is told, after `CHILD_PROMPT`. */
+function worktreeNote(tree: ChildWorktree): string {
+  return `You work in a git worktree of your own: ${tree.cwd}, on the branch ${tree.branch}, made from your caller's last commit so that your edits do not touch the files of other agents. Commit your work on this branch before your final reply; your caller merges it.`;
+}
+
+/**
+ * Makes a subagent's worktree from the caller's checkout (its HEAD, so uncommitted changes are not in it).
+ * @param cwd The caller's working folder.
+ * @param label Names the worktree (`worktreeName`).
+ * @param owner The top-level session, with which it is removed.
+ */
+async function makeWorktree(cwd: string, label: string, owner: string): Promise<ChildWorktree> {
+  const git = await gitInfo(cwd);
+  if (!git.root || !git.hasCommits) throw new Error('worktree: true needs a git repository with at least one commit; start the subagent without it.');
+  const store = new WorktreeStore(worktreesDirFromEnv());
+  const next = await store.add(cwd, git.root, worktreeName(label, randomBytes(3).toString('hex')), null, owner);
+  return { cwd: next, branch: store.of(next)!.branch };
+}
+
 /** Prepended to every subagent's extra system prompt: where its reply goes. */
 const CHILD_PROMPT = 'You are a subagent: another agent started you for one task, and your final reply goes back to it, not to a person. Do the task described in the first message, then end with a final reply that contains what was asked for, concise and without a transcript of your steps. Messages that arrive while you work come from that agent or from the user and may add information or change the task.';
 
@@ -523,6 +556,7 @@ const SPAWN_PARAMS = {
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
     systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
     maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns of a run; the reply is then marked partial and the subagent can be continued with subagent_send.' },
+    worktree: { type: 'boolean', description: 'Run it in its own git worktree, on a new branch from your last commit, so its edits do not touch your files or those of other subagents; its reply names the branch for you to merge. Only for a subagent that edits files while you or other subagents edit too: not for research, reading or web work. Your uncommitted changes are not in it.' },
   },
 } as const;
 
@@ -554,6 +588,7 @@ interface SpawnParams {
   skills?: boolean;
   systemPrompt?: string;
   maxTurns?: number;
+  worktree?: boolean;
 }
 
 /** Where this instance sits in the subagent tree. */
@@ -596,10 +631,11 @@ export function createSubagents(level: Level): ExtensionFactory {
         skills: params.skills !== false,
         systemPrompt: params.systemPrompt ?? null,
         maxTurns: params.maxTurns ?? null,
+        worktree: params.worktree ? await makeWorktree(ctx.cwd, params.description ?? params.prompt, rootOf(ctx)) : null,
       };
       const env = envOf(ctx, rootOf(ctx));
       // The session id is the subagent's id, so `SessionManager.findById` finds its file later.
-      const session = await openSession(id, config, env, SessionManager.create(ctx.cwd, dirOf(ctx), { id }));
+      const session = await openSession(id, config, env, SessionManager.create(config.worktree?.cwd ?? ctx.cwd, dirOf(ctx), { id }));
       // Not part of the model's context; read back when the subagent is continued from its file.
       session.sessionManager.appendCustomEntry(CONFIG_ENTRY, config);
       const child = newChild(id, config, env, { file: session.sessionFile ?? null, status: 'running', background: params.background !== false, startedAt: Date.now() });
@@ -634,7 +670,8 @@ export function createSubagents(level: Level): ExtensionFactory {
           const { id } = child.snapshot;
           if (child.snapshot.background) {
             void startRun(child, params.prompt);
-            return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
+            const tree = child.config.worktree ? ` It works in its own worktree on the branch ${child.config.worktree.branch}.` : '';
+            return textResult(`Started subagent ${id} in the background.${tree} Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
           }
           // Progress reaches the card through snapshots, not tool updates.
           const abort = () => void stopChild(child);

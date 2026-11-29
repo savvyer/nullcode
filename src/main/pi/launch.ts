@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
-import { SESSIONS_DIR_ENV } from '../../shared/session-data.ts';
+import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
 import { WEB_ENV, WEB_TOOLS } from '../../shared/web.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
@@ -85,6 +85,8 @@ export interface EnvInput {
   agentDir: string;
   /** `<userData>/sessions`, for the extensions' per-session data (src/shared/session-data.ts). */
   sessionsDir: string;
+  /** `<userData>/worktrees`, for subagents in their own worktree (src/main/worktrees.ts). */
+  worktreesDir: string;
   /** Bundled fd/rg directory, put first on PATH; null when not available. */
   binDir: string | null;
   /** Provider env vars from the secret store (e.g. `{ OPENCODE_API_KEY: '...' }`); they win over `base`. */
@@ -159,6 +161,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_SKIP_VERSION_CHECK'] = '1';
   env['PI_TELEMETRY'] = '0';
   env[SESSIONS_DIR_ENV] = input.sessionsDir;
+  env[WORKTREES_DIR_ENV] = input.worktreesDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env[WEB_ENV] = input.web ? '1' : '0';
   env['ELECTRON_RUN_AS_NODE'] = '1';
