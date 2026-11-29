@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV } from '../../shared/session-data.ts';
+import { WEB_ENV, WEB_TOOLS } from '../../shared/web.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** A pi model and effort. */
@@ -13,7 +14,7 @@ export interface LaunchModel { provider: string; id: string; level: ThinkingLeve
 
 /** What a pi process should run. */
 export interface LaunchSpec {
-  /** `project`: tools, skills, context files, codemode. `chat`: folderless, no tools. */
+  /** `project`: tools, skills, context files, codemode. `chat`: folderless, only the web tools. */
   kind: 'project' | 'chat';
   /** Working directory: the project folder or the chat's empty folder. */
   cwd: string;
@@ -63,7 +64,9 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   // tool-search); explicit -e paths still load.
   args.push('--no-extensions');
   if (spec.kind === 'chat') {
-    args.push('--tools', '', '--no-skills', '--no-context-files');
+    // An allowlist: no built-in tools and none of our other extensions' tools. The web tools exist
+    // only while `NULLCODE_WEB` is 1; pi skips listed names that no tool has.
+    args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-context-files');
   } else if (spec.codemode) {
     args.push('-e', 'builtin:codemode', '--tools', '+codemode');
   }
@@ -90,6 +93,8 @@ export interface EnvInput {
   platform: NodeJS.Platform;
   /** Subagent nesting depth for the subagents extension (src/shared/subagents.ts); 0 = no subagents. */
   subagentDepth: number;
+  /** Web tools on (`NULLCODE_WEB`, src/shared/web.ts). */
+  web: boolean;
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
@@ -155,6 +160,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_TELEMETRY'] = '0';
   env[SESSIONS_DIR_ENV] = input.sessionsDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
+  env[WEB_ENV] = input.web ? '1' : '0';
   env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").

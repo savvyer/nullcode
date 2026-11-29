@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch), context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"; it keeps the web tools), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, web search and page reading (through Exa), the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch), context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -68,7 +68,7 @@ Settings → Providers stores one API key per provider: OpenCode (`OPENCODE_API_
 
 ## Privacy
 
-nullcode aims for privacy: no telemetry, no analytics and no background requests. The app itself makes two requests: OpenCode Go's model list at start and on refresh, and the update check, only when its button is pressed.
+nullcode aims for privacy: no telemetry, no analytics and no background requests. The app itself makes two requests: OpenCode Go's model list at start and on refresh, and the update check, only when its button is pressed. The agent's `web_search` and `web_fetch` tools (Settings → Agent → Web, on by default) send the model's queries and page URLs to Exa (`mcp.exa.ai`, no key, Exa's free rate limit), only when the model calls them; Exa fetches the pages, nothing is fetched from your machine, and URLs of local or private hosts are refused.
 
 ## Docs
 

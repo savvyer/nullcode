@@ -179,4 +179,5 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   skillCommands: bool,
   codemode: oneOf(CODEMODES),
   subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
+  webTools: bool,
 };

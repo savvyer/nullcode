@@ -629,8 +629,9 @@ export class SessionService extends Emitter<EventMap> {
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,
-      // Chats have no tools, so no subagents either.
+      // Chats have only the web tools, so no subagents.
       subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
+      web: this.#d.settings.agent().webTools,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

@@ -429,6 +429,14 @@ pi has no subagents; nullcode's extension creates them in the same pi process wi
 - **Commands.** An unknown `/command` sent with RPC `prompt` is not an error: pi answers `disposition: "started"` and the model gets the text. The session's own instance therefore registers its commands at every depth setting, 0 included; only the tools depend on it.
 - **Lifetime.** A subagent's pi session lives only while it runs; its file stays. Its call options are a `custom` entry (`nc-subagent`, not in the model's context) in that file, so writing to it later, also after pi restarted, opens the file with `SessionManager.open` and the same options, and the whole history is back (verified: after killing pi, from the card and from the model's `subagent_send`). The subagent's id is its pi session id (`SessionManager.create(cwd, dir, { id })`), so `SessionManager.findById` finds its file in the session's subagents folder without loading transcripts; a fork or clone, whose folder is new, falls back to its own `subagent` tool result (`details.file`, copied by fork and clone). The session service does not stop or restart a process (idle policy, settings change) while a subagent runs, and `session_shutdown` (session replacement, exit) stops running ones, so branching, model switch and revert refuse while one runs. A blocking call (`background: false`) is stopped by the parent's abort signal. Subagent files live in `subagents/` of the top-level session's data folder; deleting a session removes that folder with the rest of its data.
 
+### Web tools (pi-extensions/web.ts)
+
+pi has no web tools; nullcode's extension adds `web_search` and `web_fetch`, both answered by Exa's public MCP server `https://mcp.exa.ai/mcp` (tools `web_search_exa`, `web_fetch_exa`). Verified against the live server (2026-11-29) and with pi 1.6.0 (test/web.test.ts, test/web-pi.test.ts):
+
+- **Protocol.** One POST of JSON-RPC `tools/call` without `initialize` or a session; the answer is one SSE `data:` line (`content-type: text/event-stream`). Without a key it works at Exa's unpublished free rate limit. Tool failures (a bad key, a limit) come as HTTP 200 with `result.isError` and a text; a key would go in `x-api-key` or `Authorization: Bearer` (a bogus one gives 401 there and in OpenCode's `?exaApiKey=`). `web_search_exa` requires `query` and `objective`; `web_fetch_exa` takes `urls` and `maxCharacters` (Exa's default 3000).
+- **Gate.** The extension is always loaded (`-e`, and by every subagent) and registers its tools only with `NULLCODE_WEB=1`, which the app sets from the Agent setting `webTools`. A chat's `--tools` allowlist names exactly these two.
+- **Safety.** Only that host, no redirects, no cookies, no key; nothing is fetched locally. URLs with credentials and of local or private hosts (no dot, `.local`/`.internal`/`.lan`/`.localhost`, private, loopback, link-local and multicast IP literals) are refused before the request. Bodies over 2 MB cancel the request, output over 100,000 characters is cut, and everything returned is wrapped in a tag with a random nonce marked as untrusted data.
+
 ### Task list (pi-extensions/tasks.ts)
 
 pi has no task list; nullcode's extension adds `task_create`, `task_update` and `task_list`. Protocol and list operations: src/shared/tasks.ts. Verified with pi 1.6.0 (test/tasks.test.ts):
@@ -451,6 +459,7 @@ Hosts in source and their gates:
 | `github.com/{sharkdp/fd,BurntSushi/ripgrep}/releases` | `utils/tools-manager.js ensureTool` | Off; only the `grep`/`find` tools (off by default) and interactive mode call it. |
 | `pi.dev/api/installer/releases`, npm/git | `package-manager-cli.js`, `core/package-manager.js` | `pi install/update` subcommands only; installs skipped offline. |
 | `radius.pi.dev` (Earendil gateway), `pi.dev/session/`, GitHub gist | bug report, `/share`, radius login | Interactive commands or `pi auth login` only; never in RPC. |
+| `mcp.exa.ai` (Exa) | pi-extensions/web.ts | Only when the model calls `web_search` or `web_fetch` (Agent setting `webTools`). |
 | `pi.dev/oauth`, MCP server URLs | `extensions/mcp` | Only when `mcp.json` configures servers (`--no-mcp` to rule out). |
 | `huggingface.co`, local llama.cpp router | `extensions/llama` | Only through the `/llama` command. |
 | Other provider hosts in pi-ai (OpenAI, Anthropic, ...) | pi-ai providers | Only when such a model is selected. |

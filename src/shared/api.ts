@@ -291,9 +291,11 @@ export interface AgentSettings {
   codemode: (typeof CODEMODES)[number];
   /** nullcode's own: how deep subagents may nest (`NULLCODE_SUBAGENT_DEPTH`); 0 = no subagents, 1 = subagents cannot start their own. */
   subagentDepth: number;
+  /** nullcode's own: the tools `web_search` and `web_fetch` (pi-extensions/web.ts, `NULLCODE_WEB`), in projects and chats. */
+  webTools: boolean;
 }
 
-/** pi 1.6.0 defaults of the Agent keys, and nullcode's default for `subagentDepth` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.6.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth` and `webTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,
@@ -305,6 +307,7 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   skillCommands: true,
   codemode: 'on',
   subagentDepth: DEFAULT_SUBAGENT_DEPTH,
+  webTools: true,
 });
 
 /** A file picked with the "+" dialog; content stays in the main process until the prompt. */
