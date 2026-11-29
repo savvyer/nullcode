@@ -1,7 +1,7 @@
 /**
  * Optional features (each can be switched off in Settings → Features): keys, agent settings,
  * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
- * project trust, extension dialogs, subagents, the task list, unread replies.
+ * project trust, extension dialogs, subagents, the task list, worktrees, unread replies.
  */
 import { effect, signal } from '@preact/signals';
 import { html } from 'htm/preact';
@@ -30,6 +30,7 @@ import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from 
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
 import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { TaskCallView, TaskListSlot } from '../ui/tasks.ts';
+import { gitInfos, isFresh, worktreeable, worktreePref, WorktreeToggle } from '../ui/worktree.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
 import { MOD, persist, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
@@ -239,6 +240,23 @@ export const tasksFeature: FeatureDef = {
     });
     ctx.register('ui.composer', 'tasks', { place: 'above', component: TaskListSlot });
     for (const tool of TASK_TOOLS) ctx.register('ui.items', `tool:${tool}`, TaskCallView);
+  },
+};
+
+export const worktrees: FeatureDef = {
+  id: 'worktrees',
+  name: T('Worktree', 'Worktree'),
+  group: G.agent,
+  deps: ['agent-loop', 'ui-shell'],
+  desc: T('Флажок Worktree под полем ввода новой сессии в git-репозитории: сессия работает в своей копии репозитория (.nullcode/worktrees/) на новой ветке nullcode/…. Если в папке проекта открыта не основная ветка, сессия получает worktree и без флажка.',
+    'A Worktree checkbox under the input of a new session in a git repository: the session works in its own copy of the repository (.nullcode/worktrees/) on a new branch nullcode/…. When the project folder is not on the default branch, the session gets a worktree without the checkbox too.'),
+  apply(ctx) {
+    ctx.register('ui.composer', 'worktree', { place: 'below', order: 7, component: WorktreeToggle });
+    ctx.hook('prompt/send', (value, next) => {
+      const project = value.view.project.value;
+      const wants = worktreePref.value && project !== null && worktreeable(gitInfos.value.get(project)) && isFresh(value.view);
+      return next(wants ? { ...value, worktree: true } : value);
+    });
   },
 };
 

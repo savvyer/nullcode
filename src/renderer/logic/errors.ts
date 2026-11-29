@@ -35,6 +35,7 @@ export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
     hint: T('В Windows агент выполняет команды через Git Bash из Git for Windows. Установите его и перезапустите приложение.', 'On Windows the agent runs commands through Git Bash from Git for Windows. Install it and restart the app.'),
     action: 'install-git-bash',
   },
+  'worktree-failed': { title: T('Не удалось создать worktree', 'Could not create the worktree'), hint: T('Worktree нужен git-репозиторий хотя бы с одним коммитом. Снимите флажок Worktree, чтобы работать в папке проекта.', 'A worktree needs a git repository with at least one commit. Clear the Worktree checkbox to work in the project folder.'), action: null },
   'tool-missing': { title: T('Не найден fd или rg', 'fd or rg is missing'), hint: T('Сборка без встроенных утилит: выполните pnpm fetch-tools.', 'The build lacks the bundled tools: run pnpm fetch-tools.'), action: null },
   'too-large': { title: T('Файл слишком большой', 'The file is too large'), hint: null, action: null },
   'unsupported-file': { title: T('Этот файл нельзя приложить', 'This file cannot be attached'), hint: T('Подходят текстовые файлы и изображения PNG, JPEG, GIF, WebP.', 'Text files and PNG, JPEG, GIF, WebP images work.'), action: null },

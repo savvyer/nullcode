@@ -22,6 +22,7 @@ import { PiHost } from './pi/host.ts';
 import { piRuntime } from './pi/launch.ts';
 import { backendName, SecretStore } from './secrets.ts';
 import { SessionIndex } from './sessions/session-index.ts';
+import { WorktreeStore } from './worktrees.ts';
 import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
@@ -97,7 +98,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
   const paths = dataPaths(await realpath(app.getPath('userData')));
-  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir].map((dir) => mkdir(dir, { recursive: true })));
+  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.worktreesDir].map((dir) => mkdir(dir, { recursive: true })));
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });
   const exe = process.platform === 'win32' ? '.exe' : '';
@@ -130,9 +131,11 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
   const host = new PiHost();
   const files = new FileService(fdPath);
+  const worktrees = new WorktreeStore(paths.worktreesDir);
   const sessions = new SessionService({
     host,
     index,
+    worktrees,
     settings,
     files,
     secrets,
@@ -167,6 +170,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const handlers = createHandlers({
     sessions,
     index,
+    worktrees,
     settings,
     secrets,
     catalog,

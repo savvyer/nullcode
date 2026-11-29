@@ -147,6 +147,7 @@ test('handlers validate before touching services and only accept known projects'
   const handlers = createHandlers({
     sessions: stub as never,
     index: { list: () => [{ kind: 'project', cwd: project }] } as never,
+    worktrees: { of: () => null } as never,
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
     catalog: stub as never,

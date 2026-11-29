@@ -54,8 +54,8 @@ export const agentLoop: FeatureDef = {
           ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : { kind: 'chat', sessionId: a.sessionId })),
           ...mentions.map((path): PromptAttachment => ({ kind: 'file', path })),
         ];
-        return ctx.waterfall('prompt/send', { view: v, text, attachments: list }, async ({ view: target, text: message, attachments: atts }) => {
-          const r = await call('turn.prompt', { sessionId: target.id, text: message, ...(atts.length ? { attachments: atts } : {}) });
+        return ctx.waterfall('prompt/send', { view: v, text, attachments: list }, async ({ view: target, text: message, attachments: atts, worktree }) => {
+          const r = await call('turn.prompt', { sessionId: target.id, text: message, ...(atts.length ? { attachments: atts } : {}), ...(worktree ? { worktree } : {}) });
           if (!r.ok) {
             sessions().fail(target, r.error);
             restore(target, message, attachments);

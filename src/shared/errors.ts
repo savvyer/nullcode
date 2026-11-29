@@ -25,6 +25,8 @@ export type AppErrorCode =
   | 'timeout'
   /** Windows without Git Bash: the agent cannot run shell commands. */
   | 'git-bash-missing'
+  /** The session's git worktree could not be created (not a repository, no commits, git failed). */
+  | 'worktree-failed'
   /** A bundled tool (fd, rg) is missing; run scripts/fetch-tools.mjs. */
   | 'tool-missing'
   /** A file exceeds the size limit for attachments, snapshots or listings. */

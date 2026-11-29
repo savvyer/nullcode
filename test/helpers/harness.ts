@@ -16,6 +16,7 @@ import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts
 import { PiHost } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
+import { WorktreeStore } from '../../src/main/worktrees.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
 
 /** What `startHarness` needs. */
@@ -55,7 +56,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await build({ outDir });
   // As in backend.ts: data paths in realpath form, as pi reports them.
   const paths = dataPaths(path.join(await realpath(options.root), 'userData'));
-  for (const dir of [paths.agentDir, paths.sessionsDir, paths.chatsDir]) await mkdir(dir, { recursive: true });
+  for (const dir of [paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.worktreesDir]) await mkdir(dir, { recursive: true });
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
@@ -73,6 +74,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const service = new SessionService({
     host,
     index,
+    worktrees: new WorktreeStore(paths.worktreesDir),
     settings,
     files: new FileService(options.fdPath ?? null),
     secrets,

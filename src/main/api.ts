@@ -15,6 +15,7 @@ import { parseTaskList, taskListFile } from '../shared/tasks.ts';
 import type { FileService } from './files.ts';
 import { readJson } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
+import { gitInfo, type WorktreeStore } from './worktrees.ts';
 import type { SecretStore } from './secrets.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
@@ -25,6 +26,8 @@ import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, modelRef, none, obj
 export interface ApiDeps {
   sessions: SessionService;
   index: SessionIndex;
+  /** Session worktrees (maps their sessions to projects). */
+  worktrees: WorktreeStore;
   settings: AppSettingsStore;
   secrets: SecretStore;
   catalog: { state: CatalogState; refresh(): Promise<{ state: CatalogState; changed: boolean }> };
@@ -78,7 +81,7 @@ const agentPatch = patchOf(AGENT_FIELDS);
  * @returns Handlers by call name.
  */
 export function createHandlers(d: ApiDeps): Handlers {
-  const projects = new ProjectRegistry(d.settings, d.index);
+  const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
   /** A project folder the user picked or that has sessions. */
   const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
   const session = obj({ sessionId });
@@ -121,10 +124,10 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
     'turn.prompt': on(
-      obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)) }),
+      obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)), worktree: optional(bool) }),
       async (a) => {
         if (!a.text.trim() && !a.attachments?.length) throw new AppFailure('invalid-argument', 'empty prompt');
-        return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? []);
+        return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? [], a.worktree === true);
       },
     ),
     'turn.abort': on(session, async (a) => {
@@ -182,6 +185,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.settings.setTrust(a.path, a.trusted);
       return projects.info(a.path);
     }),
+    'projects.git': on(obj({ path: knownProject }), async (a) => gitInfo(a.path)),
 
     'files.list': on(obj({ projectPath: knownProject, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
     'files.pickAttachments': on(none, async () => {

@@ -300,6 +300,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .panel.max .p-body > * { width: 100%; max-width: 1200px; margin-left: auto; margin-right: auto; }
 @media (max-width: 760px) { .resizer { display: none; } }
 .pick.static { cursor: default; }
+.pick.wt { cursor: pointer; }
+.pick.wt input { margin: 0; accent-color: var(--accent); cursor: inherit; }
+.pick.wt.static, .pick.wt input:disabled { cursor: default; }
 .pick.static:hover { background: none; color: var(--muted); }
 /* session search dialog */
 .side-hint { margin-left: auto; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }

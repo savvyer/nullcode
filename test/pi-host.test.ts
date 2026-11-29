@@ -22,6 +22,7 @@ import type { EventMap } from '../src/shared/api.ts';
 import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
+import { gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -434,6 +435,63 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   assert.equal(index.get(chatId), undefined);
   assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved || s.id === branchId), []);
   assert.ok(existsSync(project), 'a project folder is never touched');
+});
+
+test('worktrees: the first prompt moves a session into its own worktree when asked or when the checkout is on another branch', async () => {
+  apiKey = 'test-key-not-real';
+  const repo = await realpath(await makeRepo(path.join(tmp, 'repo')));
+  const model = { model: 'opencode-go/nc-test', effort: 'off' as const };
+  const start = async (requested: boolean, text: string) => {
+    const id = (await service.create(repo, model)).sessionId;
+    const settled = waitForEvent(id, 'agent_settled');
+    await service.prompt(id, text, [], requested);
+    await settled;
+    await index.refresh();
+    return id;
+  };
+
+  const inPlace = await start(false, 'hello in place');
+  assert.equal(index.get(inPlace)?.cwd, repo, 'on the default branch without the checkbox the session works in place');
+
+  const requests = server.requests.length;
+  const asked = await start(true, 'Fix the login form');
+  const saved = index.get(asked)!;
+  assert.match(saved.cwd, /[\\/]worktrees[\\/]fix-the-login-form-[0-9a-f]{6}$/);
+  assert.ok(saved.cwd.startsWith(harness.paths.worktreesDir), 'the worktree lives in the data folder');
+  assert.equal(gitSync(saved.cwd, 'branch', '--show-current'), `nullcode/${path.basename(saved.cwd)}`);
+  assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'the repository shows nothing new');
+  const listed = service.list().find((x) => x.id === asked)!;
+  assert.deepEqual([listed.cwd, listed.worktree], [repo, { path: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
+  const system = JSON.stringify(server.requests.slice(requests).map((r) => r.messages.find((m) => m.role === 'system')));
+  assert.match(system, /You work in a git worktree of your own/, 'the agent is told');
+  // A later prompt stays in the worktree; the session restarts there from its file.
+  await service.close(asked);
+  const again = waitForEvent(asked, 'agent_settled');
+  await service.prompt(asked, 'and now?', [], true);
+  await again;
+  assert.equal(service.processOf(asked)?.state?.sessionFile, saved.file);
+
+  gitSync(repo, 'switch', '-q', '-c', 'feat/other-agent');
+  const auto = await start(false, 'another task');
+  assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the checkbox');
+  assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other-agent', 'the checkout keeps its branch');
+
+  const plain = path.join(tmp, 'not-a-repo');
+  await mkdir(plain);
+  const id = (await service.create(plain, model)).sessionId;
+  const refused = await toResult(() => service.prompt(id, 'x', [], true));
+  assert.equal(!refused.ok && refused.error.code, 'worktree-failed');
+
+  // Deleting the last session of a clean worktree removes it; its branch has no new commits, so it goes too.
+  const autoDir = index.get(auto)!.cwd;
+  await service.delete([auto, id]);
+  assert.equal(existsSync(autoDir), false);
+  assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(autoDir)}`), '');
+  // One with uncommitted work stays.
+  await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
+  await service.delete([asked]);
+  assert.ok(existsSync(path.join(saved.cwd, 'wip.txt')), 'a worktree with changes is kept');
+  gitSync(repo, 'switch', '-q', 'main');
 });
 
 test('restartAll keeps sessions and shutdown leaves no processes', async () => {

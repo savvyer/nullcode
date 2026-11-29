@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, the agent's task list above the input, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch), context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -58,7 +58,7 @@ A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <execut
 
 ## Data
 
-Everything lives in Electron's userData folder: macOS `~/Library/Application Support/nullcode`, Windows `%APPDATA%\nullcode`, Linux `~/.config/nullcode` (`$XDG_CONFIG_HOME/nullcode`). It is not configurable (`NULLCODE_USER_DATA` overrides it for development and tests). Contents: `settings.json` (app settings), `secrets.json` (encrypted API keys), `catalog.json` (cached OpenCode model list), `window.json` (window size and position of the last launch; the first launch opens maximized), `sessions/` (every session, flat: its transcript `<time>_<id>.jsonl` and its data folder `<id>/` with the task list, subagent transcripts and old file contents for revert; deleting a session removes both, and a project's `.pi/settings.json` cannot move them elsewhere), `justchats/` (empty working folders of "Just chat" sessions, shared by a chat's branches) and `pi/` (pi's agent dir: its settings.json and models.json). Settings → General → "Show the data folder" opens it.
+Everything lives in Electron's userData folder: macOS `~/Library/Application Support/nullcode`, Windows `%APPDATA%\nullcode`, Linux `~/.config/nullcode` (`$XDG_CONFIG_HOME/nullcode`). It is not configurable (`NULLCODE_USER_DATA` overrides it for development and tests). Contents: `settings.json` (app settings), `secrets.json` (encrypted API keys), `catalog.json` (cached OpenCode model list), `window.json` (window size and position of the last launch; the first launch opens maximized), `sessions/` (every session, flat: its transcript `<time>_<id>.jsonl` and its data folder `<id>/` with the task list, subagent transcripts and old file contents for revert; deleting a session removes both, and a project's `.pi/settings.json` cannot move them elsewhere), `justchats/` (empty working folders of "Just chat" sessions, shared by a chat's branches), `worktrees/` (session git worktrees `<name>/` on branches `nullcode/<name>`, made from the repository's default branch, and `<name>.json` naming the repository; the last deleted session of a worktree removes it and its branch only where git can do so without losing work, otherwise they stay) and `pi/` (pi's agent dir: its settings.json and models.json). Settings → General → "Show the data folder" opens it.
 
 Each open session runs its own pi process (about 45 MB). An idle process stops after the time set in Settings → General ("Stop idle pi after": 5, 15 (default), 30, 60 minutes or never) and starts again from its session file on the next action; a running turn is never stopped.
 
@@ -74,7 +74,7 @@ nullcode aims for privacy: no telemetry, no analytics and no background requests
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
 - [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
-- [todo.md](todo.md): features deferred past the first version (worktrees, MCP, built-in browser, sandbox, subscriptions, project memory).
+- [todo.md](todo.md): features deferred past the first version (worktree merging, MCP, built-in browser, sandbox, subscriptions, project memory).
 
 ## License
 
