@@ -35,7 +35,7 @@ export type AppErrorCode =
   | 'outside-project'
   /** The OS secret store cannot encrypt (no keyring); keys cannot be saved. */
   | 'encryption-unavailable'
-  /** The OpenCode model list could not be fetched. */
+  /** The OpenCode model list or the update check could not be fetched. */
   | 'network'
   /** A revert target changed after the checkpoint (pass `force` to overwrite). */
   | 'conflict'

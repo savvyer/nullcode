@@ -24,6 +24,7 @@ import { backendName, SecretStore } from './secrets.ts';
 import { SessionIndex } from './sessions/session-index.ts';
 import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
+import { checkForUpdate } from './updates.ts';
 
 /** What `startBackend` needs from index.ts. */
 export interface BackendOptions {
@@ -174,6 +175,10 @@ async function startServices(options: BackendOptions): Promise<Services> {
     subagents,
     sessionsDir: paths.sessionsDir,
     systemInfo,
+    checkForUpdate: () => {
+      const s = systemInfo();
+      return checkForUpdate({ fetch: (url, init) => net.fetch(url, init), currentVersion: s.appVersion, platform: s.platform, arch: s.arch });
+    },
     pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),
     revealDataFolder: async () => {

@@ -342,6 +342,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .add-prov { align-self: flex-start; }
 .set-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
 .set-list b { color: var(--fg); font-weight: 500; }
+.upd { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
 .p-note.proto { padding: 6px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); }
 .set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 4px 0; }
 .set-l { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; }

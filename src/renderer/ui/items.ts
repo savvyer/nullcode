@@ -5,7 +5,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
-import { EXTERNAL_URLS } from '../../shared/api.ts';
+import { EXTERNAL_URLS, GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
@@ -214,7 +214,7 @@ export function RestartAction({ s }: ErrorActionProps): VNode | null {
 export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
   const [busy, run] = useRun();
   // Only allowlisted URLs can be opened (`system.openExternal`); the detail carries the same one.
-  const installUrl = EXTERNAL_URLS.find((u) => u === error.detail?.['installUrl']) ?? EXTERNAL_URLS[0];
+  const installUrl = EXTERNAL_URLS.find((u) => u === error.detail?.['installUrl']) ?? GIT_FOR_WINDOWS_URL;
   const open = () => run(async () => {
     const r = await call('system.openExternal', { url: installUrl });
     if (!r.ok) toast(r.error);

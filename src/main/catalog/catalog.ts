@@ -12,14 +12,12 @@ import { OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type ModelInf
 import { errorMessage, type AppError } from '../../shared/errors.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
+import { fetchJson, type FetchLike } from '../http.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
 export const CATALOG_URL = 'https://opencode.ai/inference/go/v1/models';
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-
-/** `fetch`-compatible function (Electron `net.fetch` in the app, a fake in tests). */
-export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Cache file content. */
 interface CacheFile {
@@ -133,20 +131,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #download(): Promise<OpenCodeModel[]> {
-    const response = await this.#options.fetch(this.#options.url ?? CATALOG_URL, {
-      method: 'GET',
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(this.#options.timeoutMs ?? 15_000),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const length = Number(response.headers.get('content-length') ?? 0);
-    if (length > MAX_BODY_BYTES) throw new Error(`response too large (${length} bytes)`);
-    const text = await response.text();
-    if (text.length > MAX_BODY_BYTES) throw new Error('response too large');
-    const body = JSON.parse(text) as unknown;
+    const body = await fetchJson(this.#options.fetch, this.#options.url ?? CATALOG_URL, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs });
     if (!isRecord(body) || !Array.isArray(body['data'])) throw new Error('unexpected response: no data array');
     const list = (body['data'] as unknown[]).filter((m): m is OpenCodeModel => isRecord(m) && typeof m['id'] === 'string');
     if (list.length === 0) throw new Error('empty model list');
