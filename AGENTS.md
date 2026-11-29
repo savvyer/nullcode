@@ -17,7 +17,7 @@
 
 - Conventional commits (`feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `test:`); branches `feat/…`, `fix/…`, `chore/…`; PR titles in the same format.
 - No co-author trailer unless the user asks. No links to agent sessions in commits or PRs.
-- Open a PR as a draft; CI skips the builds on drafts and fails `ci`, the required check, so a draft cannot merge. Mark it ready when the work is done; merge only when every check is green.
+- Open a PR as a draft; CI skips drafts. Mark it ready when the work is done; merge only when every check is green.
 - A release bumps `version` in package.json (semver, own numbering, not pi's) and pushes the tag `v<version>`; CI publishes it.
 - Never `--no-verify`, `--force`, `--no-gpg-sign` or `git reset --hard` without an explicit instruction.
 
