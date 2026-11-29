@@ -277,3 +277,18 @@ test('depth 0 removes the subagent tools', async () => {
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(requests.length, count, 'no model request from the list command');
 });
+
+test('deleting a session removes its subagents\' transcripts', async () => {
+  await harness.settings.updateAgent({ subagentDepth: 1 });
+  const opened = await harness.service.create(project);
+  const done = snapshot(opened.sessionId, (x) => x.status === 'idle');
+  await harness.service.prompt(opened.sessionId, 'SA_BG delete', []);
+  await until(() => server.held === 1, 'the held subagent');
+  server.release();
+  await done;
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+  const dir = path.join(harness.paths.subagentsDir, opened.sessionId);
+  assert.equal((await readdir(dir)).length, 1);
+  await harness.service.delete([opened.sessionId]);
+  await assert.rejects(readdir(dir), /ENOENT/);
+});

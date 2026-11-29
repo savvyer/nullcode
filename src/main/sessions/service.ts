@@ -43,7 +43,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string };
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: `process.execPath` (Electron in Node mode, or node in tests). */
   nodePath: string;
@@ -317,6 +317,9 @@ export class SessionService extends Emitter<EventMap> {
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
     const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
+    // Its subagents' transcripts go with it (pi-extensions/subagents.ts files them by session id).
+    const subagentsDir = path.join(this.#d.paths.subagentsDir, sessionId);
+    if (isPathInside(this.#d.paths.subagentsDir, subagentsDir)) await rm(subagentsDir, { recursive: true, force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
     await rm(file, { force: true });
     return { file, chatDir };
