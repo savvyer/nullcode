@@ -87,7 +87,7 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'nothing appears in the repository');
 
   const ref = store.of(cwd)!;
-  assert.deepEqual(ref, { project: path.join(repo, 'sub'), repo, root: path.join(dir, 'task-a1b2c3'), branch: 'nullcode/task-a1b2c3' });
+  assert.deepEqual(ref, { project: path.join(repo, 'sub'), repo, root: path.join(dir, 'task-a1b2c3'), branch: 'nullcode/task-a1b2c3', owner: null });
   assert.deepEqual(new WorktreeStore(dir).of(path.join(dir, 'task-a1b2c3')), { ...ref, project: repo }, 'the record is read back from disk');
   assert.equal(store.projectOf(cwd), path.join(repo, 'sub'));
   assert.equal(store.projectOf(repo), repo);
