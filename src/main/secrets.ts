@@ -48,7 +48,7 @@ export function backendName(platform: NodeJS.Platform, linuxBackend?: string): S
 export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   readonly #file: string;
   readonly #crypto: SecretCrypto;
-  readonly #env: NodeJS.ProcessEnv;
+  readonly #fixed: Record<string, string>;
   #keys = new Map<string, StoredKey>();
   /** Result of the last `envKeys` decryption; cleared when the keys change. */
   #envKeys: Promise<Record<string, string>> | null = null;
@@ -56,13 +56,14 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   /**
    * @param file `<userData>/secrets.json`.
    * @param crypto safeStorage (or a test double).
-   * @param env The app's environment (keys set there are used when none is saved).
+   * @param fixed Keys by variable that e2e runs hand in (they cannot write the OS secret store);
+   *   empty in the app, which takes keys from the store only, never from its environment.
    */
-  constructor(file: string, crypto: SecretCrypto, env: NodeJS.ProcessEnv) {
+  constructor(file: string, crypto: SecretCrypto, fixed: Record<string, string> = {}) {
     super();
     this.#file = file;
     this.#crypto = crypto;
-    this.#env = env;
+    this.#fixed = fixed;
   }
 
   /** Reads the file (without decrypting anything). */
@@ -86,14 +87,14 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     const backend = this.#crypto.backend();
     const providers: ProviderKeyStatus[] = KEY_OWNERS.map((p) => {
       const stored = this.#keys.get(p.id);
+      const fixed = this.#fixed[p.env];
       return {
         id: p.id,
         name: keyName(p.id),
         env: p.env,
-        configured: stored !== undefined,
-        last4: stored?.last4 ?? null,
+        configured: stored !== undefined || !!fixed,
+        last4: stored?.last4 ?? fixed?.slice(-4) ?? null,
         savedAt: stored?.savedAt ?? null,
-        fromEnvironment: this.#inEnv(p.env),
       };
     });
     return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: KEY_OWNERS.some((p) => this.hasKey(p.id)), providers };
@@ -123,16 +124,10 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     await this.#changed();
   }
 
-  /** Whether a provider has a key (its own or the shared one; saved or in the environment). */
+  /** Whether a provider has a key (its own or the shared one). */
   hasKey(provider: string): boolean {
     const owner = providerById(keyOwner(provider));
-    return !!owner && (this.#keys.has(owner.id) || this.#inEnv(owner.env));
-  }
-
-  /** Whether the app's own environment sets a key variable. */
-  #inEnv(name: string): boolean {
-    const value = this.#env[name];
-    return typeof value === 'string' && value !== '';
+    return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.env]);
   }
 
   /**
@@ -149,7 +144,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async #decryptAll(): Promise<Record<string, string>> {
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = { ...this.#fixed };
     let rotated = false;
     for (const p of KEY_OWNERS) {
       const stored = this.#keys.get(p.id);

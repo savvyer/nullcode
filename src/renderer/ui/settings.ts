@@ -58,12 +58,12 @@ export function GeneralSettings(): VNode {
 
 function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
   const app = svc('app');
-  const [editing, setEditing] = useState(!p.configured || p.fromEnvironment);
+  const [editing, setEditing] = useState(!p.configured);
   const [val, setVal] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
-  const saved = p.configured && !p.fromEnvironment;
+  const saved = p.configured;
   async function save() {
     const v = val.trim();
     if (!v) return;
@@ -92,7 +92,6 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
     <div class="key-top">
       <b>${p.name}</b>
       ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
-        : p.fromEnvironment ? html`<span class="st on">${L('из окружения', 'from the environment')}</span><code class="key-mask">••••${p.last4}</code>`
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
       ${saved && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(true)}>${L('Заменить', 'Replace')}</button><button class="btn sm" disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
@@ -105,7 +104,6 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       ${saved && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
     </div>`}
     <${InlineError} error=${error} />
-    ${p.fromEnvironment && html`<div class="p-note">${L('Ключ взят из переменной окружения приложения; сохранённый ключ заменит его.', "The key comes from the app's environment; a saved key replaces it.")}</div>`}
     <div class="p-note">${L('Переменная для pi: ', 'Variable for pi: ')}<code>${p.env}</code>${p.savedAt ? ` · ${L('сохранён ', 'saved ')}${new Date(p.savedAt).toLocaleString(locale.value)}` : ''}</div>
   </div>`;
 }

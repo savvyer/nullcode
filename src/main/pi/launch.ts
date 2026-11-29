@@ -3,6 +3,7 @@
  * no filesystem access, so tests check the exact flags.
  */
 import path from 'node:path';
+import { PROVIDERS } from '../../shared/api.ts';
 import { CHECKPOINT_DIR_ENV } from '../../shared/checkpoints.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
@@ -87,6 +88,9 @@ export interface EnvInput {
   platform: NodeJS.Platform;
 }
 
+/** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
+const KEY_VARIABLES = new Set(PROVIDERS.map((p) => p.env));
+
 /** Environment variable prefixes removed from the inherited environment. */
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
@@ -96,7 +100,7 @@ const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
  */
 export function isDroppedEnvKey(key: string): boolean {
   const upper = key.toUpperCase();
-  return DROPPED_PREFIXES.some((prefix) => upper.startsWith(prefix));
+  return KEY_VARIABLES.has(upper) || DROPPED_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
 /**
@@ -104,7 +108,7 @@ export function isDroppedEnvKey(key: string): boolean {
  *
  * Inherited variables pass through (the agent's bash needs the user's PATH, HOME, locale), except
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags) and
- * `ELECTRON_*` (set below). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain
+ * `ELECTRON_*` (set below) and the providers' key variables (keys reach pi only from the secret store). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain
  * Node. pi-extensions/runtime-env.ts removes it and the provider keys from pi's own environment
  * once pi runs, so tool subprocesses inherit neither.
  * @param input See `EnvInput`.

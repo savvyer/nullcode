@@ -66,6 +66,8 @@ const catalogModels = [
   otherModel('kimi-coding', 'kimi-for-coding', 'Kimi For Coding', 262_144),
   otherModel('kimi-coding', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
   otherModel('zai', 'glm-5.3', 'GLM-5.3', 200_000),
+  otherModel('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', 1_000_000),
+  otherModel('anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', 1_000_000),
   otherModel('openrouter', 'moonshotai/kimi-k2.7-code', 'MoonshotAI: Kimi K2.7 Code', 262_144),
   otherModel('openrouter', 'anthropic/claude-haiku-5.5', 'Anthropic: Claude Haiku 5.5', 200_000),
   otherModel('openrouter', 'openai/gpt-6-luna', 'OpenAI: GPT-6 Luna', 400_000),
@@ -475,7 +477,7 @@ function secretsStatus(): SecretsStatus {
     backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
-      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null };
     }),
   };
 }

@@ -35,6 +35,7 @@ export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code' },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
+  { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', defaultModel: 'claude-opus-5-5' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
   { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
 ];
@@ -219,8 +220,6 @@ export interface ProviderKeyStatus {
   configured: boolean;
   last4: string | null;
   savedAt: string | null;
-  /** The variable is set in the app's own environment (used when no key is saved). */
-  fromEnvironment: boolean;
 }
 
 /** Secret store status for Settings → Providers. */

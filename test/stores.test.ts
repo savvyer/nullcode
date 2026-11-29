@@ -25,11 +25,11 @@ function fakeCrypto(available = true, backend: ReturnType<SecretCrypto['backend'
 
 test('secrets: encrypted on disk, status shows only last 4, env gets each provider\'s variable', async () => {
   const file = path.join(tmp, 'secrets.json');
-  const store = new SecretStore(file, fakeCrypto(), {});
+  const store = new SecretStore(file, fakeCrypto());
   await store.load();
   await store.set('opencode-go', 'sk-test-1234567890abcd');
   await store.set('kimi-coding', 'sk-kimi-zzzz-9999');
-  await assert.rejects(store.set('anthropic', 'sk-ant-zzzz-9999'), /unknown provider/);
+  await assert.rejects(store.set('amazon-bedrock', 'aws-zzzz-9999'), /unknown provider/);
   const onDisk = await readFile(file, 'utf8');
   assert.doesNotMatch(onDisk, /sk-test-1234567890abcd/);
   const status = await store.status();
@@ -38,7 +38,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.equal(go?.last4, 'abcd');
   assert.doesNotMatch(JSON.stringify(status), /sk-test/);
   assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
-  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
+  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'anthropic', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
   assert.equal(status.providers[0]?.name, 'OpenCode Go · OpenCode Zen');
   assert.equal(store.hasKey('opencode'), true, 'Zen uses the OpenCode Go key');
   await assert.rejects(store.set('opencode', 'sk-zen-1234567890'), /unknown provider/);
@@ -47,7 +47,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   let decrypted = 0;
   const decrypt = counting.decryptString;
   counting.decryptString = (enc) => { decrypted++; return decrypt(enc); };
-  const cached = new SecretStore(file, counting, {});
+  const cached = new SecretStore(file, counting);
   await cached.load();
   const changes: number[] = [];
   cached.on('changed', () => changes.push(1));
@@ -58,7 +58,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.deepEqual(await cached.envKeys(), { OPENCODE_API_KEY: 'sk-test-0000000000wxyz', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
   assert.equal(decrypted, 4);
   assert.equal(changes.length, 1);
-  const reloaded = new SecretStore(file, fakeCrypto(), {});
+  const reloaded = new SecretStore(file, fakeCrypto());
   await reloaded.load();
   assert.equal((await reloaded.status()).providers.find((p) => p.id === 'kimi-coding')?.last4, '9999');
   await reloaded.remove('opencode-go');
@@ -67,7 +67,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.equal(reloaded.hasKey('opencode-go'), false);
 });
 
-test('secrets: validation, unavailable encryption, environment keys, backends', async () => {
+test('secrets: validation, unavailable encryption, e2e keys, backends', async () => {
   const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { OPENCODE_API_KEY: 'env-key' });
   await store.load();
   await assert.rejects(store.set('opencode-go', 'short'), /8-512/);
@@ -76,7 +76,8 @@ test('secrets: validation, unavailable encryption, environment keys, backends', 
   await assert.rejects(store.set('opencode-go', 'abcdefghijkl'), (e: { error?: { code?: string } }) => e.error?.code === 'encryption-unavailable');
   const status = await store.status();
   assert.equal(status.weak, true);
-  assert.equal(status.providers[0]?.fromEnvironment, true);
+  assert.equal(status.providers[0]?.configured, true);
+  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'env-key' });
   assert.equal(store.hasKey('opencode-go'), true);
   assert.equal(backendName('darwin'), 'keychain');
   assert.equal(backendName('win32'), 'dpapi');

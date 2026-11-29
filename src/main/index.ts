@@ -18,6 +18,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { KEY_OWNERS } from '../shared/api.ts';
 import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
@@ -61,6 +62,8 @@ interface RunMode {
   devReload: boolean;
   /** Answer of the folder dialog instead of the dialog (e2e: its project; a system dialog cannot be driven). */
   pickFolder: (() => Promise<string | null>) | null;
+  /** Provider keys from the environment, e2e runs only (the app never reads keys from its environment). */
+  fixedKeys: Record<string, string>;
   check: CheckRun | null;
 }
 
@@ -74,7 +77,7 @@ function appFacts(): AppFacts {
 /** Resolves the run mode; exits on an invalid e2e configuration. */
 function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
   const override = env['NULLCODE_USER_DATA'] ? { dir: path.resolve(env['NULLCODE_USER_DATA']), wipe: false } : null;
-  const base = { mockKeychain: false, singleInstance: true, quitWithLastWindow: process.platform !== 'darwin', fetchCatalogAtStart: true, allowLoopbackHttp: false, devReload: env['NULLCODE_DEV'] === '1', pickFolder: null };
+  const base = { mockKeychain: false, singleInstance: true, quitWithLastWindow: process.platform !== 'darwin', fetchCatalogAtStart: true, allowLoopbackHttp: false, devReload: env['NULLCODE_DEV'] === '1', pickFolder: null, fixedKeys: {} };
   const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, quitWithLastWindow: true, fetchCatalogAtStart: false };
   if (env['NULLCODE_E2E']) {
     const scenario = E2E_SCENARIOS.find((s) => s === env['NULLCODE_E2E']);
@@ -90,6 +93,7 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
       // The seeded catalog cache points a model at a local fake server.
       allowLoopbackHttp: true,
       pickFolder: async () => project,
+      fixedKeys: Object.fromEntries(KEY_OWNERS.flatMap((p) => (env[p.env] ? [[p.env, env[p.env]!]] : []))),
       check: {
         label: 'e2e',
         deadlineMs: E2E_TIMEOUT_MS,
@@ -357,7 +361,7 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
     const check = MODE.check;
     if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();
     // The window opens while the backend loads; bridge calls wait for it.
-    backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder });
+    backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder, fixedKeys: MODE.fixedKeys });
     backend.ready.catch((error: unknown) => reportFailure(`backend failed to start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`));
     createWindow();
   });
