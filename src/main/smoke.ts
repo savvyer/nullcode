@@ -2,8 +2,10 @@
  * Smoke checks run against the live renderer after its ready signal (`NULLCODE_SMOKE=1`).
  */
 import type { WebContents } from 'electron';
+import { existsSync } from 'node:fs';
 import { DEFAULT_MODEL, KEY_OWNERS } from '../shared/api.ts';
 import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
+import { piRuntime } from './pi/launch.ts';
 
 /** Static facts about the running app for the summary line. */
 export interface AppFacts {
@@ -35,7 +37,7 @@ interface PageProbe {
     secrets: { ok: boolean; backend?: string; providers?: string[]; configured?: boolean; error?: string };
     invalid: { ok: boolean; code?: string };
     unknownRejected: boolean;
-    /** A folderless chat started through the bridge (pi spawned by the Electron binary in Node mode). */
+    /** A folderless chat started through the bridge (pi spawned by Electron in Node mode, the helper on macOS). */
     chat: { ok: boolean; model?: string; error?: string };
     /** Prompt without a key; null when a provider has a key (no request is sent then). */
     prompt: { code?: string } | null;
@@ -155,6 +157,8 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!ui.sidebar || !ui.newSession || !ui.search || !ui.settingsLink) failures.push(`sidebar incomplete: ${JSON.stringify(ui)}`);
   if (!ui.composer || !ui.send || ui.pickers < 4) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
   if (!options.keyConfigured && !ui.firstRun) failures.push('no first-run key prompt without a key');
+  // piRuntime falls back to the main executable silently, which would bring back a Dock icon per pi process.
+  if (process.platform === 'darwin' && piRuntime(process.execPath, process.platform, existsSync) === process.execPath) failures.push('pi runs in the main executable, not the bundle helper');
   if (failures.length > 0) throw new Error(failures.join('; '));
   return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi chat ${calls.chat.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
 }

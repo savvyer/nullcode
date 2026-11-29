@@ -21,7 +21,7 @@ import { isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc
 
 /** How to start one child. */
 export interface StartOptions {
-  /** Node runtime: `process.execPath` (Electron with ELECTRON_RUN_AS_NODE=1, or node in tests). */
+  /** Node runtime: Electron with ELECTRON_RUN_AS_NODE=1 (`piRuntime`), or node in tests. */
   nodePath: string;
   /** Absolute path of pi's `dist/bundle/rpc-entry.js`. */
   entry: string;

@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPiArgs, buildPiEnv, piSessionDir, type LaunchSpec } from '../src/main/pi/launch.ts';
+import { buildPiArgs, buildPiEnv, piRuntime, piSessionDir, type LaunchSpec } from '../src/main/pi/launch.ts';
 import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
@@ -132,4 +132,13 @@ test('Git Bash detection checks standard installs and PATH, skipping the WSL lau
   const missing = detectGitBash({ platform: 'win32', env, exists: (f) => f === 'C:\\Windows\\System32\\bash.exe' });
   assert.equal(missing.status, 'missing');
   assert.equal(missing.status === 'missing' && missing.installUrl, 'https://git-scm.com/download/win');
+});
+
+test('piRuntime: the bundle helper on macOS, execPath elsewhere or without one', () => {
+  const exe = '/A/nullcode.app/Contents/MacOS/nullcode';
+  const helper = '/A/nullcode.app/Contents/Frameworks/nullcode Helper.app/Contents/MacOS/nullcode Helper';
+  assert.equal(piRuntime(exe, 'darwin', (file) => file === helper), helper);
+  assert.equal(piRuntime(exe, 'darwin', () => false), exe);
+  assert.equal(piRuntime('/usr/local/bin/node', 'darwin', () => true), '/usr/local/bin/node');
+  assert.equal(piRuntime('/opt/nullcode/nullcode', 'linux', () => true), '/opt/nullcode/nullcode');
 });

@@ -98,6 +98,30 @@ const KEY_VARIABLES = new Set(PROVIDERS.map((p) => p.env));
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
 /**
+ * Returns the executable that runs pi in Node mode.
+ *
+ * On macOS it is the bundle's `<exe> Helper.app` rather than the main executable: pi sets
+ * `process.title`, and on macOS libuv then checks the process in with LaunchServices, so the main
+ * executable (a regular app) gets its own Dock icon per pi process. The helper's Info.plist has
+ * `LSUIElement`, so it checks in as a UI element without one. Same naming in development
+ * (`Electron Helper`) and packaged (`nullcode Helper`, scripts/package.mjs). Falls back to
+ * `execPath` when the helper is missing (e.g. plain node in tests).
+ * @param execPath `process.execPath` of the main process.
+ * @param platform `process.platform`.
+ * @param exists File existence check.
+ * @returns Absolute path of the runtime.
+ */
+export function piRuntime(execPath: string, platform: NodeJS.Platform, exists: (file: string) => boolean): string {
+  if (platform !== 'darwin') return execPath;
+  // posix: the result is a macOS path whatever platform the code (or a test) runs on.
+  const macos = path.posix.dirname(execPath);
+  if (path.posix.basename(macos) !== 'MacOS') return execPath;
+  const name = `${path.posix.basename(execPath)} Helper`;
+  const helper = path.posix.join(path.posix.dirname(macos), 'Frameworks', `${name}.app`, 'Contents', 'MacOS', name);
+  return exists(helper) ? helper : execPath;
+}
+
+/**
  * Whether an inherited variable is dropped from pi's environment (app flags and pi overrides).
  * @param key Variable name (any case).
  */
