@@ -6,18 +6,15 @@
  * A session without a running process has no running subagents: listing returns nothing and
  * stop/send fail with `not-found` instead of starting pi.
  */
-import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { encodeArg } from '../shared/checkpoints.ts';
 import { AppFailure, type AppErrorCode } from '../shared/errors.ts';
+import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { SessionEntry } from '../shared/pi-types.ts';
-import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, SUBAGENT_ID, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
-import { isPathInside, isRecord } from './fs-util.ts';
+import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
+import { isPathInside } from './fs-util.ts';
 import type { PiProcess } from './pi/host.ts';
+import { readLines, record } from './sessions/parse.ts';
 import { unwrap } from './sessions/service.ts';
-
-/** Transcripts above this size are not read. */
-const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
 const REPLY_CODES: Record<SubagentErrorReply['code'], AppErrorCode> = {
   'not-found': 'not-found',
@@ -25,19 +22,6 @@ const REPLY_CODES: Record<SubagentErrorReply['code'], AppErrorCode> = {
   'invalid-argument': 'invalid-argument',
   limit: 'busy',
 };
-
-function parseReply<T extends { ok: boolean }>(text: string): T {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    throw new AppFailure('pi-error', 'malformed subagent reply');
-  }
-  if (!isRecord(value) || typeof value['ok'] !== 'boolean') throw new AppFailure('pi-error', 'malformed subagent reply');
-  const reply = value as T & { code?: string; message?: string };
-  if (!reply.ok) throw new AppFailure(REPLY_CODES[reply.code as SubagentErrorReply['code']] ?? 'pi-error', reply.message ?? 'subagent command failed', { reason: reply.code ?? null });
-  return reply;
-}
 
 /** Subagent operations on a session process. */
 export class SubagentService {
@@ -53,10 +37,15 @@ export class SubagentService {
     this.#processOf = processOf;
   }
 
-  #running(sessionId: string): PiProcess {
+  async #call<T extends { ok: true }>(proc: PiProcess, command: string, args: string[] = []): Promise<T> {
+    return parseExtensionReply<T, SubagentErrorReply['code']>(unwrap(await proc.callExtension(`/${command}`, args)), REPLY_CODES, 'subagent');
+  }
+
+  /** Runs a command on one subagent of a running session (ids are checked by the bridge and the extension). */
+  async #action(sessionId: string, command: string, arg: string): Promise<SubagentSnapshot> {
     const proc = this.#processOf(sessionId);
     if (!proc) throw new AppFailure('not-found', 'the session is not running, so neither are its subagents');
-    return proc;
+    return (await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot;
   }
 
   /**
@@ -65,8 +54,7 @@ export class SubagentService {
    */
   async list(sessionId: string): Promise<SubagentSnapshot[]> {
     const proc = this.#processOf(sessionId);
-    if (!proc) return [];
-    return parseReply<Extract<ListReply, { ok: true }>>(unwrap(await proc.callExtension(`/${LIST_COMMAND}`))).subagents;
+    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents : [];
   }
 
   /**
@@ -74,10 +62,8 @@ export class SubagentService {
    * @param sessionId Session id.
    * @param id Subagent id.
    */
-  async stop(sessionId: string, id: string): Promise<SubagentSnapshot> {
-    if (!SUBAGENT_ID.test(id)) throw new AppFailure('invalid-argument', 'bad subagent id');
-    const proc = this.#running(sessionId);
-    return parseReply<Extract<ActionReply, { ok: true }>>(unwrap(await proc.callExtension(`/${STOP_COMMAND}`, [id]))).snapshot;
+  stop(sessionId: string, id: string): Promise<SubagentSnapshot> {
+    return this.#action(sessionId, STOP_COMMAND, id);
   }
 
   /**
@@ -86,38 +72,31 @@ export class SubagentService {
    * @param id Subagent id.
    * @param message The user's text.
    */
-  async send(sessionId: string, id: string, message: string): Promise<SubagentSnapshot> {
-    if (!SUBAGENT_ID.test(id)) throw new AppFailure('invalid-argument', 'bad subagent id');
-    const proc = this.#running(sessionId);
-    return parseReply<Extract<ActionReply, { ok: true }>>(unwrap(await proc.callExtension(`/${SEND_COMMAND}`, [encodeArg({ id, message })]))).snapshot;
+  send(sessionId: string, id: string, message: string): Promise<SubagentSnapshot> {
+    return this.#action(sessionId, SEND_COMMAND, encodeArg({ id, message }));
   }
 
   /**
-   * Entries of a subagent's session file, in file order (a subagent session never branches).
+   * Entries of a subagent's session file from byte `from` on, in file order (a subagent session
+   * never branches); a line pi is still writing is left for the next call.
    * @param file Absolute path from a snapshot or from the tool result that started it.
+   * @param from Byte offset `next` of the previous call, 0 for the whole file.
+   * @returns The entries and the offset to continue from.
    */
-  async entries(file: string): Promise<SessionEntry[]> {
+  async entries(file: string, from: number): Promise<{ entries: SessionEntry[]; next: number }> {
     const resolved = path.resolve(file);
     if (!resolved.endsWith('.jsonl') || !isPathInside(this.#root, resolved)) throw new AppFailure('invalid-argument', 'not a subagent session file');
-    let size: number;
-    try {
-      size = (await stat(resolved)).size;
-    } catch {
-      throw new AppFailure('not-found', 'the subagent has no session file yet');
-    }
-    if (size > MAX_TRANSCRIPT_BYTES) throw new AppFailure('too-large', 'the subagent transcript is too large to show');
     const entries: SessionEntry[] = [];
-    for (const line of (await readFile(resolved, 'utf8')).split('\n')) {
-      if (!line.trim()) continue;
-      let value: unknown;
-      try {
-        value = JSON.parse(line);
-      } catch {
-        // A line pi is still writing.
-        continue;
-      }
-      if (isRecord(value) && typeof value['type'] === 'string' && value['type'] !== 'session' && typeof value['id'] === 'string') entries.push(value as unknown as SessionEntry);
+    let next: number;
+    try {
+      ({ offset: next } = await readLines(resolved, from, (line) => {
+        const r = record(line);
+        if (r && typeof r['type'] === 'string' && r['type'] !== 'session' && typeof r['id'] === 'string') entries.push(r as unknown as SessionEntry);
+      }));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new AppFailure('not-found', 'the subagent has no session file yet');
+      throw error;
     }
-    return entries;
+    return { entries, next };
   }
 }

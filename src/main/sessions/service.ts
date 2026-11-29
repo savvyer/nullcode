@@ -88,12 +88,13 @@ interface ProcRecord {
 }
 
 /**
- * Throws `busy` while a turn runs: commands that replace the session or touch its files need an idle agent.
+ * Throws `busy` while a turn runs or a subagent works: commands that replace the session (which
+ * ends its subagents) or touch its files need an idle agent.
  * @param proc The session's process.
  * @param what What needs the idle agent, for the message.
  */
 export function requireIdle(proc: PiProcess, what: string): void {
-  if (proc.streaming) throw new AppFailure('busy', `stop the agent before ${what}`);
+  if (proc.busy) throw new AppFailure('busy', `stop the agent${proc.streaming ? '' : '\'s subagents'} before ${what}`);
 }
 
 /**
@@ -474,8 +475,8 @@ export class SessionService extends Emitter<EventMap> {
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
         // Running subagents live in the process: a restart would end them.
-        if (proc.streaming || proc.subagentsRunning > 0) rec.restartPending = true;
-        else await this.#restart(proc, undefined, true).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+        if (proc.busy) rec.restartPending = true;
+        else await this.#restartLogged(proc, true);
       }),
     );
   }
@@ -601,7 +602,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.streaming || proc.subagentsRunning > 0 || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
     }
     return out;
   }
@@ -674,6 +675,21 @@ export class SessionService extends Emitter<EventMap> {
    * Launch flags (trust, codemode, extensions) follow the current settings.
    * @param synced pi's settings.json was just written.
    */
+  /** `#restart` for callers that do not wait: a failure is logged. */
+  #restartLogged(proc: PiProcess, synced = false): Promise<unknown> {
+    return this.#restart(proc, undefined, synced).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+  }
+
+  /**
+   * Runs the restart a settings change left pending, once the process is no longer busy.
+   * @returns Whether it restarts.
+   */
+  #restartIfPending(proc: PiProcess): boolean {
+    if (proc.busy || !this.#procs.get(proc)?.restartPending) return false;
+    void this.#restartLogged(proc);
+    return true;
+  }
+
   async #restart(proc: PiProcess, model?: LaunchSpec['model'], synced = false): Promise<PiProcess> {
     const previousId = proc.sessionId;
     // Parked first: if the new process fails to start, the next call on the session starts it again.
@@ -716,10 +732,7 @@ export class SessionService extends Emitter<EventMap> {
     switch (event.type) {
       case 'agent_settled':
         void this.#refreshIndex(proc);
-        if (this.#procs.get(proc)?.restartPending && proc.subagentsRunning === 0) {
-          void this.#restart(proc).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
-          break;
-        }
+        if (this.#restartIfPending(proc)) break;
         void proc.refreshState();
         void this.#pushStats(proc);
         this.armIdle();
@@ -728,11 +741,8 @@ export class SessionService extends Emitter<EventMap> {
         void this.#pushStats(proc);
         break;
       case 'subagent':
-        // The last running subagent ended while the session was idle: a pending restart can run now.
-        if (event.snapshot.status !== 'running' && !proc.streaming && proc.subagentsRunning === 0) {
-          if (this.#procs.get(proc)?.restartPending) void this.#restart(proc).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
-          else this.armIdle();
-        }
+        // The last running subagent of an idle session ended: a pending restart or the idle timer can go on.
+        if (!proc.busy && !this.#restartIfPending(proc)) this.armIdle();
         break;
       case 'session_info_changed':
         void this.#refreshIndex(proc);

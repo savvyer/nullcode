@@ -22,7 +22,6 @@ import {
   MAX_SNAPSHOT_BYTES,
   REVERT_COMMAND,
   REVERT_ENTRY,
-  decodeArg,
   type CheckpointInfo,
   type CheckpointRecord,
   type ErrorReply,
@@ -31,7 +30,7 @@ import {
   type RevertReply,
 } from '../src/shared/checkpoints.ts';
 import { errorMessage } from '../src/shared/errors.ts';
-import { NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
+import { decodeArg, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 
 /** Snapshot taken in `tool_call`, completed into a record in `tool_result`. */
 interface Pending {

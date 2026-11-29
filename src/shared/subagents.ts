@@ -4,13 +4,14 @@
  * - A subagent is a pi `AgentSession` created inside the pi process of the session that started
  *   it, with a fresh context. Its session file lives under
  *   `<agent dir>/subagents/<top session id>/`, outside `sessions/`, so the session list never shows it.
- * - The extension reports every subagent's state as a `SubagentSnapshot` in a notify line
- *   `nc-ev:subagent:<json>`; the pi host turns it into a `subagent` event and never shows the notify.
+ * - The extension reports every subagent's state as a `SubagentSnapshot` on the `subagent` event
+ *   channel of src/shared/extension-rpc.ts; the pi host turns it into a `subagent` event.
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-subagents <nonce>` lists, `/nc-subagent-stop <nonce> <id>` stops,
  *   `/nc-subagent-send <nonce> <base64url JSON SendRequest>` writes to a subagent from its card.
  */
-import type { ThinkingLevel } from './pi-types.ts';
+import { isRecord } from './guards.ts';
+import { isThinkingLevel, type ThinkingLevel } from './pi-types.ts';
 
 /** Environment variable with the maximum nesting depth (Settings → Agent); 0 turns subagents off. */
 export const SUBAGENT_DEPTH_ENV = 'NULLCODE_SUBAGENT_DEPTH';
@@ -31,8 +32,8 @@ export const SUBAGENT_TOOLS: readonly string[] = [SUBAGENT_TOOL, SUBAGENT_SEND_T
 
 /** Custom message type of a background subagent's result, sent to the parent. */
 export const RESULT_MESSAGE = 'nc-subagent-result';
-/** Notify prefix of snapshots. */
-export const EVENT_PREFIX = 'nc-ev:subagent:';
+/** Event channel of snapshots (src/shared/extension-rpc.ts). */
+export const SUBAGENT_CHANNEL = 'subagent';
 export const LIST_COMMAND = 'nc-subagents';
 export const STOP_COMMAND = 'nc-subagent-stop';
 export const SEND_COMMAND = 'nc-subagent-send';
@@ -48,12 +49,9 @@ export type SubagentStatus = 'running' | 'idle' | 'error' | 'stopped';
 
 /** State of one subagent, as the extension reports it. */
 export interface SubagentSnapshot {
-  v: 1;
   id: string;
   /** The subagent that started this one, or null when the session itself did. */
   parentId: string | null;
-  /** Session id of the session that owns the pi process. */
-  rootSessionId: string;
   /** Tool call (in the parent's session) that started it. */
   toolCallId: string;
   /** 1 for a subagent the session started, 2 for one a subagent started, ... */
@@ -97,51 +95,25 @@ export interface SubagentErrorReply {
   message: string;
 }
 
-/**
- * Builds the notify text of a snapshot.
- * @param snapshot The state.
- * @returns `nc-ev:subagent:<json>`.
- */
-export function eventMessage(snapshot: SubagentSnapshot): string {
-  return `${EVENT_PREFIX}${JSON.stringify(snapshot)}`;
-}
-
-/**
- * Recognizes a snapshot notify. The JSON comes from our extension in the pi process, but the
- * fields are checked anyway, since the renderer shows them.
- * @param message Notify text.
- * @returns null for another notify; `invalid` for a malformed snapshot; otherwise the snapshot.
- */
-export function parseEvent(message: string): SubagentSnapshot | 'invalid' | null {
-  if (!message.startsWith(EVENT_PREFIX)) return null;
-  try {
-    const value = JSON.parse(message.slice(EVENT_PREFIX.length)) as SubagentSnapshot;
-    return isSnapshot(value) ? value : 'invalid';
-  } catch {
-    return 'invalid';
-  }
-}
-
 const STATUSES: readonly string[] = ['running', 'idle', 'error', 'stopped'];
 const nullableString = (v: unknown): boolean => v === null || typeof v === 'string';
 const count = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /**
- * Checks the shape of a snapshot.
- * @param v Parsed JSON.
+ * Checks a snapshot from an event. It comes from our extension in the pi process, but the
+ * renderer shows its fields, so the shape is checked anyway.
+ * @param v Parsed event payload.
  */
 export function isSnapshot(v: unknown): v is SubagentSnapshot {
-  if (typeof v !== 'object' || v === null) return false;
-  const s = v as Record<string, unknown>;
-  const usage = s['usage'] as Record<string, unknown> | null;
-  return s['v'] === 1 && typeof s['id'] === 'string' && SUBAGENT_ID.test(s['id'])
-    && (s['parentId'] === null || (typeof s['parentId'] === 'string' && SUBAGENT_ID.test(s['parentId'])))
-    && typeof s['rootSessionId'] === 'string' && typeof s['toolCallId'] === 'string' && count(s['depth'])
-    && typeof s['description'] === 'string' && typeof s['background'] === 'boolean' && STATUSES.includes(s['status'] as string)
-    && typeof s['partial'] === 'boolean' && nullableString(s['file']) && nullableString(s['model']) && nullableString(s['thinking'])
-    && count(s['turns']) && typeof usage === 'object' && usage !== null
-    && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => count(usage[k]))
-    && nullableString(s['activity']) && count(s['startedAt']) && (s['endedAt'] === null || count(s['endedAt'])) && nullableString(s['error']);
+  if (!isRecord(v) || !isRecord(v['usage'])) return false;
+  const usage = v['usage'];
+  return typeof v['id'] === 'string' && SUBAGENT_ID.test(v['id'])
+    && (v['parentId'] === null || (typeof v['parentId'] === 'string' && SUBAGENT_ID.test(v['parentId'])))
+    && typeof v['toolCallId'] === 'string' && count(v['depth'])
+    && typeof v['description'] === 'string' && typeof v['background'] === 'boolean' && STATUSES.includes(v['status'] as string)
+    && typeof v['partial'] === 'boolean' && nullableString(v['file']) && nullableString(v['model']) && (v['thinking'] === null || isThinkingLevel(v['thinking']))
+    && count(v['turns']) && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => count(usage[k]))
+    && nullableString(v['activity']) && count(v['startedAt']) && (v['endedAt'] === null || count(v['endedAt'])) && nullableString(v['error']);
 }
 
 /**

@@ -6,6 +6,7 @@
  * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
  * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
  * - anything else: a short text reply.
+ * A `script` replaces these scenarios (test/subagents.test.ts).
  * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the
  * context grows with the conversation.
  */
@@ -54,8 +55,28 @@ const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: strin
   },
 ];
 
-/** Starts the server on 127.0.0.1 with a random port. */
-export async function startFakeOpenAI(): Promise<FakeServer> {
+/** A request as a script sees it. */
+export interface ScriptRequest {
+  model: string;
+  messages: ChatMessage[];
+  /** Names of the tools offered to the model. */
+  tools: string[];
+  authorization: string | undefined;
+}
+
+/** How a script answers: exactly one of `text` or `call`, after an optional `hold`. */
+export interface ScriptReply {
+  text(text: string): void;
+  call(name: string, args: unknown): void;
+  /** Waits until `release()`. */
+  hold(): Promise<void>;
+}
+
+/**
+ * Starts the server on 127.0.0.1 with a random port.
+ * @param script Answers every request instead of the built-in scenarios.
+ */
+export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: ScriptReply) => Promise<void> | void): Promise<FakeServer> {
   const requests: FakeServer['requests'] = [];
   let holds: Array<() => void> = [];
   const server: Server = createServer(async (req, res) => {
@@ -64,8 +85,8 @@ export async function startFakeOpenAI(): Promise<FakeServer> {
       return;
     }
     const raw = await readBody(req);
-    const body = JSON.parse(raw) as { model: string; messages: ChatMessage[] };
-    requests.push({ ...body, authorization: req.headers.authorization });
+    const body = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
+    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
     const firstUser = body.messages.find((m) => m.role === 'user');
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
@@ -81,8 +102,20 @@ export async function startFakeOpenAI(): Promise<FakeServer> {
     res.write = ((data: string) => { written += data.length; return write(data); }) as typeof res.write;
     const toolCall = (callId: string, name: string, args: unknown) =>
       chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+    if (script) {
+      await script(
+        { model: body.model, messages: body.messages, tools: (body.tools ?? []).map((t) => t.function.name), authorization: req.headers.authorization },
+        {
+          text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
+          call: (name, args) => { res.write(toolCall(`call_${name}_${requests.length}`, name, args)); res.write(chunk({}, 'tool_calls')); },
+          hold: () => new Promise<void>((resolve) => holds.push(resolve)),
+        },
+      );
+    }
     const demo = textOf(firstUser?.content).includes('SCENARIO_DEMO') ? DEMO_STEPS[Math.min(toolResults, DEMO_STEPS.length - 1)] : undefined;
-    if (demo) {
+    if (script) {
+      // Answered by the script above.
+    } else if (demo) {
       for (const part of words(demo.thinking ?? '')) res.write(chunk({ role: 'assistant', reasoning_content: part }));
       for (const part of words(demo.text ?? '')) res.write(chunk({ role: 'assistant', content: part }));
       if (demo.tool) res.write(toolCall(`call_${demo.tool.name}_${toolResults}`, demo.tool.name, demo.tool.args));

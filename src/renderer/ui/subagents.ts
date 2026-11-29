@@ -3,10 +3,10 @@
  * message, and the right panel with a subagent's transcript, where the user can write to it or
  * stop it. State comes from the `subagents` service (snapshots the extension reports, per view).
  */
-import { signal } from '@preact/signals';
+import { signal, useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -17,7 +17,8 @@ import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript
 import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { Markdown } from './md.ts';
-import { itemView } from './shell.ts';
+import { str } from './items.ts';
+import { ItemBody } from './shell.ts';
 import { openPanel } from './state.ts';
 import { Status } from './widgets.ts';
 
@@ -39,23 +40,35 @@ const STATUS_LABEL: Record<CardData['status'], () => string> = {
   stopped: () => L('остановлен', 'stopped'),
 };
 
-function cardData(t: ToolItem, snaps: Map<string, SubagentSnapshot>): CardData {
-  const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
-  const id = typeof details.id === 'string' ? details.id : null;
-  const snap = (id ? snaps.get(id) : undefined) ?? [...snaps.values()].find((s) => s.toolCallId === t.toolCallId) ?? null;
-  const args = t.args as { description?: unknown; prompt?: unknown };
-  const title = snap?.description ?? (typeof args.description === 'string' ? args.description : typeof args.prompt === 'string' ? args.prompt.slice(0, 80) : '');
-  // Without a snapshot (pi stopped, or an older session) the tool call is all there is.
-  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status === 'done' ? 'idle' : 'pending');
-  return { id: snap?.id ?? id, file: snap?.file ?? (typeof details.file === 'string' ? details.file : null), title, status, snap };
+/**
+ * The snapshot of one subagent as a component-local signal: the component re-renders when that
+ * snapshot changes, not on every snapshot of the view.
+ */
+function useSnapshot(s: SessionView, match: (snaps: Map<string, SubagentSnapshot>) => SubagentSnapshot | undefined): SubagentSnapshot | undefined {
+  const subs = svc('subagents');
+  return useComputed(() => (subs ? match(subs.of(s).value) : undefined)).value;
 }
 
-/** Usage line: turns, tokens, cost, time. */
+function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
+  const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
+  const args = t.args as { description?: unknown; prompt?: unknown };
+  // Without a snapshot (pi stopped, or an older session) the tool call is all there is.
+  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status === 'done' ? 'idle' : 'pending');
+  return {
+    id: snap?.id ?? (str(details.id) || null),
+    file: snap?.file ?? (str(details.file) || null),
+    title: snap?.description ?? (str(args.description) || str(args.prompt).slice(0, 80)),
+    status,
+    snap: snap ?? null,
+  };
+}
+
+/** Model, effort and usage: turns, tokens, cost, time. */
 function usageText(s: SubagentSnapshot): string {
-  const parts = [L(`ходов: ${s.turns}`, `${s.turns} turns`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
+  const parts = [[s.model, s.thinking].filter(Boolean).join(':'), L(`ходов: ${s.turns}`, `${s.turns} turns`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
   if (s.usage.cost > 0) parts.push(`$${s.usage.cost.toFixed(s.usage.cost < 0.1 ? 4 : 2)}`);
   if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.startedAt, locale.value));
-  return parts.join(' · ');
+  return parts.filter(Boolean).join(' · ');
 }
 
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {
@@ -66,12 +79,13 @@ function StatusIcon({ status }: { status: CardData['status'] }): VNode {
 export function SubagentCard({ it, s }: ItemProps): VNode {
   const t = it as ToolItem;
   const subs = svc('subagents');
-  const d = cardData(t, subs?.of(s).value ?? new Map());
+  const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
+  const snap = useSnapshot(s, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
+  const d = cardData(t, snap);
   const open = () => {
     openSubagent.value = { view: s, id: d.id, file: d.file, title: d.title };
     openPanel(SUBAGENT_PANEL);
   };
-  const snap = d.snap;
   return html`<div class=${'tool sub ' + d.status}>
     <div class="sub-h">
       <span class="tool-st"><${StatusIcon} status=${d.status} /></span>
@@ -82,7 +96,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
     <div class="sub-b">
       <span class="sub-meta">
         ${snap?.status === 'running' && snap.activity && html`<span class="sub-act">${snap.activity}…</span>`}
-        ${snap && html`<span>${snap.model ?? ''}</span><span>${usageText(snap)}</span>`}
+        ${snap && html`<span>${usageText(snap)}</span>`}
         ${snap?.partial && html`<span class="warn-t">${L('остановлен по лимиту ходов', 'stopped at the turn limit')}</span>`}
         ${snap?.error && html`<span class="warn-t">${snap.error}</span>`}
         ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
@@ -104,9 +118,9 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
   const c = it as CustomItem;
   const [expanded, setExpanded] = useState(false);
   const details = (c.details ?? {}) as { id?: unknown; status?: unknown };
-  const id = typeof details.id === 'string' ? details.id : null;
-  const snap = id ? svc('subagents')?.of(s).value.get(id) : undefined;
-  const status = typeof details.status === 'string' ? details.status : '';
+  const id = str(details.id);
+  const snap = useSnapshot(s, (m) => m.get(id));
+  const status = str(details.status);
   const label = status === 'stopped' ? L('Субагент остановлен', 'Subagent stopped') : status === 'error' ? L('Субагент завершился с ошибкой', 'Subagent failed') : L('Ответ субагента', 'Subagent reply');
   return html`<div class="sub-res">
     <button class="sub-res-h" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>
@@ -116,33 +130,33 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
   </div>`;
 }
 
+/** Entries of the open subagent's file read so far, and where to continue. */
+interface Loaded { file: string; entries: SessionEntry[]; next: number }
+
 /** Right panel: the open subagent's transcript, its state, and a field to write to it. */
 export function SubagentPanel({ s }: ViewProps): VNode {
   const subs = svc('subagents');
   const o = openSubagent.value;
-  const snaps = subs?.of(s).value ?? new Map<string, SubagentSnapshot>();
-  const snap = o?.id ? snaps.get(o.id) : undefined;
+  const snap = useSnapshot(s, (m) => (o?.id ? m.get(o.id) : undefined));
   const file = snap?.file ?? o?.file ?? null;
-  const [entries, setEntries] = useState<SessionEntry[] | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Re-read the file when the subagent made progress (its snapshot changed); at most every 300 ms.
-  const progress = snap ? `${snap.status}:${snap.turns}:${snap.activity}` : '';
+  // Reads on from the last offset whenever the subagent finished a message or its run; at most every 300 ms.
+  const progress = snap ? `${snap.status}:${snap.turns}` : '';
+  const current = loaded?.file === file ? loaded : null;
   useEffect(() => {
     if (!file) return;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(async () => {
-      const r = await call('subagents.entries', { file });
-      if (r.ok) {
-        setEntries(r.value);
-        setError(null);
-      } else setError(r.error.message);
-    }, entries === null ? 0 : 300);
-    return () => { if (timer.current) clearTimeout(timer.current); };
+    const timer = setTimeout(async () => {
+      const r = await call('subagents.entries', { file, from: current?.next ?? 0 });
+      if (!r.ok) return setError(r.error.message);
+      setError(null);
+      setLoaded((prev) => (prev?.file === file ? { file, entries: [...prev.entries, ...r.value.entries], next: r.value.next } : { file, entries: r.value.entries, next: r.value.next }));
+    }, current ? 300 : 0);
+    return () => clearTimeout(timer);
   }, [file, progress]);
+  const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
   if (!o || o.view !== s) return html`<div class="p-empty">${L('Откройте субагента из его карточки в чате.', 'Open a subagent from its card in the chat.')}</div>`;
-  const items = entries ? fromEntries(entries, entries.at(-1)?.id ?? null).items : [];
   const running = snap?.status === 'running';
   const canWrite = !!o.id && isLive(s) && snap !== undefined && snap.status !== 'stopped';
   const send = async () => {
@@ -153,17 +167,12 @@ export function SubagentPanel({ s }: ViewProps): VNode {
   return html`<div class="sub-panel">
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
-      <span class="p-note">${snap ? `${STATUS_LABEL[snap.status]()} · ${snap.model ?? ''} · ${usageText(snap)}` : L('субагент не запущен', 'not running')}</span>
+      <span class="p-note">${snap ? `${STATUS_LABEL[snap.status]()} · ${usageText(snap)}` : L('субагент не запущен', 'not running')}</span>
       ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
-    <div class="sub-p-items">
-      ${items.map((it) => {
-        const C = itemView(it);
-        return C ? html`<${C} key=${it.id} it=${it} s=${s} />` : null;
-      })}
-    </div>
+    <div class="sub-p-items">${items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`)}</div>
     ${canWrite && html`<div class="sub-p-in">
       <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента', 'Continue the subagent\'s work')}
         onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}

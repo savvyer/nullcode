@@ -23,18 +23,17 @@ import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory,
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { errorMessage } from '../src/shared/errors.ts';
-import { NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
-import type { ThinkingLevel } from '../src/shared/pi-types.ts';
-import { decodeArg } from '../src/shared/checkpoints.ts';
+import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
+import { messageText, THINKING_LEVELS, type ThinkingLevel } from '../src/shared/pi-types.ts';
 import {
   depthFromEnv,
-  eventMessage,
   LIST_COMMAND,
   MAX_RESULT_CHARS,
   MAX_RUNNING_SUBAGENTS,
   RESULT_MESSAGE,
   SEND_COMMAND,
   STOP_COMMAND,
+  SUBAGENT_CHANNEL,
   SUBAGENT_DEPTH_ENV,
   SUBAGENT_ID,
   SUBAGENT_SEND_TOOL,
@@ -49,7 +48,6 @@ import {
 import checkpoints from './checkpoints.ts';
 import runtimeEnv from './runtime-env.ts';
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
 
@@ -64,9 +62,9 @@ interface Child {
   maxTurns: number | null;
   /** Assistant turns of the current run (for `maxTurns`). */
   runTurns: number;
-  run: Promise<void> | null;
   timer: ReturnType<typeof setTimeout> | null;
-  unsubscribe: () => void;
+  /** Unsubscribes from and disposes of the session; a stopped subagent keeps only its snapshot. */
+  release: () => void;
 }
 
 /**
@@ -83,28 +81,21 @@ function running(): number {
   return n;
 }
 
+/** Sends a snapshot now, or within `SNAPSHOT_INTERVAL_MS` when `now` is false. */
 function publish(child: Child, now = false): void {
   if (!now) {
-    child.timer ??= setTimeout(() => {
-      child.timer = null;
-      publishNotify?.(eventMessage(child.snapshot));
-    }, SNAPSHOT_INTERVAL_MS);
+    child.timer ??= setTimeout(() => publish(child, true), SNAPSHOT_INTERVAL_MS);
     return;
   }
   if (child.timer) clearTimeout(child.timer);
   child.timer = null;
-  publishNotify?.(eventMessage(child.snapshot));
+  publishNotify?.(eventMessage(SUBAGENT_CHANNEL, child.snapshot));
 }
 
 /** Text of the last assistant message of a session. */
 function lastAssistantText(session: ChildSession): string {
-  const messages = session.messages;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i] as { role: string; content?: unknown };
-    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
-    return m.content.filter((p: { type: string }) => p.type === 'text').map((p: { text: string }) => p.text).join('');
-  }
-  return '';
+  const last = session.messages.findLast((m) => (m as { role: string }).role === 'assistant') as { content?: unknown } | undefined;
+  return messageText(last?.content);
 }
 
 function clip(text: string): string {
@@ -161,12 +152,12 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
 }
 
 /**
- * Starts a run of a subagent and settles its snapshot when the run ends.
+ * Starts a run of a subagent and settles its snapshot when the run ends; a background subagent
+ * then reports to its caller (a stopped one already did).
  * @param child The subagent.
  * @param text The prompt.
- * @param onDone Called after the run with the final status (not after `stop`).
  */
-function startRun(child: Child, text: string, onDone: (child: Child) => void): Promise<void> {
+function startRun(child: Child, text: string): Promise<void> {
   const s = child.snapshot;
   s.status = 'running';
   s.partial = false;
@@ -174,7 +165,7 @@ function startRun(child: Child, text: string, onDone: (child: Child) => void): P
   s.endedAt = null;
   child.runTurns = 0;
   publish(child, true);
-  const run = (async () => {
+  return (async () => {
     try {
       await child.session.prompt(text);
       const last = child.session.messages.at(-1) as { role?: string; stopReason?: string; errorMessage?: string } | undefined;
@@ -189,34 +180,31 @@ function startRun(child: Child, text: string, onDone: (child: Child) => void): P
     s.activity = null;
     s.endedAt = Date.now();
     if (s.file === null) s.file = child.session.sessionFile ?? null;
-    child.run = null;
     publish(child, true);
-    if (s.status !== 'stopped') onDone(child);
+    if (s.status !== 'stopped' && s.background) notifyOwner(child, true);
   })();
-  child.run = run;
-  return run;
 }
 
-/** Background completion: hand the reply to the caller as a message that wakes it. */
-function notifyOwner(child: Child): void {
-  child.owner.sendMessage(
-    { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: child.snapshot.id, status: child.snapshot.status } },
-    { deliverAs: 'followUp', triggerTurn: true },
-  );
+/**
+ * Hands a background subagent's result to its caller as a message.
+ * @param wake Start a turn when the caller is idle (a stopped subagent only leaves a note).
+ */
+function notifyOwner(child: Child, wake: boolean): void {
+  const s = child.snapshot;
+  child.owner.sendMessage({ customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } }, { deliverAs: 'followUp', triggerTurn: wake });
 }
 
+/** Stops a subagent for good and frees its session. */
 async function stopChild(child: Child): Promise<void> {
-  if (child.snapshot.status === 'stopped') return;
-  child.snapshot.status = 'stopped';
-  child.snapshot.activity = null;
-  child.snapshot.endedAt = Date.now();
+  const s = child.snapshot;
+  if (s.status === 'stopped') return;
+  s.status = 'stopped';
+  s.activity = null;
+  s.endedAt = Date.now();
   publish(child, true);
   await child.session.abort();
-  const s = child.snapshot;
-  // A stopped background subagent tells its caller once, without starting a turn.
-  if (s.background) {
-    child.owner.sendMessage({ customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } }, { deliverAs: 'followUp', triggerTurn: false });
-  }
+  if (s.background) notifyOwner(child, false);
+  child.release();
 }
 
 /**
@@ -234,7 +222,7 @@ async function sendTo(id: string, message: string): Promise<{ ok: true; how: 'st
   if (running() >= MAX_RUNNING_SUBAGENTS) return { ok: false, code: 'limit', message: `${MAX_RUNNING_SUBAGENTS} subagents are already running` };
   // A resumed run always reports back like a background one: its caller is not waiting on a tool call.
   child.snapshot.background = true;
-  void startRun(child, message, notifyOwner);
+  void startRun(child, message);
   return { ok: true, how: 'resumed', child };
 }
 
@@ -333,7 +321,6 @@ interface Level {
 export function createSubagents(level: Level): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     if (level.depth >= level.maxDepth) return;
-    const mine = new Set<string>();
 
     async function spawn(params: SpawnParams, toolCallId: string, ctx: ExtensionContext): Promise<Child> {
       const agentDir = process.env['PI_CODING_AGENT_DIR'];
@@ -379,10 +366,8 @@ export function createSubagents(level: Level): ExtensionFactory {
         sessionManager: SessionManager.create(ctx.cwd, path.join(agentDir, 'subagents', rootSessionId)),
       });
       const snapshot: SubagentSnapshot = {
-        v: 1,
         id,
         parentId: level.parentId,
-        rootSessionId,
         toolCallId,
         depth: level.depth + 1,
         description: params.description ?? params.prompt.slice(0, 80),
@@ -399,10 +384,15 @@ export function createSubagents(level: Level): ExtensionFactory {
         endedAt: null,
         error: null,
       };
-      const child: Child = { snapshot, session, owner: pi, maxTurns: params.maxTurns ?? null, runTurns: 0, run: null, timer: null, unsubscribe: () => {} };
-      child.unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
+      const child: Child = { snapshot, session, owner: pi, maxTurns: params.maxTurns ?? null, runTurns: 0, timer: null, release: () => {} };
+      const unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
+      child.release = () => {
+        child.release = () => {};
+        if (child.timer) clearTimeout(child.timer);
+        unsubscribe();
+        session.dispose();
+      };
       children.set(id, child);
-      mine.add(id);
       return child;
     }
 
@@ -422,20 +412,20 @@ export function createSubagents(level: Level): ExtensionFactory {
         const params = raw as SpawnParams;
         if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running. Their replies will arrive as messages; start this one after one of them finishes, or do the task yourself.`);
         const child = await spawn(params, toolCallId, ctx);
-        const details = { id: child.snapshot.id, file: child.snapshot.file };
+        const { id } = child.snapshot;
         if (child.snapshot.background) {
-          void startRun(child, params.prompt, notifyOwner);
-          return textResult(`Started subagent ${child.snapshot.id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, details);
+          void startRun(child, params.prompt);
+          return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
         }
         // Progress reaches the card through snapshots, not tool updates.
         const abort = () => void stopChild(child);
         signal?.addEventListener('abort', abort, { once: true });
         try {
-          await startRun(child, params.prompt, () => {});
+          await startRun(child, params.prompt);
         } finally {
           signal?.removeEventListener('abort', abort);
         }
-        return textResult(resultText(child), { ...details, file: child.snapshot.file });
+        return textResult(resultText(child), { id, file: child.snapshot.file });
       },
     });
 
@@ -468,24 +458,24 @@ export function createSubagents(level: Level): ExtensionFactory {
       },
     });
 
-    // The session's own instance cleans up the whole tree: a disposed subagent session may not
-    // report its own shutdown.
+    if (level.depth > 0) return;
+
+    // The session's own instance ends the whole tree when its session is replaced or pi exits; the
+    // last snapshots tell the main process that nothing runs any more.
     pi.on('session_shutdown', async () => {
-      for (const id of level.depth === 0 ? [...children.keys()] : [...mine]) {
-        const child = children.get(id);
-        if (!child) continue;
-        if (child.snapshot.status === 'running') {
-          child.snapshot.status = 'stopped';
+      for (const child of children.values()) {
+        const s = child.snapshot;
+        if (s.status === 'running') {
+          s.status = 'stopped';
+          s.activity = null;
+          s.endedAt = Date.now();
+          publish(child, true);
           await child.session.abort();
         }
-        child.unsubscribe();
-        child.session.dispose();
-        children.delete(id);
+        child.release();
       }
-      mine.clear();
+      children.clear();
     });
-
-    if (level.depth > 0) return;
 
     // The session's own instance: snapshots and the card commands of the main process.
     pi.on('session_start', (_event, ctx) => {

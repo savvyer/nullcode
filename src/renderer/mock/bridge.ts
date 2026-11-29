@@ -124,7 +124,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
 const SUB_SESSION = '01a2sub0-0000-7000-8000-000000000001';
 const SUB_FILE = '/home/demo/.nullcode/pi/subagents/01a2sub0/2026-11-28_child.jsonl';
 const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: string | null): SubagentSnapshot => ({
-  v: 1, id, parentId: null, rootSessionId: SUB_SESSION, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
+  id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
   activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
@@ -512,7 +512,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     return ok(snap);
   },
   'subagents.send': () => fail('not-found', 'the mock does not run subagents'),
-  'subagents.entries': ({ file }) => (file === SUB_FILE ? ok(SUB_CHILD) : fail('not-found', 'no subagent')),
+  'subagents.entries': ({ file, from }) => (file === SUB_FILE ? ok({ entries: from ? [] : SUB_CHILD, next: 1 }) : fail('not-found', 'no subagent')),
 };
 
 function secretsStatus(): SecretsStatus {

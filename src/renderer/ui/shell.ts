@@ -38,6 +38,12 @@ export function itemView(it: Item): ComponentType<ItemProps> | undefined {
   return (specific ? items?.get(specific) : undefined) ?? items?.get(it.kind);
 }
 
+/** An item through its `ui.items` component, or the fallback view when none is registered. */
+export function ItemBody({ it, s }: ItemProps): VNode {
+  const C = itemView(it);
+  return C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
+}
+
 /** Renders one item only when the item object, the session or a registry changes. */
 interface RowProps { it: Item; s: SessionView; items: unknown; acts: unknown }
 class ItemRow extends Component<RowProps> {
@@ -45,12 +51,9 @@ class ItemRow extends Component<RowProps> {
     const p = this.props;
     return next.it !== p.it || next.s !== p.s || next.items !== p.items || next.acts !== p.acts;
   }
-  override render(): VNode | null {
+  override render(): VNode {
     const { it, s } = this.props;
-    const C = itemView(it);
-    // An extension message nobody renders stays hidden, as pi's TUI hides messages without a renderer.
-    if (!C && it.kind === 'custom') return null;
-    const body = C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
+    const body = html`<${ItemBody} it=${it} s=${s} />`;
     const acts = sorted(reg('ui.messageActions')).filter(([, a]) => a.kinds.includes(it.kind));
     if (!acts.length) return body;
     return html`<div class=${'msg-wrap ' + it.kind}>${body}<${MessageActs} it=${it} s=${s} acts=${acts} /></div>`;

@@ -199,7 +199,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'subagents.list': on(session, async (a) => d.subagents.list(a.sessionId)),
     'subagents.stop': on(obj({ sessionId, id: subagentId }), async (a) => d.subagents.stop(a.sessionId, a.id)),
     'subagents.send': on(obj({ sessionId, id: subagentId, message: str({ min: 1, max: 1_000_000, trim: true }) }), async (a) => d.subagents.send(a.sessionId, a.id, a.message)),
-    'subagents.entries': on(obj({ file: absPath }), async (a) => d.subagents.entries(a.file)),
+    'subagents.entries': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.subagents.entries(a.file, a.from ?? 0)),
   };
 }
 

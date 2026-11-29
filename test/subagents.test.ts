@@ -9,85 +9,57 @@
  */
 import assert from 'node:assert/strict';
 import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { text as readBody } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { SubagentService } from '../src/main/subagents.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { depthFromEnv, eventMessage, parseEvent, type SubagentSnapshot } from '../src/shared/subagents.ts';
-import { fakeModelsJson } from './helpers/fake-openai.ts';
+import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
+import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
+import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 
 interface Req { who: 'session' | 'child' | 'grand'; tools: string[]; users: string[]; system: string; authorization: string | undefined }
-interface ChatMessage { role: string; content?: unknown }
 
 const tmp = await tempDir('nullcode-subagents-');
 const requests: Req[] = [];
-let holds: Array<() => void> = [];
-let server: Server;
-let url = '';
+let server: FakeServer;
 let harness: Harness;
 let subagents: SubagentService;
 let project = '';
 
-const release = () => {
-  for (const go of holds) go();
-  holds = [];
-};
-
 /** The scripted model. */
-async function answer(body: { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> }, res: import('node:http').ServerResponse, authorization: string | undefined): Promise<void> {
-  const tools = (body.tools ?? []).map((t) => t.function.name);
-  const users = body.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
+async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
+  const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const first = users[0] ?? '';
   const who: Req['who'] = first.startsWith('GRAND') ? 'grand' : first.startsWith('CHILD') ? 'child' : 'session';
-  const system = body.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('\n');
-  requests.push({ who, tools, users, system, authorization });
-  const last = body.messages.at(-1);
+  const system = req.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('\n');
+  requests.push({ who, tools: req.tools, users, system, authorization: req.authorization });
+  const last = req.messages.at(-1);
   const lastText = messageText(last?.content);
-  const toolTexts = body.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
-  const chunk = (delta: Record<string, unknown>, finish: string | null = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
-  const call = (name: string, args: unknown) => {
-    res.write(chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${name}_${requests.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }));
-    res.write(chunk({}, 'tool_calls'));
-  };
-  const reply = (text: string) => {
-    res.write(chunk({ role: 'assistant', content: text }));
-    res.write(chunk({}, 'stop'));
-  };
+  const toolTexts = req.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
   if (who === 'session') {
     const started = toolTexts.map((t) => /Started subagent (sa-[a-z0-9]+)/.exec(t)?.[1]).find(Boolean);
-    if (last?.role === 'user' && lastText.startsWith('SA_BG')) call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
-    else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
-    else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
-    else if (last?.role === 'user' && lastText.startsWith('UPDATE')) call('subagent_send', { id: started, message: lastText });
-    else if (lastText.includes('<subagent_result')) reply(`GOT ${lastText}`);
-    else reply(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
+    if (last?.role === 'user' && lastText.startsWith('SA_BG')) out.call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
+    else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
+    else out.text(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
   } else if (who === 'child' && first.startsWith('CHILD_HOLD')) {
     if (toolTexts.length === 0) {
-      await new Promise<void>((resolve) => holds.push(resolve));
-      call('bash', { command: 'echo hi' });
-    } else reply(`child saw: ${users.join(' | ')}`);
+      await out.hold();
+      out.call('bash', { command: 'echo hi' });
+    } else out.text(`child saw: ${users.join(' | ')}`);
   } else if (who === 'child' && first.startsWith('CHILD_NEST')) {
-    if (toolTexts.length === 0) call('subagent', { prompt: 'GRAND task', background: false });
-    else reply(`child got: ${toolTexts[0]}`);
-  } else reply('grand done');
-  res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: body.model, choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })}\n\n`);
-  res.end('data: [DONE]\n\n');
+    if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND task', background: false });
+    else out.text(`child got: ${toolTexts[0]}`);
+  } else out.text('grand done');
 }
 
 before(async () => {
-  server = createServer(async (req, res) => {
-    if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) return void res.writeHead(404).end();
-    await answer(JSON.parse(await readBody(req)), res, req.headers.authorization);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
-  harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(url), apiKey: () => 'test-key' });
+  server = await startFakeOpenAI(answer);
+  harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
   subagents = new SubagentService(harness.paths.subagentsDir, (id) => harness.service.processOf(id));
   project = path.join(tmp, 'project');
@@ -95,10 +67,8 @@ before(async () => {
 });
 
 after(async () => {
-  release();
   await harness?.close();
-  server?.closeAllConnections();
-  server?.close();
+  await server?.close();
 });
 
 /** Next snapshot of a session that matches. */
@@ -117,16 +87,17 @@ type Msg = { role: string; content: unknown };
 const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
 
-test('snapshot notifies round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
+test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
-    v: 1, id: 'sa-abc', parentId: null, rootSessionId: 's', toolCallId: 'c', depth: 1, description: 'd', background: true, status: 'running', partial: false,
+    id: 'sa-abc', parentId: null, toolCallId: 'c', depth: 1, description: 'd', background: true, status: 'running', partial: false,
     file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, startedAt: 1, endedAt: null, error: null,
   };
-  assert.deepEqual(parseEvent(eventMessage(snap)), snap);
+  assert.deepEqual(parseEvent(eventMessage('subagent', snap)), { channel: 'subagent', value: snap });
+  assert.ok(isSnapshot(snap));
   assert.equal(parseEvent('hello'), null);
-  assert.equal(parseEvent('nc-ev:subagent:{"v":1}'), 'invalid');
-  assert.equal(parseEvent(eventMessage({ ...snap, id: '../x' })), 'invalid');
-  assert.equal(parseEvent(eventMessage({ ...snap, status: 'weird' as never })), 'invalid');
+  assert.deepEqual(parseEvent('nc-ev:subagent:{bad'), { channel: 'subagent', value: undefined });
+  assert.deepEqual(parseEvent('nc-ev:../x:{}'), { channel: '', value: undefined });
+  for (const bad of [{ ...snap, id: '../x' }, { ...snap, status: 'weird' }, { ...snap, thinking: 'loud' }, { ...snap, usage: [] }, [snap]]) assert.equal(isSnapshot(bad), false);
   assert.deepEqual([undefined, '', 'x', '-1', '0', '3', '99'].map((v) => depthFromEnv(v)), [1, 1, 1, 1, 0, 3, 5]);
 });
 
@@ -144,7 +115,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.equal(first.parentId, null);
   assert.equal(first.description, 'probe');
   assert.equal(first.background, true);
-  await until(() => holds.length === 1, 'the subagent request');
+  await until(() => server.held === 1, 'the subagent request');
   await until(() => harness.service.status(bgSession) === 'idle', 'the session turn to end');
 
   const child = requests.find((r) => r.who === 'child')!;
@@ -165,7 +136,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.ok((await assistantTexts(bgSession)).some((t) => t.startsWith('tool said: Delivered to running subagent')));
 
   const done = snapshot(bgSession, (s) => s.id === bgId && s.status === 'idle');
-  release();
+  server.release();
   const finished = await done;
   assert.ok(finished.turns >= 2);
   assert.ok(finished.usage.input > 0);
@@ -179,7 +150,8 @@ test('subagent session files stay out of the session list and are readable for t
   const [listed] = await subagents.list(bgSession);
   assert.equal(listed?.id, bgId);
   assert.ok(listed?.file?.startsWith(path.join(harness.paths.subagentsDir, bgSession)), listed?.file ?? 'no file');
-  const entries = await subagents.entries(listed!.file!);
+  const { entries, next } = await subagents.entries(listed!.file!, 0);
+  assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
   assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));
   await harness.index.refresh();
   const childSessionId = /_([0-9a-f-]{36})\.jsonl$/.exec(listed!.file!)?.[1];
@@ -187,7 +159,7 @@ test('subagent session files stay out of the session list and are readable for t
   assert.ok(harness.service.list().some((s) => s.id === bgSession));
   assert.ok(!harness.service.list().some((s) => s.id === childSessionId), 'the subagent session is not listed');
   assert.deepEqual(await readdir(path.join(harness.paths.subagentsDir, bgSession)), [path.basename(listed!.file!)]);
-  await assert.rejects(subagents.entries(path.join(tmp, 'elsewhere.jsonl')), /not a subagent session file/);
+  await assert.rejects(subagents.entries(path.join(tmp, 'elsewhere.jsonl'), 0), /not a subagent session file/);
 });
 
 test('the card can continue a finished subagent, and a stopped one cannot be continued', async () => {
@@ -201,17 +173,19 @@ test('the card can continue a finished subagent, and a stopped one cannot be con
   await assert.rejects(subagents.send(bgSession, bgId, 'again'), /stopped/);
 });
 
-test('an Agent settings change waits for running subagents before restarting pi', async () => {
+test('a running subagent blocks branching, and an Agent settings change waits for it before restarting pi', async () => {
   const proc = harness.service.processOf(bgSession)!;
   const running = snapshot(bgSession, (s) => s.status === 'running');
-  holds = [];
   await harness.service.prompt(bgSession, 'SA_BG again', []);
   const second = await running;
-  await until(() => holds.length === 1 && harness.service.status(bgSession) === 'idle', 'the held subagent');
+  await until(() => server.held === 1 && harness.service.status(bgSession) === 'idle', 'the held subagent');
+  // Replacing the session would end the subagent, so branching waits for it like for a turn.
+  const userEntry = (await harness.service.entries(bgSession)).entries.find((e) => e.type === 'message' && (e.message as { role: string }).role === 'user')!;
+  await assert.rejects(harness.service.fork(bgSession, userEntry.id), /subagents/);
   await harness.settings.updateAgent({ subagentDepth: 2 });
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(harness.service.processOf(bgSession), proc, 'not restarted while a subagent runs');
-  release();
+  server.release();
   await snapshot(bgSession, (s) => s.id === second.id && s.status === 'idle');
   await until(() => harness.service.processOf(bgSession) !== proc && harness.service.processOf(bgSession) !== undefined, 'the restart');
 });
@@ -233,15 +207,14 @@ test('with depth 2 a subagent can start one, whose own has no subagent tools', a
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {
   const opened = await harness.service.create(project);
-  holds = [];
   const running = snapshot(opened.sessionId, (s) => s.status === 'running' && !s.background);
   await harness.service.prompt(opened.sessionId, 'SA_SYNC go', []);
   const s = await running;
-  await until(() => holds.length === 1, 'the held subagent');
+  await until(() => server.held === 1, 'the held subagent');
   const stopped = snapshot(opened.sessionId, (x) => x.id === s.id && x.status === 'stopped');
   await harness.service.abort(opened.sessionId);
   await stopped;
-  release();
+  server.release();
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the aborted turn');
 });
 
@@ -253,12 +226,11 @@ test('a subagent loads project .pi/ skills only when the project is trusted', as
   for (const trusted of [false, true]) {
     await harness.settings.setTrust(dir, trusted);
     const opened = await harness.service.create(dir);
-    holds = [];
-    const done = snapshot(opened.sessionId, (x) => x.status === 'idle');
+      const done = snapshot(opened.sessionId, (x) => x.status === 'idle');
     const before = requests.length;
     await harness.service.prompt(opened.sessionId, 'SA_BG trust', []);
-    await until(() => holds.length === 1, 'the held subagent');
-    release();
+    await until(() => server.held === 1, 'the held subagent');
+    server.release();
     await done;
     const child = requests.slice(before).find((r) => r.who === 'child')!;
     const session = requests.slice(before).find((r) => r.who === 'session')!;

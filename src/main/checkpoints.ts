@@ -7,9 +7,9 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { CheckpointContent, RevertResult } from '../shared/api.ts';
-import { blobRef, encodeArg, LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
+import { blobRef, LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
 import { AppFailure, type AppErrorCode } from '../shared/errors.ts';
-import { isRecord } from './fs-util.ts';
+import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { PiProcess } from './pi/host.ts';
 import { requireIdle, unwrap } from './sessions/service.ts';
 
@@ -27,18 +27,7 @@ const REPLY_CODES: Record<ErrorReply['code'], AppErrorCode> = {
   io: 'internal',
 };
 
-function parseReply<T extends { ok: boolean }>(text: string): T {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    throw new AppFailure('pi-error', 'malformed checkpoint reply');
-  }
-  if (!isRecord(value) || typeof value['ok'] !== 'boolean') throw new AppFailure('pi-error', 'malformed checkpoint reply');
-  const reply = value as T & { code?: string; message?: string };
-  if (!reply.ok) throw new AppFailure(REPLY_CODES[reply.code as ErrorReply['code']] ?? 'pi-error', reply.message ?? 'checkpoint command failed', { reason: reply.code ?? null });
-  return reply;
-}
+const parseReply = <T extends { ok: true }>(text: string): T => parseExtensionReply<T, ErrorReply['code']>(text, REPLY_CODES, 'checkpoint');
 
 /** Checkpoint operations on a session process. */
 export class CheckpointService {

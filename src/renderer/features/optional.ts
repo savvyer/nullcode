@@ -7,6 +7,7 @@ import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import type { CheckpointContent } from '../../shared/api.ts';
+import type { Result } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
@@ -170,18 +171,18 @@ export const subagentsFeature: FeatureDef = {
       for (const s of list) next.set(s.id, s);
       snaps(view).value = next;
     };
+    const apply = (view: SessionView, r: Result<SubagentSnapshot>) => {
+      if (r.ok) put(view, [r.value]);
+      else toast(r.error);
+      return r.ok;
+    };
     const service: SubagentsService = {
       of: snaps,
       async stop(view, id) {
-        const r = await call('subagents.stop', { sessionId: view.id, id });
-        if (r.ok) put(view, [r.value]);
-        else toast(r.error);
+        apply(view, await call('subagents.stop', { sessionId: view.id, id }));
       },
       async send(view, id, message) {
-        const r = await call('subagents.send', { sessionId: view.id, id, message });
-        if (r.ok) put(view, [r.value]);
-        else toast(r.error);
-        return r.ok;
+        return apply(view, await call('subagents.send', { sessionId: view.id, id, message }));
       },
     };
     ctx.provide('subagents', service);
