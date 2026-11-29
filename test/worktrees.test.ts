@@ -1,7 +1,7 @@
-/** Session worktrees: names, the decision rule, the agent's prompt, and the store with real git (add, map, remove). */
+/** Session worktrees: names, the decision rule, the agent's prompt, and the store with real git (add, map, remove in any state). */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
@@ -98,15 +98,25 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   await assert.rejects(store.add(repo, repo, 'task-a1b2c3', 'main'), 'git refuses an existing branch');
   assert.ok(store.of(cwd), 'a failed add keeps the existing record');
 
+  // In any state: an unmerged commit, a modified file and an untracked one all go.
+  await writeFile(path.join(cwd, 'a.txt'), 'committed\n');
+  gitSync(cwd, 'commit', '-q', '-am', 'work');
+  await writeFile(path.join(cwd, 'a.txt'), 'changed\n');
   await writeFile(path.join(cwd, 'wip.txt'), 'unsaved work\n');
-  assert.match((await store.remove(ref)) ?? '', /untracked|modified/, 'a worktree with changes stays');
-  assert.ok(existsSync(path.join(cwd, 'wip.txt')));
-  gitSync(cwd, 'add', '.');
-  gitSync(cwd, 'commit', '-q', '-m', 'work');
-  assert.match((await store.remove(ref)) ?? '', /not fully merged/, 'a clean worktree goes, its unmerged branch stays');
+  assert.equal(await store.remove(ref), null);
   assert.equal(existsSync(ref.root), false);
   assert.equal(existsSync(path.join(dir, 'task-a1b2c3.json')), false);
-  assert.equal(gitSync(repo, 'branch', '--list', ref.branch).replace(/^[*+ ]+/, ''), ref.branch);
+  assert.equal(store.of(cwd), null);
+  assert.equal(gitSync(repo, 'branch', '--list', ref.branch), '', 'the unmerged branch goes too');
+  assert.equal(gitSync(repo, 'worktree', 'list').includes(ref.root), false);
+  assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other', 'only the recorded branch: the checkout keeps its own');
+
+  // A folder removed by hand: git's record is pruned, the branch and the record go.
+  const gone = await store.add(repo, repo, 'gone-1a2b3c', 'main');
+  await rm(gone, { recursive: true, force: true });
+  assert.equal(await store.remove(store.of(gone)!), null);
+  assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/gone-1a2b3c'), '');
+  assert.equal(gitSync(repo, 'worktree', 'list').includes('gone-1a2b3c'), false);
 
   // A project folder that exists only on the current branch has no counterpart in a worktree from main.
   await mkdir(path.join(repo, 'only-here'));
@@ -118,7 +128,17 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   assert.equal(existsSync(path.join(dir, 'missing-0a0b0c.json')), false);
   assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/missing-0a0b0c'), '');
 
+  // `all` reads the records from disk.
   const second = await store.add(repo, repo, 'second-d4e5f6', null);
-  assert.equal(await store.remove(store.of(second)!), null, 'a clean worktree without new commits goes with its branch');
-  assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/second-d4e5f6'), '');
+  const later = new WorktreeStore(dir);
+  assert.deepEqual((await later.all()).map((r) => r.branch), ['nullcode/second-d4e5f6']);
+
+  // Its repository gone: the folder and the record go all the same.
+  const lost = await makeRepo(path.join(tmp, 'lost'));
+  const orphan = await later.add(lost, lost, 'orphan-4d5e6f', 'main');
+  await rm(lost, { recursive: true, force: true });
+  assert.ok(await later.remove(later.of(orphan)!), 'git cannot reach the repository: reported');
+  assert.equal(existsSync(orphan), false);
+  assert.equal(existsSync(path.join(dir, 'orphan-4d5e6f.json')), false);
+  assert.equal(await later.remove(later.of(second)!), null);
 });

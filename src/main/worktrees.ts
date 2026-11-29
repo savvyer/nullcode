@@ -10,7 +10,7 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
@@ -102,33 +102,42 @@ export class WorktreeStore {
     const next = path.join(root, path.relative(repo, cwd));
     // A project subfolder that exists only on the current branch has no counterpart in a worktree made from the default one.
     if (!existsSync(next)) {
-      // Just made, nothing to lose: force both.
-      await git(repo, ['worktree', 'remove', '--force', root]).catch(() => {});
-      await git(repo, ['branch', '-D', branch]).catch(() => {});
-      await rm(this.#record(name), { force: true });
-      this.#records.delete(name);
+      await this.remove({ project: cwd, repo, root, branch });
       throw new Error(`${path.relative(repo, cwd)} does not exist on ${base ?? 'HEAD'}`);
     }
     return next;
   }
 
+  /** Every worktree with a record. */
+  async all(): Promise<WorktreeRef[]> {
+    const names = (await readdir(this.#dir).catch(() => [])).flatMap((file) => (file.endsWith('.json') ? [file.slice(0, -'.json'.length)] : []));
+    return names.flatMap((name) => {
+      if (!NAME.test(name)) return [];
+      const ref = this.of(path.join(this.#dir, name));
+      return ref ? [ref] : [];
+    });
+  }
+
   /**
-   * Removes a session worktree whose sessions are all deleted, without losing work: git refuses to
-   * remove a worktree with changes or untracked files, and its branch is deleted only when merged
-   * (`branch -d`). What git refuses stays, and the reason is returned.
+   * Removes a worktree whose sessions are all deleted, in any state: its folder with uncommitted
+   * work, its `nullcode/` branch even unmerged, and its record. Work that should stay was merged or
+   * pushed from the session; deleting the session gives up the rest. Only the recorded branch goes,
+   * never another one checked out there. A folder git no longer knows (removed by hand, its
+   * repository gone) is deleted directly.
    * @param ref The worktree.
-   * @returns null when both went, else git's message.
+   * @returns null, or what git refused (logged; the worktree is gone either way).
    */
   async remove(ref: WorktreeRef): Promise<string | null> {
-    try {
-      await git(ref.repo, ['worktree', 'remove', ref.root]);
-    } catch (error) {
-      return errorMessage(error);
-    }
+    // Twice: also a worktree someone locked.
+    const removed = existsSync(ref.root) ? await git(ref.repo, ['worktree', 'remove', '--force', '--force', ref.root]).then(() => null, errorMessage) : null;
+    await rm(ref.root, { recursive: true, force: true });
+    await git(ref.repo, ['worktree', 'prune']).catch(() => {});
     const name = path.basename(ref.root);
     await rm(this.#record(name), { force: true });
     this.#records.delete(name);
-    return git(ref.repo, ['branch', '-d', ref.branch]).then(() => null, errorMessage);
+    const branch = await git(ref.repo, ['branch', '-D', ref.branch]).then(() => null, errorMessage);
+    // A branch that is already gone is no failure.
+    return [removed, branch && !/not found/i.test(branch) ? branch : null].filter(Boolean).join('; ') || null;
   }
 
   #record(name: string): string {

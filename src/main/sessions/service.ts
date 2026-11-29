@@ -13,7 +13,8 @@
  * Worktrees (src/main/worktrees.ts): the first prompt of a project session may move it into a git
  * worktree of its own. The process restarts there with the same `--session-id` before the prompt,
  * so the session file is written with the worktree as its cwd. Deleting the last session of a
- * worktree removes it when git can do so without losing work.
+ * worktree removes it with its branch, in any state (`WorktreeStore.remove`); `sweepWorktrees` does
+ * the same at startup for worktrees no session uses.
  *
  * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
  * session wait for it rather than reach a process that is stopping.
@@ -299,9 +300,24 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all([...owned.values()].map(async ({ root, worktree }) => {
       if (!worktree) return rm(root, { recursive: true, force: true });
       const refused = await this.#d.worktrees.remove(worktree);
-      if (refused) console.error(`nullcode: git kept part of worktree ${root} (its folder or branch): ${refused}`);
+      if (refused) console.error(`nullcode: removing worktree ${root}: ${refused}`);
     }));
     if (!changed) this.emit('sessions.changed', {});
+  }
+
+  /**
+   * Removes the worktrees no session uses (left by a crash or by an older version, which kept
+   * worktrees with changes), as deleting their last session would have. Runs at startup, after the
+   * index has loaded and before any bridge call, so no session is moving into a worktree meanwhile.
+   */
+  async sweepWorktrees(): Promise<void> {
+    const all = await this.#d.worktrees.all();
+    const inUse = new Set(this.list().flatMap((s) => (s.worktree ? [pathKey(s.worktree.root)] : [])));
+    for (const ref of all) {
+      if (inUse.has(pathKey(ref.root))) continue;
+      const refused = await this.#d.worktrees.remove(ref);
+      if (refused) console.error(`nullcode: removing worktree ${ref.root}: ${refused}`);
+    }
   }
 
   /** Stops one session and removes its file; returns the file and the folder it owns: a chat's own folder or its worktree. */
