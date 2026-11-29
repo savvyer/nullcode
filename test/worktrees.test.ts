@@ -142,6 +142,18 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/*'), '', 'both branches go');
   assert.equal(gitSync(repo, 'worktree', 'list').split('\n').length, 1, 'and git forgets both: only the main checkout is left');
 
+  // A folder that is not a worktree (git failed half way) inside another repository: git is not
+  // run there; the folder and the record go.
+  const outer = await makeRepo(path.join(tmp, 'outer'));
+  const inner = new WorktreeStore(path.join(outer, 'data', 'worktrees'));
+  const half = await inner.add(repo, repo, 'half-b1b2b3', 'main');
+  await rm(path.join(half, '.git'));
+  gitSync(outer, 'branch', 'nullcode/half-b1b2b3');
+  await inner.remove(inner.of(half)!);
+  assert.equal(existsSync(half), false);
+  assert.equal(gitSync(outer, 'branch', '--list', 'nullcode/half-b1b2b3').replace(/^[*+ ]+/, ''), 'nullcode/half-b1b2b3', 'the outer repository is not touched');
+  assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/half-b1b2b3'), '', 'its own branch goes, through repo');
+
   // Its repository gone: the folder and the record go all the same.
   const lost = await makeRepo(path.join(tmp, 'lost'));
   const orphan = await later.add(lost, lost, 'orphan-4d5e6f', 'main');

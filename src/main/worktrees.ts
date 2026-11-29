@@ -162,7 +162,7 @@ export class WorktreeStore {
    * @param ref The worktree.
    */
   async remove(ref: WorktreeRef): Promise<void> {
-    const common = existsSync(ref.root) ? await git(ref.root, ['rev-parse', '--git-common-dir']).then((out) => path.resolve(ref.root, out), () => null) : null;
+    const common = existsSync(ref.root) ? await this.#commonDir(ref.root) : null;
     const run = (args: string[]) => (common ? git(this.#dir, [`--git-dir=${common}`, ...args]) : git(ref.repo, args));
     const failed: string[] = [];
     const note = (error: unknown) => { failed.push(errorMessage(error)); };
@@ -175,6 +175,16 @@ export class WorktreeStore {
     await rm(this.#record(name), { force: true });
     this.#records.delete(name);
     if (failed.length > 0) console.error(`nullcode: removing worktree ${ref.root}: ${failed.join('; ')}`);
+  }
+
+  /**
+   * The repository's git dir, found from a worktree, or null when the folder is not one: git would
+   * otherwise find a repository the folder merely lies in (the data folder inside a home repository).
+   */
+  async #commonDir(root: string): Promise<string | null> {
+    const out = await git(root, ['rev-parse', '--git-common-dir', '--show-toplevel']).catch(() => null);
+    const [common, top] = out?.split('\n') ?? [];
+    return common && top && samePath(top, root) ? path.resolve(root, common) : null;
   }
 
   #record(name: string): string {
