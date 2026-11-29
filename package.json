@@ -1,7 +1,7 @@
 {
   "name": "nullcode",
   "productName": "nullcode",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Desktop coding agent: an Electron and Preact UI over the pi coding agent in RPC mode",
   "license": "MIT",

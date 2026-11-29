@@ -48,8 +48,8 @@ function UpdateCheckRow({ current }: { current: string }): VNode {
     </div>
     ${found?.newer && html`<div class="p-note">
       <b>${L(`Доступна версия ${found.latest}`, `Version ${found.latest} is available`)}</b>${found.publishedAt ? ` · ${new Date(found.publishedAt).toLocaleDateString(locale.value)}` : ''}.
-      ${found.asset ? html`${L(' Скачайте ', ' Download ')}<code>${found.asset}</code>${L(' со страницы релиза и замените им приложение.', ' from the release page and replace the app with it.')}`
-        : L(' Для этой системы в релизе нет архива.', ' The release has no archive for this system.')}
+      ${found.assets.length > 0 ? html`${L(' Скачайте ', ' Download ')}${found.assets.map((name, i) => html`${i > 0 ? L(' или ', ' or ') : ''}<code>${name}</code>`)}${L(' со страницы релиза и установите поверх текущей версии.', ' from the release page and install it over this version.')}`
+        : L(' Для этой системы в релизе нет файла.', ' The release has no file for this system.')}
       ${L(' Сессии, ключи и настройки останутся: они хранятся в папке данных.', ' Sessions, keys and settings stay: they live in the data folder.')}
     </div>`}
     ${found && !found.newer && html`<div class="p-note">${L(`Установлена последняя версия (${current}).`, `This is the latest version (${current}).`)}</div>`}

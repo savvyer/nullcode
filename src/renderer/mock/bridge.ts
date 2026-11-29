@@ -327,8 +327,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'updates.check': async () => {
     await sleep(500);
     if (params.has('offline')) return fail('network', 'net::ERR_INTERNET_DISCONNECTED');
-    if (params.has('uptodate')) return ok({ latest: '0.2.0', newer: false, publishedAt: '2026-11-29T03:59:47Z', asset: 'nullcode-0.2.0-darwin-arm64.zip' });
-    return ok({ latest: '0.3.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', asset: 'nullcode-0.3.0-darwin-arm64.zip' });
+    if (params.has('uptodate')) return ok({ latest: '0.2.0', newer: false, publishedAt: '2026-11-29T03:59:47Z', assets: ['nullcode-0.2.0-mac-arm64.dmg'] });
+    return ok({ latest: '0.4.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', assets: ['nullcode-0.4.0-mac-arm64.dmg'] });
   },
   'clipboard.writeText': async ({ text }) => {
     try {
