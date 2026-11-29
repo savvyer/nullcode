@@ -19,6 +19,7 @@ import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
+import { piRuntime } from './pi/launch.ts';
 import { backendName, SecretStore } from './secrets.ts';
 import { SessionIndex } from './sessions/session-index.ts';
 import { SessionService } from './sessions/service.ts';
@@ -138,7 +139,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     gitBash,
     paths,
     resources,
-    nodePath: process.execPath,
+    nodePath: piRuntime(process.execPath, process.platform, existsSync),
     baseEnv: process.env,
     platform: process.platform,
   });

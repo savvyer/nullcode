@@ -45,7 +45,7 @@ export interface SessionServiceDeps {
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
   paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
-  /** Runtime for pi: `process.execPath` (Electron in Node mode, or node in tests). */
+  /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
   baseEnv: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;

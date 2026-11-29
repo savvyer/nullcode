@@ -35,7 +35,7 @@ interface PageProbe {
     secrets: { ok: boolean; backend?: string; providers?: string[]; configured?: boolean; error?: string };
     invalid: { ok: boolean; code?: string };
     unknownRejected: boolean;
-    /** A folderless chat started through the bridge (pi spawned by the Electron binary in Node mode). */
+    /** A folderless chat started through the bridge (pi spawned by Electron in Node mode, the helper on macOS). */
     chat: { ok: boolean; model?: string; error?: string };
     /** Prompt without a key; null when a provider has a key (no request is sent then). */
     prompt: { code?: string } | null;
