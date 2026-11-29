@@ -557,7 +557,7 @@ const SPAWN_PARAMS = {
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
     systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
     maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns of a run; the reply is then marked partial and the subagent can be continued with subagent_send.' },
-    worktree: { type: 'boolean', description: 'Run it in its own git worktree on a new branch from your last commit (your uncommitted changes are not in it). Only for a subagent that edits files while you or other subagents edit too; not for research or web work. Its reply names the branch to merge.' },
+    worktree: { type: 'boolean', description: 'Run it in its own git worktree on a new branch from your last commit (your uncommitted changes are not in it). Only for a subagent that edits files while you or other subagents edit too. Its commits stay on that branch: to get them into your checkout, merge the branch named in its result.' },
   },
 } as const;
 
