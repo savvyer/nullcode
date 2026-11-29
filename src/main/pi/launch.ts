@@ -113,10 +113,11 @@ const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
  */
 export function piRuntime(execPath: string, platform: NodeJS.Platform, exists: (file: string) => boolean): string {
   if (platform !== 'darwin') return execPath;
-  const macos = path.dirname(execPath);
-  if (path.basename(macos) !== 'MacOS') return execPath;
-  const name = `${path.basename(execPath)} Helper`;
-  const helper = path.join(path.dirname(macos), 'Frameworks', `${name}.app`, 'Contents', 'MacOS', name);
+  // posix: the result is a macOS path whatever platform the code (or a test) runs on.
+  const macos = path.posix.dirname(execPath);
+  if (path.posix.basename(macos) !== 'MacOS') return execPath;
+  const name = `${path.posix.basename(execPath)} Helper`;
+  const helper = path.posix.join(path.posix.dirname(macos), 'Frameworks', `${name}.app`, 'Contents', 'MacOS', name);
   return exists(helper) ? helper : execPath;
 }
 
