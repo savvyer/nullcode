@@ -41,6 +41,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   if (who === 'session') {
     const started = toolTexts.map((t) => /Started subagent (sa-[a-z0-9]+)/.exec(t)?.[1]).find(Boolean);
     if (last?.role === 'user' && lastText.startsWith('SA_BG')) out.call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_NESTBG')) out.call('subagent', { prompt: 'CHILD_NESTBG', description: 'nest bg' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
@@ -51,9 +52,16 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
       await out.hold();
       out.call('bash', { command: 'echo hi' });
     } else out.text(`child saw: ${users.join(' | ')}`);
+  } else if (who === 'child' && first.startsWith('CHILD_NESTBG')) {
+    if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND_HOLD task' });
+    else if (lastText.includes('<subagent_result')) out.text(`child final after ${lastText.includes('grand done') ? 'grand' : '?'}`);
+    else out.text('child waits');
   } else if (who === 'child' && first.startsWith('CHILD_NEST')) {
     if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND task', background: false });
     else out.text(`child got: ${toolTexts[0]}`);
+  } else if (first.startsWith('GRAND_HOLD')) {
+    await out.hold();
+    out.text('grand done');
   } else out.text('grand done');
 }
 
@@ -203,6 +211,20 @@ test('with depth 2 a subagent can start one, whose own has no subagent tools', a
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the turn');
   const texts = await assistantTexts(opened.sessionId);
   assert.ok(texts.some((t) => t.includes('child got: <subagent_result') && t.includes('grand done')), texts.join('\n'));
+});
+
+test('a finished subagent continues, tracked, when its own background subagent reports, and its reply reaches the session', async () => {
+  const opened = await harness.service.create(project);
+  const childIdle = snapshot(opened.sessionId, (x) => x.depth === 1 && x.status === 'idle');
+  await harness.service.prompt(opened.sessionId, 'SA_NESTBG go', []);
+  const child = await childIdle;
+  await until(() => server.held === 1, 'the held grandchild');
+  const resumed = snapshot(opened.sessionId, (x) => x.id === child.id && x.status === 'running');
+  const childDone = snapshot(opened.sessionId, (x) => x.id === child.id && x.status === 'idle' && x.turns > child.turns);
+  server.release();
+  await resumed;
+  await childDone;
+  await until(() => harness.service.status(opened.sessionId) === 'idle' && requests.some((r) => r.who === 'session' && r.users.some((u) => u.includes('child final after grand'))), 'the child reply in the session');
 });
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {

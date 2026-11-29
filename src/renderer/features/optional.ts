@@ -11,7 +11,7 @@ import type { Result } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
-import { call } from '../bridge.ts';
+import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import type { FeatureDef } from '../kernel.ts';
@@ -189,6 +189,10 @@ export const subagentsFeature: FeatureDef = {
     ctx.on('pi/event', ({ view, event }) => {
       if (event.type === 'subagent') put(view, [event.snapshot]);
     });
+    // Subagents live in the session's pi process: when it stops or restarts they are gone.
+    ctx.effect(() => onEvent('session.status', ({ sessionId, status }) => {
+      if (status === 'stopped' || status === 'starting') snaps(ctx.need('sessions').view(sessionId)).value = new Map();
+    }));
     // Snapshots sent before this view existed (a reloaded window) come from the process.
     ctx.on('session/activated', ({ view }) => {
       if (!isLive(view) || snaps(view).value.size > 0) return;

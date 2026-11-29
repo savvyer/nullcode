@@ -72,11 +72,13 @@ interface Child {
  * nested instances of this extension are created by this module, so they share it.
  */
 const children = new Map<string, Child>();
+/** Subagent calls past the limit check that have not registered their child yet (sibling calls run in parallel). */
+let starting = 0;
 /** Notify function of the top-level session (subagent sessions have no UI). */
 let publishNotify: ((message: string) => void) | null = null;
 
 function running(): number {
-  let n = 0;
+  let n = starting;
   for (const c of children.values()) if (c.snapshot.status === 'running') n++;
   return n;
 }
@@ -127,7 +129,7 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
       publish(child);
       break;
     case 'message_end': {
-      const m = event['message'] as { role: string; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } } };
+      const m = event['message'] as { role: string; stopReason?: string; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: { total: number } } };
       if (m.role !== 'assistant') break;
       s.turns++;
       child.runTurns++;
@@ -139,7 +141,8 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
         s.usage.cost += m.usage.cost.total;
       }
       if (s.file === null) s.file = child.session.sessionFile ?? null;
-      if (child.maxTurns !== null && child.runTurns >= child.maxTurns && child.session.isStreaming) {
+      // Only a turn that asked for tools leads to another one; a final reply is not cut short.
+      if (child.maxTurns !== null && child.runTurns >= child.maxTurns && m.stopReason === 'toolUse') {
         s.partial = true;
         void child.session.abort();
       }
@@ -191,6 +194,15 @@ function startRun(child: Child, text: string): Promise<void> {
  */
 function notifyOwner(child: Child, wake: boolean): void {
   const s = child.snapshot;
+  const parent = s.parentId ? children.get(s.parentId) : undefined;
+  if (s.parentId && (!parent || parent.snapshot.status === 'stopped')) return;
+  // A caller that is a finished subagent continues through `startRun`, so its run is tracked
+  // and its own reply goes on up; pi would otherwise start that turn unseen.
+  if (parent && wake && parent.snapshot.status !== 'running') {
+    parent.snapshot.background = true;
+    void startRun(parent, resultText(child));
+    return;
+  }
   child.owner.sendMessage({ customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } }, { deliverAs: 'followUp', triggerTurn: wake });
 }
 
@@ -202,6 +214,8 @@ async function stopChild(child: Child): Promise<void> {
   s.activity = null;
   s.endedAt = Date.now();
   publish(child, true);
+  // Its own subagents report to it, so they end with it.
+  for (const c of [...children.values()]) if (c.snapshot.parentId === s.id) await stopChild(c);
   await child.session.abort();
   if (s.background) notifyOwner(child, false);
   child.release();
@@ -411,7 +425,13 @@ export function createSubagents(level: Level): ExtensionFactory {
       async execute(toolCallId, raw, signal, _onUpdate, ctx) {
         const params = raw as SpawnParams;
         if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running. Their replies will arrive as messages; start this one after one of them finishes, or do the task yourself.`);
-        const child = await spawn(params, toolCallId, ctx);
+        starting++;
+        let child: Child;
+        try {
+          child = await spawn(params, toolCallId, ctx);
+        } finally {
+          starting--;
+        }
         const { id } = child.snapshot;
         if (child.snapshot.background) {
           void startRun(child, params.prompt);

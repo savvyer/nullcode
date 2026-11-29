@@ -3,7 +3,7 @@
  * message, and the right panel with a subagent's transcript, where the user can write to it or
  * stop it. State comes from the `subagents` service (snapshots the extension reports, per view).
  */
-import { signal, useComputed } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
@@ -41,12 +41,13 @@ const STATUS_LABEL: Record<CardData['status'], () => string> = {
 };
 
 /**
- * The snapshot of one subagent as a component-local signal: the component re-renders when that
- * snapshot changes, not on every snapshot of the view.
+ * The snapshot of one subagent: the component re-renders when that snapshot changes, not on every
+ * snapshot of the view. The computed is rebuilt when `key` (what `match` looks for) changes, since
+ * it only re-runs when the snapshot map does.
  */
-function useSnapshot(s: SessionView, match: (snaps: Map<string, SubagentSnapshot>) => SubagentSnapshot | undefined): SubagentSnapshot | undefined {
+function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, SubagentSnapshot>) => SubagentSnapshot | undefined): SubagentSnapshot | undefined {
   const subs = svc('subagents');
-  return useComputed(() => (subs ? match(subs.of(s).value) : undefined)).value;
+  return useMemo(() => computed(() => (subs ? match(subs.of(s).value) : undefined)), [subs, s, key]).value;
 }
 
 function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
@@ -80,7 +81,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
   const t = it as ToolItem;
   const subs = svc('subagents');
   const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
-  const snap = useSnapshot(s, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
+  const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
   const d = cardData(t, snap);
   const open = () => {
     openSubagent.value = { view: s, id: d.id, file: d.file, title: d.title };
@@ -119,7 +120,7 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
   const [expanded, setExpanded] = useState(false);
   const details = (c.details ?? {}) as { id?: unknown; status?: unknown };
   const id = str(details.id);
-  const snap = useSnapshot(s, (m) => m.get(id));
+  const snap = useSnapshot(s, id, (m) => m.get(id));
   const status = str(details.status);
   const label = status === 'stopped' ? L('Субагент остановлен', 'Subagent stopped') : status === 'error' ? L('Субагент завершился с ошибкой', 'Subagent failed') : L('Ответ субагента', 'Subagent reply');
   return html`<div class="sub-res">
@@ -137,21 +138,28 @@ interface Loaded { file: string; entries: SessionEntry[]; next: number }
 export function SubagentPanel({ s }: ViewProps): VNode {
   const subs = svc('subagents');
   const o = openSubagent.value;
-  const snap = useSnapshot(s, (m) => (o?.id ? m.get(o.id) : undefined));
+  const openId = o?.id ?? '';
+  const snap = useSnapshot(s, openId, (m) => (openId ? m.get(openId) : undefined));
   const file = snap?.file ?? o?.file ?? null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
-  // Reads on from the last offset whenever the subagent finished a message or its run; at most every 300 ms.
-  const progress = snap ? `${snap.status}:${snap.turns}` : '';
+  // Reads on from the last offset when the subagent finished a message, a tool call or its run; at most every 300 ms.
+  const progress = snap ? `${snap.status}:${snap.turns}:${snap.activity === null}` : '';
   const current = loaded?.file === file ? loaded : null;
   useEffect(() => {
     if (!file) return;
+    const from = current?.next ?? 0;
     const timer = setTimeout(async () => {
-      const r = await call('subagents.entries', { file, from: current?.next ?? 0 });
+      const r = await call('subagents.entries', { file, from });
       if (!r.ok) return setError(r.error.message);
       setError(null);
-      setLoaded((prev) => (prev?.file === file ? { file, entries: [...prev.entries, ...r.value.entries], next: r.value.next } : { file, entries: r.value.entries, next: r.value.next }));
+      // A read that started from an offset another read already moved past is dropped.
+      setLoaded((prev) => {
+        const known = prev?.file === file ? prev : null;
+        if ((known?.next ?? 0) !== from) return prev;
+        return { file, entries: known ? [...known.entries, ...r.value.entries] : r.value.entries, next: r.value.next };
+      });
     }, current ? 300 : 0);
     return () => clearTimeout(timer);
   }, [file, progress]);
