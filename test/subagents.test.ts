@@ -338,3 +338,14 @@ test('deleting a session removes its subagents\' transcripts', async () => {
   await harness.service.delete([opened.sessionId]);
   await assert.rejects(readdir(dir), /ENOENT/);
 });
+
+test('a clone continues the subagents of its origin, found through its copied tool result', async () => {
+  const { entries } = await harness.service.entries(bgSession);
+  const lastReply = entries.findLast((e) => e.type === 'message' && (e.message as { role: string }).role === 'assistant')!;
+  const clone = await harness.service.fork(bgSession, lastReply.id);
+  assert.equal(clone.mode, 'clone');
+  const before = requests.length;
+  await harness.service.prompt(clone.sessionId, 'UPDATE: from the clone', []);
+  await until(() => childGot('UPDATE: from the clone', before), 'the continued run');
+  await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
+});

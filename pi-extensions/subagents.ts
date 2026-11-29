@@ -298,11 +298,12 @@ function release(child: Child): void {
 /** Makes sure a subagent has a live pi session, opening its file again after an earlier run. */
 function ensureSession(child: Child): Promise<ChildSession> {
   if (child.session) return Promise.resolve(child.session);
+  if (child.opening) return child.opening;
   const file = child.snapshot.file;
   if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
   const sessionManager = child.loaded ?? SessionManager.open(file);
   child.loaded = null;
-  child.opening ??= openSession(child.snapshot.id, child.config, child.env, sessionManager)
+  child.opening = openSession(child.snapshot.id, child.config, child.env, sessionManager)
     .then((session) => attach(child, session))
     .finally(() => { child.opening = null; });
   return child.opening;
@@ -320,9 +321,18 @@ function startRun(child: Child, text: string): Promise<void> {
   s.endedAt = null;
   child.runTurns = 0;
   publish(child, true);
+  const finish = () => {
+    s.activity = null;
+    s.endedAt = Date.now();
+    release(child);
+    publish(child, true);
+    if (s.status !== 'stopped' && s.background) void notifyOwner(child, true);
+  };
   return (async () => {
     try {
       const session = await ensureSession(child);
+      // Stopped while its session was opening: nothing to run.
+      if (s.status !== 'running') return finish();
       await session.prompt(text);
       const last = session.messages.at(-1) as { role?: string; stopReason?: string; errorMessage?: string } | undefined;
       if (last?.role === 'assistant' && last.stopReason === 'error') throw new Error(last.errorMessage ?? 'model error');
@@ -334,11 +344,7 @@ function startRun(child: Child, text: string): Promise<void> {
         s.error = errorMessage(error);
       }
     }
-    s.activity = null;
-    s.endedAt = Date.now();
-    release(child);
-    publish(child, true);
-    if (s.status !== 'stopped' && s.background) void notifyOwner(child, true);
+    finish();
   })();
 }
 
