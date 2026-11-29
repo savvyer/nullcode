@@ -166,7 +166,10 @@ export const subagentsFeature: FeatureDef = {
     'The subagent card in the chat, its reply, and the right panel with its transcript, where you can write to it or stop it. Nesting depth is in Settings → Agent.'),
   apply(ctx) {
     const snaps = viewState(() => signal(new Map<string, SubagentSnapshot>()));
+    /** Views with snapshots, by session id, so a stopped session's can be dropped. */
+    const withSnaps = new Map<string, SessionView>();
     const put = (view: SessionView, list: SubagentSnapshot[]) => {
+      if (view.id) withSnaps.set(view.id, view);
       const next = new Map(snaps(view).value);
       for (const s of list) next.set(s.id, s);
       snaps(view).value = next;
@@ -191,7 +194,11 @@ export const subagentsFeature: FeatureDef = {
     });
     // Subagents live in the session's pi process: when it stops or restarts they are gone.
     ctx.effect(() => onEvent('session.status', ({ sessionId, status }) => {
-      if (status === 'stopped' || status === 'starting') snaps(ctx.need('sessions').view(sessionId)).value = new Map();
+      const view = withSnaps.get(sessionId);
+      if (view && (status === 'stopped' || status === 'starting')) {
+        withSnaps.delete(sessionId);
+        snaps(view).value = new Map();
+      }
     }));
     // Snapshots sent before this view existed (a reloaded window) come from the process.
     ctx.on('session/activated', ({ view }) => {

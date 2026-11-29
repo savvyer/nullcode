@@ -72,6 +72,8 @@ interface Child {
  * nested instances of this extension are created by this module, so they share it.
  */
 const children = new Map<string, Child>();
+/** Counts `session_shutdown`s: a subagent created across one is not kept. */
+let shutdowns = 0;
 /** Subagent calls past the limit check that have not registered their child yet (sibling calls run in parallel). */
 let starting = 0;
 /** Notify function of the top-level session (subagent sessions have no UI). */
@@ -367,6 +369,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         noThemes: true,
         appendSystemPrompt: params.systemPrompt ? [CHILD_PROMPT, params.systemPrompt] : [CHILD_PROMPT],
       });
+      const generation = shutdowns;
       await loader.reload();
       const thinking = params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel();
       const { session } = await createAgentSession({
@@ -379,6 +382,10 @@ export function createSubagents(level: Level): ExtensionFactory {
         settingsManager,
         sessionManager: SessionManager.create(ctx.cwd, path.join(agentDir, 'subagents', rootSessionId)),
       });
+      if (shutdowns !== generation) {
+        session.dispose();
+        throw new Error('the session ended while the subagent was starting');
+      }
       const snapshot: SubagentSnapshot = {
         id,
         parentId: level.parentId,
@@ -483,6 +490,7 @@ export function createSubagents(level: Level): ExtensionFactory {
     // The session's own instance ends the whole tree when its session is replaced or pi exits; the
     // last snapshots tell the main process that nothing runs any more.
     pi.on('session_shutdown', async () => {
+      shutdowns++;
       for (const child of children.values()) {
         const s = child.snapshot;
         if (s.status === 'running') {

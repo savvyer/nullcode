@@ -670,11 +670,6 @@ export class SessionService extends Emitter<EventMap> {
     }
   }
 
-  /**
-   * Replaces a process with a fresh one for the same session (optionally another model).
-   * Launch flags (trust, codemode, extensions) follow the current settings.
-   * @param synced pi's settings.json was just written.
-   */
   /** `#restart` for callers that do not wait: a failure is logged. */
   #restartLogged(proc: PiProcess, synced = false): Promise<unknown> {
     return this.#restart(proc, undefined, synced).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
@@ -690,6 +685,11 @@ export class SessionService extends Emitter<EventMap> {
     return true;
   }
 
+  /**
+   * Replaces a process with a fresh one for the same session (optionally another model).
+   * Launch flags (trust, codemode, extensions) follow the current settings.
+   * @param synced pi's settings.json was just written.
+   */
   async #restart(proc: PiProcess, model?: LaunchSpec['model'], synced = false): Promise<PiProcess> {
     const previousId = proc.sessionId;
     // Parked first: if the new process fails to start, the next call on the session starts it again.
