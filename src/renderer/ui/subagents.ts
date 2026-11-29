@@ -184,7 +184,7 @@ export function SubagentPanel({ s }: ViewProps): VNode {
     ${canWrite && html`<div class="sub-p-in">
       <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента', 'Continue the subagent\'s work')}
         onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
-        onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}></textarea>
+        onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
       <button class="btn" disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}</button>
     </div>`}
   </div>`;

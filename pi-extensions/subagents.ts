@@ -269,7 +269,7 @@ const SPAWN_GUIDELINES = [
 ];
 
 /** Prepended to every subagent's extra system prompt: where its reply goes. */
-const CHILD_PROMPT = 'You are a subagent: another agent started you for one task, and your final reply goes back to it, not to a person. Do the task described in the first message, then end with a final reply that contains what was asked for, concise and without a transcript of your steps. Messages that arrive while you work come from that agent and may add information or change the task.';
+const CHILD_PROMPT = 'You are a subagent: another agent started you for one task, and your final reply goes back to it, not to a person. Do the task described in the first message, then end with a final reply that contains what was asked for, concise and without a transcript of your steps. Messages that arrive while you work come from that agent or from the user and may add information or change the task.';
 
 /** Parameters of `subagent`, as plain JSON Schema (pi validates tool arguments against it). */
 const SPAWN_PARAMS = {
