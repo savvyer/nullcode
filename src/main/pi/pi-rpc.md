@@ -39,6 +39,8 @@ pi also sets `PI_CODING_AGENT=true` and `AI_AGENT=pi` in its own env, so tool su
 
 There is no cwd flag. pi uses `process.cwd()` for a new session; spawn the child with `cwd` = project folder (or the empty folderless-chat folder). A resumed or switched session runs in the cwd stored in its header, not the process cwd; opening a session whose cwd no longer exists fails in RPC mode with `MissingSessionCwdError` on stderr and exit 1 **(source)**.
 
+A session's cwd therefore cannot change after its file exists. nullcode moves a session into its git worktree (src/main/worktrees.ts) before the first prompt: it stops the process and starts it again with the worktree as the process cwd and the same `--session-id`, so pi writes the file with the worktree as its header `cwd` (verified with test/pi-host.test.ts). pi's context files then come from the worktree and its parents (`<userData>/worktrees/…`), not from the main checkout.
+
 ### Flags nullcode uses
 
 | Flag | Meaning (verified unless marked) |
@@ -62,7 +64,7 @@ There is no cwd flag. pi uses `process.cwd()` for a new session; spawn the child
 | `--approve` / `--no-approve` | Trust / ignore project-local `.pi/` resources for this run (§9). |
 | `--api-key <key>` | Runtime key for the `--model` provider. Works, but the key appears in the process argv; prefer `OPENCODE_API_KEY`. |
 | `--offline` | Same as `PI_OFFLINE=1`. |
-| `--append-system-prompt <text>`, `--system-prompt <text>` | System prompt control **(source)**. |
+| `--append-system-prompt <text>`, `--system-prompt <text>` | Appended to / replaces the system prompt; an argument that names an existing file is read as that file (`resolvePromptInput`). nullcode appends the worktree note of a worktree session (`worktreePrompt` in src/main/pi/launch.ts); verified with test/pi-host.test.ts: the text reaches the model's system message. |
 
 ### Pinned session directory
 
@@ -79,7 +81,7 @@ Unknown `--flags` are passed to extensions as extension flags; an unregistered o
 Project session:
 
 ```
-node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file> | --session-id <id>] --no-extensions -e builtin:codemode --tools +codemode -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js -e <app>/out/pi-extensions/tasks.js -e <app>/out/pi-extensions/subagents.js [--approve | --no-approve]
+node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file> | --session-id <id>] --no-extensions -e builtin:codemode --tools +codemode -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js -e <app>/out/pi-extensions/tasks.js -e <app>/out/pi-extensions/subagents.js [--approve | --no-approve] [--append-system-prompt <worktree note>]
 ```
 
 Folderless chat (cwd = empty dir under userData):

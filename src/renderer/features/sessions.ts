@@ -86,7 +86,7 @@ export const sessionLog: FeatureDef = {
       let v = views.get(id);
       if (!v) {
         const s = byId.value.get(id);
-        v = makeView(id, s ? (s.kind === 'chat' ? null : s.cwd) : null) as LiveView;
+        v = makeView(id, s ? (s.kind === 'chat' ? null : s.project) : null) as LiveView;
         if (s) v.status.value = s.status;
         views.set(id, v);
       }
@@ -262,8 +262,8 @@ export const sessionLog: FeatureDef = {
         if (current && ids.includes(current.id)) {
           // The draft takes the place of a deleted active session, in its folder while other sessions
           // keep that folder a known project; otherwise as a Just chat.
-          const keep = current.kind === 'project' && list.value.some((x) => x.kind === 'project' && x.cwd === current.cwd && !ids.includes(x.id));
-          svc.newDraft(keep ? current.cwd : null);
+          const keep = current.kind === 'project' && list.value.some((x) => x.kind === 'project' && x.project === current.project && !ids.includes(x.id));
+          svc.newDraft(keep ? current.project : null);
         }
         const r = await call('sessions.delete', { sessionIds: [...ids] });
         // The backend announces the deletion with sessions.changed; dropping the rows now avoids a flash.

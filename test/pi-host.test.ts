@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, test } from 'node:test';
@@ -16,12 +16,14 @@ import type { PiHost } from '../src/main/pi/host.ts';
 import type { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionService } from '../src/main/sessions/service.ts';
 import type { AppSettingsStore } from '../src/main/settings.ts';
+import { isPathInside, samePath } from '../src/main/fs-util.ts';
 import { toResult } from '../src/main/api.ts';
-import { sessionDataDir } from '../src/shared/session-data.ts';
+import { sessionDataDir } from '../src/main/session-paths.ts';
 import type { EventMap } from '../src/shared/api.ts';
 import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
+import { gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -414,8 +416,9 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   const reply = [...entries].reverse().find((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant')!;
   const branchId = (await service.fork(chatId, reply.id)).sessionId;
   await index.refresh();
-  const branchFile = index.get(branchId)?.file;
-  assert.ok(branchFile && index.get(branchId)?.cwd === saved.cwd, 'the branch shares the chat folder');
+  const branch = index.get(branchId);
+  assert.ok(branch && samePath(branch.cwd, saved.cwd), 'the branch shares the chat folder');
+  const branchFile = branch.file;
   const pid = service.processOf(branchId)?.child.pid;
   await service.delete([branchId]);
   assert.equal(existsSync(branchFile), false, 'branch file deleted');
@@ -434,6 +437,79 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   assert.equal(index.get(chatId), undefined);
   assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved || s.id === branchId), []);
   assert.ok(existsSync(project), 'a project folder is never touched');
+});
+
+test('worktrees: the first prompt moves a session into its own worktree when asked or when the checkout is on another branch', async () => {
+  apiKey = 'test-key-not-real';
+  const repo = await realpath(await makeRepo(path.join(tmp, 'repo')));
+  const model = { model: 'opencode-go/nc-test', effort: 'off' as const };
+  const start = async (requested: boolean, text: string) => {
+    const id = (await service.create(repo, model)).sessionId;
+    const settled = waitForEvent(id, 'agent_settled');
+    await service.prompt(id, text, [], requested);
+    await settled;
+    await index.refresh();
+    return id;
+  };
+
+  const inPlace = await start(false, 'hello in place');
+  assert.ok(samePath(index.get(inPlace)?.cwd ?? '', repo), 'on the default branch without the checkbox the session works in place');
+
+  const requests = server.requests.length;
+  const asked = await start(true, 'Fix the login form');
+  const saved = index.get(asked)!;
+  assert.match(saved.cwd, /[\\/]worktrees[\\/]fix-the-login-form-[0-9a-f]{6}$/);
+  assert.ok(isPathInside(harness.paths.worktreesDir, saved.cwd), 'the worktree lives in the data folder');
+  assert.equal(gitSync(saved.cwd, 'branch', '--show-current'), `nullcode/${path.basename(saved.cwd)}`);
+  assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'the repository shows nothing new');
+  const listed = service.list().find((x) => x.id === asked)!;
+  assert.ok(samePath(listed.project, repo), listed.project);
+  assert.deepEqual([listed.cwd, listed.worktree], [saved.cwd, { root: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
+  const system = JSON.stringify(server.requests.slice(requests).map((r) => r.messages.find((m) => m.role === 'system')));
+  assert.match(system, /You work in a git worktree of your own/, 'the agent is told');
+  // A later prompt stays in the worktree; the session restarts there from its file.
+  await service.close(asked);
+  const again = waitForEvent(asked, 'agent_settled');
+  await service.prompt(asked, 'and now?', [], true);
+  await again;
+  assert.equal(service.processOf(asked)?.state?.sessionFile, saved.file);
+
+  // Two first prompts sent together make one worktree.
+  const both = (await service.create(repo, model)).sessionId;
+  const bothSettled = waitForEvent(both, 'agent_settled');
+  // The second may meet pi before it reports streaming (busy): only the worktree count matters here.
+  await Promise.allSettled([service.prompt(both, 'twice one', [], true), service.prompt(both, 'twice two', [], true)]);
+  await bothSettled;
+  assert.equal((await readdir(harness.paths.worktreesDir)).filter((n) => n.startsWith('twice-')).length, 2, 'one worktree folder and its record');
+
+  gitSync(repo, 'switch', '-q', '-c', 'feat/other-agent');
+  const auto = await start(false, 'another task');
+  assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the checkbox');
+  assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other-agent', 'the checkout keeps its branch');
+
+  // Outside a repository the checkbox has nothing to do: the session works in place.
+  await mkdir(path.join(tmp, 'not-a-repo'));
+  const plain = await realpath(path.join(tmp, 'not-a-repo'));
+  const id = await (async () => {
+    const sid = (await service.create(plain, model)).sessionId;
+    const settled = waitForEvent(sid, 'agent_settled');
+    await service.prompt(sid, 'x', [], true);
+    await settled;
+    await index.refresh();
+    return sid;
+  })();
+  assert.ok(samePath(index.get(id)?.cwd ?? '', plain));
+
+  // Deleting the last session of a clean worktree removes it; its branch has no new commits, so it goes too.
+  const autoDir = index.get(auto)!.cwd;
+  await service.delete([auto, id]);
+  assert.equal(existsSync(autoDir), false);
+  assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(autoDir)}`), '');
+  // One with uncommitted work stays.
+  await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
+  await service.delete([asked]);
+  assert.ok(existsSync(path.join(saved.cwd, 'wip.txt')), 'a worktree with changes is kept');
+  gitSync(repo, 'switch', '-q', 'main');
 });
 
 test('restartAll keeps sessions and shutdown leaves no processes', async () => {

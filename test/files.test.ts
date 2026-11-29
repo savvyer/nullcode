@@ -7,7 +7,7 @@ import { before, test } from 'node:test';
 import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
 import { classifyFile, FileService, fuzzyPattern } from '../src/main/files.ts';
 import { rankEntries } from '../src/shared/fuzzy.ts';
-import { isPathInside } from '../src/main/fs-util.ts';
+import { isPathInside, samePath } from '../src/main/fs-util.ts';
 import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
 import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
@@ -128,6 +128,12 @@ test('isPathInside is lexical and case-folds on Windows', () => {
   assert.ok(isPathInside('C:\\Users\\Me', 'c:\\users\\me\\x', 'win32'));
 });
 
+test('samePath ignores separators, drive-letter case and trailing slashes on Windows, not case on POSIX', () => {
+  assert.ok(samePath('C:\\data\\sessions/abc/subagents', 'c:\\Data\\sessions\\abc\\subagents\\', 'win32'));
+  assert.ok(samePath('/a/b/', '/a/./b', 'linux'));
+  assert.ok(!samePath('/a/B', '/a/b', 'darwin'), 'POSIX keys keep case, as pi does');
+});
+
 test('validators reject unknown fields, wrong types and malformed ids', () => {
   const check = obj({ sessionId, name: optional(str({ max: 5 })) });
   assert.deepEqual(check({ sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, 'arg'), { sessionId: '01a220c8-44c3-77b4-bf2f-af9327bb033c' });
@@ -144,9 +150,12 @@ test('validators reject unknown fields, wrong types and malformed ids', () => {
 test('handlers validate before touching services and only accept known projects', async () => {
   const touched: string[] = [];
   const stub = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(String(prop)); return Promise.resolve(args); }) });
+  const worktreeCwd = path.join(tmp, 'worktrees', 'x');
   const handlers = createHandlers({
-    sessions: stub as never,
-    index: { list: () => [{ kind: 'project', cwd: project }] } as never,
+    // Lookups only: the session list says which worktree folders are known.
+    sessions: { list: () => [{ cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }] } as never,
+    index: { list: () => [{ kind: 'project', cwd: project, project, worktree: null }] } as never,
+    worktrees: { projectOf: (p: string) => p } as never,
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
     catalog: stub as never,
@@ -172,6 +181,7 @@ test('handlers validate before touching services and only accept known projects'
   const listed = await dispatch(handlers['files.list'], { projectPath: project, query: 'p' });
   assert.equal(listed.ok, true);
   assert.deepEqual(touched, ['list']);
+  assert.equal((await dispatch(handlers['files.list'], { projectPath: worktreeCwd })).ok, true, 'a worktree session folder is known too');
   const picked = await dispatch(handlers['projects.pick'], undefined);
   assert.deepEqual(picked, { ok: true, value: null });
 });

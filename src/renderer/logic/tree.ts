@@ -9,7 +9,8 @@
 export interface TreeSession {
   id: string;
   parentId: string | null;
-  cwd: string;
+  /** Folder the session is grouped under. */
+  project: string;
   kind: 'project' | 'chat';
   createdAt: string;
   modifiedAt: string;
@@ -32,7 +33,7 @@ export interface TreeNode {
 
 /** A project group (or the folderless chats). */
 export interface TreeGroup {
-  /** cwd of the project, or `chat` for folderless chats. */
+  /** Project folder, or `chat` for folderless chats. */
   key: string;
   kind: 'project' | 'chat';
   nodes: TreeNode[];
@@ -114,7 +115,7 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
   };
   const groups = new Map<string, TreeGroup>();
   for (const root of kids.get(null) ?? []) {
-    const key = root.kind === 'chat' ? 'chat' : root.cwd;
+    const key = root.kind === 'chat' ? 'chat' : root.project;
     let group = groups.get(key);
     if (!group) {
       group = { key, kind: root.kind, nodes: [] };

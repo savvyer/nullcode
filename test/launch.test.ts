@@ -104,13 +104,15 @@ test('Git Bash detection checks standard installs and PATH, skipping the WSL lau
     'ProgramFiles(x86)': 'C:\\Program Files (x86)',
     LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local',
     SystemRoot: 'C:\\Windows',
-    Path: 'C:\\Windows\\System32;D:\\Tools\\Git\\cmd;D:\\msys\\usr\\bin',
+    Path: 'c:\\windows\\system32;C:\\Windows\\System32Tools;D:\\Tools\\Git\\cmd;D:\\msys\\usr\\bin',
   };
   const candidates = gitBashCandidates(env);
   assert.deepEqual(candidates, [
     'C:\\Program Files\\Git\\bin\\bash.exe',
     'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
     'C:\\Users\\me\\AppData\\Local\\Programs\\Git\\bin\\bash.exe',
+    // Only System32 itself is the WSL launcher's folder (any case), not a folder that starts with its name.
+    'C:\\Windows\\System32Tools\\bash.exe',
     'D:\\Tools\\Git\\bin\\bash.exe',
     'D:\\Tools\\Git\\cmd\\bash.exe',
     'D:\\msys\\usr\\bin\\bash.exe',

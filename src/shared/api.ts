@@ -10,6 +10,7 @@ import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, Th
 import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
+import type { GitInfo, SessionWorktree } from './worktrees.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
@@ -163,6 +164,10 @@ export interface SessionSummary {
   firstMessage: string | null;
   /** Working directory from the session header. */
   cwd: string;
+  /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
+  project: string;
+  /** The session works in its own git worktree of `project`. */
+  worktree: SessionWorktree | null;
   /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/justchats). */
   kind: 'project' | 'chat';
   /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
@@ -389,8 +394,12 @@ export interface CallMap {
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
-  /** Sends a prompt; while pi streams the main process queues it as a follow-up. */
-  'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[] }; result: { disposition: 'started' | 'queued' | 'handled' } };
+  /**
+   * Sends a prompt; while pi streams the main process queues it as a follow-up. `worktree` is the
+   * composer's checkbox: the first prompt of a project session moves it into its own worktree
+   * when `wantsWorktree` (src/shared/worktrees.ts) says so.
+   */
+  'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
   'turn.abort': { arg: { sessionId: string }; result: null };
   'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
   'turn.setModel': { arg: { sessionId: string; model: string }; result: PiState };
@@ -417,8 +426,10 @@ export interface CallMap {
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
+  /** The project's git repository (the composer's Worktree checkbox). */
+  'projects.git': { arg: { path: string }; result: GitInfo };
 
-  /** "@" list: files and folders of a project, honoring .gitignore. */
+  /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
   /** "+" system file dialog; [] when cancelled. */
   'files.pickAttachments': { arg: undefined; result: AttachmentInfo[] };
@@ -435,7 +446,7 @@ export interface CallMap {
   'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
   /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
-  /** Entries of a subagent's session file (`subagentsDir`, src/shared/session-data.ts) from byte `from`, and the offset to continue from. */
+  /** Entries of a subagent's session file (`subagentsDir`, src/main/session-paths.ts) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
 
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */

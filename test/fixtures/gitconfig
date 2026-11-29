@@ -1,0 +1,5 @@
+[user]
+	name = nullcode-test
+	email = test@example.invalid
+[commit]
+	gpgsign = false

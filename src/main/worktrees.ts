@@ -1,0 +1,172 @@
+/**
+ * Git worktrees of sessions (rules in src/shared/worktrees.ts). A session that gets one works in
+ * `<userData>/worktrees/<name>` on a new branch `nullcode/<name>`, made from the repository's
+ * default branch (else the current HEAD). Like sessions and settings, worktrees live in the app's
+ * data folder: nothing is added to the user's repository besides git's own worktree record and the
+ * branch. `<userData>/worktrees/<name>.json` names the checkout the worktree was made from, so its
+ * sessions are listed under that project (the session file only knows the worktree as its cwd).
+ *
+ * Only local git commands run here (no fetch): no network.
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { errorMessage } from '../shared/errors.ts';
+import { isRecord } from '../shared/guards.ts';
+import { WORKTREE_BRANCH_PREFIX, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
+import { isPathInside, samePath, writeFileAtomic } from './fs-util.ts';
+
+/** A worktree name nullcode makes (`worktreeName`). */
+const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** A session worktree found in a cwd. */
+export interface WorktreeRef extends SessionWorktree {
+  /** The project folder: the cwd's counterpart in the checkout the worktree was made from. */
+  project: string;
+  /** Top level of that checkout. */
+  repo: string;
+}
+
+/** `<name>.json` next to a worktree. */
+interface WorktreeRecord { repo: string; branch: string }
+
+function parseRecord(value: unknown): WorktreeRecord | null {
+  return isRecord(value) && typeof value['repo'] === 'string' && path.isAbsolute(value['repo']) && typeof value['branch'] === 'string' ? { repo: value['repo'], branch: value['branch'] } : null;
+}
+
+/** The worktrees folder of the app's data. */
+export class WorktreeStore {
+  readonly #dir: string;
+  /** Records by name; null for a name without a readable record. Read once, then kept by `add` and `remove`. */
+  readonly #records = new Map<string, WorktreeRecord | null>();
+
+  /** @param dir `<userData>/worktrees` (realpath form, as pi reports cwds). */
+  constructor(dir: string) {
+    this.#dir = dir;
+  }
+
+  /**
+   * The worktree a cwd lies in. A project in a repository's subfolder keeps that subfolder inside
+   * the worktree: `<worktrees>/<name>/sub` belongs to `<repo>/sub`.
+   * @param cwd Absolute session cwd.
+   * @returns The worktree, or null outside the worktrees folder or without a record.
+   */
+  of(cwd: string): WorktreeRef | null {
+    if (!isPathInside(this.#dir, cwd) || samePath(cwd, this.#dir)) return null;
+    const [name, ...rest] = path.relative(this.#dir, cwd).split(/[\\/]/);
+    if (!name || !NAME.test(name)) return null;
+    let record = this.#records.get(name);
+    if (record === undefined) {
+      try {
+        record = parseRecord(JSON.parse(readFileSync(this.#record(name), 'utf8')));
+      } catch {
+        record = null;
+      }
+      this.#records.set(name, record);
+    }
+    if (!record) return null;
+    return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch };
+  }
+
+  /** The folder a cwd's sessions are listed under: its project for a worktree, else the cwd. */
+  projectOf(cwd: string): string {
+    return this.of(cwd)?.project ?? cwd;
+  }
+
+  /**
+   * Creates a session worktree for a project folder.
+   * @param cwd The project folder (realpath), the checkout's top level or a folder inside it.
+   * @param repo The checkout's top level (`GitInfo.root`).
+   * @param name From `worktreeName`.
+   * @param base Branch to start from (the default branch), else the current HEAD.
+   * @returns The new cwd: the project folder's counterpart inside the worktree.
+   */
+  async add(cwd: string, repo: string, name: string, base: string | null): Promise<string> {
+    if (!NAME.test(name)) throw new Error(`invalid worktree name ${name}`);
+    const root = path.join(this.#dir, name);
+    if (existsSync(root) || existsSync(this.#record(name))) throw new Error(`worktree ${name} already exists`);
+    const branch = WORKTREE_BRANCH_PREFIX + name;
+    await mkdir(this.#dir, { recursive: true });
+    // The record first: a session must never run in a worktree its project cannot be found for.
+    const record: WorktreeRecord = { repo, branch };
+    await writeFileAtomic(this.#record(name), JSON.stringify(record));
+    this.#records.set(name, record);
+    try {
+      await git(repo, ['worktree', 'add', '-b', branch, root, base ?? 'HEAD']);
+    } catch (error) {
+      await rm(this.#record(name), { force: true });
+      this.#records.delete(name);
+      throw error;
+    }
+    const next = path.join(root, path.relative(repo, cwd));
+    // A project subfolder that exists only on the current branch has no counterpart in a worktree made from the default one.
+    if (!existsSync(next)) {
+      // Just made, nothing to lose: force both.
+      await git(repo, ['worktree', 'remove', '--force', root]).catch(() => {});
+      await git(repo, ['branch', '-D', branch]).catch(() => {});
+      await rm(this.#record(name), { force: true });
+      this.#records.delete(name);
+      throw new Error(`${path.relative(repo, cwd)} does not exist on ${base ?? 'HEAD'}`);
+    }
+    return next;
+  }
+
+  /**
+   * Removes a session worktree whose sessions are all deleted, without losing work: git refuses to
+   * remove a worktree with changes or untracked files, and its branch is deleted only when merged
+   * (`branch -d`). What git refuses stays, and the reason is returned.
+   * @param ref The worktree.
+   * @returns null when both went, else git's message.
+   */
+  async remove(ref: WorktreeRef): Promise<string | null> {
+    try {
+      await git(ref.repo, ['worktree', 'remove', ref.root]);
+    } catch (error) {
+      return errorMessage(error);
+    }
+    const name = path.basename(ref.root);
+    await rm(this.#record(name), { force: true });
+    this.#records.delete(name);
+    return git(ref.repo, ['branch', '-d', ref.branch]).then(() => null, errorMessage);
+  }
+
+  #record(name: string): string {
+    return path.join(this.#dir, `${name}.json`);
+  }
+}
+
+/** Runs git; rejects with git's stderr. */
+function git(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) => {
+      if (error) reject(new Error(String(stderr).trim() || error.message));
+      else resolve(String(stdout).trim());
+    });
+  });
+}
+
+const gitOrNull = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
+
+/**
+ * The repository of a folder: its top level, current and default branch. One round of git calls
+ * (a second only when `origin/HEAD` names a branch other than main or master).
+ * @param dir Absolute folder.
+ * @returns `root: null` outside a repository or without git.
+ */
+export async function gitInfo(dir: string): Promise<GitInfo> {
+  const [root, head, branch, remoteHead, local] = await Promise.all([
+    gitOrNull(dir, ['rev-parse', '--show-toplevel']),
+    gitOrNull(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+    gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']),
+    // Full names: `:short` turns into `heads/main` when a tag is called main too.
+    gitOrNull(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master']),
+  ]);
+  if (root === null) return { root: null, hasCommits: false, branch: null, defaultBranch: null };
+  const existing = new Set(local?.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/heads\//, '')));
+  const remote = remoteHead?.startsWith('origin/') ? remoteHead.slice('origin/'.length) : null;
+  if (remote && !existing.has(remote) && (await gitOrNull(dir, ['show-ref', '--verify', '--quiet', `refs/heads/${remote}`])) !== null) existing.add(remote);
+  const defaultBranch = [remote, 'main', 'master'].find((name) => name && existing.has(name)) ?? null;
+  return { root: path.resolve(root), hasCommits: head !== null, branch: branch || null, defaultBranch };
+}

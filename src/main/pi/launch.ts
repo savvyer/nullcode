@@ -37,6 +37,20 @@ export interface LaunchSpec {
   codemode: boolean;
   /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
   extensions: string[];
+  /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
+  worktree?: { root: string; branch: string; project: string };
+}
+
+/**
+ * What a worktree session's agent is told (`--append-system-prompt`). pi reads an argument that
+ * names an existing file as that file, so the text must never be a bare path.
+ */
+export function worktreePrompt(worktree: { branch: string; project: string }, cwd: string): string {
+  return [
+    `You work in a git worktree of your own: ${cwd}, on the branch ${worktree.branch}, made for this session so that parallel sessions do not edit the same files.`,
+    `The main checkout is ${worktree.project}; another agent or the user may be working there, so do not edit files or switch branches in it.`,
+    'Commit your work on your branch when a step is done. Merge it into another branch or push it only when the user asks.',
+  ].join(' ');
 }
 
 /**
@@ -60,6 +74,7 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   for (const extension of spec.extensions) args.push('-e', extension);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
   if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
+  if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
   return args;
 }
 

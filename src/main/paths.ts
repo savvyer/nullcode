@@ -15,6 +15,8 @@ export interface DataPaths {
   sessionsDir: string;
   /** Parent of the per-chat empty working folders of "Just chat" sessions. */
   chatsDir: string;
+  /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
+  worktreesDir: string;
   /** App settings (language, defaults, projects, trust). */
   appSettingsFile: string;
   /** Encrypted API keys. */
@@ -37,6 +39,7 @@ export function dataPaths(userData: string): DataPaths {
     agentDir,
     sessionsDir: path.join(userData, 'sessions'),
     chatsDir: path.join(userData, 'justchats'),
+    worktreesDir: path.join(userData, 'worktrees'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),

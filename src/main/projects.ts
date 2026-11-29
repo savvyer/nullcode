@@ -1,7 +1,8 @@
 /**
- * Known project folders: the working directories of project sessions on disk plus the folders the
- * user picked in the folder dialog during this run (kept in memory: a picked folder only matters
- * until its first session exists). The renderer may name only these as projects (IPC confinement).
+ * Known project folders: the folders project sessions on disk are listed under (for a worktree
+ * session, the folder it was made from) plus the folders the user picked in the folder dialog
+ * during this run (kept in memory: a picked folder only matters until its first session exists).
+ * The renderer may name only these as projects (IPC confinement).
  */
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,31 +11,36 @@ import { AppFailure } from '../shared/errors.ts';
 import { pathKey } from './fs-util.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { AppSettingsStore } from './settings.ts';
+import type { WorktreeStore } from './worktrees.ts';
 
 /** Project folders and their display records. */
 export class ProjectRegistry {
   readonly #settings: Pick<AppSettingsStore, 'trustOf'>;
   readonly #index: Pick<SessionIndex, 'list'>;
+  readonly #worktrees: Pick<WorktreeStore, 'projectOf'>;
   /** Folders picked in this run, most recent first. */
   #picked: string[] = [];
 
   /**
    * @param settings Trust decisions.
    * @param index Sessions on disk.
+   * @param worktrees Maps a picked worktree folder to its project.
    */
-  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>) {
+  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>, worktrees: Pick<WorktreeStore, 'projectOf'>) {
     this.#settings = settings;
     this.#index = index;
+    this.#worktrees = worktrees;
   }
 
   /**
    * Makes a folder from the folder dialog known. It is kept as its realpath, the path pi runs in
-   * and trust decisions are keyed by, so a folder picked through a symlink is one project.
+   * and trust decisions are keyed by, so a folder picked through a symlink is one project. A
+   * session worktree's folder stands for its project.
    * @param folder Absolute folder.
    * @returns The folder as kept.
    */
   async remember(folder: string): Promise<string> {
-    const resolved = await realpath(folder).catch(() => path.resolve(folder));
+    const resolved = this.#worktrees.projectOf(await realpath(folder).catch(() => path.resolve(folder)));
     const key = pathKey(resolved);
     this.#picked = [resolved, ...this.#picked.filter((p) => pathKey(p) !== key)];
     return resolved;
@@ -51,7 +57,7 @@ export class ProjectRegistry {
       out.push(p);
     };
     for (const p of this.#picked) add(p);
-    for (const s of this.#index.list()) if (s.kind === 'project') add(s.cwd);
+    for (const s of this.#index.list()) if (s.kind === 'project') add(s.project);
     return out;
   }
 
@@ -66,6 +72,7 @@ export class ProjectRegistry {
     if (!match) throw new AppFailure('not-found', `${folder} is not a known project; pick it first`);
     return match;
   }
+
 
   /**
    * The record shown in pickers.

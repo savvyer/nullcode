@@ -192,7 +192,7 @@ function Sidebar(): VNode {
     const project = g.kind === 'chat' ? null : g.key;
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
-      const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.cwd === g.key)).map((x) => x.id);
+      const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.project === g.key)).map((x) => x.id);
       removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
         ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
         : L(`Чатов: ${ids.length}. Их файлы будут удалены с диска. Это нельзя отменить.`, `Chats: ${ids.length}. Their files will be deleted from disk. This cannot be undone.`));
