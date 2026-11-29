@@ -9,8 +9,16 @@
  * next call on its session starts pi again from the session file (or, for a session without a
  * file yet, with the same `--session-id`), so the renderer keeps its view and only sees the
  * status go `stopped` → `starting` → `idle`. A busy process is never stopped.
+ *
+ * Worktrees (src/main/worktrees.ts): the first prompt of a project session may move it into a git
+ * worktree of its own. The process restarts there with the same `--session-id` before the prompt,
+ * so the session file is written with the worktree as its cwd. Deleting the last session of a
+ * worktree removes it when git can do so without losing work.
+ *
+ * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
+ * session wait for it rather than reach a process that is stopping.
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -28,6 +36,8 @@ import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../p
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
+import { wantsWorktree, worktreeName } from '../../shared/worktrees.ts';
+import { gitInfo, type WorktreeRef, type WorktreeStore } from '../worktrees.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
 import type { SessionIndex } from './session-index.ts';
 
@@ -45,6 +55,8 @@ export interface SessionServiceDeps {
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
   paths: { agentDir: string; sessionsDir: string; chatsDir: string };
+  /** Session worktrees in `<userData>/worktrees`. */
+  worktrees: WorktreeStore;
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
@@ -187,6 +199,8 @@ export class SessionService extends Emitter<EventMap> {
       name: s.name,
       firstMessage: s.firstMessage,
       cwd: s.cwd,
+      project: s.project,
+      worktree: s.worktree,
       kind: s.kind,
       parentId: s.parentId,
       createdAt: s.createdAt,
@@ -201,7 +215,7 @@ export class SessionService extends Emitter<EventMap> {
     const unsaved = (id: string, name: string | null, spec: LaunchSpec, model: SessionSummary['model'], thinkingLevel: ThinkingLevel | null) => {
       const now = new Date().toISOString();
       listed.add(id);
-      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, kind: spec.kind, parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
+      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, project: spec.worktree?.project ?? spec.cwd, worktree: spec.worktree ? { root: spec.worktree.root, branch: spec.worktree.branch } : null, kind: spec.kind, parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
     };
     for (const [proc, rec] of this.#procs) {
       const state = proc.state;
@@ -278,16 +292,20 @@ export class SessionService extends Emitter<EventMap> {
     const files = results.flatMap((r) => (r.file ? [r.file] : []));
     // An unsaved session has no file, so no index change announces that it is gone.
     const changed = await this.#d.index.refresh(files.length ? files : undefined);
-    // Branches of a chat share its folder: it goes only when no remaining session runs there.
+    // A chat's folder and a worktree go with their last session: branches of a session share them.
     const gone = new Set(sessionIds);
-    const inUse = new Set(this.list().filter((s) => !gone.has(s.id)).map((s) => pathKey(s.cwd)));
-    const chatDirs = new Set(results.flatMap((r) => (r.chatDir && !inUse.has(pathKey(r.chatDir)) ? [r.chatDir] : [])));
-    await Promise.all([...chatDirs].map((dir) => rm(dir, { recursive: true, force: true })));
+    const inUse = new Set(this.list().filter((s) => !gone.has(s.id)).flatMap((s) => [pathKey(s.cwd), ...(s.worktree ? [pathKey(s.worktree.root)] : [])]));
+    const owned = new Map(results.flatMap((r) => (r.owned && !inUse.has(pathKey(r.owned.root)) ? [[pathKey(r.owned.root), r.owned] as const] : [])));
+    await Promise.all([...owned.values()].map(async ({ root, worktree }) => {
+      if (!worktree) return rm(root, { recursive: true, force: true });
+      const refused = await this.#d.worktrees.remove(worktree);
+      if (refused) console.error(`nullcode: git kept part of worktree ${root} (its folder or branch): ${refused}`);
+    }));
     if (!changed) this.emit('sessions.changed', {});
   }
 
-  /** Stops one session and removes its file; returns the file and, for a chat, its own folder. */
-  async #deleteOne(sessionId: string): Promise<{ file: string | null; chatDir: string | null }> {
+  /** Stops one session and removes its file; returns the file and the folder it owns: a chat's own folder or its worktree. */
+  async #deleteOne(sessionId: string): Promise<{ file: string | null; owned: { root: string; worktree: WorktreeRef | null } | null }> {
     await this.#starting.get(sessionId)?.catch(() => {});
     const proc = this.processOf(sessionId);
     const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
@@ -303,11 +321,13 @@ export class SessionService extends Emitter<EventMap> {
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
     const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
+    const worktree = kind === 'project' && cwd ? this.#d.worktrees.of(cwd) : null;
+    const owned = chatDir ? { root: chatDir, worktree: null } : worktree ? { root: worktree.root, worktree } : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
     await rm(sessionDataDir(this.#d.paths.sessionsDir, sessionId), { recursive: true, force: true });
-    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
+    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, owned };
     await rm(file, { force: true });
-    return { file, chatDir };
+    return { file, owned };
   }
 
   /**
@@ -356,8 +376,8 @@ export class SessionService extends Emitter<EventMap> {
    * Sends a prompt (or a slash command) with attachments; while a turn runs, pi queues it as a follow-up.
    * @returns pi's disposition; `no-api-key` when no key is configured.
    */
-  async prompt(sessionId: string, text: string, attachments: PromptAttachment[]): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
-    const proc = await this.#ensure(sessionId);
+  async prompt(sessionId: string, text: string, attachments: PromptAttachment[], worktree = false): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
+    const proc = await this.#maybeWorktree(await this.#ensure(sessionId), text, worktree);
     const { spec } = this.#record(proc);
     if (spec.kind === 'project' && this.#d.platform === 'win32' && !this.#d.settings.agent().shellPath) {
       const bash = this.#d.gitBash();
@@ -408,7 +428,7 @@ export class SessionService extends Emitter<EventMap> {
     }
     requireIdle(proc, 'switching models');
     const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
-    const next = await this.#restart(proc, { provider: info.provider, id: info.id, level });
+    const next = await this.#restart(proc, { model: { provider: info.provider, id: info.id, level } });
     return next.state!;
   }
 
@@ -518,6 +538,50 @@ export class SessionService extends Emitter<EventMap> {
 
   // ---- internals ----
 
+  /**
+   * Before the first prompt of a project session: moves it into a worktree of its own when
+   * `wantsWorktree` says so. Held as the session's start, so a prompt sent meanwhile waits for the
+   * decision instead of making another worktree. A git failure fails the prompt when the user asked
+   * for the worktree and is logged otherwise (the session then works in place).
+   * @param requested The composer's Worktree checkbox.
+   * @returns The process the prompt goes to.
+   */
+  #maybeWorktree(proc: PiProcess, text: string, requested: boolean): Promise<PiProcess> {
+    const { spec } = this.#record(proc);
+    const state = proc.state;
+    if (spec.kind !== 'project' || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
+    // Another prompt's decision or a restart in flight: decide again on the process it yields
+    // (after a move into a worktree that is a no-op).
+    const pending = this.#starting.get(state.sessionId);
+    if (pending) return pending.then((next) => this.#maybeWorktree(next, text, requested));
+    if (state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
+    return this.#hold(state.sessionId, (async () => {
+      const git = await gitInfo(spec.cwd);
+      if (!git.root || !wantsWorktree(requested, git)) return proc;
+      let cwd: string;
+      try {
+        cwd = await this.#d.worktrees.add(spec.cwd, git.root, worktreeName(text, randomBytes(3).toString('hex')), git.defaultBranch);
+      } catch (error) {
+        if (requested) throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
+        console.error(`nullcode: no worktree for a session on another branch: ${errorMessage(error)}`);
+        return proc;
+      }
+      const next = await this.#restart(proc, { cwd });
+      this.emit('sessions.changed', {});
+      return next;
+    })());
+  }
+
+  /** Holds a start of a session in `#starting` until it settles; calls on the session wait for it. */
+  async #hold(sessionId: string, start: Promise<PiProcess>): Promise<PiProcess> {
+    this.#starting.set(sessionId, start);
+    try {
+      return await start;
+    } finally {
+      if (this.#starting.get(sessionId) === start) this.#starting.delete(sessionId);
+    }
+  }
+
   async #opened(proc: PiProcess): Promise<OpenedSession> {
     const [stateResult, entriesResult] = await Promise.all([proc.refreshState(), proc.request('get_entries', {})]);
     const state = unwrap(stateResult);
@@ -545,9 +609,14 @@ export class SessionService extends Emitter<EventMap> {
 
   #spec(kind: LaunchSpec['kind'], cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session']): LaunchSpec {
     const agent = this.#d.settings.agent();
+    const worktree = kind === 'project' ? this.#d.worktrees.of(cwd) : null;
     let trust: LaunchSpec['trust'] = 'none';
-    if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(cwd) === 'trusted' ? 'approve' : 'deny';
-    return { kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions };
+    // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
+    if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
+    return {
+      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions,
+      ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
+    };
   }
 
   /** Starts a process; `synced`: pi's settings.json was just written (by `restartAll`). */
@@ -629,10 +698,11 @@ export class SessionService extends Emitter<EventMap> {
 
   async #ensure(sessionId: string): Promise<PiProcess> {
     await this.#reconfiguring;
-    const running = this.#used(sessionId);
-    if (running) return running;
+    // Checked first: a restart holds the session while its old process is still stopping.
     const pending = this.#starting.get(sessionId);
     if (pending) return pending;
+    const running = this.#used(sessionId);
+    if (running) return running;
     const start = (async () => {
       const parked = this.#parked.get(sessionId);
       const saved = this.#d.index.get(sessionId) ?? (parked ? undefined : (await this.#d.index.refresh(), this.#d.index.get(sessionId)));
@@ -648,18 +718,13 @@ export class SessionService extends Emitter<EventMap> {
       const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
       return this.#spawn(this.#spec(saved!.kind, saved!.cwd, model, { file: saved!.file }));
     })();
-    this.#starting.set(sessionId, start);
     this.emit('session.status', { sessionId, status: 'starting' });
-    try {
-      return await start;
-    } finally {
-      this.#starting.delete(sessionId);
-    }
+    return this.#hold(sessionId, start);
   }
 
   /** `#restart` for callers that do not wait: a failure is logged. */
   #restartLogged(proc: PiProcess, synced = false): Promise<unknown> {
-    return this.#restart(proc, undefined, synced).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+    return this.#restart(proc, {}, synced).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
   }
 
   /**
@@ -673,17 +738,23 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * Replaces a process with a fresh one for the same session (optionally another model).
+   * Replaces a process with a fresh one for the same session, optionally on another model or in
+   * another cwd (a worktree: only before the session has a file, whose header pi writes then).
    * Launch flags (trust, codemode, extensions) follow the current settings.
    * @param synced pi's settings.json was just written.
    */
-  async #restart(proc: PiProcess, model?: LaunchSpec['model'], synced = false): Promise<PiProcess> {
+  async #restart(proc: PiProcess, change: { model?: LaunchModel; cwd?: string }, synced = false): Promise<PiProcess> {
     const previousId = proc.sessionId;
-    // Parked first: if the new process fails to start, the next call on the session starts it again.
-    const resume = this.#retire(proc, true);
-    if (!resume) throw new AppFailure('pi-exited', 'the pi process of this session has stopped');
-    await this.#d.host.stop(proc);
-    const next = await this.#spawn(this.#spec(resume.kind, resume.cwd, model ?? resume.model, resume.session), synced);
+    const run = (async () => {
+      // Parked first: if the new process fails to start, the next call on the session starts it again.
+      const resume = this.#retire(proc, true);
+      if (!resume) throw new AppFailure('pi-exited', 'the pi process of this session has stopped');
+      const spec = this.#spec(resume.kind, change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session);
+      if (change.cwd && previousId) this.#parked.set(previousId, spec);
+      await this.#d.host.stop(proc);
+      return this.#spawn(spec, synced);
+    })();
+    const next = previousId ? await this.#hold(previousId, run) : await run;
     if (previousId && next.sessionId && next.sessionId !== previousId) this.emit('session.replaced', { previousId, sessionId: next.sessionId, reason: 'restart' });
     return next;
   }

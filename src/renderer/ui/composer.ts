@@ -233,7 +233,7 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const sessions = svc('sessions');
   const cur = s.project.value;
   const known = new Set<string>();
-  for (const x of sessions?.list.value ?? []) if (x.kind === 'project') known.add(x.cwd);
+  for (const x of sessions?.list.value ?? []) if (x.kind === 'project') known.add(x.project);
   const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
   const options: PickOption[] = [
     ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),

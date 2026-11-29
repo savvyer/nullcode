@@ -132,7 +132,13 @@ export interface SessionsService {
 }
 
 /** Value of the `prompt/send` hook. */
-export interface PromptSend { view: LiveView; text: string; attachments: PromptAttachment[] }
+export interface PromptSend {
+  view: LiveView;
+  text: string;
+  attachments: PromptAttachment[];
+  /** The first prompt starts the session in its own git worktree (feature `worktrees`). */
+  worktree?: boolean;
+}
 
 /** Extra groups on top of the model picker (service `favorites`, feature `model-favorites`). */
 export interface FavoritesService {

@@ -173,14 +173,14 @@ test('projects: picked folders are kept as their realpath, before session folder
   const store = new AppSettingsStore(path.join(tmp, 'settings-link.json'), 'en');
   await store.load();
   const sessionDir = path.resolve('/session-project');
-  const projects = new ProjectRegistry(store, { list: () => [{ kind: 'project', cwd: sessionDir }, { kind: 'chat', cwd: '/chat' }] as never });
+  const projects = new ProjectRegistry(store, { list: () => [{ kind: 'project', cwd: sessionDir, project: sessionDir }, { kind: 'chat', cwd: '/chat', project: '/chat' }] as never }, { projectOf: (p) => p });
   assert.deepEqual(projects.list(), [sessionDir], 'only session folders before a pick');
   const stored = await projects.remember(link);
   assert.equal(stored, await realpath(real));
   await projects.remember(real);
   assert.deepEqual(projects.list(), [stored, sessionDir], 'one picked project, not two');
   assert.equal(projects.resolve(stored), stored);
-  assert.equal(new ProjectRegistry(store, { list: () => [] }).list().length, 0, 'a new run forgets picked folders');
+  assert.equal(new ProjectRegistry(store, { list: () => [] }, { projectOf: (p) => p }).list().length, 0, 'a new run forgets picked folders');
   await store.setTrust(stored, true);
   assert.equal(store.trustOf(await realpath(link)), 'trusted', 'trust matches the folder pi runs in');
 });
