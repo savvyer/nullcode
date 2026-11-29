@@ -150,7 +150,14 @@ test('a background subagent runs with the key, without subagent tools, and the p
   const child = requests.find((r) => r.who === 'child')!;
   assert.equal(child.authorization, 'Bearer test-key', 'the key reaches the subagent from pi\'s memory');
   assert.ok(!child.tools.some((t) => t.startsWith('subagent')), `depth 1: no subagent tools, got ${child.tools.join(',')}`);
-  assert.ok(requests.find((r) => r.who === 'session')!.tools.includes('subagent'));
+  const session = requests.find((r) => r.who === 'session')!;
+  assert.ok(session.tools.includes('subagent'));
+  // The system prompt lists the tools and adds the delegation rules; the subagent gets its own preamble.
+  assert.match(session.system, /- subagent: Delegate a self-contained task/);
+  assert.match(session.system, /- subagent_send: Pass new information/);
+  assert.match(session.system, /pass it with subagent_send instead of starting a new subagent/);
+  assert.match(child.system, /You are a subagent: another agent started you/);
+  assert.ok(!child.system.includes('subagent_send'), 'depth 1: no delegation rules for the subagent');
 
   // The user writes in the main chat; the model forwards it with subagent_send.
   await harness.service.prompt(bgSession, 'UPDATE: use port 8080', []);
@@ -268,4 +275,6 @@ test('depth 0 removes the subagent tools', async () => {
   await harness.service.prompt(opened.sessionId, 'plain', []);
   await until(() => requests.length > before && harness.service.status(opened.sessionId) === 'idle', 'the turn');
   assert.ok(!requests.at(-1)!.tools.some((t) => t.startsWith('subagent')), requests.at(-1)!.tools.join(','));
+  const system = requests.at(-1)!.system;
+  assert.ok(!/- subagent:|subagent_send/.test(system), 'no subagent tools or rules in the system prompt');
 });

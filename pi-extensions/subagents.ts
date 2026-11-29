@@ -238,22 +238,51 @@ async function sendTo(id: string, message: string): Promise<{ ok: true; how: 'st
   return { ok: true, how: 'resumed', child };
 }
 
+/*
+ * Model-facing text. It follows what the delegation prompts of OpenCode (tool/task.txt), Codex
+ * (multi_agents_spec.rs), Gemini CLI (prompts/snippets.ts), oh-my-pi (prompts/tools/task.md) and
+ * tintinweb/pi-subagents agree on: brief a child that has no context, say what it must return,
+ * keep known lookups and the step you are blocked on to yourself, start independent work together,
+ * do not poll or duplicate, pass new information to the running child, summarize the reply for
+ * the user. pi appends guidelines flat to the system prompt's rules, so each names its tool.
+ */
+
+/** One line in the system prompt's tools section (pi lists extension tools only with a snippet). */
+const SPAWN_SNIPPET = 'Delegate a self-contained task to an agent with a fresh context; only its final reply comes back';
+const SEND_SNIPPET = 'Pass new information, a correction or a follow-up task to a subagent you started';
+const STOP_SNIPPET = 'Stop a subagent you started';
+
+/** Rules added to the system prompt while `subagent` is active. */
+const SPAWN_GUIDELINES = [
+  'Use subagent for self-contained work that would otherwise fill your context: broad searches across the codebase, reading many files to answer one question, commands with long output, an independent review, or independent parts of a task that can run in parallel.',
+  'Do not use subagent for a known file path, a specific symbol, or anything a few of your own tool calls settle; use the tools directly. Do not hand subagent the step your next action depends on, or the overall plan: decide those yourself.',
+  'A subagent does not see this conversation. Write the subagent prompt as a complete brief: the goal and why it matters, what is already known or ruled out, file paths, constraints, whether it may edit files or should only research, how to check its work, and exactly what its final reply must contain.',
+  'Start independent subagents together, with several subagent calls in one message. Give subagents that edit files separate files, and tell each that others may be changing the project at the same time.',
+  'subagent runs in the background by default: its final reply arrives later as a message. Do not poll, wait for it, guess its result, or redo its work; continue with work that does not overlap, or tell the user what is running and end your reply. Pass background: false only when your very next step needs the result.',
+  'When the user adds information or changes the task of a subagent you started, pass it with subagent_send instead of starting a new subagent; a new one starts with no memory.',
+  'The user does not see a subagent\'s reply: tell them what matters in it. The reply says what the subagent meant to do; check the files it changed before reporting work as done.',
+  'Leave the subagent model and thinking options unset unless the user or a skill asks for them.',
+];
+
+/** Prepended to every subagent's extra system prompt: where its reply goes. */
+const CHILD_PROMPT = 'You are a subagent: another agent started you for one task, and your final reply goes back to it, not to a person. Do the task described in the first message, then end with a final reply that contains what was asked for, concise and without a transcript of your steps. Messages that arrive while you work come from that agent and may add information or change the task.';
+
 /** Parameters of `subagent`, as plain JSON Schema (pi validates tool arguments against it). */
 const SPAWN_PARAMS = {
   type: 'object',
   additionalProperties: false,
   required: ['prompt'],
   properties: {
-    prompt: { type: 'string', minLength: 1, description: 'The whole task. The subagent does not see this conversation: include every fact, path and constraint it needs, and say what its final reply should contain.' },
-    description: { type: 'string', maxLength: 200, description: 'A few words shown on the subagent card.' },
-    background: { type: 'boolean', description: 'Default true: return the id at once; the final reply arrives later as a message. false: wait for the final reply as this tool\'s result.' },
-    model: { type: 'string', description: 'provider/id of the model. Default: yours.' },
-    thinking: { type: 'string', enum: THINKING_LEVELS, description: 'Effort. Default: yours.' },
-    tools: { type: 'array', items: { type: 'string' }, description: 'Tool names it may use. Default: your active tools.' },
+    prompt: { type: 'string', minLength: 1, description: 'The complete task. The subagent has not seen this conversation: include the goal, what is known, file paths, constraints, whether it may edit files, and what its final reply must contain.' },
+    description: { type: 'string', maxLength: 200, description: 'A short label of 3-5 words, shown to the user on the subagent card.' },
+    background: { type: 'boolean', description: 'Default true: returns the subagent id at once, and the final reply arrives later as a message. false: this call waits and returns the final reply; use it only when your very next step needs the result.' },
+    model: { type: 'string', description: 'provider/id of the model. Omit to use your model; set it only when the user or a skill asks.' },
+    thinking: { type: 'string', enum: THINKING_LEVELS, description: 'Thinking level. Omit to use yours.' },
+    tools: { type: 'array', items: { type: 'string' }, description: 'Names of the tools it may use, for example read-only tools for research. Omit to give it your active tools.' },
     contextFiles: { type: 'boolean', description: 'Load the project\'s context files (AGENTS.md, CLAUDE.md). Default true.' },
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
-    systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt.' },
-    maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns; the reply is then marked partial and it can be continued.' },
+    systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
+    maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns; the reply is then marked partial and the subagent can be continued with subagent_send.' },
   },
 } as const;
 
@@ -263,7 +292,7 @@ const SEND_PARAMS = {
   required: ['id', 'message'],
   properties: {
     id: { type: 'string', description: 'Subagent id.' },
-    message: { type: 'string', minLength: 1, description: 'What to tell it. A running subagent reads it after its current step; a finished one continues with its whole history and reports back again.' },
+    message: { type: 'string', minLength: 1, description: 'The new information, correction or follow-up task, written so it makes sense without this conversation.' },
   },
 } as const;
 
@@ -335,7 +364,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         noContextFiles: params.contextFiles === false,
         noPromptTemplates: true,
         noThemes: true,
-        ...(params.systemPrompt ? { appendSystemPrompt: [params.systemPrompt] } : {}),
+        appendSystemPrompt: params.systemPrompt ? [CHILD_PROMPT, params.systemPrompt] : [CHILD_PROMPT],
       });
       await loader.reload();
       const thinking = params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel();
@@ -381,20 +410,22 @@ export function createSubagents(level: Level): ExtensionFactory {
       name: SUBAGENT_TOOL,
       label: 'Subagent',
       description: [
-        'Start a subagent: a separate agent with a fresh context that works on one task and returns only its final reply.',
-        'It does not see this conversation, so the prompt must carry the whole task.',
-        'By default it runs in the background: you get its id at once and its final reply later as a message; meanwhile you can keep working, start others, or pass it new information with subagent_send.',
-        `At most ${MAX_RUNNING_SUBAGENTS} run at once. Unset options are yours (model, effort, active tools).`,
+        'Start a subagent: an agent with a fresh context that works on one task and returns only its final reply.',
+        'It has not seen this conversation, so the prompt must be a complete brief.',
+        'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
+        `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
       ].join(' '),
+      promptSnippet: SPAWN_SNIPPET,
+      promptGuidelines: SPAWN_GUIDELINES,
       parameters: SPAWN_PARAMS as never,
       async execute(toolCallId, raw, signal, _onUpdate, ctx) {
         const params = raw as SpawnParams;
-        if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running; wait for one to finish`);
+        if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running. Their replies will arrive as messages; start this one after one of them finishes, or do the task yourself.`);
         const child = await spawn(params, toolCallId, ctx);
         const details = { id: child.snapshot.id, file: child.snapshot.file };
         if (child.snapshot.background) {
           void startRun(child, params.prompt, notifyOwner);
-          return textResult(`Started subagent ${child.snapshot.id} in the background. Its final reply will arrive as a message; do not wait or poll for it.`, details);
+          return textResult(`Started subagent ${child.snapshot.id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, details);
         }
         // Progress reaches the card through snapshots, not tool updates.
         const abort = () => void stopChild(child);
@@ -411,7 +442,8 @@ export function createSubagents(level: Level): ExtensionFactory {
     pi.registerTool({
       name: SUBAGENT_SEND_TOOL,
       label: 'Message subagent',
-      description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running one reads it after its current step; a finished one continues with its whole history and its new final reply arrives as a message.',
+      description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished one continues with its whole history, and its new final reply arrives as a message. A stopped one cannot be continued.',
+      promptSnippet: SEND_SNIPPET,
       parameters: SEND_PARAMS as never,
       async execute(_toolCallId, raw) {
         const { id, message } = raw as { id: string; message: string };
@@ -424,7 +456,8 @@ export function createSubagents(level: Level): ExtensionFactory {
     pi.registerTool({
       name: SUBAGENT_STOP_TOOL,
       label: 'Stop subagent',
-      description: 'Stop a subagent you started. A stopped subagent cannot be continued.',
+      description: 'Stop a subagent you started, for example when its task is no longer needed. A stopped subagent cannot be continued.',
+      promptSnippet: STOP_SNIPPET,
       parameters: STOP_PARAMS as never,
       async execute(_toolCallId, raw) {
         const { id } = raw as { id: string };
