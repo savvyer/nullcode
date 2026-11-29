@@ -1,9 +1,9 @@
 /**
  * Optional features (each can be switched off in Settings → Features): keys, agent settings,
  * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
- * project trust, extension dialogs, subagents.
+ * project trust, extension dialogs, subagents, unread replies.
  */
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import type { CheckpointContent } from '../../shared/api.ts';
@@ -20,6 +20,7 @@ import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
 import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/favorites.ts';
 import type { Item } from '../logic/transcript.ts';
+import { markRead, markUnread, pruneUnread } from '../logic/unread.ts';
 import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView, type SubagentsService } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
@@ -28,7 +29,7 @@ import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from 
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
 import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
-import { MOD, searchOpen, toast } from '../ui/state.ts';
+import { MOD, persist, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
 import { CopyButton } from '../ui/widgets.ts';
 import { G } from './groups.ts';
@@ -385,5 +386,39 @@ export const modelFavorites: FeatureDef = {
       }
       return sent;
     });
+  },
+};
+
+const UNREAD_KEY = 'nc.unread';
+
+export const unreadSessions: FeatureDef = {
+  id: 'unread-sessions',
+  name: T('Непрочитанные ответы', 'Unread replies'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Точка у сессии в боковой панели, когда модель закончила ответ, пока сессия не была открыта или окно было не в фокусе. Пропадает, когда сессию открывают.',
+    'A dot on a session in the sidebar when the model finished a reply while the session was not open or the window had no focus. It goes away when the session is shown.'),
+  apply(ctx) {
+    const sessions = ctx.need('sessions');
+    const unread = signal<ReadonlySet<string>>(new Set(store.get<string[]>(UNREAD_KEY, [])));
+    ctx.effect(() => persist(unread, UNREAD_KEY, (set) => [...set]));
+    ctx.provide('unread', { has: (id) => unread.value.has(id) });
+    const settled = (id: string) => {
+      // `turn/settled` comes after an async rebuild, by which time the session may be deleted.
+      if (!sessions.byId.value.has(id)) return;
+      if (id !== sessions.activeId.value || !document.hasFocus()) unread.value = markUnread(unread.value, id);
+    };
+    ctx.on('turn/settled', ({ view }) => settled(view.id));
+    ctx.on('session/crashed', ({ view }) => settled(view.id));
+    ctx.on('session/activated', ({ view }) => { unread.value = markRead(unread.value, view.id); });
+    ctx.effect(() => {
+      const onFocus = () => { unread.value = markRead(unread.value, sessions.activeId.value); };
+      window.addEventListener('focus', onFocus);
+      return () => window.removeEventListener('focus', onFocus);
+    });
+    ctx.effect(() => effect(() => {
+      const known = sessions.byId.value;
+      if (sessions.listed.value) unread.value = pruneUnread(unread.peek(), known);
+    }));
   },
 };

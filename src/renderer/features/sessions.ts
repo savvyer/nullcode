@@ -8,7 +8,7 @@
  * older idle ones are reloaded from the session file when selected again.
  *
  * Kernel events emitted: `pi/event` `{ view, event }`, `session/activated` `{ view }`,
- * `session/started` `{ view }`, `turn/settled` `{ view }`.
+ * `session/started` `{ view }`, `turn/settled` `{ view }`, `session/crashed` `{ view }`.
  */
 import { batch, computed, signal } from '@preact/signals';
 import type { OpenedSession, ProjectInfo, SessionRunStatus, SessionSummary } from '../../shared/api.ts';
@@ -71,6 +71,7 @@ export const sessionLog: FeatureDef = {
     const app = ctx.need('app');
     const list = signal<SessionSummary[]>([]);
     const projects = signal<ProjectInfo[]>([]);
+    const listed = signal(false);
     const activeId = signal<string | null>(null);
     const views = new Map<string, LiveView>();
     /** Live views by last selection, most recent first. */
@@ -193,6 +194,7 @@ export const sessionLog: FeatureDef = {
       batch(() => {
         list.value = r.value.sessions;
         projects.value = r.value.projects;
+        listed.value = true;
         for (const s of r.value.sessions) {
           const v = views.get(s.id);
           if (v && !(v.status.value === 'streaming' && s.status === 'idle')) v.status.value = s.status;
@@ -202,6 +204,7 @@ export const sessionLog: FeatureDef = {
 
     const svc: SessionsService = {
       list,
+      listed,
       projects,
       byId,
       activeId,
@@ -374,6 +377,7 @@ export const sessionLog: FeatureDef = {
       // Settle the transcript: unfinished tool calls show as interrupted.
       v.t.value = applyEvent(v.t.value, { type: 'agent_settled', aborted: false }, Date.now());
       svc.fail(v, { code: 'pi-exited', message: `pi exited (${sig ?? `code ${code}`})`, detail: { code, signal: sig } });
+      ctx.emit('session/crashed', { view: v });
     }));
     ctx.effect(() => onEvent('sessions.changed', refreshSoon));
     ctx.effect(() => () => clearTimeout(listTimer));

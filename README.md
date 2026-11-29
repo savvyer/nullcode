@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project, branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 

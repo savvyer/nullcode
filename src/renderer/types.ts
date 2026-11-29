@@ -91,6 +91,8 @@ export interface AdoptOptions {
 /** Sessions and the active view (service `sessions`). */
 export interface SessionsService {
   list: Signal<SessionSummary[]>;
+  /** True once the first `list` reply has been applied (before it, an empty list means not loaded yet). */
+  listed: ReadonlySignal<boolean>;
   projects: Signal<ProjectInfo[]>;
   /** `list` by session id. */
   byId: ReadonlySignal<Map<string, SessionSummary>>;
@@ -258,6 +260,7 @@ declare module './kernel.ts' {
     checkpoints: CheckpointsService;
     subagents: SubagentsService;
     attachments: AttachmentsService;
+    unread: UnreadService;
     commands: Registry<CommandDef>;
     /** Keyed by item kind, or `tool:<name>` / `custom:<customType>` for one tool or extension message. */
     'ui.items': Registry<ComponentType<ItemProps>>;
@@ -281,12 +284,17 @@ declare module './kernel.ts' {
     'session/started': { view: LiveView };
     /** A turn settled and the transcript was rebuilt from the entries. */
     'turn/settled': { view: LiveView };
+    /** The session's pi process crashed; an error card was added to its transcript. */
+    'session/crashed': { view: LiveView };
   }
   interface HookMap {
     /** Rewrites or short-circuits a prompt before it reaches pi; resolves to whether it was sent. */
     'prompt/send': { value: PromptSend; result: Promise<boolean> };
   }
 }
+
+/** Sessions with a reply the user has not seen (feature `unread-sessions`). */
+export interface UnreadService { has(id: string): boolean }
 
 /** Keys of `ui.errorActions`. */
 export type ErrorActionKey = Exclude<ErrorAction, null>;

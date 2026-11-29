@@ -3,7 +3,7 @@
 :root {
   --bg: #f6f5f2; --side: #eeece7; --surface: #ffffff; --raised: #faf9f7;
   --fg: #22211e; --muted: #6c6860; --faint: #9a958c; --line: #e3e0d9; --line-strong: #d2cec5;
-  --accent: #b65d3a; --accent-fg: #ffffff; --accent-soft: #f4e5dd;
+  --accent: #b65d3a; --accent-fg: #ffffff; --accent-soft: #f4e5dd; --unread: #2f6bd8;
   --ok: #2e774a; --ok-soft: #e2efe6; --warn: #92600a; --warn-soft: #f6ecd7; --err: #b13a2a; --err-soft: #f7e1dd;
   --code: #f0eee9; --term-bg: #1d1c1a; --term-fg: #e7e4dd; --add: #e2f0e5; --del: #f8e2de;
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
@@ -17,7 +17,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #1b1a18; --side: #161513; --surface: #242320; --raised: #2a2926;
   --fg: #ebe8e2; --muted: #a39e94; --faint: #77736b; --line: #34322e; --line-strong: #46433d;
-  --accent: #db825e; --accent-fg: #1b1a18; --accent-soft: #3b2a22;
+  --accent: #db825e; --accent-fg: #1b1a18; --accent-soft: #3b2a22; --unread: #7aa7f5;
   --ok: #6cc08b; --ok-soft: #1f3326; --warn: #e2b25c; --warn-soft: #392e1a; --err: #f08a78; --err-soft: #3d2420;
   --code: #2d2c29; --term-bg: #121110; --term-fg: #e7e4dd; --add: #1f3a28; --del: #42241f;
   --shadow: 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
@@ -26,7 +26,7 @@
 :root[data-theme="dark"] {
   --bg: #1b1a18; --side: #161513; --surface: #242320; --raised: #2a2926;
   --fg: #ebe8e2; --muted: #a39e94; --faint: #77736b; --line: #34322e; --line-strong: #46433d;
-  --accent: #db825e; --accent-fg: #1b1a18; --accent-soft: #3b2a22;
+  --accent: #db825e; --accent-fg: #1b1a18; --accent-soft: #3b2a22; --unread: #7aa7f5;
   --ok: #6cc08b; --ok-soft: #1f3326; --warn: #e2b25c; --warn-soft: #392e1a; --err: #f08a78; --err-soft: #3d2420;
   --code: #2d2c29; --term-bg: #121110; --term-fg: #e7e4dd; --add: #1f3a28; --del: #42241f;
   --shadow: 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
@@ -75,8 +75,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .sess-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-w { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
-.dot.running { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.dot.running { background: var(--accent); animation: dot-breathe 1.8s ease-in-out infinite; }
 .dot.waiting { background: var(--warn); }
+.dot.unread { background: var(--unread); }
 .side-foot { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); padding-top: 8px; }
 .link { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; color: var(--muted); text-align: left; }
 .link:hover { color: var(--fg); background: color-mix(in srgb, var(--surface) 60%, transparent); }
@@ -204,7 +205,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .mini { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .mini.done { background: var(--ok); } .mini.running { background: var(--accent); }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes pulse { 50% { opacity: .35; } }
+/* The dot of a working session breathes: fades and shrinks a little, then back. */
+@keyframes dot-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .3; transform: scale(.7); } }
 @media (prefers-reduced-motion: reduce) { .spin, .dot.running { animation: none; } .switch, .switch::after, .side { transition: none; } }
 
 @media (max-width: 1400px) { .tab-label { display: none; } }
