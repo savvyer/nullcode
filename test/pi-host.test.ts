@@ -513,11 +513,11 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(saved.cwd)}`), '');
 
   // The startup sweep removes worktrees no session uses, in any state; those of sessions stay.
-  const orphanRef = await new WorktreeStore(harness.paths.worktreesDir).add(repo, repo, 'orphan-0f0f0f', 'main');
-  await writeFile(path.join(orphanRef, 'wip.txt'), 'x');
+  const orphan = await new WorktreeStore(harness.paths.worktreesDir).add(repo, repo, 'orphan-0f0f0f', 'main');
+  await writeFile(path.join(orphan, 'wip.txt'), 'x');
   const used = index.get(both)!.cwd;
   await service.sweepWorktrees();
-  assert.equal(existsSync(orphanRef), false, 'the orphan is removed');
+  assert.equal(existsSync(orphan), false, 'the orphan is removed');
   assert.ok(existsSync(used), 'a session\'s worktree stays');
   gitSync(repo, 'switch', '-q', 'main');
 });

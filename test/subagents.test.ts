@@ -113,6 +113,8 @@ async function killPi(sessionId: string): Promise<void> {
 }
 
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
+/** The text of the session's tool results. */
+const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
@@ -357,9 +359,6 @@ test('a clone continues the subagents of its origin, found through its copied to
   await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
 });
 
-/** The text of the session's `subagent` tool result. */
-const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
-
 test('worktree: true runs a subagent in its own worktree from the caller\'s last commit; it goes with the session', async () => {
   const repo = await realpath(await makeRepo(path.join(tmp, 'wt-repo')));
   const session = (await harness.service.create(repo)).sessionId;
@@ -371,11 +370,11 @@ test('worktree: true runs a subagent in its own worktree from the caller\'s last
   const [tree] = (await new WorktreeStore(harness.paths.worktreesDir).all()).filter((ref) => ref.owner === session);
   assert.ok(tree, 'a worktree recorded for the session');
   assert.match(tree.branch, /^nullcode\/wt-edit-[0-9a-f]{6}$/);
-  assert.equal(await readFileText(path.join(tree.root, 'from-child.txt')), 'child\n', 'the child wrote in its worktree');
+  assert.equal(await readFile(path.join(tree.root, 'from-child.txt'), 'utf8'), 'child\n', 'the child wrote in its worktree');
   assert.equal(existsSync(path.join(repo, 'from-child.txt')), false, 'not in the caller\'s checkout');
   assert.equal(gitSync(tree.root, 'rev-parse', 'HEAD'), gitSync(repo, 'rev-parse', 'HEAD'), 'made from the caller\'s last commit');
   assert.ok(requests.slice(before).some((r) => r.who === 'child' && r.system.includes(`on the branch ${tree.branch}`)), 'the child is told');
-  assert.match(await subagentResult(session), new RegExp(`its own worktree .* on the branch ${tree.branch}`), 'the caller learns the branch');
+  assert.ok((await subagentResult(session)).includes(`on the branch ${tree.branch}`), 'the caller learns the branch');
   assert.ok(harness.service.list().find((s) => s.id === session)?.worktree === null, 'the session itself stays in place');
 
   await harness.service.delete([session]);
@@ -391,5 +390,3 @@ test('worktree: true outside a git repository fails the call with a hint', async
   assert.match(await subagentResult(session), /needs a git repository/);
   await harness.service.delete([session]);
 });
-
-const readFileText = (file: string) => readFile(file, 'utf8');

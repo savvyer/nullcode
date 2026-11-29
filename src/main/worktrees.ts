@@ -9,13 +9,15 @@
  * Only local git commands run here (no fetch): no network.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
-import { WORKTREE_BRANCH_PREFIX, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
-import { isPathInside, samePath, writeFileAtomic } from './fs-util.ts';
+import type { SessionSummary } from '../shared/api.ts';
+import { WORKTREE_BRANCH_PREFIX, worktreeName, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
+import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
 
 /** A worktree name nullcode makes (`worktreeName`). */
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -31,11 +33,28 @@ export interface WorktreeRef extends SessionWorktree {
 }
 
 /** `<name>.json` next to a worktree. */
-interface WorktreeRecord { repo: string; branch: string; owner?: string }
+interface WorktreeRecord { repo: string; branch: string; owner: string | null }
 
 function parseRecord(value: unknown): WorktreeRecord | null {
   if (!isRecord(value) || typeof value['repo'] !== 'string' || !path.isAbsolute(value['repo']) || typeof value['branch'] !== 'string') return null;
-  return { repo: value['repo'], branch: value['branch'], ...(typeof value['owner'] === 'string' ? { owner: value['owner'] } : {}) };
+  return { repo: value['repo'], branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
+}
+
+/** A fresh worktree name from a label (`worktreeName` with a random suffix). */
+export function newWorktreeName(label: string): string {
+  return worktreeName(label, randomBytes(3).toString('hex'));
+}
+
+/**
+ * Worktrees no session holds. A session holds the worktree its cwd lies in, and the subagent
+ * worktrees it owns.
+ * @param refs Candidates.
+ * @param sessions The sessions that remain.
+ */
+export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: ReadonlyArray<Pick<SessionSummary, 'id' | 'worktree'>>): WorktreeRef[] {
+  const ids = new Set(sessions.map((s) => s.id));
+  const roots = new Set(sessions.flatMap((s) => (s.worktree ? [pathKey(s.worktree.root)] : [])));
+  return refs.filter((ref) => !roots.has(pathKey(ref.root)) && (ref.owner === null || !ids.has(ref.owner)));
 }
 
 /** The worktrees folder of the app's data. */
@@ -47,6 +66,11 @@ export class WorktreeStore {
   /** @param dir `<userData>/worktrees` (realpath form, as pi reports cwds). */
   constructor(dir: string) {
     this.#dir = dir;
+  }
+
+  /** `<userData>/worktrees`. */
+  get dir(): string {
+    return this.#dir;
   }
 
   /**
@@ -69,7 +93,7 @@ export class WorktreeStore {
       this.#records.set(name, record);
     }
     if (!record) return null;
-    return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner ?? null };
+    return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner };
   }
 
   /** The folder a cwd's sessions are listed under: its project for a worktree, else the cwd. */
@@ -93,7 +117,7 @@ export class WorktreeStore {
     const branch = WORKTREE_BRANCH_PREFIX + name;
     await mkdir(this.#dir, { recursive: true });
     // The record first: a session must never run in a worktree its project cannot be found for.
-    const record: WorktreeRecord = owner ? { repo, branch, owner } : { repo, branch };
+    const record: WorktreeRecord = { repo, branch, owner: owner ?? null };
     await writeFileAtomic(this.#record(name), JSON.stringify(record));
     this.#records.set(name, record);
     try {
@@ -112,12 +136,16 @@ export class WorktreeStore {
     return next;
   }
 
-  /** Every worktree with a record. */
-  async all(): Promise<WorktreeRef[]> {
-    const names = (await readdir(this.#dir).catch(() => [])).flatMap((file) => (file.endsWith('.json') ? [file.slice(0, -'.json'.length)] : []));
-    return names.flatMap((name) => {
-      if (!NAME.test(name)) return [];
-      const ref = this.of(path.join(this.#dir, name));
+  /** Every worktree with a record. Synchronous, so a caller can choose from them before anything else runs. */
+  all(): WorktreeRef[] {
+    let files: string[];
+    try {
+      files = readdirSync(this.#dir);
+    } catch {
+      return [];
+    }
+    return files.flatMap((file) => {
+      const ref = file.endsWith('.json') ? this.of(path.join(this.#dir, file.slice(0, -'.json'.length))) : null;
       return ref ? [ref] : [];
     });
   }
@@ -126,22 +154,27 @@ export class WorktreeStore {
    * Removes a worktree whose sessions are all deleted, in any state: its folder with uncommitted
    * work, its `nullcode/` branch even unmerged, and its record. Work that should stay was merged or
    * pushed from the session; deleting the session gives up the rest. Only the recorded branch goes,
-   * never another one checked out there. A folder git no longer knows (removed by hand, its
-   * repository gone) is deleted directly.
+   * never another one checked out there. What git refuses is logged; the folder goes regardless.
+   *
+   * git runs on the repository found from the worktree itself, not in `repo`: that checkout may be
+   * another worktree (a subagent's, made from its caller's) that is already gone, so the order of
+   * removals does not matter. Only a folder removed by hand falls back to `repo`.
    * @param ref The worktree.
-   * @returns null, or what git refused (logged; the worktree is gone either way).
    */
-  async remove(ref: WorktreeRef): Promise<string | null> {
+  async remove(ref: WorktreeRef): Promise<void> {
+    const common = existsSync(ref.root) ? await git(ref.root, ['rev-parse', '--git-common-dir']).then((out) => path.resolve(ref.root, out), () => null) : null;
+    const run = (args: string[]) => (common ? git(this.#dir, [`--git-dir=${common}`, ...args]) : git(ref.repo, args));
+    const failed: string[] = [];
+    const note = (error: unknown) => { failed.push(errorMessage(error)); };
     // Twice: also a worktree someone locked.
-    const removed = existsSync(ref.root) ? await git(ref.repo, ['worktree', 'remove', '--force', '--force', ref.root]).then(() => null, errorMessage) : null;
+    if (common) await run(['worktree', 'remove', '--force', '--force', ref.root]).catch(note);
     await rm(ref.root, { recursive: true, force: true });
-    await git(ref.repo, ['worktree', 'prune']).catch(() => {});
+    if (!common || failed.length > 0) await run(['worktree', 'prune']).catch(() => {});
+    await run(['branch', '-D', ref.branch]).catch(note);
     const name = path.basename(ref.root);
     await rm(this.#record(name), { force: true });
     this.#records.delete(name);
-    const branch = await git(ref.repo, ['branch', '-D', ref.branch]).then(() => null, errorMessage);
-    // A branch that is already gone is no failure.
-    return [removed, branch && !/not found/i.test(branch) ? branch : null].filter(Boolean).join('; ') || null;
+    if (failed.length > 0) console.error(`nullcode: removing worktree ${ref.root}: ${failed.join('; ')}`);
   }
 
   #record(name: string): string {
