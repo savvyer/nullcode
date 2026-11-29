@@ -4,7 +4,7 @@
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
@@ -113,12 +113,17 @@ export function KeysSettings(): VNode {
   const app = svc('app');
   useEffect(() => { void app?.refreshSecrets(); }, []);
   const st = app?.secrets.value;
+  // Providers with a key come first. The order is taken once per opening, so a row does not jump on Save or Remove.
+  const order = useRef<string[] | null>(null);
   if (!st) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
+  order.current ??= [...st.providers].sort((a, b) => Number(b.configured) - Number(a.configured)).map((p) => p.id);
+  const rank = (id: string) => { const i = order.current!.indexOf(id); return i < 0 ? Infinity : i; };
+  const providers = [...st.providers].sort((a, b) => rank(a.id) - rank(b.id));
   return html`
     <section class="set-sec">
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
-      ${st.providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
+      ${providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
     </section>`;
 }
 
