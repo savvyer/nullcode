@@ -2,7 +2,7 @@
 import type { FeatureDef } from '../kernel.ts';
 import { agentLoop } from './agent.ts';
 import { appData } from './app-data.ts';
-import { attachments, checkpoints, compaction, credentials, diffPanel, extensionDialogs, messageCopy, modelFavorites, piSettings, projectTrust, sessionForks, sessionSearch, subagentsFeature, toolCards, unreadSessions } from './optional.ts';
+import { attachments, checkpoints, compaction, credentials, diffPanel, extensionDialogs, messageCopy, modelFavorites, piSettings, projectTrust, sessionForks, sessionSearch, subagentsFeature, tasksFeature, toolCards, unreadSessions } from './optional.ts';
 import { sessionLog } from './sessions.ts';
 import { commandsFeature, i18nFeature, featureManager, settingsFeature, uiShell } from './shell.ts';
 
@@ -24,6 +24,7 @@ export const FEATURES: FeatureDef[] = [
   toolCards,
   diffPanel,
   subagentsFeature,
+  tasksFeature,
   sessionSearch,
   sessionForks,
   messageCopy,

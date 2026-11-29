@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
 import { CHECKPOINT_DIR_ENV } from '../../shared/checkpoints.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
+import { TASKS_DIR_ENV } from '../../shared/tasks.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** A pi model and effort. */
@@ -81,6 +82,8 @@ export interface EnvInput {
   agentDir: string;
   /** Checkpoint blob store root. */
   checkpointDir: string;
+  /** Task list folder (src/shared/tasks.ts). */
+  tasksDir: string;
   /** Bundled fd/rg directory, put first on PATH; null when not available. */
   binDir: string | null;
   /** Provider env vars from the secret store (e.g. `{ OPENCODE_API_KEY: '...' }`); they win over `base`. */
@@ -153,6 +156,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_SKIP_VERSION_CHECK'] = '1';
   env['PI_TELEMETRY'] = '0';
   env[CHECKPOINT_DIR_ENV] = input.checkpointDir;
+  env[TASKS_DIR_ENV] = input.tasksDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {

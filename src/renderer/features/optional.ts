@@ -1,7 +1,7 @@
 /**
  * Optional features (each can be switched off in Settings → Features): keys, agent settings,
  * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
- * project trust, extension dialogs, subagents, unread replies.
+ * project trust, extension dialogs, subagents, the task list, unread replies.
  */
 import { effect, signal } from '@preact/signals';
 import { html } from 'htm/preact';
@@ -10,6 +10,7 @@ import type { CheckpointContent } from '../../shared/api.ts';
 import type { Result } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
+import { TASK_TOOLS, type Task } from '../../shared/tasks.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
 import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
@@ -28,6 +29,7 @@ import { IC } from '../ui/icons.ts';
 import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from '../ui/items.ts';
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
 import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
+import { TaskCallView, TaskListSlot } from '../ui/tasks.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
 import { MOD, persist, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
@@ -209,6 +211,29 @@ export const subagentsFeature: FeatureDef = {
     ctx.register('ui.items', 'tool:subagent', SubagentCard);
     ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, SubagentResultView);
     ctx.register('ui.panels', SUBAGENT_PANEL, { label: T('Субагент', 'Subagent'), icon: IC.term, tab: false, component: SubagentPanel });
+  },
+};
+
+export const tasksFeature: FeatureDef = {
+  id: 'tasks',
+  name: T('Список задач', 'Task list'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Список задач агента над полем ввода: агент заводит его для работы из нескольких шагов и отмечает шаги по ходу, субагенты работают с тем же списком. Хранится в папке данных, по файлу на сессию.',
+    'The agent\'s task list above the input: the agent creates it for work of several steps and checks steps off as it goes; subagents work on the same list. Kept in the data folder, one file per session.'),
+  apply(ctx) {
+    const lists = viewState(() => signal<Task[]>([]));
+    ctx.provide('tasks', { of: lists });
+    ctx.on('pi/event', ({ view, event }) => {
+      if (event.type === 'tasks') lists(view).value = event.tasks;
+    });
+    // The file has the list of a session that is not running, and of one opened in a reloaded window.
+    ctx.on('session/activated', ({ view }) => {
+      if (!view.id) return;
+      void call('tasks.list', { sessionId: view.id }).then((r) => { if (r.ok) lists(view).value = r.value; });
+    });
+    ctx.register('ui.composer', 'tasks', { place: 'above', component: TaskListSlot });
+    for (const tool of TASK_TOOLS) ctx.register('ui.items', `tool:${tool}`, TaskCallView);
   },
 };
 

@@ -8,6 +8,7 @@ import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
+import type { Task } from './tasks.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
@@ -417,6 +418,9 @@ export interface CallMap {
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
   /** Entries of a subagent's session file (under `<agent dir>/subagents/`) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
+
+  /** The session's task list (src/shared/tasks.ts); [] when it has none. */
+  'tasks.list': { arg: { sessionId: string }; result: Task[] };
 }
 
 /** A call name. */

@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, the agent's task list above the input, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests. Status: first version; deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -32,7 +32,7 @@ The first Electron launch downloads the Electron binary into `node_modules/elect
 
 ### Browser mock mode
 
-`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a session with subagents, a folderless chat) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
+`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a session with subagents and a task list, a folderless chat) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
 
 ## Packages
 
@@ -55,7 +55,7 @@ A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <execut
 
 ## Data
 
-Everything lives in Electron's userData folder: macOS `~/Library/Application Support/nullcode`, Windows `%APPDATA%\nullcode`, Linux `~/.config/nullcode` (`$XDG_CONFIG_HOME/nullcode`). It is not configurable (`NULLCODE_USER_DATA` overrides it for development and tests). Contents: `settings.json` (app settings), `secrets.json` (encrypted API keys), `catalog.json` (cached OpenCode model list), `window.json` (window size and position of the last launch; the first launch opens maximized), `checkpoints/` (old file contents for revert), `chats/` (empty working folders of folderless chats) and `pi/` (pi's agent dir: its settings.json, models.json and session files, subagent session files in `pi/subagents/`; a project's `.pi/settings.json` cannot move session files elsewhere). Settings → General → "Show the data folder" opens it.
+Everything lives in Electron's userData folder: macOS `~/Library/Application Support/nullcode`, Windows `%APPDATA%\nullcode`, Linux `~/.config/nullcode` (`$XDG_CONFIG_HOME/nullcode`). It is not configurable (`NULLCODE_USER_DATA` overrides it for development and tests). Contents: `settings.json` (app settings), `secrets.json` (encrypted API keys), `catalog.json` (cached OpenCode model list), `window.json` (window size and position of the last launch; the first launch opens maximized), `checkpoints/` (old file contents for revert), `agent/` (what the agent keeps outside pi's folder: `agent/tasks/<session id>.json`, the task list of a session and its subagents), `chats/` (empty working folders of folderless chats) and `pi/` (pi's agent dir: its settings.json, models.json and session files, subagent session files in `pi/subagents/`; a project's `.pi/settings.json` cannot move session files elsewhere). Settings → General → "Show the data folder" opens it.
 
 Each open session runs its own pi process (about 45 MB). An idle process stops after the time set in Settings → General ("Stop idle pi after": 5, 15 (default), 30, 60 minutes or never) and starts again from its session file on the next action; a running turn is never stopped.
 
@@ -71,7 +71,7 @@ nullcode aims for privacy: no telemetry, no analytics and no background requests
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
 - [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
-- [todo.md](todo.md): features deferred past the first version (task list, app updates, parallel sessions, worktrees, MCP, built-in browser, sandbox).
+- [todo.md](todo.md): features deferred past the first version (app updates, worktrees, MCP, built-in browser, sandbox).
 
 ## License
 

@@ -4,6 +4,7 @@
  * (declaration-merged into `ServiceMap`, `KernelEventMap` and `HookMap` of src/renderer/kernel.ts).
  */
 import type { SubagentSnapshot } from '../shared/subagents.ts';
+import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, PromptAttachment, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
@@ -170,6 +171,12 @@ export interface SubagentsService {
   send(view: LiveView, id: string, message: string): Promise<boolean>;
 }
 
+/** The session's task list (feature `tasks`, src/shared/tasks.ts). */
+export interface TasksService {
+  /** As the session's file or the extension's last event has it. */
+  of(view: SessionView): Signal<Task[]>;
+}
+
 /** Files picked from the "@" list (service `attachments`). */
 export interface AttachmentsService {
   /** Picked paths mentioned in a prompt, sent as file attachments. */
@@ -194,7 +201,8 @@ export interface PanelDef { label: Tx; icon: string; order?: number; tab?: boole
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
 /** A composer control (`ui.composer`): `inside` the input row or `below` it. */
-export interface ComposerSlot { place: 'inside' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
+/** `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
+export interface ComposerSlot { place: 'above' | 'inside' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
 export interface ComposerSlotProps { s: SessionView; api: ComposerApi }
 /** What composer controls and completions can do. */
 export interface ComposerApi {
@@ -259,6 +267,7 @@ declare module './kernel.ts' {
     settings: SettingsDialogService;
     checkpoints: CheckpointsService;
     subagents: SubagentsService;
+    tasks: TasksService;
     attachments: AttachmentsService;
     unread: UnreadService;
     commands: Registry<CommandDef>;

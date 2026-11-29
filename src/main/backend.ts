@@ -172,6 +172,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     subagents,
+    tasksDir: paths.tasksDir,
     systemInfo,
     pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),

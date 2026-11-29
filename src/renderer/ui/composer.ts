@@ -187,7 +187,7 @@ export function Composer({ s }: ViewProps): VNode {
     }
   }
   const track = (e: Event) => setCaret((e.target as HTMLTextAreaElement).selectionStart);
-  const slots = (where: 'inside' | 'below') => sorted(reg('ui.composer')).filter(([, t]) => t.place === where);
+  const slots = (where: ComposerSlot['place']) => sorted(reg('ui.composer')).filter(([, t]) => t.place === where);
   const slot = ([k, t]: [string, ComposerSlot]) => html`<${t.component} key=${k} s=${s} api=${api} />`;
   const below = slots('below');
   const hints = [completers.some(([, c]) => c.prefix === '/') && L('/ — команды', '/ for commands'), completers.some(([, c]) => c.prefix === '@') && L('@ — файлы и чаты', '@ for files and chats')].filter(Boolean).join(',  ');
@@ -197,7 +197,7 @@ export function Composer({ s }: ViewProps): VNode {
     if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
   };
   const empty = !val.trim() && atts.length === 0;
-  return html`<div class="composer-wrap"><div class="composer">
+  return html`<div class="composer-wrap">${slots('above').map(slot)}<div class="composer">
     ${pop && html`<div class="pop" role="listbox" ref=${popRef}>${pop.list.map((x, i) => {
       const head = x.section && x.section !== section ? html`<div class="pop-h">${x.section}</div>` : null;
       section = x.section;

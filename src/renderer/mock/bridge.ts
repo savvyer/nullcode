@@ -13,6 +13,7 @@ import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODE
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
+import type { Task } from '../../shared/tasks.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
 import { activeBranch, planFork } from '../../shared/fork.ts';
@@ -131,6 +132,13 @@ const subSnap = (id: string, toolCallId: string, description: string, status: Su
   activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
 const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, 'bash')];
+/** Task list of the subagent demo, shared with its subagents. */
+const SUB_TASKS: Task[] = [
+  { id: 1, subject: 'Ревью изменений в src/', status: 'completed', owner: 'sa-review1' },
+  { id: 2, subject: 'Прогнать тесты и найти падения', status: 'in_progress', owner: 'sa-tests02' },
+  { id: 3, subject: 'Исправить найденные ошибки', status: 'pending' },
+  { id: 4, subject: 'Обновить CHANGELOG', status: 'pending' },
+];
 function subagentDemo(): SessionEntry[] {
   const out: SessionEntry[] = [];
   const add = (message: AgentMessage | null, extra?: Record<string, unknown>) => {
@@ -140,6 +148,8 @@ function subagentDemo(): SessionEntry[] {
   const call = (id: string, description: string, prompt: string): AgentMessage => ({ role: 'assistant', content: [{ type: 'toolCall', id, name: 'subagent', arguments: { description, prompt } }], stopReason: 'toolUse', timestamp: Date.now() });
   const result = (id: string, sa: string): AgentMessage => ({ role: 'toolResult', toolCallId: id, toolName: 'subagent', content: [{ type: 'text', text: `Started subagent ${sa} in the background.` }], details: { id: sa, file: SUB_FILE }, isError: false, timestamp: Date.now() } as AgentMessage);
   add({ role: 'user', content: [{ type: 'text', text: 'Проверь изменения перед релизом и прогони тесты.' }], timestamp: Date.now() });
+  add({ role: 'assistant', content: [{ type: 'toolCall', id: 'call_tasks', name: 'task_create', arguments: { tasks: SUB_TASKS.map((t) => t.subject) } }], stopReason: 'toolUse', timestamp: Date.now() });
+  add({ role: 'toolResult', toolCallId: 'call_tasks', toolName: 'task_create', content: [{ type: 'text', text: SUB_TASKS.map((t) => `#${t.id} [pending] ${t.subject}`).join('\n') }], details: { tasks: SUB_TASKS.map((t) => ({ id: t.id, subject: t.subject, status: 'pending' })) }, isError: false, timestamp: Date.now() } as AgentMessage);
   add(call('call_sub_1', 'Ревью изменений в src/', 'Review the diff of src/ against main; list real bugs with file:line.'));
   add(result('call_sub_1', 'sa-review1'));
   add(call('call_sub_2', 'Прогнать тесты и найти падения', 'Run npm test; for each failure, find the cause.'));
@@ -514,6 +524,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     return ok(snap);
   },
   'subagents.send': () => fail('not-found', 'the mock does not run subagents'),
+  'tasks.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_TASKS : []),
   'subagents.entries': ({ file, from }) => (file === SUB_FILE ? ok({ entries: from ? [] : SUB_CHILD, next: 1 }) : fail('not-found', 'no subagent')),
 };
 

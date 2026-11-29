@@ -22,7 +22,7 @@ export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 /** Renderer files copied verbatim next to the bundle. */
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
 /** pi extensions in pi-extensions/, bundled to out/pi-extensions/<name>.js. */
-export const EXTENSIONS = ['runtime-env', 'checkpoints', 'subagents'];
+export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents'];
 
 /**
  * Returns the esbuild options of the three bundles.

@@ -43,7 +43,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string };
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string; tasksDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
@@ -320,6 +320,8 @@ export class SessionService extends Emitter<EventMap> {
     // Its subagents' transcripts go with it (pi-extensions/subagents.ts files them by session id).
     const subagentsDir = path.join(this.#d.paths.subagentsDir, sessionId);
     if (isPathInside(this.#d.paths.subagentsDir, subagentsDir)) await rm(subagentsDir, { recursive: true, force: true });
+    const tasksFile = path.join(this.#d.paths.tasksDir, `${sessionId}.json`);
+    if (isPathInside(this.#d.paths.tasksDir, tasksFile)) await rm(tasksFile, { force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
     await rm(file, { force: true });
     return { file, chatDir };
@@ -573,6 +575,7 @@ export class SessionService extends Emitter<EventMap> {
       base: this.#d.baseEnv,
       agentDir: this.#d.paths.agentDir,
       checkpointDir: this.#d.paths.checkpointsDir,
+      tasksDir: this.#d.paths.tasksDir,
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,

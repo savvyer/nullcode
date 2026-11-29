@@ -430,6 +430,14 @@ pi has no subagents; nullcode's extension creates them in the same pi process wi
 - **Commands.** An unknown `/command` sent with RPC `prompt` is not an error: pi answers `disposition: "started"` and the model gets the text. The session's own instance therefore registers its commands at every depth setting, 0 included; only the tools depend on it.
 - **Lifetime.** A subagent's pi session lives only while it runs; its file stays. Its call options are a `custom` entry (`nc-subagent`, not in the model's context) in that file, so writing to it later, also after pi restarted, opens the file with `SessionManager.open` and the same options, and the whole history is back (verified: after killing pi, from the card and from the model's `subagent_send`). The subagent's id is its pi session id (`SessionManager.create(cwd, dir, { id })`), so `SessionManager.findById` finds its file in the session's subagents folder without loading transcripts; a fork or clone, whose folder is new, falls back to its own `subagent` tool result (`details.file`, copied by fork and clone). The session service does not stop or restart a process (idle policy, settings change) while a subagent runs, and `session_shutdown` (session replacement, exit) stops running ones, so branching, model switch and revert refuse while one runs. A blocking call (`background: false`) is stopped by the parent's abort signal. Deleting a session removes its `subagents/<session id>/` folder.
 
+### Task list (pi-extensions/tasks.ts)
+
+pi has no task list; nullcode's extension adds `task_create`, `task_update` and `task_list`. Protocol and list operations: src/shared/tasks.ts. Verified with pi 1.6.0 (test/tasks.test.ts):
+
+- **Storage.** One JSON file per top-level session in `NULLCODE_TASKS_DIR` (`<userData>/agent/tasks/<session id>.json`), not in the session file, so the session and its subagents share it. Every subagent loads its own copy of the extension (an inline factory, like checkpoints) on the list named after its subagents folder; copies share only the file and `globalThis`, so reads and writes are synchronous. A fork or clone has a new id and no list. Deleting a session removes its file.
+- **Events.** After a change, the session's own instance sends the list as an `nc-ev:tasks:` notify (a subagent's change goes through a function the session's instance keeps on `globalThis`); the host turns it into a `tasks` event. A session that is not running is read from its file (`tasks.list`).
+- **Reminder.** `pi.on('turn_end')` may return `entries` with a `custom_message` (`display: false`); it is stored and reaches the next request as a user message. The session's instance adds one with the open tasks after `REMIND_AFTER_TURNS` turns without a task tool (counted with `tool_call`), and after `session_compact` (in the next `turn_end`, or in `before_agent_start` after a manual `/compact`).
+
 ## 12. Network and filesystem with PI_OFFLINE=1
 
 Hosts in source and their gates:

@@ -19,6 +19,8 @@ export interface DataPaths {
   checkpointsDir: string;
   /** Subagent session files, by top-level session id (pi-extensions/subagents.ts). */
   subagentsDir: string;
+  /** Task lists, one file per top-level session id (src/shared/tasks.ts). */
+  tasksDir: string;
   /** App settings (language, defaults, projects, trust). */
   appSettingsFile: string;
   /** Encrypted API keys. */
@@ -43,6 +45,8 @@ export function dataPaths(userData: string): DataPaths {
     chatsDir: path.join(userData, 'chats'),
     checkpointsDir: path.join(userData, 'checkpoints'),
     subagentsDir: path.join(agentDir, 'subagents'),
+    // `agent/`: what the agent keeps between runs outside pi's own folder; one subfolder per kind.
+    tasksDir: path.join(userData, 'agent', 'tasks'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),
@@ -83,7 +87,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
   return {
     piEntry,
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    extensions: ['runtime-env.js', 'checkpoints.js', 'subagents.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
+    extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }

@@ -4,6 +4,7 @@
  * so a newer pi with extra fields still type-checks at runtime boundaries.
  */
 import type { SubagentSnapshot } from './subagents.ts';
+import type { Task } from './tasks.ts';
 
 /** pi thinking levels, lowest to highest (`--thinking`, `set_thinking_level`). */
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -245,5 +246,7 @@ export type PiEvent =
   | ExtensionUiRequest
   /** Made by the pi host from a subagents-extension notify (src/shared/subagents.ts), not a pi record. */
   | { type: 'subagent'; snapshot: SubagentSnapshot }
+  /** Made by the pi host from a tasks-extension notify (src/shared/tasks.ts): the session's list after a change. */
+  | { type: 'tasks'; tasks: Task[] }
   /** A record of a type nullcode does not know, as pi sent it. */
   | { type: 'unknown'; record: { type: string; [key: string]: unknown } };
