@@ -14,6 +14,9 @@ export function gitSync(cwd: string, ...args: string[]): string {
 export async function makeRepo(dir: string): Promise<string> {
   await mkdir(path.join(dir, 'sub'), { recursive: true });
   gitSync(dir, 'init', '-q', '-b', 'main');
+  // The app's own git calls read the system config too: Git for Windows sets core.autocrlf, which
+  // would check files out with CRLF. Repository config wins, so files keep their bytes everywhere.
+  gitSync(dir, 'config', 'core.autocrlf', 'false');
   await writeFile(path.join(dir, 'AGENTS.md'), '# rules\n');
   await writeFile(path.join(dir, 'sub', 'a.txt'), 'a\n');
   gitSync(dir, 'add', '.');
