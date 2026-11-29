@@ -550,8 +550,10 @@ export class SessionService extends Emitter<EventMap> {
     const { spec } = this.#record(proc);
     const state = proc.state;
     if (spec.kind !== 'project' || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
+    // Another prompt's decision or a restart in flight: decide again on the process it yields
+    // (after a move into a worktree that is a no-op).
     const pending = this.#starting.get(state.sessionId);
-    if (pending) return pending;
+    if (pending) return pending.then((next) => this.#maybeWorktree(next, text, requested));
     if (state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
     return this.#hold(state.sessionId, (async () => {
       const git = await gitInfo(spec.cwd);

@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, test } from 'node:test';
@@ -470,6 +470,14 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   await service.prompt(asked, 'and now?', [], true);
   await again;
   assert.equal(service.processOf(asked)?.state?.sessionFile, saved.file);
+
+  // Two first prompts sent together make one worktree.
+  const both = (await service.create(repo, model)).sessionId;
+  const bothSettled = waitForEvent(both, 'agent_settled');
+  // The second may meet pi before it reports streaming (busy): only the worktree count matters here.
+  await Promise.allSettled([service.prompt(both, 'twice one', [], true), service.prompt(both, 'twice two', [], true)]);
+  await bothSettled;
+  assert.equal((await readdir(harness.paths.worktreesDir)).filter((n) => n.startsWith('twice-')).length, 2, 'one worktree folder and its record');
 
   gitSync(repo, 'switch', '-q', '-c', 'feat/other-agent');
   const auto = await start(false, 'another task');
