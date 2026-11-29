@@ -30,7 +30,7 @@ import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from 
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
 import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { TaskCallView, TaskListSlot } from '../ui/tasks.ts';
-import { gitInfos, isFresh, worktreeable, worktreePref, WorktreeToggle } from '../ui/worktree.ts';
+import { WORKTREE_PREF_KEY, worktreePref, WorktreeToggle } from '../ui/worktree.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
 import { MOD, persist, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
@@ -248,15 +248,13 @@ export const worktrees: FeatureDef = {
   name: T('Worktree', 'Worktree'),
   group: G.agent,
   deps: ['agent-loop', 'ui-shell'],
-  desc: T('Флажок Worktree под полем ввода новой сессии в git-репозитории: сессия работает в своей копии репозитория (.nullcode/worktrees/) на новой ветке nullcode/…. Если в папке проекта открыта не основная ветка, сессия получает worktree и без флажка.',
-    'A Worktree checkbox under the input of a new session in a git repository: the session works in its own copy of the repository (.nullcode/worktrees/) on a new branch nullcode/…. When the project folder is not on the default branch, the session gets a worktree without the checkbox too.'),
+  desc: T('Флажок Worktree под полем ввода новой сессии в git-репозитории: сессия работает в своей копии репозитория (папка worktrees/ в данных приложения) на новой ветке nullcode/…. Если в папке проекта открыта не основная ветка, сессия получает worktree и без флажка.',
+    'A Worktree checkbox under the input of a new session in a git repository: the session works in its own copy of the repository (the worktrees/ folder in the app data) on a new branch nullcode/…. When the project folder is not on its default branch, the session gets a worktree without the checkbox too.'),
   apply(ctx) {
+    ctx.effect(() => persist(worktreePref, WORKTREE_PREF_KEY));
     ctx.register('ui.composer', 'worktree', { place: 'below', order: 7, component: WorktreeToggle });
-    ctx.hook('prompt/send', (value, next) => {
-      const project = value.view.project.value;
-      const wants = worktreePref.value && project !== null && worktreeable(gitInfos.value.get(project)) && isFresh(value.view);
-      return next(wants ? { ...value, worktree: true } : value);
-    });
+    // Only the request: the main process decides whether the session can and should move.
+    ctx.hook('prompt/send', (value, next) => next(worktreePref.value ? { ...value, worktree: true } : value));
   },
 };
 
@@ -345,7 +343,10 @@ export const attachments: FeatureDef = {
         const { dir, rest } = splitQuery(q);
         const project = s.project.value;
         if (project) {
-          const r = await call('files.list', { projectPath: project, query: dir + rest, limit: 30 });
+          // A worktree session's files are those of its worktree, which may be on another branch.
+          const own = ctx.need('sessions').summary(s.id);
+          const folder = own?.worktree ? own.cwd : project;
+          const r = await call('files.list', { projectPath: folder, query: dir + rest, limit: 30 });
           if (r.ok) {
             for (const e of visibleEntries(r.value.entries, q, 30)) {
               out.push({ key: e.path, section: L('Файлы и папки', 'Files and folders'), icon: e.dir ? IC.folder : IC.file, label: baseName(e.path), hint: parentOf(e.path) || './', insert: '@' + e.path + (e.dir ? '' : ' '), keepOpen: e.dir, after: () => picked(s).add(e.path) });
@@ -356,7 +357,7 @@ export const attachments: FeatureDef = {
           const sv = ctx.need('sessions');
           const now = Date.now();
           const chats = sv.list.value
-            .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.cwd === project : x.kind === 'chat') && sv.title(x.id).toLowerCase().includes(rest.toLowerCase()))
+            .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.project === project : x.kind === 'chat') && sv.title(x.id).toLowerCase().includes(rest.toLowerCase()))
             .slice(0, 6);
           for (const c of chats) {
             const title = sv.title(c.id);

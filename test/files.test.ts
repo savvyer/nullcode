@@ -146,8 +146,8 @@ test('handlers validate before touching services and only accept known projects'
   const stub = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(String(prop)); return Promise.resolve(args); }) });
   const handlers = createHandlers({
     sessions: stub as never,
-    index: { list: () => [{ kind: 'project', cwd: project }] } as never,
-    worktrees: { of: () => null } as never,
+    index: { list: () => [{ kind: 'project', cwd: project, project, worktree: null }] } as never,
+    worktrees: { projectOf: (p: string) => p } as never,
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
     catalog: stub as never,

@@ -204,7 +204,7 @@ test('attachment blocks of a user message become chips', () => {
 
 const session = (id: string, parentId: string | null, minutesAgo: number, cwd = '/p/app'): TreeSession => {
   const iso = new Date(Date.UTC(2026, 10, 28, 12, 0) - minutesAgo * 60_000).toISOString();
-  return { id, parentId, cwd, kind: cwd === 'chat' ? 'chat' : 'project', createdAt: iso, modifiedAt: iso };
+  return { id, parentId, project: cwd, kind: cwd === 'chat' ? 'chat' : 'project', createdAt: iso, modifiedAt: iso };
 };
 const flat = (nodes: TreeNode[], indent = 0): string[] => nodes.flatMap((n) => [`${'  '.repeat(indent)}${n.id}@${n.depth}${n.metaParent ? `<${n.metaParent}` : ''}${n.hasKids && !n.open ? `+${n.descendants}` : ''}`, ...flat(n.children, indent + 1)]);
 

@@ -60,7 +60,8 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
-  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir);
+  const worktrees = new WorktreeStore(paths.worktreesDir);
+  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
   const host = new PiHost({ stopGraceMs: 2000 });
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
     envKeys: async (): Promise<Record<string, string>> => {
@@ -74,7 +75,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const service = new SessionService({
     host,
     index,
-    worktrees: new WorktreeStore(paths.worktreesDir),
+    worktrees,
     settings,
     files: new FileService(options.fdPath ?? null),
     secrets,

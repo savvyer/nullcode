@@ -9,7 +9,8 @@
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type GitInfo, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type SessionWorktree } from '../../shared/api.ts';
+import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
@@ -100,7 +101,7 @@ const textEntry = (parentId: string | null, role: 'user' | 'assistant', text: st
     : { role, content: [{ type: 'text', text }], stopReason: 'stop', timestamp: Date.now() - minutesAgo * 60_000 };
   return { type: 'message', id: entryId(), parentId, timestamp: iso(minutesAgo), message };
 };
-function addSession(o: { id?: string; title: string; cwd: string; kind?: 'project' | 'chat'; parentId?: string | null; minutesAgo: number; base?: SessionEntry[]; turns?: Array<[string, string]>; checkpoints?: CheckpointInfo[]; worktree?: SessionWorktree | null }): MockSession {
+function addSession(o: { id?: string; title: string; cwd: string; kind?: 'project' | 'chat'; parentId?: string | null; minutesAgo: number; base?: SessionEntry[]; turns?: Array<[string, string]>; checkpoints?: CheckpointInfo[]; worktree?: string }): MockSession {
   const entries = [...(o.base ?? [])];
   let leaf = entries.length ? entries[entries.length - 1]!.id : null;
   for (const [u, a] of o.turns ?? []) {
@@ -113,7 +114,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
   const firstUser = entries.find((e) => e.type === 'message' && (e as { message: AgentMessage }).message.role === 'user');
   const s: MockSession = {
     summary: {
-      id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, cwd: o.cwd, worktree: o.worktree ?? null, kind: o.kind ?? 'project', parentId: o.parentId ?? null,
+      id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, ...placeOf(o.cwd, o.worktree), kind: o.kind ?? 'project', parentId: o.parentId ?? null,
       createdAt: iso(o.minutesAgo + 2), modifiedAt: iso(o.minutesAgo), messageCount: entries.filter((e) => e.type === 'message').length,
       model: parseModelRef(DEFAULT_MODEL), thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
     },
@@ -178,7 +179,7 @@ if (!params.has('empty')) {
   addSession({ title: 'С примером вывода', cwd: NOTES, parentId: rec.summary.id, minutesAgo: 5, base: upToUser, turns: [['Покажи в гайде пример вывода тестов.', 'Добавил блок с выводом `node --test`: 1 тест, 1 прошёл.']] });
   addSession({ id: SUB_SESSION, title: 'Ревью перед релизом', cwd: NOTES, minutesAgo: 30, base: subagentDemo() });
   addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
-  addSession({ title: 'Форма обратной связи', cwd: SITE, minutesAgo: 60 * 2, worktree: { path: `${SITE}/.nullcode/worktrees/feedback-form-3fa9c1`, branch: 'nullcode/feedback-form-3fa9c1' }, turns: [['Добавь форму обратной связи на страницу контактов.', 'Добавил форму в `contact.html` и закоммитил в ветку `nullcode/feedback-form-3fa9c1`.']] });
+  addSession({ title: 'Форма обратной связи', cwd: SITE, minutesAgo: 60 * 2, worktree: 'feedback-form-3fa9c1', turns: [['Добавь форму обратной связи на страницу контактов.', 'Добавил форму в `contact.html` и закоммитил в ветку `nullcode/feedback-form-3fa9c1`.']] });
   addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
   addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/justchats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
     ;
@@ -191,12 +192,18 @@ const projectInfo = (p: string): ProjectInfo => {
 };
 /** notes is on main; website is on another branch, so its new sessions get a worktree anyway; other folders are not repositories. */
 const gitOf = (p: string): GitInfo => p === NOTES
-  ? { repo: true, hasCommits: true, branch: 'main', defaultBranch: 'main', otherBranch: false }
-  : p === SITE ? { repo: true, hasCommits: true, branch: 'redesign', defaultBranch: 'main', otherBranch: true }
-  : { repo: false, hasCommits: false, branch: null, defaultBranch: null, otherBranch: false };
+  ? { root: NOTES, hasCommits: true, branch: 'main', defaultBranch: 'main' }
+  : p === SITE ? { root: SITE, hasCommits: true, branch: 'redesign', defaultBranch: 'main' }
+  : { root: null, hasCommits: false, branch: null, defaultBranch: null };
+/** Where a session runs and is listed: in a worktree `name` of the project, like the main process (src/main/worktrees.ts). */
+function placeOf(project: string, worktree?: string): Pick<SessionSummary, 'cwd' | 'project' | 'worktree'> {
+  if (!worktree) return { cwd: project, project, worktree: null };
+  const root = `/home/demo/.nullcode/worktrees/${worktree}`;
+  return { cwd: root, project, worktree: { root, branch: WORKTREE_BRANCH_PREFIX + worktree } };
+}
 /** Folders picked in this run (the main process keeps them in memory too). */
 let picked: string[] = [];
-const projects = () => [...new Set([...picked, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.cwd)])].map(projectInfo);
+const projects = () => [...new Set([...picked, ...[...sessions.values()].filter((s) => s.summary.kind === 'project').map((s) => s.summary.project)])].map(projectInfo);
 
 function piState(s: MockSession, streaming = false): PiState {
   const m = catalogModels.find((x) => x.ref === s.model) ?? catalogModels[0]!;
@@ -402,7 +409,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const prefill = plan.mode === 'fork' && plan.prefill ? textOf(branch[cut]!) : null;
     const mode = plan.mode;
     await sleep(200);
-    const f = addSession({ title: s.summary.title, cwd: s.summary.cwd, kind: s.summary.kind, parentId: s.summary.id, minutesAgo: 0, base: branch.slice(0, cut), checkpoints: s.checkpoints });
+    const f = addSession({ title: s.summary.title, cwd: s.summary.project, ...(s.summary.worktree ? { worktree: s.summary.worktree.root.split('/').pop()! } : {}), kind: s.summary.kind, parentId: s.summary.id, minutesAgo: 0, base: branch.slice(0, cut), checkpoints: s.checkpoints });
     f.summary = { ...f.summary, status: 'idle', firstMessage: s.summary.firstMessage };
     emit('session.replaced', { previousId: s.summary.id, sessionId: f.summary.id, reason: mode });
     setStatus(s, 'stopped');
@@ -422,12 +429,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const { provider } = parseModelRef(s.model);
     if (!keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
     if (s.abort) return ok({ disposition: 'queued' as const });
-    if (worktree !== undefined && !s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project') {
-      const git = gitOf(s.summary.cwd);
-      if (git.repo && (worktree || git.otherBranch)) {
-        const name = `${text.toLowerCase().match(/[a-z0-9]+/g)?.slice(0, 4).join('-') || 'session'}-${uuid().slice(-6)}`;
-        s.summary = { ...s.summary, worktree: { path: `${s.summary.cwd}/.nullcode/worktrees/${name}`, branch: `nullcode/${name}` } };
-      } else if (worktree) return fail('worktree-failed', 'the project folder is not a git repository');
+    if (!s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project') {
+      if (wantsWorktree(worktree === true, gitOf(s.summary.project))) s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
     }
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
     void replay(s, blocks + text);

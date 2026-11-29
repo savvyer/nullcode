@@ -124,14 +124,14 @@ async function startServices(options: BackendOptions): Promise<Services> {
     fetch: (url, init) => net.fetch(url, init),
     allowLoopbackHttp: options.allowLoopbackHttp,
   });
-  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir);
+  const worktrees = new WorktreeStore(paths.worktreesDir);
+  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
   await Promise.all([settings.load(), secrets.load(), catalog.init(), index.refresh()]);
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
   const host = new PiHost();
   const files = new FileService(fdPath);
-  const worktrees = new WorktreeStore(paths.worktreesDir);
   const sessions = new SessionService({
     host,
     index,

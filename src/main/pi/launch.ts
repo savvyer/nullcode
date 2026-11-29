@@ -34,8 +34,8 @@ export interface LaunchSpec {
   codemode: boolean;
   /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
   extensions: string[];
-  /** The cwd is the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
-  worktree?: { branch: string; project: string } | null;
+  /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
+  worktree?: { root: string; branch: string; project: string };
 }
 
 /**
@@ -70,7 +70,7 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   for (const extension of spec.extensions) args.push('-e', extension);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
   if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
-  if (spec.kind === 'project' && spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
+  if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
   return args;
 }
 

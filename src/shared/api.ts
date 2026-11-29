@@ -10,6 +10,7 @@ import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, Th
 import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
+import type { GitInfo, SessionWorktree } from './worktrees.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
@@ -151,31 +152,6 @@ export interface UpdateCheck {
   assets: string[];
 }
 
-/** Branch prefix of session worktrees (src/main/worktrees.ts). */
-export const WORKTREE_BRANCH_PREFIX = 'nullcode/';
-
-/** The git repository of a project folder (`projects.git`). */
-export interface GitInfo {
-  /** The folder is inside a git repository (and git runs). */
-  repo: boolean;
-  /** HEAD points at a commit; a worktree needs one. */
-  hasCommits: boolean;
-  /** Current branch of the folder's checkout; null when detached. */
-  branch: string | null;
-  /** `origin/HEAD`'s branch, else `main` or `master`, when such a local branch exists. */
-  defaultBranch: string | null;
-  /** The checkout is not on the default branch: another agent may work on it, so new sessions get a worktree anyway. */
-  otherBranch: boolean;
-}
-
-/** The session's own git worktree (src/main/worktrees.ts). */
-export interface SessionWorktree {
-  /** The session's working directory inside the worktree. */
-  path: string;
-  /** The branch created for it. */
-  branch: string;
-}
-
 /** Run state of a session's pi process. */
 export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming';
 
@@ -186,9 +162,11 @@ export interface SessionSummary {
   title: string;
   name: string | null;
   firstMessage: string | null;
-  /** Project folder: the working directory from the session header, or for a worktree session the folder it was made from. */
+  /** Working directory from the session header. */
   cwd: string;
-  /** The session works in its own git worktree of `cwd`. */
+  /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
+  project: string;
+  /** The session works in its own git worktree of `project`. */
   worktree: SessionWorktree | null;
   /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/justchats). */
   kind: 'project' | 'chat';
@@ -414,9 +392,9 @@ export interface CallMap {
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
   /**
-   * Sends a prompt; while pi streams the main process queues it as a follow-up. The first prompt of
-   * a project session in a git repository moves the session into its own worktree when `worktree`
-   * is set or the checkout is on another branch than the default one (`GitInfo.otherBranch`).
+   * Sends a prompt; while pi streams the main process queues it as a follow-up. `worktree` is the
+   * composer's checkbox: the first prompt of a project session moves it into its own worktree
+   * when `wantsWorktree` (src/shared/worktrees.ts) says so.
    */
   'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
   'turn.abort': { arg: { sessionId: string }; result: null };
@@ -448,7 +426,7 @@ export interface CallMap {
   /** The project's git repository (the composer's Worktree checkbox). */
   'projects.git': { arg: { path: string }; result: GitInfo };
 
-  /** "@" list: files and folders of a project, honoring .gitignore. */
+  /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
   /** "+" system file dialog; [] when cancelled. */
   'files.pickAttachments': { arg: undefined; result: AttachmentInfo[] };

@@ -461,7 +461,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.equal(gitSync(saved.cwd, 'branch', '--show-current'), `nullcode/${path.basename(saved.cwd)}`);
   assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'the repository shows nothing new');
   const listed = service.list().find((x) => x.id === asked)!;
-  assert.deepEqual([listed.cwd, listed.worktree], [repo, { path: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
+  assert.deepEqual([listed.cwd, listed.project, listed.worktree], [saved.cwd, repo, { root: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
   const system = JSON.stringify(server.requests.slice(requests).map((r) => r.messages.find((m) => m.role === 'system')));
   assert.match(system, /You work in a git worktree of your own/, 'the agent is told');
   // A later prompt stays in the worktree; the session restarts there from its file.
@@ -476,11 +476,18 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the checkbox');
   assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other-agent', 'the checkout keeps its branch');
 
-  const plain = path.join(tmp, 'not-a-repo');
-  await mkdir(plain);
-  const id = (await service.create(plain, model)).sessionId;
-  const refused = await toResult(() => service.prompt(id, 'x', [], true));
-  assert.equal(!refused.ok && refused.error.code, 'worktree-failed');
+  // Outside a repository the checkbox has nothing to do: the session works in place.
+  await mkdir(path.join(tmp, 'not-a-repo'));
+  const plain = await realpath(path.join(tmp, 'not-a-repo'));
+  const id = await (async () => {
+    const sid = (await service.create(plain, model)).sessionId;
+    const settled = waitForEvent(sid, 'agent_settled');
+    await service.prompt(sid, 'x', [], true);
+    await settled;
+    await index.refresh();
+    return sid;
+  })();
+  assert.equal(index.get(id)?.cwd, plain);
 
   // Deleting the last session of a clean worktree removes it; its branch has no new commits, so it goes too.
   const autoDir = index.get(auto)!.cwd;

@@ -25,7 +25,7 @@ export type AppErrorCode =
   | 'timeout'
   /** Windows without Git Bash: the agent cannot run shell commands. */
   | 'git-bash-missing'
-  /** The session's git worktree could not be created (not a repository, no commits, git failed). */
+  /** git could not create the session's worktree the user asked for. */
   | 'worktree-failed'
   /** A bundled tool (fd, rg) is missing; run scripts/fetch-tools.mjs. */
   | 'tool-missing'

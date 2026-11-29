@@ -13,13 +13,19 @@ import path from 'node:path';
 import type { SearchHit } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { errorMessage } from '../../shared/errors.ts';
+import type { SessionWorktree } from '../../shared/worktrees.ts';
 import { isPathInside, pathKey } from '../fs-util.ts';
+import type { WorktreeStore } from '../worktrees.ts';
 import { parseSessionFile, readSessionText, type ParsedSession, type SessionParseState } from './parse.ts';
 
 /** A summary plus index bookkeeping. */
 export interface IndexedSession extends ParsedSession {
   /** `chat` when the cwd is inside the folderless-chats dir. */
   kind: 'project' | 'chat';
+  /** Folder the session is listed under: its project for a worktree session, else the cwd. */
+  project: string;
+  /** The worktree the cwd lies in, if any. */
+  worktree: SessionWorktree | null;
   /** Parent session id resolved from `parentFile`. */
   parentId: string | null;
 }
@@ -47,6 +53,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   /** `pathKey` of the sessions dir, for comparing parents of reported files. */
   readonly #sessionsKey: string;
   readonly #chatsDir: string;
+  readonly #worktrees: Pick<WorktreeStore, 'of'>;
   readonly #limits: SearchLimits;
   #files = new Map<string, CacheEntry>();
   #byId = new Map<string, IndexedSession>();
@@ -63,9 +70,11 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
    * @param sessionsDir `<userData>/sessions`.
    * @param chatsDir Parent dir of folderless chat folders.
    * @param limits Search cache limits.
+   * @param worktrees Finds the worktree of a cwd (src/main/worktrees.ts); none by default.
    */
-  constructor(sessionsDir: string, chatsDir: string, limits: Partial<SearchLimits> = {}) {
+  constructor(sessionsDir: string, chatsDir: string, limits: Partial<SearchLimits> = {}, worktrees: Pick<WorktreeStore, 'of'> = { of: () => null }) {
     super();
+    this.#worktrees = worktrees;
     this.#sessionsDir = sessionsDir;
     this.#sessionsKey = pathKey(sessionsDir);
     this.#chatsDir = chatsDir;
@@ -278,9 +287,13 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     for (const entry of this.#files.values()) {
       const s = entry.session;
       if (!s) continue;
+      const kind = isPathInside(this.#chatsDir, s.cwd) ? 'chat' : 'project';
+      const tree = kind === 'project' ? this.#worktrees.of(s.cwd) : null;
       byId.set(s.id, {
         ...s,
-        kind: isPathInside(this.#chatsDir, s.cwd) ? 'chat' : 'project',
+        kind,
+        project: tree?.project ?? s.cwd,
+        worktree: tree && { root: tree.root, branch: tree.branch },
         parentId: s.parentFile ? (byFile.get(pathKey(s.parentFile)) ?? null) : null,
       });
     }

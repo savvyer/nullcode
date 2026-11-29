@@ -142,7 +142,7 @@ export function SearchModal(): VNode | null {
             <div class="m-main"><div class="m-title">${mark(sessions.title(r.id), q)}</div>
               ${parent && html`<div class="m-from">↳ ${L('от', 'from')} «${parent}»</div>`}
               ${r.snippet && html`<div class="m-snip">${mark(r.snippet, q)}</div>`}</div>
-            <span class="m-meta">${x.kind === 'chat' ? L('просто чат', 'just chat') : baseOf(x.cwd)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
+            <span class="m-meta">${x.kind === 'chat' ? L('просто чат', 'just chat') : baseOf(x.project)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
           </button>`;
         })}
         ${results.length === 0 && (hits !== null || !q.trim()) && html`<div class="m-empty">${q.trim() ? L('Ничего не найдено', 'Nothing found') : L('Сессий пока нет', 'No sessions yet')}</div>`}

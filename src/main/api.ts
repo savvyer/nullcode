@@ -84,6 +84,8 @@ export function createHandlers(d: ApiDeps): Handlers {
   const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
   /** A project folder the user picked or that has sessions. */
   const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
+  /** A project folder, or the folder a worktree session works in. */
+  const workFolder: Check<string> = (value, name) => projects.resolveWorkFolder(absPath(value, name));
   const session = obj({ sessionId });
   const agentState = () => ({ values: d.settings.agent(), defaults: { ...AGENT_DEFAULTS } });
 
@@ -187,7 +189,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     }),
     'projects.git': on(obj({ path: knownProject }), async (a) => gitInfo(a.path)),
 
-    'files.list': on(obj({ projectPath: knownProject, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
+    'files.list': on(obj({ projectPath: workFolder, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
     'files.pickAttachments': on(none, async () => {
       const files = await d.pickFiles();
       if (files.length === 0) return [];
