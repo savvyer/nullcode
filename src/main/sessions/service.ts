@@ -547,7 +547,7 @@ export class SessionService extends Emitter<EventMap> {
     const agent = this.#d.settings.agent();
     let trust: LaunchSpec['trust'] = 'none';
     if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(cwd) === 'trusted' ? 'approve' : 'deny';
-    return { kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions };
+    return { kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, web: agent.webTools, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions };
   }
 
   /** Starts a process; `synced`: pi's settings.json was just written (by `restartAll`). */
@@ -562,6 +562,7 @@ export class SessionService extends Emitter<EventMap> {
       platform: this.#d.platform,
       // Chats have no tools, so no subagents either.
       subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
+      web: spec.web,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

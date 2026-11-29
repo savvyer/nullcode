@@ -7,6 +7,7 @@ import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
 import { EXTERNAL_URLS, GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
+import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
@@ -100,6 +101,10 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
     case 'find':
     case 'ls':
       return { label: t.name === 'ls' ? L('Файлы', 'Files') : L('Поиск', 'Search'), target: [str(a['pattern']), path].filter(Boolean).join('  '), kind: 'code', text: t.output, lines: null, open: failed };
+    case 'web_search':
+      return { label: L('Поиск в вебе', 'Web search'), target: str(a['query']), kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
+    case 'web_fetch':
+      return { label: L('Страница', 'Web page'), target: Array.isArray(a['urls']) ? a['urls'].map(str).join('  ') : '', kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
     case 'codemode': {
       const code = str(a['code']) || str(a['script']);
       return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };

@@ -12,6 +12,7 @@ const base: LaunchSpec = {
   kind: 'project',
   cwd: '/p',
   model: { provider: 'opencode-go', id: 'kimi-k3.1-pro', level: 'high' },
+  web: true,
   session: null,
   sessionDir: '/u/sessions',
   trust: 'none',
@@ -41,10 +42,12 @@ test('resume, fixed id, trust and codemode off', () => {
   assert.deepEqual(routed.slice(0, 2), ['--model', 'openrouter/moonshotai/kimi-k2.7-code:low'], 'pi matches the provider prefix and takes the effort after the last colon');
 });
 
-test('folderless chats get no tools, skills, context files or codemode', () => {
-  const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve' });
+test('folderless chats get no tools but the web ones, no skills, context files or codemode', () => {
+  const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve', web: false });
   const tools = args.indexOf('--tools');
   assert.equal(args[tools + 1], '');
+  const web = buildPiArgs({ ...base, kind: 'chat', web: true });
+  assert.equal(web[web.indexOf('--tools') + 1], 'web_search,web_fetch');
   for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('builtin:codemode'));
   assert.ok(!args.includes('--approve'));
@@ -70,6 +73,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
     apiKeys: { OPENCODE_API_KEY: 'saved-key' },
     platform: 'darwin',
     subagentDepth: 2,
+    web: true,
   });
   assert.equal(env['PI_CODING_AGENT_DIR'], '/u/pi');
   assert.equal(env['PI_OFFLINE'], '1');
@@ -81,6 +85,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['ELECTRON_RUN_AS_NODE'], '1');
   assert.equal(env['NULLCODE_SESSIONS_DIR'], '/u/sessions');
   assert.equal(env['NULLCODE_SUBAGENT_DEPTH'], '2');
+  assert.equal(env['NULLCODE_WEB'], '1');
   assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
   assert.equal(env['KIMI_API_KEY'], undefined, 'a key from the shell never reaches pi');
   assert.equal(env['PATH'], '/app/bin/darwin-arm64:/usr/bin');
@@ -88,7 +93,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
 });
 
 test('Windows keeps the Path spelling and uses ;', () => {
-  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', sessionsDir: 's', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32', subagentDepth: 1 });
+  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', sessionsDir: 's', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32', subagentDepth: 1, web: false });
   assert.equal(env['Path'], 'C:\\app\\bin;C:\\Windows');
   assert.equal(env['PATH'], undefined);
 });

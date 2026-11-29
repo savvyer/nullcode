@@ -230,6 +230,10 @@ export function AgentSettingsSection(): VNode {
           <option value="on">${L('Включён', 'On')}</option><option value="only">${L('Только code mode', 'Code mode only')}</option><option value="off">${L('Выключен', 'Off')}</option></select><//>
     </section>
     <section class="set-sec">
+      <h4 class="set-h">${L('Интернет', 'Web')}</h4>
+      <${Field} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} hint=${L('Инструменты web_search и web_fetch, в проектах и в «Просто чате». Запросы и адреса страниц уходят в сервис Exa (mcp.exa.ai), без ключа.', 'The web_search and web_fetch tools, in projects and in "Just chat". Queries and page URLs go to the Exa service (mcp.exa.ai), without a key.')}><${Toggle} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} on=${p.webTools} onChange=${(v: boolean) => void set({ webTools: v })} /><//>
+    </section>
+    <section class="set-sec">
       <h4 class="set-h">${L('Субагенты', 'Subagents')}</h4>
       <${Field} id="sa-depth" label=${L('Глубина вложенности', 'Nesting depth')} hint=${L('0 — субагентов нет. 1 — субагенты не запускают своих. 2 и больше — столько уровней ниже основного чата.', '0: no subagents. 1: subagents cannot start their own. 2 or more: that many levels below the main chat.')}>
         <${NumIn} id="sa-depth" value=${p.subagentDepth} min=${0} max=${MAX_SUBAGENT_DEPTH} onChange=${(v: number) => void set({ subagentDepth: v })} /><//>

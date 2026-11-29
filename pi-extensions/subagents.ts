@@ -19,8 +19,9 @@
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
- *   registers them again from the process-wide stash, checkpoints, which records its edits, and
- *   tasks, on the task list of the top-level session.
+ *   registers them again from the process-wide stash, checkpoints, which records its edits,
+ *   tasks, on the task list of the top-level session, and web, whose tools exist only while the
+ *   Agent setting `webTools` is on.
  * - A subagent trusts the project exactly when its caller does (`ctx.isProjectTrusted()`);
  *   `SettingsManager.create` would otherwise trust it.
  */
@@ -59,6 +60,7 @@ import {
 import { createCheckpoints } from './checkpoints.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
+import web from './web.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
@@ -252,6 +254,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
+    { name: 'nullcode-web', factory: web },
   ];
   if (config.tools.includes('codemode')) factories.push(createCodemodeExtension());
   const settingsManager = SettingsManager.create(env.cwd, agentDir, { projectTrusted: env.trusted });
