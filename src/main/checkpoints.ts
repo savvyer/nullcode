@@ -6,7 +6,8 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import type { CheckpointContent, RevertResult } from '../shared/api.ts';
-import { blobPath, LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
+import { blobPath } from './session-paths.ts';
+import { LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
 import { AppFailure, type AppErrorCode } from '../shared/errors.ts';
 import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { PiProcess } from './pi/host.ts';

@@ -11,7 +11,8 @@ import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/error
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
-import { parseTaskList, taskListFile } from '../shared/tasks.ts';
+import { parseTaskList } from '../shared/tasks.ts';
+import { taskListFile } from './session-paths.ts';
 import type { FileService } from './files.ts';
 import { readJson, samePath } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';

@@ -17,7 +17,7 @@
     "dev": "node scripts/dev.mjs",
     "start": "node scripts/dev-app.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/renderer/tsconfig.json",
-    "test": "node --import ./test/setup.ts --test \"test/**/*.test.ts\"",
+    "test": "node --test \"test/**/*.test.ts\"",
     "e2e": "node scripts/e2e.ts",
     "gate": "node scripts/gate.mjs",
     "fetch-tools": "node scripts/fetch-tools.mjs",

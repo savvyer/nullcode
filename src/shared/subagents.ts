@@ -3,7 +3,7 @@
  *
  * - A subagent is a pi `AgentSession` created inside the pi process of the session that started
  *   it, with a fresh context; between runs only its session file is kept. The file lives in the
- *   top-level session's data folder (`subagentsDir`, src/shared/session-data.ts), not next to the
+ *   top-level session's data folder (`subagentsDir`, src/main/session-paths.ts), not next to the
  *   transcripts, so the session list never shows it.
  * - The extension reports every subagent's state as a `SubagentSnapshot` on the `subagent` event
  *   channel of src/shared/extension-rpc.ts; the pi host turns it into a `subagent` event.

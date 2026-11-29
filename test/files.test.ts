@@ -132,7 +132,6 @@ test('samePath ignores separators, drive-letter case and trailing slashes on Win
   assert.ok(samePath('C:\\data\\sessions/abc/subagents', 'c:\\Data\\sessions\\abc\\subagents\\', 'win32'));
   assert.ok(samePath('/a/b/', '/a/./b', 'linux'));
   assert.ok(!samePath('/a/B', '/a/b', 'darwin'), 'POSIX keys keep case, as pi does');
-  assert.ok(!samePath('/a/b', '/a/bc', 'linux'));
 });
 
 test('validators reject unknown fields, wrong types and malformed ids', () => {

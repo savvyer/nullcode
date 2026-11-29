@@ -18,7 +18,7 @@ import type { SessionService } from '../src/main/sessions/service.ts';
 import type { AppSettingsStore } from '../src/main/settings.ts';
 import { isPathInside, samePath } from '../src/main/fs-util.ts';
 import { toResult } from '../src/main/api.ts';
-import { sessionDataDir } from '../src/shared/session-data.ts';
+import { sessionDataDir } from '../src/main/session-paths.ts';
 import type { EventMap } from '../src/shared/api.ts';
 import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -416,8 +416,9 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   const reply = [...entries].reverse().find((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant')!;
   const branchId = (await service.fork(chatId, reply.id)).sessionId;
   await index.refresh();
-  const branchFile = index.get(branchId)?.file;
-  assert.ok(branchFile && samePath(index.get(branchId)?.cwd ?? '', saved.cwd), 'the branch shares the chat folder');
+  const branch = index.get(branchId);
+  assert.ok(branch && samePath(branch.cwd, saved.cwd), 'the branch shares the chat folder');
+  const branchFile = branch.file;
   const pid = service.processOf(branchId)?.child.pid;
   await service.delete([branchId]);
   assert.equal(existsSync(branchFile), false, 'branch file deleted');
@@ -452,7 +453,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   };
 
   const inPlace = await start(false, 'hello in place');
-  assert.equal(index.get(inPlace)?.cwd, repo, 'on the default branch without the checkbox the session works in place');
+  assert.ok(samePath(index.get(inPlace)?.cwd ?? '', repo), 'on the default branch without the checkbox the session works in place');
 
   const requests = server.requests.length;
   const asked = await start(true, 'Fix the login form');
@@ -462,7 +463,8 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.equal(gitSync(saved.cwd, 'branch', '--show-current'), `nullcode/${path.basename(saved.cwd)}`);
   assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'the repository shows nothing new');
   const listed = service.list().find((x) => x.id === asked)!;
-  assert.deepEqual([listed.cwd, listed.project, listed.worktree], [saved.cwd, repo, { root: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
+  assert.ok(samePath(listed.project, repo), listed.project);
+  assert.deepEqual([listed.cwd, listed.worktree], [saved.cwd, { root: saved.cwd, branch: `nullcode/${path.basename(saved.cwd)}` }]);
   const system = JSON.stringify(server.requests.slice(requests).map((r) => r.messages.find((m) => m.role === 'system')));
   assert.match(system, /You work in a git worktree of your own/, 'the agent is told');
   // A later prompt stays in the worktree; the session restarts there from its file.
@@ -496,7 +498,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
     await index.refresh();
     return sid;
   })();
-  assert.equal(index.get(id)?.cwd, plain);
+  assert.ok(samePath(index.get(id)?.cwd ?? '', plain));
 
   // Deleting the last session of a clean worktree removes it; its branch has no new commits, so it goes too.
   const autoDir = index.get(auto)!.cwd;

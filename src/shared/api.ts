@@ -443,7 +443,7 @@ export interface CallMap {
   'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
   /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
-  /** Entries of a subagent's session file (`subagentsDir`, src/shared/session-data.ts) from byte `from`, and the offset to continue from. */
+  /** Entries of a subagent's session file (`subagentsDir`, src/main/session-paths.ts) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
 
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */

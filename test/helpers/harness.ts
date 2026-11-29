@@ -17,6 +17,7 @@ import { PiHost } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
 import { WorktreeStore } from '../../src/main/worktrees.ts';
+import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
 
 /** What `startHarness` needs. */
@@ -85,7 +86,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     resources: { piEntry, extensions, binDir: options.binDir ?? null },
     nodePath: process.execPath,
     // HOME is temporary: pi reads ~/.agents/skills.
-    baseEnv: { PATH: process.env['PATH'] ?? '', HOME: options.root },
+    baseEnv: { PATH: process.env['PATH'] ?? '', HOME: options.root, ...GIT_ENV },
     platform: process.platform,
     ...(options.clock ? { clock: options.clock } : {}),
   });

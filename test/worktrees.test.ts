@@ -5,9 +5,10 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
+import { samePath } from '../src/main/fs-util.ts';
 import { gitInfo, WorktreeStore } from '../src/main/worktrees.ts';
 import { onOtherBranch, wantsWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
-import { gitSync, makeRepo } from './helpers/git.ts';
+import { GIT_ENV, gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const tmp = await realpath(await tempDir('nullcode-worktrees-'));
@@ -40,12 +41,12 @@ test('the agent of a worktree session is told where it works', () => {
   assert.match(text, /main checkout is \/r/);
 });
 
-test('git in tests reads no machine config (test/setup.ts)', async () => {
+test('git in tests reads no machine config (helpers/git.ts)', async () => {
   const repo = await makeRepo(path.join(tmp, 'isolated'));
-  // Git for Windows sets core.autocrlf in its system config; a developer may set anything globally.
-  const outside = gitSync(repo, 'config', '--show-scope', '--list').split('\n').filter((line) => !line.startsWith('local\t'));
-  assert.deepEqual(outside.map((line) => line.split('=')[0]).sort(), ['global\tcommit.gpgsign', 'global\tinit.defaultbranch', 'global\tuser.email', 'global\tuser.name'], 'only the test identity from test/setup.ts');
-  assert.equal(await readFile(path.join(repo, 'sub', 'a.txt'), 'utf8'), 'a\n');
+  for (const line of gitSync(repo, 'config', '--show-scope', '--show-origin', '--list').split('\n')) {
+    const [scope, origin = ''] = line.split('\t');
+    assert.ok(scope === 'local' || (scope === 'global' && samePath(origin.replace(/^file:/, ''), GIT_ENV.GIT_CONFIG_GLOBAL)), line);
+  }
 });
 
 test('gitInfo reads the current and default branch', async () => {

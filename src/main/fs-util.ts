@@ -75,15 +75,7 @@ export function pathKey(file: string, platform: NodeJS.Platform = process.platfo
   return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.posix.resolve(file);
 }
 
-/**
- * Whether two paths name the same file or folder (lexically, like `pathKey`). Paths from different
- * sources (pi, git, the dialog, a `/`-joined helper such as `subagentsDir`) differ in separators,
- * drive-letter case and trailing slashes, so compare them only with this, `pathKey` or
- * `isPathInside`, never with `===` or `startsWith`.
- * @param a A path.
- * @param b Another path.
- * @param platform Target platform.
- */
+/** Whether two paths have the same `pathKey` (lexical; case-folded on Windows). */
 export function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
   return pathKey(a, platform) === pathKey(b, platform);
 }
@@ -104,7 +96,7 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
 
 /**
  * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
- * (`subagentsDir`, src/shared/session-data.ts).
+ * (`subagentsDir`, src/main/session-paths.ts).
  * @param sessionsDir `<userData>/sessions`.
  * @param file Path to check.
  */

@@ -15,7 +15,7 @@ pnpm dev              # esbuild watch + Electron; renderer edits reload the wind
 pnpm start            # build once and launch
 pnpm build            # bundle into out/
 pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
-pnpm test             # node --test over test/**/*.test.ts (includes the real pi against a local fake model server; test/setup.ts keeps git off the machine's config)
+pnpm test             # node --test over test/**/*.test.ts (includes the real pi against a local fake model server)
 NULLCODE_SMOKE=1 pnpm start   # open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
 pnpm e2e              # drive the real app end to end (see below)
 pnpm gate             # everything above in order (Node versions, build, typecheck, test, smoke, e2e); CI runs it too

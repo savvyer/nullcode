@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { subagentsDir } from '../src/shared/session-data.ts';
+import { subagentsDir } from '../src/main/session-paths.ts';
 import { before, test } from 'node:test';
 import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
@@ -28,7 +28,7 @@ before(async () => {
   const projDir = sessionsDir;
   const chatDir = sessionsDir;
   await mkdir(subagentsDir(sessionsDir, ID_A), { recursive: true });
-  await writeFile(`${subagentsDir(sessionsDir, ID_A)}/x_sa-0000000001.jsonl`, line({ type: 'session', version: 3, id: 'sa-0000000001', timestamp: 't', cwd: '/work/proj' }));
+  await writeFile(path.join(subagentsDir(sessionsDir, ID_A), 'x_sa-0000000001.jsonl'), line({ type: 'session', version: 3, id: 'sa-0000000001', timestamp: 't', cwd: '/work/proj' }));
   const fileA = path.join(projDir, `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
   await writeFile(fileA, [
     line({ type: 'session', version: 3, id: ID_A, timestamp: '2026-11-28T06:12:05.443Z', cwd: '/work/proj' }),
