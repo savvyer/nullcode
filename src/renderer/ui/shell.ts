@@ -141,6 +141,7 @@ function Sidebar(): VNode {
   if (!sessions) return html`<aside class="side"></aside>`;
   const byId = sessions.byId.value;
   const activeId = sessions.activeId.value;
+  const unread = svc('unread');
   const groups = tree.value;
   const now = Date.now();
   const toggle = (id: string) => {
@@ -166,14 +167,16 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
+    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread?.has(n.id) ? 'unread' : '';
+    const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
         ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
         : html`<span class="sess-tog"></span>`}
       ${edit
-        ? html`<div class=${'sess' + (on ? ' on' : '')}><span class="dot"></span><${RenameField} id=${n.id} title=${x.name ?? title} done=${() => setRenaming(null)} /></div>`
+        ? html`<div class=${'sess' + (on ? ' on' : '')}>${dotView}<${RenameField} id=${n.id} title=${x.name ?? title} done=${() => setRenaming(null)} /></div>`
         : html`<button class=${'sess' + (on ? ' on' : '')} aria-current=${on ? 'page' : null} title=${title} onClick=${() => sessions.select(n.id)}>
-        <span class=${'dot ' + (x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : '')}></span>
+        ${dotView}
         <span class="sess-main"><span class="sess-t">${title}</span>
           ${parent && html`<span class="sess-meta">↳ ${L('от', 'from')} «${parent}»</span>`}</span>
         ${n.hasKids && !n.open

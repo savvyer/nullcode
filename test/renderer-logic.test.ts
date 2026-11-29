@@ -22,6 +22,7 @@ import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextToke
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { modelGroups } from '../src/renderer/logic/models.ts';
+import { markRead, markUnread, pruneUnread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
@@ -388,4 +389,17 @@ test('extension messages: shown when display is set, from entries and live', () 
   assert.equal(live.items.length, 1);
   assert.equal(live.items[0]!.kind === 'custom' && live.items[0]!.text, 'done');
   assert.equal(applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'custom', customType: 'x', content: 'y', display: false } } as PiEvent, 0).items.length, 0);
+});
+
+test('unread: marking, reading and pruning return the same set when nothing changes', () => {
+  const none: ReadonlySet<string> = new Set();
+  const a = markUnread(none, 'a');
+  assert.deepEqual([...a], ['a']);
+  assert.equal(markUnread(a, 'a'), a);
+  assert.equal(markRead(a, 'b'), a);
+  assert.equal(markRead(a, null), a);
+  assert.deepEqual([...markRead(a, 'a')], []);
+  const ab = markUnread(a, 'b');
+  assert.equal(pruneUnread(ab, new Set(['a', 'b', 'c'])), ab);
+  assert.deepEqual([...pruneUnread(ab, new Set(['b']))], ['b']);
 });

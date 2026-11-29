@@ -11,10 +11,13 @@ import type { WidthLimits } from './widgets.ts';
 export const SIDE_W: WidthLimits = { def: 264, min: 200, max: 420 };
 export const PANEL_W: WidthLimits = { def: 440, min: 320, max: 1100 };
 
-/** Writes every later change of `sig` to `key` (the initial value is not written back). */
-function persist<T>(sig: Signal<T>, key: string, toJson: (value: T) => unknown = (v) => v): void {
+/**
+ * Writes every later change of `sig` to `key` (the initial value is not written back).
+ * @returns Stops writing.
+ */
+export function persist<T>(sig: Signal<T>, key: string, toJson: (value: T) => unknown = (v) => v): () => void {
   let first = true;
-  effect(() => {
+  return effect(() => {
     const value = toJson(sig.value);
     if (first) first = false;
     else store.set(key, value);
