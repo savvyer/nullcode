@@ -148,6 +148,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
     platform: process.platform,
   });
   await sessions.syncPiSettings();
+  // Chosen now, before bridge calls run; removed in the background.
+  void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
   const checkpoints = new CheckpointService(paths.sessionsDir, (id) => sessions.ensure(id));
   const subagents = new SubagentService(paths.sessionsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
 

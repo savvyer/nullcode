@@ -17,6 +17,7 @@ import type { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionService } from '../src/main/sessions/service.ts';
 import type { AppSettingsStore } from '../src/main/settings.ts';
 import { isPathInside, samePath } from '../src/main/fs-util.ts';
+import { WorktreeStore } from '../src/main/worktrees.ts';
 import { toResult } from '../src/main/api.ts';
 import { sessionDataDir } from '../src/main/session-paths.ts';
 import type { EventMap } from '../src/shared/api.ts';
@@ -505,10 +506,19 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   await service.delete([auto, id]);
   assert.equal(existsSync(autoDir), false);
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(autoDir)}`), '');
-  // One with uncommitted work stays.
+  // One with uncommitted work goes too, with its branch: deleting the session gives the work up.
   await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
   await service.delete([asked]);
-  assert.ok(existsSync(path.join(saved.cwd, 'wip.txt')), 'a worktree with changes is kept');
+  assert.equal(existsSync(saved.cwd), false, 'a worktree with changes is removed');
+  assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(saved.cwd)}`), '');
+
+  // The startup sweep removes worktrees no session uses, in any state; those of sessions stay.
+  const orphan = await new WorktreeStore(harness.paths.worktreesDir).add(repo, repo, 'orphan-0f0f0f', 'main');
+  await writeFile(path.join(orphan, 'wip.txt'), 'x');
+  const used = index.get(both)!.cwd;
+  await service.sweepWorktrees();
+  assert.equal(existsSync(orphan), false, 'the orphan is removed');
+  assert.ok(existsSync(used), 'a session\'s worktree stays');
   gitSync(repo, 'switch', '-q', 'main');
 });
 

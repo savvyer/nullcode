@@ -8,7 +8,8 @@
  * `CHILD*` a subagent, `GRAND` a subagent's subagent.
  */
 import assert from 'node:assert/strict';
-import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { SubagentService } from '../src/main/subagents.ts';
@@ -17,6 +18,8 @@ import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
 import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
 import { samePath } from '../src/main/fs-util.ts';
 import { subagentsDir } from '../src/main/session-paths.ts';
+import { WorktreeStore } from '../src/main/worktrees.ts';
+import { gitSync, makeRepo } from './helpers/git.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -55,6 +58,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
     else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
     else out.text(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
@@ -64,6 +68,9 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
       await out.hold();
       out.call('bash', { command: 'echo hi' });
     } else out.text(`child saw: ${users.join(' | ')}`);
+  } else if (who === 'child' && first.startsWith('CHILD_WT')) {
+    if (toolTexts.length === 0) out.call('write', { path: 'from-child.txt', content: 'child\n' });
+    else out.text('child wrote');
   } else if (who === 'child' && first.startsWith('CHILD_NESTBG')) {
     if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND_HOLD task' });
     else if (lastText.includes('<subagent_result')) out.text(`child final after ${lastText.includes('grand done') ? 'grand' : '?'}`);
@@ -106,6 +113,8 @@ async function killPi(sessionId: string): Promise<void> {
 }
 
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
+/** The text of the session's tool results. */
+const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
@@ -348,4 +357,36 @@ test('a clone continues the subagents of its origin, found through its copied to
   await harness.service.prompt(clone.sessionId, 'UPDATE: from the clone', []);
   await until(() => childGot('UPDATE: from the clone', before), 'the continued run');
   await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
+});
+
+test('worktree: true runs a subagent in its own worktree from the caller\'s last commit; it goes with the session', async () => {
+  const repo = await realpath(await makeRepo(path.join(tmp, 'wt-repo')));
+  const session = (await harness.service.create(repo)).sessionId;
+  const settled = harness.service.waitFor('pi.event', (p) => p.sessionId === session && p.event.type === 'agent_settled', 30_000);
+  const before = requests.length;
+  await harness.service.prompt(session, 'SA_WT go', []);
+  await settled;
+
+  const [tree] = (await new WorktreeStore(harness.paths.worktreesDir).all()).filter((ref) => ref.owner === session);
+  assert.ok(tree, 'a worktree recorded for the session');
+  assert.match(tree.branch, /^nullcode\/wt-edit-[0-9a-f]{6}$/);
+  assert.equal(await readFile(path.join(tree.root, 'from-child.txt'), 'utf8'), 'child\n', 'the child wrote in its worktree');
+  assert.equal(existsSync(path.join(repo, 'from-child.txt')), false, 'not in the caller\'s checkout');
+  assert.equal(gitSync(tree.root, 'rev-parse', 'HEAD'), gitSync(repo, 'rev-parse', 'HEAD'), 'made from the caller\'s last commit');
+  assert.ok(requests.slice(before).some((r) => r.who === 'child' && r.system.includes(`on the branch ${tree.branch}`)), 'the child is told');
+  assert.ok((await subagentResult(session)).includes(`on the branch ${tree.branch}`), 'the caller learns the branch');
+  assert.ok(harness.service.list().find((s) => s.id === session)?.worktree === null, 'the session itself stays in place');
+
+  await harness.service.delete([session]);
+  assert.equal(existsSync(tree.root), false, 'removed with its session');
+  assert.equal(gitSync(repo, 'branch', '--list', tree.branch), '');
+});
+
+test('worktree: true outside a git repository fails the call with a hint', async () => {
+  const session = (await harness.service.create(project)).sessionId;
+  const settled = harness.service.waitFor('pi.event', (p) => p.sessionId === session && p.event.type === 'agent_settled', 30_000);
+  await harness.service.prompt(session, 'SA_WT go', []);
+  await settled;
+  assert.match(await subagentResult(session), /needs a git repository/);
+  await harness.service.delete([session]);
 });

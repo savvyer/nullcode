@@ -13,12 +13,14 @@
  * Worktrees (src/main/worktrees.ts): the first prompt of a project session may move it into a git
  * worktree of its own. The process restarts there with the same `--session-id` before the prompt,
  * so the session file is written with the worktree as its cwd. Deleting the last session of a
- * worktree removes it when git can do so without losing work.
+ * worktree removes it with its branch, in any state (`WorktreeStore.remove`); `sweepWorktrees` does
+ * the same at startup for worktrees no session holds (`unusedWorktrees`). A subagent's worktree
+ * (pi-extensions/subagents.ts) belongs to its top-level session and goes with it.
  *
  * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
  * session wait for it rather than reach a process that is stopping.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -36,8 +38,8 @@ import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../p
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
-import { wantsWorktree, worktreeName } from '../../shared/worktrees.ts';
-import { gitInfo, type WorktreeRef, type WorktreeStore } from '../worktrees.ts';
+import { wantsWorktree } from '../../shared/worktrees.ts';
+import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef, type WorktreeStore } from '../worktrees.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
 import type { SessionIndex } from './session-index.ts';
 
@@ -292,20 +294,35 @@ export class SessionService extends Emitter<EventMap> {
     const files = results.flatMap((r) => (r.file ? [r.file] : []));
     // An unsaved session has no file, so no index change announces that it is gone.
     const changed = await this.#d.index.refresh(files.length ? files : undefined);
-    // A chat's folder and a worktree go with their last session: branches of a session share them.
     const gone = new Set(sessionIds);
-    const inUse = new Set(this.list().filter((s) => !gone.has(s.id)).flatMap((s) => [pathKey(s.cwd), ...(s.worktree ? [pathKey(s.worktree.root)] : [])]));
-    const owned = new Map(results.flatMap((r) => (r.owned && !inUse.has(pathKey(r.owned.root)) ? [[pathKey(r.owned.root), r.owned] as const] : [])));
-    await Promise.all([...owned.values()].map(async ({ root, worktree }) => {
-      if (!worktree) return rm(root, { recursive: true, force: true });
-      const refused = await this.#d.worktrees.remove(worktree);
-      if (refused) console.error(`nullcode: git kept part of worktree ${root} (its folder or branch): ${refused}`);
-    }));
+    const remaining = this.list().filter((s) => !gone.has(s.id));
+    // A chat's folder goes with its last session: branches of a chat share it.
+    const chatsInUse = new Set(remaining.map((s) => pathKey(s.cwd)));
+    const chatDirs = new Set(results.flatMap((r) => (r.chatDir && !chatsInUse.has(pathKey(r.chatDir)) ? [r.chatDir] : [])));
+    await Promise.all([...chatDirs].map((dir) => rm(dir, { recursive: true, force: true })));
+    // So do the worktrees they held: their own, shared by their branches, and their subagents'.
+    const held = this.#d.worktrees.all().filter((ref) => results.some((r) => r.worktree && samePath(r.worktree, ref.root)) || (ref.owner !== null && gone.has(ref.owner)));
+    await this.#removeWorktrees(unusedWorktrees(held, remaining));
     if (!changed) this.emit('sessions.changed', {});
   }
 
-  /** Stops one session and removes its file; returns the file and the folder it owns: a chat's own folder or its worktree. */
-  async #deleteOne(sessionId: string): Promise<{ file: string | null; owned: { root: string; worktree: WorktreeRef | null } | null }> {
+  /**
+   * Removes the worktrees no session holds (left by a crash or by an older version, which kept
+   * worktrees with changes), as deleting their last session would have. Runs at startup, after the
+   * index has loaded; they are chosen before this returns, so bridge calls (a session moving into a
+   * new worktree) may run while they are removed.
+   */
+  sweepWorktrees(): Promise<void> {
+    return this.#removeWorktrees(unusedWorktrees(this.#d.worktrees.all(), this.list()));
+  }
+
+  /** Removes worktrees one after another: they may share a repository, whose lock git takes. */
+  async #removeWorktrees(refs: readonly WorktreeRef[]): Promise<void> {
+    for (const ref of refs) await this.#d.worktrees.remove(ref);
+  }
+
+  /** Stops one session and removes its file; returns the file, a chat's own folder, and the root of the worktree it ran in. */
+  async #deleteOne(sessionId: string): Promise<{ file: string | null; chatDir: string | null; worktree: string | null }> {
     await this.#starting.get(sessionId)?.catch(() => {});
     const proc = this.processOf(sessionId);
     const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
@@ -321,13 +338,12 @@ export class SessionService extends Emitter<EventMap> {
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
     const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && !samePath(cwd, this.#d.paths.chatsDir) ? cwd : null;
-    const worktree = kind === 'project' && cwd ? this.#d.worktrees.of(cwd) : null;
-    const owned = chatDir ? { root: chatDir, worktree: null } : worktree ? { root: worktree.root, worktree } : null;
+    const worktree = kind === 'project' && cwd ? (this.#d.worktrees.of(cwd)?.root ?? null) : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
     await rm(sessionDataDir(this.#d.paths.sessionsDir, sessionId), { recursive: true, force: true });
-    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, owned };
+    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir, worktree };
     await rm(file, { force: true });
-    return { file, owned };
+    return { file, chatDir, worktree };
   }
 
   /**
@@ -560,7 +576,7 @@ export class SessionService extends Emitter<EventMap> {
       if (!git.root || !wantsWorktree(requested, git)) return proc;
       let cwd: string;
       try {
-        cwd = await this.#d.worktrees.add(spec.cwd, git.root, worktreeName(text, randomBytes(3).toString('hex')), git.defaultBranch);
+        cwd = await this.#d.worktrees.add(spec.cwd, git.root, newWorktreeName(text), git.defaultBranch);
       } catch (error) {
         if (requested) throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
         console.error(`nullcode: no worktree for a session on another branch: ${errorMessage(error)}`);
@@ -626,6 +642,7 @@ export class SessionService extends Emitter<EventMap> {
       base: this.#d.baseEnv,
       agentDir: this.#d.paths.agentDir,
       sessionsDir: this.#d.paths.sessionsDir,
+      worktreesDir: this.#d.worktrees.dir,
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,
