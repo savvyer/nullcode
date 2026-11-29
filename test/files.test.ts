@@ -155,6 +155,7 @@ test('handlers validate before touching services and only accept known projects'
     subagents: stub as never,
     sessionsDir: path.join(project, 'no-sessions'),
     systemInfo: () => { throw new Error('unused'); },
+    checkForUpdate: () => { throw new Error('unused'); },
     pickFolder: async () => null,
     pickFiles: async () => [],
     revealDataFolder: async () => {},

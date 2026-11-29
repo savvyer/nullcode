@@ -27,6 +27,7 @@ export const CALL_NAMES = [
   'system.info',
   'system.revealDataFolder',
   'system.openExternal',
+  'updates.check',
   'clipboard.writeText',
   'sessions.list',
   'sessions.search',

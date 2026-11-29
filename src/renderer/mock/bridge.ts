@@ -5,7 +5,7 @@
  * transcript, tool cards, changes panel and branches behave as with the real backend.
  *
  * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`,
- * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error),
+ * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
@@ -323,6 +323,12 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'system.openExternal': ({ url }) => {
     console.log(`[mock] open ${url}`);
     return ok(null);
+  },
+  'updates.check': async () => {
+    await sleep(500);
+    if (params.has('offline')) return fail('network', 'net::ERR_INTERNET_DISCONNECTED');
+    if (params.has('uptodate')) return ok({ latest: '0.2.0', newer: false, publishedAt: '2026-11-29T03:59:47Z', asset: 'nullcode-0.2.0-darwin-arm64.zip' });
+    return ok({ latest: '0.3.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', asset: 'nullcode-0.3.0-darwin-arm64.zip' });
   },
   'clipboard.writeText': async ({ text }) => {
     try {

@@ -12,8 +12,12 @@ import type { Task } from './tasks.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
+/** GitHub repository whose releases carry nullcode's packages (.github/workflows/build.yml). */
+export const RELEASES_REPO = 'savvyer/nullcode';
+/** Page of the latest release, where the user downloads a new version by hand. */
+export const LATEST_RELEASE_PAGE = `https://github.com/${RELEASES_REPO}/releases/latest`;
 /** The only URLs `system.openExternal` opens. */
-export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL] as const;
+export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL, LATEST_RELEASE_PAGE] as const;
 
 /** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';
@@ -135,6 +139,17 @@ export interface SystemInfo {
   gitBash: GitBashStatus;
   /** Whether the bundled fd and rg were found (`scripts/fetch-tools.mjs`). */
   tools: { fd: boolean; rg: boolean };
+}
+
+/** Result of `updates.check`. */
+export interface UpdateCheck {
+  /** Version of the latest published release. */
+  latest: string;
+  /** Whether `latest` is newer than the running app's version. */
+  newer: boolean;
+  publishedAt: string | null;
+  /** This platform's archive in that release, or null when it has none. */
+  asset: string | null;
 }
 
 /** Run state of a session's pi process. */
@@ -353,6 +368,8 @@ export interface CallMap {
   'system.revealDataFolder': { arg: undefined; result: null };
   /** Opens one of `EXTERNAL_URLS` in the default browser; any other URL is rejected. */
   'system.openExternal': { arg: { url: string }; result: null };
+  /** Asks GitHub for the latest release (the app's only update request; never automatic). */
+  'updates.check': { arg: undefined; result: UpdateCheck };
   /** Writes text to the system clipboard (the renderer has no clipboard permission). */
   'clipboard.writeText': { arg: { text: string }; result: null };
 

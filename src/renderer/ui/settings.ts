@@ -1,12 +1,12 @@
 /**
- * Settings sections: General (language, about, data folder), Providers, Agent (pi
+ * Settings sections: General (language, about, data folder, update check), Providers, Agent (pi
  * settings and model defaults), Features (the feature manager).
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
-import type { AppError } from '../../shared/errors.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
+import type { AppError, Result } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -18,11 +18,44 @@ import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
+import { toast } from './state.ts';
 import { Field, NumIn, Toggle } from './widgets.ts';
 
-function InlineError({ error }: { error: AppError | null }): VNode | null {
+/** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
+function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
   if (!error) return null;
-  return html`<div class="p-note err">${tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
+  return html`<div class="p-note err">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
+}
+
+/** Update check by button only (one request to GitHub); a new version is downloaded by hand. */
+function UpdateCheckRow({ current }: { current: string }): VNode {
+  const [busy, setBusy] = useState(false);
+  const [r, setR] = useState<Result<UpdateCheck> | null>(null);
+  async function check() {
+    setBusy(true);
+    setR(await call('updates.check'));
+    setBusy(false);
+  }
+  const found = r?.ok ? r.value : null;
+  const openPage = async () => {
+    const opened = await call('system.openExternal', { url: LATEST_RELEASE_PAGE });
+    if (!opened.ok) toast(opened.error);
+  };
+  return html`<div class="upd">
+    <div class="row">
+      <button class="btn sm" disabled=${busy} onClick=${() => void check()}><${I} d=${IC.refresh} />${busy ? L('Проверяю…', 'Checking…') : L('Проверить обновления', 'Check for updates')}</button>
+      <button class=${'btn sm' + (found?.newer ? ' primary' : '')} onClick=${() => void openPage()}><${I} d=${IC.external} />${found?.newer ? L('Открыть страницу релиза', 'Open the release page') : L('Релизы на GitHub', 'Releases on GitHub')}</button>
+    </div>
+    ${found?.newer && html`<div class="p-note">
+      <b>${L(`Доступна версия ${found.latest}`, `Version ${found.latest} is available`)}</b>${found.publishedAt ? ` · ${new Date(found.publishedAt).toLocaleDateString(locale.value)}` : ''}.
+      ${found.asset ? html`${L(' Скачайте ', ' Download ')}<code>${found.asset}</code>${L(' со страницы релиза и замените им приложение.', ' from the release page and replace the app with it.')}`
+        : L(' Для этой системы в релизе нет архива.', ' The release has no archive for this system.')}
+      ${L(' Сессии, ключи и настройки останутся: они хранятся в папке данных.', ' Sessions, keys and settings stay: they live in the data folder.')}
+    </div>`}
+    ${found && !found.newer && html`<div class="p-note">${L(`Установлена последняя версия (${current}).`, `This is the latest version (${current}).`)}</div>`}
+    <${InlineError} error=${r && !r.ok ? r.error : null} title=${L('Не удалось проверить обновления', 'Could not check for updates')} />
+    <div class="p-note">${L('Приложение не проверяет обновления само: только эта кнопка, один запрос к api.github.com.', 'The app never checks for updates on its own: only this button, one request to api.github.com.')}</div>
+  </div>`;
 }
 
 export function GeneralSettings(): VNode {
@@ -53,6 +86,7 @@ export function GeneralSettings(): VNode {
         ${(!sys.tools.fd || !sys.tools.rg) && html`<li class="warn-t">${L('Нет встроенных fd или rg: список файлов «@» и быстрый поиск недоступны (pnpm fetch-tools).', 'The bundled fd or rg is missing: the "@" file list and fast search are unavailable (pnpm fetch-tools).')}</li>`}
       </ul>
       <div class="row"><button class="btn sm" onClick=${() => void call('system.revealDataFolder')}><${I} d=${IC.folder} />${L('Показать папку данных', 'Show the data folder')}</button></div>
+      <${UpdateCheckRow} current=${sys.appVersion} />
       ${sys.gitBash.status === 'missing' && html`<${ErrorCard} error=${{ code: 'git-bash-missing', message: '', detail: { installUrl: sys.gitBash.installUrl } }} />`}
     </section>`}`;
 }

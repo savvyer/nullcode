@@ -32,7 +32,7 @@ The first Electron launch downloads the Electron binary into `node_modules/elect
 
 ### Browser mock mode
 
-`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a session with subagents and a task list, a folderless chat) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
+`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a session with subagents and a task list, a folderless chat) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list, failing update check), `?uptodate` (the update check finds nothing newer), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
 
 ## Packages
 
@@ -42,6 +42,8 @@ node scripts/package.mjs --target linux-x64   # or --all
 ```
 
 Releases: nullcode has its own semantic version in package.json (pi's and Electron's versions are listed in Settings). Pushing the tag `v<version>` runs CI for every target and publishes the packages as a GitHub release.
+
+Updates: Settings → General → "Check for updates" asks GitHub for the latest release (`api.github.com/repos/savvyer/nullcode/releases/latest`, drafts and prereleases excluded) and, when it is newer, names this platform's archive and opens the release page. The app never checks on its own and downloads or installs nothing: unpack the new archive and replace the app. Sessions, keys and settings live in the data folder and stay.
 
 scripts/package.mjs uses no packaging dependency: it takes the Electron release zip of the installed version (verified against `node_modules/electron/checksums.json`; downloaded from GitHub once into `dist/cache/` unless Electron's own download cache has it), renames it to nullcode as Electron's rebranding guide describes, and adds `resources/app/` (the build, a minimal package.json and the production dependencies installed from the lockfile with the same overrides, as a flat folder without asar) and `resources/bin/<target>/` (fd and rg). The macOS bundle gets `resources/icon/icon.icns`; on Linux and Windows the window takes `out/icon.png` at runtime. On a Windows host (CI) `nullcode.exe` also gets `icon.ico` and nullcode's version strings through Electron's rcedit (pinned by SHA256, cached in `dist/cache/`); a win32 package built on another host keeps Electron's. Output in `dist/`:
 
@@ -65,13 +67,13 @@ Settings → Providers stores one API key per provider: OpenCode (`OPENCODE_API_
 
 ## Privacy
 
-nullcode aims for privacy: no telemetry, no analytics and no background requests.
+nullcode aims for privacy: no telemetry, no analytics and no background requests. The app itself makes two requests: OpenCode Go's model list at start and on refresh, and the update check, only when its button is pressed.
 
 ## Docs
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
 - [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
-- [todo.md](todo.md): features deferred past the first version (app updates, worktrees, MCP, built-in browser, sandbox).
+- [todo.md](todo.md): features deferred past the first version (worktrees, MCP, built-in browser, sandbox, subscriptions, project memory).
 
 ## License
 

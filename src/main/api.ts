@@ -6,7 +6,7 @@
  * from the stores' change events in `SessionService`. Electron-only actions (dialogs, revealing a
  * folder) are injected, so this module has no `electron` import.
  */
-import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo } from '../shared/api.ts';
+import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
@@ -34,6 +34,8 @@ export interface ApiDeps {
   /** `<userData>/sessions` (src/shared/session-data.ts). */
   sessionsDir: string;
   systemInfo: () => SystemInfo;
+  /** src/main/updates.ts `checkForUpdate` with this app's version and platform. */
+  checkForUpdate: () => Promise<UpdateCheck>;
   /** System folder dialog; null when cancelled. */
   pickFolder: () => Promise<string | null>;
   /** System file dialog; [] when cancelled. */
@@ -92,6 +94,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.openExternal(url);
       return null;
     }),
+    'updates.check': on(none, () => d.checkForUpdate()),
     'clipboard.writeText': on(obj({ text: str({ max: CLIPBOARD_MAX_CHARS }) }), async ({ text }) => {
       await d.writeClipboard(text);
       return null;
