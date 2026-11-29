@@ -21,7 +21,6 @@ import { isRecord } from '../src/shared/guards.ts';
 import { WEB_ENV, wrapUntrusted } from '../src/shared/web.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
-/** Per request, on top of the turn's abort signal. */
 const TIMEOUT_MS = 30_000;
 /** Largest response body read; the request is cancelled past it. */
 export const MAX_BODY_BYTES = 2_000_000;
@@ -71,13 +70,13 @@ export function isLocalHost(hostname: string): boolean {
 
 function isLocalIPv4(host: string): boolean {
   const [a = 0, b = 0] = host.split('.').map(Number);
-  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0)) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
 }
 
 function isLocalIPv6(host: string): boolean {
-  if (host === '::' || host === '::1') return true;
-  // fc00::/7 unique local, fe80::/10 link-local, ff00::/8 multicast; `::ffff:` IPv4-mapped (URL writes them in hex).
-  return /^(f[cd]|fe[89ab]|ff)/.test(host) || host.startsWith('::ffff:');
+  // fc00::/7 unique local, fe80::/10 link-local, ff00::/8 multicast; IPv4 embedded in `::` (compatible,
+  // mapped: URL writes them in hex), NAT64 `64:ff9b::` and 6to4 `2002::` may carry a private address.
+  return host.startsWith('::') || /^(f[cd]|fe[89ab]|ff|64:ff9b:|2002:)/.test(host);
 }
 
 /**
@@ -120,8 +119,9 @@ async function readCapped(res: Response): Promise<string> {
 function parseRpcBody(body: string, contentType: string): unknown {
   let json = body;
   if (contentType.includes('text/event-stream')) {
-    const data = body.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim());
-    json = data.at(-1) ?? '';
+    // An event's data lines join with newlines; the answer is the last event that has data.
+    const events = body.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n'));
+    json = events.filter(Boolean).at(-1) ?? '';
   }
   try {
     return JSON.parse(json);
@@ -145,26 +145,28 @@ function resultText(message: unknown): string {
 /**
  * Calls one of Exa's MCP tools.
  * @param endpoint `EXA_ENDPOINT` (tests pass a local server).
+ * @param timeoutMs Per request, on top of the turn's abort signal.
  * @param signal The turn's abort signal.
  */
-async function callExa(endpoint: string, tool: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  let res: Response;
+async function callExa(endpoint: string, timeoutMs: number, tool: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
-    res = await fetch(endpoint, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }),
       redirect: 'error',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
+    if (res.status === 429) throw new Error("Exa's free rate limit is used up; try again later");
+    if (!res.ok) throw new Error(`Exa answered HTTP ${res.status}`);
+    return resultText(parseRpcBody(await readCapped(res), res.headers.get('content-type') ?? ''));
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new Error(timeout.aborted ? `Exa did not answer in ${TIMEOUT_MS / 1000} s` : `Exa cannot be reached: ${(error as Error).message}`);
+    if (timeout.aborted) throw new Error(`Exa did not answer in ${timeoutMs / 1000} s`);
+    if (error instanceof TypeError) throw new Error(`Exa cannot be reached: ${error.message}`);
+    throw error;
   }
-  if (res.status === 429) throw new Error("Exa's free rate limit is used up; try again later");
-  if (!res.ok) throw new Error(`Exa answered HTTP ${res.status}`);
-  return resultText(parseRpcBody(await readCapped(res), res.headers.get('content-type') ?? ''));
 }
 
 function result(text: string): AgentToolResult<undefined> {
@@ -177,9 +179,10 @@ const clamp = (value: number | undefined, fallback: number, max: number): number
 
 /**
  * The extension.
- * @param options `endpoint`: Exa's URL; `enabled`: whether to register the tools.
+ * @param options `endpoint`: Exa's URL; `enabled`: whether to register the tools; `timeoutMs`: per request (default 30 s).
  */
-export function createWeb(options: { endpoint: string; enabled: boolean }) {
+export function createWeb(options: { endpoint: string; enabled: boolean; timeoutMs?: number }) {
+  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   return function web(pi: ExtensionAPI): void {
     if (!options.enabled) return;
 
@@ -192,7 +195,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean }) {
       async execute(_id, raw, signal) {
         const { query, numResults } = raw as { query: unknown; numResults?: number };
         const q = String(query ?? '').slice(0, MAX_QUERY);
-        const text = await callExa(options.endpoint, 'web_search_exa', { query: q, objective: q, numResults: clamp(numResults, DEFAULT_RESULTS, MAX_RESULTS) }, signal);
+        const text = await callExa(options.endpoint, timeoutMs, 'web_search_exa', { query: q, objective: q, numResults: clamp(numResults, DEFAULT_RESULTS, MAX_RESULTS) }, signal);
         return result(text);
       },
     });
@@ -206,7 +209,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean }) {
       async execute(_id, raw, signal) {
         const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };
         const list = (Array.isArray(urls) ? urls : [urls]).slice(0, MAX_URLS).map((u) => checkUrl(String(u)));
-        const text = await callExa(options.endpoint, 'web_fetch_exa', { urls: list, maxCharacters: clamp(maxCharacters, DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS) }, signal);
+        const text = await callExa(options.endpoint, timeoutMs, 'web_fetch_exa', { urls: list, maxCharacters: clamp(maxCharacters, DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS) }, signal);
         return result(text);
       },
     });

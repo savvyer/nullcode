@@ -65,7 +65,7 @@ test('web_fetch checks URLs and clamps sizes; JSON bodies work too', async () =>
 
 test('local and private URLs never leave the machine', async () => {
   requests.length = 0;
-  for (const url of ['http://localhost:3000', 'http://127.0.0.1', 'http://[::1]/', 'http://10.1.2.3', 'http://192.168.0.1', 'http://172.20.0.1', 'http://169.254.169.254/latest', 'http://intranet/', 'http://printer.local', 'http://[fd00::1]', 'http://[::ffff:127.0.0.1]', 'http://2130706433', 'file:///etc/passwd', 'https://user:pw@example.com']) {
+  for (const url of ['http://localhost:3000', 'http://127.0.0.1', 'http://[::1]/', 'http://10.1.2.3', 'http://192.168.0.1', 'http://172.20.0.1', 'http://169.254.169.254/latest', 'http://intranet/', 'http://printer.local', 'http://[fd00::1]', 'http://[::ffff:127.0.0.1]', 'http://2130706433', 'http://[::7f00:1]', 'http://[64:ff9b::a00:1]', 'http://[2002:c0a8::1]', 'http://198.18.0.5', 'file:///etc/passwd', 'https://user:pw@example.com']) {
     await assert.rejects(tools().get('web_fetch')!.execute('1', { urls: ['https://ok.example', url] }), Error, url);
   }
   assert.equal(requests.length, 0);
@@ -81,6 +81,7 @@ test('failures become tool errors with a readable message', async () => {
     [{ status: 429, body: '' }, /rate limit/],
     [{ status: 500, body: 'oops' }, /HTTP 500/],
     [{ body: 'data: not json' }, /not JSON-RPC/],
+    [{ body: 'event: message\ndata: {"jsonrpc":"2.0",\ndata: "id":1,"result":{"isError":true,"content":[{"type":"text","text":"split"}]}}\n\n' }, /Exa: split/],
     [ok(''), /returned nothing/],
     [{ status: 302, body: '', headers: { location: 'http://127.0.0.1:1/' } }, /cannot be reached/],
     [{ body: 'x'.repeat(MAX_BODY_BYTES + 1) }, /larger than/],
@@ -105,4 +106,17 @@ test('output is capped, and the wrapper tag is unguessable', async () => {
   assert.equal(unwrapWeb(big).length, MAX_OUTPUT_CHARS + '\n[truncated at 100000 characters]'.length);
   assert.notEqual(wrapUntrusted('x').split('\n')[1], wrapUntrusted('x').split('\n')[1]);
   assert.equal(unwrapWeb('plain'), 'plain');
+});
+
+test('a timeout while the body streams gives the readable message', async () => {
+  const slow = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('event: message\n');
+  });
+  await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+  const map = new Map<string, Tool>();
+  createWeb({ endpoint: `http://127.0.0.1:${(slow.address() as AddressInfo).port}/`, enabled: true, timeoutMs: 200 })({ registerTool: (t: Tool) => map.set(t.name, t) } as unknown as ExtensionAPI);
+  await assert.rejects(map.get('web_search')!.execute('1', { query: 'q' }), /did not answer in 0.2 s/);
+  slow.closeAllConnections();
+  slow.close();
 });
