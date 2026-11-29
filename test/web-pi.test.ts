@@ -57,7 +57,7 @@ test('projects, subagents and chats get the web tools; a chat gets nothing else'
 
 test('a local URL is refused inside pi, before any request', async () => {
   const calls = await turn('chat', 'WEB_LOCAL go');
-  assert.match(calls.at(-1)!.toolResults[0]!, /localhost is local or private.*bash \(curl\)/);
+  assert.match(calls.at(-1)!.toolResults[0]!, /localhost is local or private; web_fetch cannot reach it/);
 });
 
 test('with the setting off no session has them', async () => {
