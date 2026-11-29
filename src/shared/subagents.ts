@@ -2,7 +2,7 @@
  * Protocol between the subagents pi extension (pi-extensions/subagents.ts) and the main process.
  *
  * - A subagent is a pi `AgentSession` created inside the pi process of the session that started
- *   it, with a fresh context. Its session file lives under
+ *   it, with a fresh context; between runs only its session file is kept. The file lives under
  *   `<agent dir>/subagents/<top session id>/`, outside `sessions/`, so the session list never shows it.
  * - The extension reports every subagent's state as a `SubagentSnapshot` on the `subagent` event
  *   channel of src/shared/extension-rpc.ts; the pi host turns it into a `subagent` event.
@@ -42,8 +42,8 @@ export const SEND_COMMAND = 'nc-subagent-send';
 export const SUBAGENT_ID = /^sa-[a-z0-9]{1,32}$/;
 
 /**
- * `running`: working; `idle`: finished its run and can be continued; `error`: its run failed;
- * `stopped`: stopped by the user or the parent, never continues.
+ * `running`: working; `idle`: its run finished; `error`: its run failed; `stopped`: its run was
+ * stopped. Any of the last three can be continued with a new message.
  */
 export type SubagentStatus = 'running' | 'idle' | 'error' | 'stopped';
 
@@ -82,6 +82,8 @@ export interface SubagentSnapshot {
 export interface SendRequest {
   id: string;
   message: string;
+  /** Its session file, when known: lets a subagent from an earlier pi process continue. */
+  file?: string;
 }
 
 /** Reply of the list command. */

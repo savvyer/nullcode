@@ -166,23 +166,24 @@ export function SubagentPanel({ s }: ViewProps): VNode {
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
   if (!o || o.view !== s) return html`<div class="p-empty">${L('Откройте субагента из его карточки в чате.', 'Open a subagent from its card in the chat.')}</div>`;
   const running = snap?.status === 'running';
-  const canWrite = !!o.id && isLive(s) && snap !== undefined && snap.status !== 'stopped';
+  // A subagent can always be continued: its pi session is opened again from its file.
+  const canWrite = !!o.id && isLive(s);
   const send = async () => {
     const message = text.trim();
     if (!message || !o.id || !isLive(s) || !subs) return;
-    if (await subs.send(s, o.id, message)) setText('');
+    if (await subs.send(s, o.id, message, file)) setText('');
   };
   return html`<div class="sub-panel">
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
-      <span class="p-note">${snap ? `${STATUS_LABEL[snap.status]()} · ${usageText(snap)}` : L('субагент не запущен', 'not running')}</span>
+      ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
       ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
     <div class="sub-p-items">${items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`)}</div>
     ${canWrite && html`<div class="sub-p-in">
-      <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента', 'Continue the subagent\'s work')}
+      <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
         onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
       <button class="btn" disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}</button>

@@ -43,12 +43,14 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     if (last?.role === 'user' && lastText.startsWith('SA_BG')) out.call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NESTBG')) out.call('subagent', { prompt: 'CHILD_NESTBG', description: 'nest bg' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
     else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
     else out.text(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
   } else if (who === 'child' && first.startsWith('CHILD_HOLD')) {
-    if (toolTexts.length === 0) {
+    // Holds only its first request, so a continued run answers at once.
+    if (toolTexts.length === 0 && users.length === 1) {
       await out.hold();
       out.call('bash', { command: 'echo hi' });
     } else out.text(`child saw: ${users.join(' | ')}`);
@@ -69,7 +71,7 @@ before(async () => {
   server = await startFakeOpenAI(answer);
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
-  subagents = new SubagentService(harness.paths.subagentsDir, (id) => harness.service.processOf(id));
+  subagents = new SubagentService(harness.paths.subagentsDir, (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
   project = path.join(tmp, 'project');
   await mkdir(project);
 });
@@ -170,15 +172,54 @@ test('subagent session files stay out of the session list and are readable for t
   await assert.rejects(subagents.entries(path.join(tmp, 'elsewhere.jsonl'), 0), /not a subagent session file/);
 });
 
-test('the card can continue a finished subagent, and a stopped one cannot be continued', async () => {
+test('the card continues a finished subagent, and a stopped one too', async () => {
   const resumed = snapshot(bgSession, (s) => s.id === bgId && s.status === 'idle');
   const running = await subagents.send(bgSession, bgId, 'CARD follow-up');
   assert.equal(running.status, 'running');
   assert.ok((await resumed).turns >= 3);
   await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
-  const stopped = await subagents.stop(bgSession, bgId);
-  assert.equal(stopped.status, 'stopped');
-  await assert.rejects(subagents.send(bgSession, bgId, 'again'), /stopped/);
+
+  const opened = await harness.service.create(project);
+  const started = snapshot(opened.sessionId, (x) => x.status === 'running');
+  await harness.service.prompt(opened.sessionId, 'SA_STOPME go', []);
+  const { id } = await started;
+  await until(() => server.held === 1, 'the held subagent');
+  assert.equal((await subagents.stop(opened.sessionId, id)).status, 'stopped');
+  server.release();
+  const continued = snapshot(opened.sessionId, (x) => x.id === id && x.status === 'idle');
+  await subagents.send(opened.sessionId, id, 'CONTINUE after stop');
+  await continued;
+  await until(() => requests.some((r) => r.who === 'child' && r.users.at(-1) === 'CONTINUE after stop'), 'the continued run');
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+});
+
+test('a subagent continues from its file after its pi process is gone, from the card and from the model', async () => {
+  const [listed] = await subagents.list(bgSession);
+  const file = listed!.file!;
+  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === bgSession);
+  harness.service.processOf(bgSession)!.child.kill('SIGKILL');
+  await crashed;
+  assert.deepEqual(await subagents.list(bgSession), [], 'nothing in memory without pi');
+
+  // The card: starts pi again, which opens the subagent's file with its stored options.
+  const before = requests.length;
+  await subagents.send(bgSession, bgId, 'AFTER restart', file);
+  await until(() => requests.slice(before).some((r) => r.who === 'child' && r.users.at(-1) === 'AFTER restart'), 'the continued run');
+  const child = requests.slice(before).find((r) => r.who === 'child')!;
+  assert.ok(child.users.includes('CHILD_HOLD do the thing') && child.users.includes('UPDATE: use port 8080'), 'the whole history is back');
+  assert.ok(!child.tools.some((t) => t.startsWith('subagent')), 'stored options: still no subagent tools');
+  assert.match(child.system, /You are a subagent/);
+  await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('AFTER restart'))), 'the result in the session');
+
+  // The model: finds the file through its own subagent tool result.
+  const crashed2 = harness.service.waitFor('pi.crashed', (p) => p.sessionId === bgSession);
+  harness.service.processOf(bgSession)!.child.kill('SIGKILL');
+  await crashed2;
+  const before2 = requests.length;
+  await harness.service.prompt(bgSession, 'UPDATE: from the model after restart', []);
+  await until(() => requests.slice(before2).some((r) => r.who === 'child' && r.users.at(-1) === 'UPDATE: from the model after restart'), 'the model-continued run');
+  await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before2).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the model after restart'))), 'its result in the session');
+  await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
 });
 
 test('a running subagent blocks branching, and an Agent settings change waits for it before restarting pi', async () => {

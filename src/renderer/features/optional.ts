@@ -184,8 +184,8 @@ export const subagentsFeature: FeatureDef = {
       async stop(view, id) {
         apply(view, await call('subagents.stop', { sessionId: view.id, id }));
       },
-      async send(view, id, message) {
-        return apply(view, await call('subagents.send', { sessionId: view.id, id, message }));
+      async send(view, id, message, file) {
+        return apply(view, await call('subagents.send', { sessionId: view.id, id, message, ...(file ? { file } : {}) }));
       },
     };
     ctx.provide('subagents', service);

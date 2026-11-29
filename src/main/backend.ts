@@ -142,7 +142,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   });
   await sessions.syncPiSettings();
   const checkpoints = new CheckpointService(paths.checkpointsDir, (id) => sessions.ensure(id));
-  const subagents = new SubagentService(paths.subagentsDir, (id) => sessions.processOf(id));
+  const subagents = new SubagentService(paths.subagentsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,

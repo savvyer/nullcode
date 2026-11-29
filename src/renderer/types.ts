@@ -164,8 +164,8 @@ export interface SubagentsService {
   /** Snapshots by subagent id, all depths, as the extension last reported them. */
   of(view: SessionView): Signal<Map<string, SubagentSnapshot>>;
   stop(view: LiveView, id: string): Promise<void>;
-  /** Writes to a subagent from its panel; false when it failed (shown as a toast). */
-  send(view: LiveView, id: string, message: string): Promise<boolean>;
+  /** Writes to a subagent from its panel (continuing it from `file` if its pi has gone); false when it failed (shown as a toast). */
+  send(view: LiveView, id: string, message: string, file: string | null): Promise<boolean>;
 }
 
 /** Files picked from the "@" list (service `attachments`). */
