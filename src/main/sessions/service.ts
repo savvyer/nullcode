@@ -30,7 +30,7 @@ import { planFork } from '../../shared/fork.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
-import { isPathInside, pathKey } from '../fs-util.ts';
+import { isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
 import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
@@ -320,7 +320,7 @@ export class SessionService extends Emitter<EventMap> {
     const kind = saved?.kind ?? spec?.kind;
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
-    const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
+    const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && !samePath(cwd, this.#d.paths.chatsDir) ? cwd : null;
     const worktree = kind === 'project' && cwd ? this.#d.worktrees.of(cwd) : null;
     const owned = chatDir ? { root: chatDir, worktree: null } : worktree ? { root: worktree.root, worktree } : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.

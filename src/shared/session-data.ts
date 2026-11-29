@@ -12,7 +12,9 @@
  * deleted session finds the old content gone, and revert reports that.
  *
  * Paths are joined with `/`, which Node accepts on every platform, so the renderer can import
- * this module.
+ * this module. On Windows they mix separators (`C:\data\sessions/<id>/subagents`) and differ as
+ * strings from the same path as pi or `path.join` report it: compare them only with `samePath`,
+ * `pathKey` or `isPathInside` (src/main/fs-util.ts).
  */
 
 /** Environment variable naming the folder for pi's extensions. */

@@ -18,7 +18,7 @@ const steps = [
   ['build', node, ['scripts/build.mjs']],
   ['typecheck', node, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'tsconfig.json']],
   ['typecheck renderer', node, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'src/renderer/tsconfig.json']],
-  ['test', node, ['--test', 'test/**/*.test.ts']],
+  ['test', node, ['--import', './test/setup.ts', '--test', 'test/**/*.test.ts']],
   ['smoke', electron, ['.'], { NULLCODE_SMOKE: '1' }],
   ['e2e', node, ['scripts/e2e.ts']],
 ];

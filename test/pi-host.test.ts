@@ -16,6 +16,7 @@ import type { PiHost } from '../src/main/pi/host.ts';
 import type { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionService } from '../src/main/sessions/service.ts';
 import type { AppSettingsStore } from '../src/main/settings.ts';
+import { isPathInside, samePath } from '../src/main/fs-util.ts';
 import { toResult } from '../src/main/api.ts';
 import { sessionDataDir } from '../src/shared/session-data.ts';
 import type { EventMap } from '../src/shared/api.ts';
@@ -416,7 +417,7 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   const branchId = (await service.fork(chatId, reply.id)).sessionId;
   await index.refresh();
   const branchFile = index.get(branchId)?.file;
-  assert.ok(branchFile && index.get(branchId)?.cwd === saved.cwd, 'the branch shares the chat folder');
+  assert.ok(branchFile && samePath(index.get(branchId)?.cwd ?? '', saved.cwd), 'the branch shares the chat folder');
   const pid = service.processOf(branchId)?.child.pid;
   await service.delete([branchId]);
   assert.equal(existsSync(branchFile), false, 'branch file deleted');
@@ -457,7 +458,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   const asked = await start(true, 'Fix the login form');
   const saved = index.get(asked)!;
   assert.match(saved.cwd, /[\\/]worktrees[\\/]fix-the-login-form-[0-9a-f]{6}$/);
-  assert.ok(saved.cwd.startsWith(harness.paths.worktreesDir), 'the worktree lives in the data folder');
+  assert.ok(isPathInside(harness.paths.worktreesDir, saved.cwd), 'the worktree lives in the data folder');
   assert.equal(gitSync(saved.cwd, 'branch', '--show-current'), `nullcode/${path.basename(saved.cwd)}`);
   assert.equal(gitSync(repo, 'status', '--porcelain'), '', 'the repository shows nothing new');
   const listed = service.list().find((x) => x.id === asked)!;
