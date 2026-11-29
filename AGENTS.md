@@ -9,6 +9,10 @@
 - **pi isolation.** Every pi run, including tests and one-off `--help`, gets `PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, `PI_TELEMETRY=0`; tests also get a temp `HOME`. Never touch `~/.pi`.
 - **Keys.** No API key is available to agents; never ask for one. Keys reach pi only as environment variables, never through a file or argv.
 - **Security.** Do not weaken the window's security settings or CSP; new capabilities go through the bridge, which validates every argument.
+- **Cross-platform.** The gate runs only on the machine at hand; the code must also be right on the other platforms:
+  - Compare paths only with `samePath`, `pathKey` or `isPathInside` (src/main/fs-util.ts), never with `===`, `startsWith` or a regex; in tests, build expected paths with `path.join`/`path.resolve`, not as literals. Code about another platform's paths uses `path.posix` or `path.win32`, its tests too. The renderer has no `path`: it compares only strings the main process produced from the same source.
+  - A test that reads back what a tool (git, an installer) wrote keeps the tool from converting line endings or compares normalized text.
+  - External programs in tests read no machine config: test/helpers/git.ts does it for git; isolate a new one the same way.
 - **Code.** Erasable TypeScript only (no enums, namespaces, parameter properties), so Node runs tests without a compiler. Tests use `node:test` only. Comments state contracts and non-obvious reasons, not narration.
 - **Docs.** Update README, the AGENTS.md files and pi-rpc.md together with the code they describe.
 - **Gate.** `pnpm gate` must pass before a push (CI runs it too); for packaging changes also `pnpm package` and the packaged app's smoke. Report only checks you actually ran.

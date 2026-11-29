@@ -15,7 +15,8 @@ import { SubagentService } from '../src/main/subagents.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
 import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
-import { subagentsDir } from '../src/shared/session-data.ts';
+import { samePath } from '../src/main/fs-util.ts';
+import { subagentsDir } from '../src/main/session-paths.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -168,8 +169,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
 test('subagent session files stay out of the session list and are readable for the card', async () => {
   const [listed] = await subagents.list(bgSession);
   assert.equal(listed?.id, bgId);
-  // `subagentsDir` joins with `/`; pi reports the platform's separators.
-  assert.equal(path.dirname(listed?.file ?? ''), path.resolve(subagentsDir(harness.paths.sessionsDir, bgSession)));
+  assert.ok(samePath(path.dirname(listed?.file ?? ''), subagentsDir(harness.paths.sessionsDir, bgSession)), listed?.file ?? 'no file');
   const { entries, next } = await subagents.entries(listed!.file!, 0);
   assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
   assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));

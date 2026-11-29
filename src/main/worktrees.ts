@@ -15,7 +15,7 @@ import path from 'node:path';
 import { errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import { WORKTREE_BRANCH_PREFIX, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
-import { isPathInside, pathKey, writeFileAtomic } from './fs-util.ts';
+import { isPathInside, samePath, writeFileAtomic } from './fs-util.ts';
 
 /** A worktree name nullcode makes (`worktreeName`). */
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -53,7 +53,7 @@ export class WorktreeStore {
    * @returns The worktree, or null outside the worktrees folder or without a record.
    */
   of(cwd: string): WorktreeRef | null {
-    if (!isPathInside(this.#dir, cwd) || pathKey(cwd) === pathKey(this.#dir)) return null;
+    if (!isPathInside(this.#dir, cwd) || samePath(cwd, this.#dir)) return null;
     const [name, ...rest] = path.relative(this.#dir, cwd).split(/[\\/]/);
     if (!name || !NAME.test(name)) return null;
     let record = this.#records.get(name);

@@ -11,9 +11,10 @@ import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/error
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
-import { parseTaskList, taskListFile } from '../shared/tasks.ts';
+import { parseTaskList } from '../shared/tasks.ts';
+import { taskListFile } from './session-paths.ts';
 import type { FileService } from './files.ts';
-import { pathKey, readJson } from './fs-util.ts';
+import { readJson, samePath } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
 import { gitInfo, type WorktreeStore } from './worktrees.ts';
 import type { SecretStore } from './secrets.ts';
@@ -87,7 +88,7 @@ export function createHandlers(d: ApiDeps): Handlers {
   /** A project folder, or the folder a worktree session works in (saved or not). */
   const workFolder: Check<string> = (value, name) => {
     const folder = absPath(value, name);
-    const own = d.sessions.list().find((s) => s.worktree && pathKey(s.cwd) === pathKey(folder));
+    const own = d.sessions.list().find((s) => s.worktree && samePath(s.cwd, folder));
     return own ? own.cwd : projects.resolve(folder);
   };
   const session = obj({ sessionId });

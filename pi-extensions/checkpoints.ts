@@ -14,9 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathKey, writeFileAtomic } from '../src/main/fs-util.ts';
+import { blobFile, blobPath } from '../src/main/session-paths.ts';
 import {
-  blobFile,
-  blobPath,
   CHECKPOINT_ENTRY,
   LIST_COMMAND,
   MAX_SNAPSHOT_BYTES,

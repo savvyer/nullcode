@@ -7,7 +7,7 @@ import { before, test } from 'node:test';
 import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
 import { classifyFile, FileService, fuzzyPattern } from '../src/main/files.ts';
 import { rankEntries } from '../src/shared/fuzzy.ts';
-import { isPathInside } from '../src/main/fs-util.ts';
+import { isPathInside, samePath } from '../src/main/fs-util.ts';
 import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
 import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
@@ -126,6 +126,12 @@ test('isPathInside is lexical and case-folds on Windows', () => {
   assert.ok(!isPathInside('/a/b', '/a/bc'));
   assert.ok(!isPathInside('/a/b', '/a/b/../c'));
   assert.ok(isPathInside('C:\\Users\\Me', 'c:\\users\\me\\x', 'win32'));
+});
+
+test('samePath ignores separators, drive-letter case and trailing slashes on Windows, not case on POSIX', () => {
+  assert.ok(samePath('C:\\data\\sessions/abc/subagents', 'c:\\Data\\sessions\\abc\\subagents\\', 'win32'));
+  assert.ok(samePath('/a/b/', '/a/./b', 'linux'));
+  assert.ok(!samePath('/a/B', '/a/b', 'darwin'), 'POSIX keys keep case, as pi does');
 });
 
 test('validators reject unknown fields, wrong types and malformed ids', () => {

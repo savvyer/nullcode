@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs';
 import { writeFileAtomicSync } from '../src/main/fs-util.ts';
 import { eventMessage } from '../src/shared/extension-rpc.ts';
 import { sessionsDirFromEnv } from './env.ts';
+import { taskListFile } from '../src/main/session-paths.ts';
 import {
   addTasks,
   allDone,
@@ -33,7 +34,6 @@ import {
   TASK_STATUSES,
   TASK_TOOLS,
   TASK_UPDATE_TOOL,
-  taskListFile,
   TASKS_CHANNEL,
   updateTask,
   type Task,

@@ -75,6 +75,11 @@ export function pathKey(file: string, platform: NodeJS.Platform = process.platfo
   return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.posix.resolve(file);
 }
 
+/** Whether two paths have the same `pathKey` (lexical; case-folded on Windows). */
+export function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
+  return pathKey(a, platform) === pathKey(b, platform);
+}
+
 /**
  * Reports whether `child` is `parent` or inside it (lexically; resolve symlinks first when needed).
  * Case-insensitive on Windows, like pi's `isPathWithin`.
@@ -91,11 +96,11 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
 
 /**
  * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
- * (`subagentsDir`, src/shared/session-data.ts).
+ * (`subagentsDir`, src/main/session-paths.ts).
  * @param sessionsDir `<userData>/sessions`.
  * @param file Path to check.
  */
 export function isSubagentFile(sessionsDir: string, file: string): boolean {
   const dir = path.dirname(path.resolve(file));
-  return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && pathKey(path.dirname(path.dirname(dir))) === pathKey(sessionsDir);
+  return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && samePath(path.dirname(path.dirname(dir)), sessionsDir);
 }

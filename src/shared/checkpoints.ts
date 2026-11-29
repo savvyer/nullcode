@@ -3,13 +3,12 @@
  *
  * - The extension snapshots a file before `write`/`edit` and, after the tool ran, appends one
  *   `nc-checkpoint` custom entry per changed file (`CheckpointRecord`). Old content lives as blobs
- *   in `checkpoints/<sha256>` of the session's data folder (src/shared/session-data.ts); entries
+ *   in `checkpoints/<sha256>` of the session's data folder (`blobFile`, src/main/session-paths.ts); entries
  *   keep the id of that session (`store`), so forks and clones (which copy entries) find the blobs
  *   of their parent while it exists.
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-checkpoints <nonce>` lists, `/nc-revert <nonce> <base64url JSON RevertRequest>` reverts.
  */
-import { SESSION_DIR_ID, sessionDataDir } from './session-data.ts';
 
 /** Custom entry type of a recorded change. */
 export const CHECKPOINT_ENTRY = 'nc-checkpoint';
@@ -23,26 +22,6 @@ export const REVERT_COMMAND = 'nc-revert';
 export const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 /** A blob name: the sha256 hex of its content. */
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
-/**
- * Path of a blob.
- * @param sessionsDir `<userData>/sessions`.
- * @param store Id of the session that stored it; throws for anything else.
- * @param hash sha256 hex of the content.
- */
-export function blobFile(sessionsDir: string, store: string, hash: string): string {
-  return `${sessionDataDir(sessionsDir, store)}/checkpoints/${hash}`;
-}
-
-/**
- * Where a record's old content lives, after checking both names, since records come from session files.
- * @param sessionsDir `<userData>/sessions`.
- * @param record `store` and `before` of a checkpoint.
- * @returns The blob's path, or null when there is no valid blob reference.
- */
-export function blobPath(sessionsDir: string, record: Pick<CheckpointRecord, 'store' | 'before'>): string | null {
-  return record.before && SHA256_HEX.test(record.before) && SESSION_DIR_ID.test(record.store) ? blobFile(sessionsDir, record.store, record.before) : null;
-}
-
 /** Data of one `nc-checkpoint` entry. */
 export interface CheckpointRecord {
   v: 1;

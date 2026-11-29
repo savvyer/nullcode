@@ -6,6 +6,7 @@
  */
 import path from 'node:path';
 import { GIT_FOR_WINDOWS_URL, type GitBashStatus } from '../shared/api.ts';
+import { isPathInside } from './fs-util.ts';
 
 /** Inputs of the detection (injected so tests use fake paths). */
 export interface GitBashProbe {
@@ -29,14 +30,15 @@ export function gitBashCandidates(env: NodeJS.ProcessEnv): string[] {
   }
   const local = get('LOCALAPPDATA');
   if (local) candidates.push(win.join(local, 'Programs', 'Git', 'bin', 'bash.exe'));
-  const systemRoot = (get('SystemRoot') ?? 'C:\\Windows').toLowerCase();
+  const systemRoot = get('SystemRoot') ?? 'C:\\Windows';
   for (const dir of (get('PATH') ?? '').split(';')) {
     if (!dir.trim()) continue;
     const file = win.join(dir.trim().replace(/^"|"$/g, ''), 'bash.exe');
     // System32\bash.exe is the WSL launcher, not Git Bash.
-    if (file.toLowerCase().startsWith(win.join(systemRoot, 'system32').toLowerCase()) || file.toLowerCase().startsWith(win.join(systemRoot, 'sysnative').toLowerCase())) continue;
+    if (['System32', 'Sysnative'].some((name) => isPathInside(win.join(systemRoot, name), file, 'win32'))) continue;
     // git.exe's own cmd dir has no bash.exe; Git\cmd on PATH implies Git\bin next to it.
-    if (/\\git\\cmd$/i.test(win.dirname(file))) candidates.push(win.join(win.dirname(win.dirname(file)), 'bin', 'bash.exe'));
+    const parent = win.dirname(file);
+    if (win.basename(parent).toLowerCase() === 'cmd' && win.basename(win.dirname(parent)).toLowerCase() === 'git') candidates.push(win.join(win.dirname(parent), 'bin', 'bash.exe'));
     candidates.push(file);
   }
   return [...new Set(candidates)];

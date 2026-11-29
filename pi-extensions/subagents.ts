@@ -33,7 +33,7 @@ import { modelRef, parseModelRef } from '../src/shared/api.ts';
 import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { isRecord } from '../src/shared/guards.ts';
-import { subagentsDir } from '../src/shared/session-data.ts';
+import { subagentsDir } from '../src/main/session-paths.ts';
 import { requireEnv, sessionsDirFromEnv } from './env.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
 import {

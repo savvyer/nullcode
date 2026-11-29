@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
 import { gitInfo, WorktreeStore } from '../src/main/worktrees.ts';
 import { onOtherBranch, wantsWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
-import { gitSync, makeRepo } from './helpers/git.ts';
+import { GIT_ENV, gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const tmp = await realpath(await tempDir('nullcode-worktrees-'));
@@ -38,6 +38,14 @@ test('the agent of a worktree session is told where it works', () => {
   assert.equal(text, worktreePrompt({ branch: 'nullcode/x1', project: '/r' }, spec.cwd));
   assert.match(text, /nullcode\/x1/);
   assert.match(text, /main checkout is \/r/);
+});
+
+test('git in tests reads no machine config (helpers/git.ts)', async () => {
+  const repo = await makeRepo(path.join(tmp, 'isolated'));
+  // By content, not by --show-origin: git quotes a config path that has backslashes (Windows).
+  const outside = gitSync(repo, 'config', '--show-scope', '--list').split('\n').filter((line) => !line.startsWith('local\t'));
+  const fixture = gitSync(repo, 'config', '--file', GIT_ENV.GIT_CONFIG_GLOBAL, '--list').split('\n');
+  assert.deepEqual(outside, fixture.map((line) => `global\t${line}`));
 });
 
 test('gitInfo reads the current and default branch', async () => {

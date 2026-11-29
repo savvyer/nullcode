@@ -3,14 +3,13 @@
  * main process and the renderer, and the list operations, which are pure.
  *
  * - One list per top-level session, shared by the session and its subagents (they run in the
- *   same pi process): `tasks.json` in the session's data folder (src/shared/session-data.ts). A
+ *   same pi process): `tasks.json` in the session's data folder (`taskListFile`, src/main/session-paths.ts). A
  *   fork or clone starts without one; the agent creates a new list if it needs one.
  * - The extension reports the list after every change on the `tasks` event channel of
  *   src/shared/extension-rpc.ts; the pi host turns it into a `tasks` event. A session without a
  *   running process is read from its file.
  */
 import { isRecord } from './guards.ts';
-import { sessionDataDir } from './session-data.ts';
 
 /** Event channel of list updates. */
 export const TASKS_CHANNEL = 'tasks';
@@ -23,15 +22,6 @@ export const TASK_TOOLS: readonly string[] = [TASK_CREATE_TOOL, TASK_UPDATE_TOOL
 export const MAX_TASKS = 100;
 export const MAX_SUBJECT = 300;
 export const MAX_OWNER = 100;
-/**
- * Where a session's list lives.
- * @param sessionsDir `<userData>/sessions`.
- * @param listId Top-level session id; throws for anything else.
- */
-export function taskListFile(sessionsDir: string, listId: string): string {
-  return `${sessionDataDir(sessionsDir, listId)}/tasks.json`;
-}
-
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 export const TASK_STATUSES: readonly TaskStatus[] = ['pending', 'in_progress', 'completed'];
 
