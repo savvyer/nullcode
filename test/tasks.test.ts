@@ -15,6 +15,7 @@ import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, updateTask, type Task
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
+import { until } from './helpers/until.ts';
 
 // Registered before `tempDir`, whose removal is also an `after` hook (see test/subagents.test.ts).
 after(async () => {
@@ -56,11 +57,6 @@ before(async () => {
   await mkdir(project);
 });
 
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 1500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(check(), `timed out waiting for ${what}`);
-}
-
 const listFile = (sessionId: string) => path.join(harness.paths.tasksDir, `${sessionId}.json`);
 
 test('the session and its subagent share one list; each change is reported; deleting the session deletes it', async () => {
@@ -88,7 +84,7 @@ test(`open tasks are shown to the model again after ${REMIND_AFTER_TURNS} turns 
   const since = requests.length;
   await harness.service.prompt(sessionId, 'TK_LONG', []);
   await until(() => requests.length - since === REMIND_AFTER_TURNS + 3 && harness.service.status(sessionId) === 'idle', 'the long turn');
-  const reminded = requests.slice(since).findIndex((r) => r.users.some((u) => u.startsWith('Your task list:\n#1 [pending] Long work')));
+  const reminded = requests.slice(since).findIndex((r) => r.users.some((u) => u.includes('Task list:\n#1 [pending] Long work')));
   assert.equal(reminded, REMIND_AFTER_TURNS + 1, `first request with the reminder: after the create call and ${REMIND_AFTER_TURNS} turns without one`);
 });
 
@@ -110,11 +106,12 @@ test('list operations: create, update, delete, a new list after a finished one, 
   const finished: TaskList = { v: 1, next: 3, tasks: [{ id: 1, subject: 'x', status: 'completed' }, { id: 2, subject: 'y', status: 'completed' }] };
   const fresh = addTasks(finished, ['New work']);
   assert.ok(fresh.ok);
-  assert.deepEqual(fresh.list.tasks, [{ id: 1, subject: 'New work', status: 'pending' }], 'a finished list is replaced');
+  assert.deepEqual(fresh.list.tasks, [{ id: 3, subject: 'New work', status: 'pending' }], 'a finished list is replaced; ids go on counting');
 
   assert.deepEqual(addTasks(EMPTY_LIST, [' ']), { ok: false, error: 'no task subjects given' });
   const missing = updateTask(EMPTY_LIST, { id: 4, status: 'completed' });
-  assert.ok(!missing.ok && /list is empty; create the tasks with task_create/.test(missing.error), 'a fork sees ids of a list it does not have');
+  assert.ok(!missing.ok && /list is empty and earlier ids are gone; add only the remaining tasks with task_create/.test(missing.error), 'a fork sees ids of a list it does not have');
+  assert.deepEqual(updateTask(a.list, { id: 1, subject: ' ' }), { ok: false, error: 'nothing to change: give status, subject or owner' });
   assert.equal(formatTasks([{ id: 2, subject: 'S', status: 'in_progress', owner: 'sa-1' }]), '#2 [in_progress] S (sa-1)');
 
   assert.equal(parseTaskList({ v: 1, next: 1, tasks: [{ id: 0, subject: 'x', status: 'pending' }] }), null);

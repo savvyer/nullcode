@@ -2,6 +2,7 @@
  * Small filesystem helpers shared by the main-process stores (no `electron` import).
  */
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -19,6 +20,24 @@ export async function writeFileAtomic(file: string, data: string | Uint8Array, m
     await rename(temp, file);
   } catch (error) {
     await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * `writeFileAtomic` without yielding, for a read-modify-write that nothing in the process may interleave with.
+ * @param file Target path; parent directories are created.
+ * @param data Content.
+ * @param mode File mode for new files.
+ */
+export function writeFileAtomicSync(file: string, data: string, mode = 0o600): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, data, { mode });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
     throw error;
   }
 }

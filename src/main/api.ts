@@ -6,13 +6,12 @@
  * from the stores' change events in `SessionService`. Electron-only actions (dialogs, revealing a
  * folder) are injected, so this module has no `electron` import.
  */
-import path from 'node:path';
 import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
-import { parseTaskList } from '../shared/tasks.ts';
+import { parseTaskList, taskListFile } from '../shared/tasks.ts';
 import type { FileService } from './files.ts';
 import { readJson } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
@@ -207,7 +206,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'subagents.entries': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.subagents.entries(a.file, a.from ?? 0)),
 
     // Read from the file, so a session without a running process shows its list too.
-    'tasks.list': on(session, async (a) => parseTaskList(await readJson(path.join(d.tasksDir, `${a.sessionId}.json`)))?.tasks ?? []),
+    'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.tasksDir, a.sessionId)))?.tasks ?? []),
   };
 }
 

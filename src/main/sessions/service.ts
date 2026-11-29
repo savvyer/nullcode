@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { taskListFile } from '../../shared/tasks.ts';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
@@ -320,8 +321,7 @@ export class SessionService extends Emitter<EventMap> {
     // Its subagents' transcripts go with it (pi-extensions/subagents.ts files them by session id).
     const subagentsDir = path.join(this.#d.paths.subagentsDir, sessionId);
     if (isPathInside(this.#d.paths.subagentsDir, subagentsDir)) await rm(subagentsDir, { recursive: true, force: true });
-    const tasksFile = path.join(this.#d.paths.tasksDir, `${sessionId}.json`);
-    if (isPathInside(this.#d.paths.tasksDir, tasksFile)) await rm(tasksFile, { force: true });
+    await rm(taskListFile(this.#d.paths.tasksDir, sessionId), { force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
     await rm(file, { force: true });
     return { file, chatDir };

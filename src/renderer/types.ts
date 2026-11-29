@@ -200,8 +200,7 @@ export interface ViewProps { s: SessionView }
 export interface PanelDef { label: Tx; icon: string; order?: number; tab?: boolean; component: ComponentType<ViewProps> }
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
-/** A composer control (`ui.composer`): `inside` the input row or `below` it. */
-/** `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
+/** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
 export interface ComposerSlot { place: 'above' | 'inside' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
 export interface ComposerSlotProps { s: SessionView; api: ComposerApi }
 /** What composer controls and completions can do. */

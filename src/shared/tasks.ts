@@ -23,8 +23,20 @@ export const TASK_TOOLS: readonly string[] = [TASK_CREATE_TOOL, TASK_UPDATE_TOOL
 
 export const MAX_TASKS = 100;
 export const MAX_SUBJECT = 300;
+export const MAX_OWNER = 100;
 /** A list file name without `.json`: a session id (never `.`, `..` or a path). */
 export const LIST_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+
+/**
+ * Where a session's list lives. Joined with `/`, which Node accepts on every platform, so the
+ * module needs no `node:path` (the renderer imports it too).
+ * @param dir `NULLCODE_TASKS_DIR`.
+ * @param listId Top-level session id; throws for anything else.
+ */
+export function taskListFile(dir: string, listId: string): string {
+  if (!LIST_ID.test(listId)) throw new Error('invalid task list id');
+  return `${dir}/${listId}.json`;
+}
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 export const TASK_STATUSES: readonly TaskStatus[] = ['pending', 'in_progress', 'completed'];
@@ -74,15 +86,21 @@ export function parseTaskList(v: unknown): TaskList | null {
   return { v: 1, next: v['next'], tasks: v['tasks'] };
 }
 
+/** Number of completed tasks. */
+export function doneCount(tasks: readonly Task[]): number {
+  return tasks.filter((t) => t.status === 'completed').length;
+}
+
 /** No task is left to do (also true for an empty list). */
 export function allDone(tasks: readonly Task[]): boolean {
-  return tasks.every((t) => t.status === 'completed');
+  return doneCount(tasks) === tasks.length;
 }
 
 const cleanSubject = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, MAX_SUBJECT);
 
 /**
- * Adds tasks. A list whose tasks are all completed is replaced: a new piece of work starts a new list.
+ * Adds tasks. A list whose tasks are all completed is replaced: a new piece of work starts a new
+ * list. Ids go on counting, so an old id in the transcript never names a new task.
  * @param list Current list.
  * @param subjects Task subjects, in order.
  * @returns The new list, or an error the model reads.
@@ -90,7 +108,7 @@ const cleanSubject = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(
 export function addTasks(list: TaskList, subjects: readonly string[]): { ok: true; list: TaskList; created: Task[] } | { ok: false; error: string } {
   const clean = subjects.map(cleanSubject).filter(Boolean);
   if (clean.length === 0) return { ok: false, error: 'no task subjects given' };
-  const base = allDone(list.tasks) ? EMPTY_LIST : list;
+  const base = allDone(list.tasks) ? { ...list, tasks: [] } : list;
   if (base.tasks.length + clean.length > MAX_TASKS) return { ok: false, error: `a list holds at most ${MAX_TASKS} tasks; delete finished ones first` };
   const created = clean.map((subject, i): Task => ({ id: base.next + i, subject, status: 'pending' }));
   return { ok: true, list: { v: 1, next: base.next + created.length, tasks: [...base.tasks, ...created] }, created };
@@ -106,14 +124,16 @@ export function updateTask(list: TaskList, update: TaskUpdate): { ok: true; list
   const task = list.tasks.find((t) => t.id === update.id);
   if (!task) {
     // In a fork the model sees ids of a list this session does not have.
-    return { ok: false, error: list.tasks.length ? `no task #${update.id}. Current list:\n${formatTasks(list.tasks)}` : `no task #${update.id}: this session's list is empty; create the tasks with ${TASK_CREATE_TOOL}` };
+    return { ok: false, error: list.tasks.length ? `no task #${update.id}. Current list:\n${formatTasks(list.tasks)}` : `no task #${update.id}: this session's list is empty and earlier ids are gone; add only the remaining tasks with ${TASK_CREATE_TOOL}` };
   }
   if (update.status === 'deleted') return { ok: true, list: { ...list, tasks: list.tasks.filter((t) => t !== task) } };
+  const subject = update.subject === undefined ? '' : cleanSubject(update.subject);
+  if (!update.status && !subject && update.owner === undefined) return { ok: false, error: 'nothing to change: give status, subject or owner' };
   const next: Task = { ...task };
   if (update.status) next.status = update.status;
-  if (update.subject !== undefined && cleanSubject(update.subject)) next.subject = cleanSubject(update.subject);
+  if (subject) next.subject = subject;
   if (update.owner !== undefined) {
-    const owner = update.owner.trim().slice(0, 100);
+    const owner = update.owner.trim().slice(0, MAX_OWNER);
     if (owner) next.owner = owner;
     else delete next.owner;
   }

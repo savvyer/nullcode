@@ -82,13 +82,13 @@ Unknown `--flags` are passed to extensions as extension flags; an unregistered o
 Project session:
 
 ```
-node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file> | --session-id <id>] --no-extensions -e builtin:codemode --tools +codemode -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js [--approve | --no-approve]
+node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file> | --session-id <id>] --no-extensions -e builtin:codemode --tools +codemode -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js -e <app>/out/pi-extensions/tasks.js -e <app>/out/pi-extensions/subagents.js [--approve | --no-approve]
 ```
 
 Folderless chat (cwd = empty dir under userData):
 
 ```
-node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file>] --no-extensions --tools "" --no-skills --no-context-files -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js
+node rpc-entry.js --model opencode-go/<id>:<level> --session-dir <dir> [--session <file>] --no-extensions --tools "" --no-skills --no-context-files -e <app>/out/pi-extensions/runtime-env.js -e <app>/out/pi-extensions/checkpoints.js -e <app>/out/pi-extensions/tasks.js -e <app>/out/pi-extensions/subagents.js
 ```
 
 This is what src/main/pi/launch.ts builds (`--approve`/`--no-approve` only for projects with `.pi/`, from the user's trust decision; codemode flags only when the Agent setting is not `off`). `--no-extensions` keeps user-dropped files in `<agent-dir>/extensions/` from loading and drops the built-in MCP and llama.cpp extensions (MCP is deferred). Verified: `--no-extensions -e builtin:codemode --tools +codemode` sent tools `read, bash, edit, write, codemode`; without `-e builtin:codemode` the `codemode` tool is missing. When codemode is a user toggle, drop `--tools +codemode` and use `"defaultTools": ["+codemode"]` in settings.json instead.
@@ -434,9 +434,9 @@ pi has no subagents; nullcode's extension creates them in the same pi process wi
 
 pi has no task list; nullcode's extension adds `task_create`, `task_update` and `task_list`. Protocol and list operations: src/shared/tasks.ts. Verified with pi 1.6.0 (test/tasks.test.ts):
 
-- **Storage.** One JSON file per top-level session in `NULLCODE_TASKS_DIR` (`<userData>/agent/tasks/<session id>.json`), not in the session file, so the session and its subagents share it. Every subagent loads its own copy of the extension (an inline factory, like checkpoints) on the list named after its subagents folder; copies share only the file and `globalThis`, so reads and writes are synchronous. A fork or clone has a new id and no list. Deleting a session removes its file.
+- **Storage.** One JSON file per top-level session in `NULLCODE_TASKS_DIR` (`<userData>/agent/tasks/<session id>.json`), not in the session file, so the session and its subagents share it. Every subagent loads its own copy of the extension (an inline factory, like checkpoints) on the list of its caller's top-level session (`ChildEnv.rootId`); copies share only the file and `globalThis`, so reads and writes are synchronous. A fork or clone has a new id and no list. Deleting a session removes its file.
 - **Events.** After a change, the session's own instance sends the list as an `nc-ev:tasks:` notify (a subagent's change goes through a function the session's instance keeps on `globalThis`); the host turns it into a `tasks` event. A session that is not running is read from its file (`tasks.list`).
-- **Reminder.** `pi.on('turn_end')` may return `entries` with a `custom_message` (`display: false`); it is stored and reaches the next request as a user message. The session's instance adds one with the open tasks after `REMIND_AFTER_TURNS` turns without a task tool (counted with `tool_call`), and after `session_compact` (in the next `turn_end`, or in `before_agent_start` after a manual `/compact`).
+- **Reminder.** `pi.on('turn_end')` may return `entries` with a `custom_message` (`display: false`); it is stored and reaches the next request as a user message. The session's instance adds one with the open tasks after `REMIND_AFTER_TURNS` turns without a task tool (seen in `tool_call`, which also fires for calls from codemode scripts), and after `session_compact` (in the next `turn_end`, or in `before_agent_start` after a manual `/compact`).
 
 ## 12. Network and filesystem with PI_OFFLINE=1
 

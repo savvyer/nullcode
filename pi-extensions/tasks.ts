@@ -14,16 +14,16 @@
  *   `todo_reminder`, same cadence).
  */
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { writeFileAtomicSync } from '../src/main/fs-util.ts';
 import { eventMessage } from '../src/shared/extension-rpc.ts';
 import {
   addTasks,
   allDone,
+  doneCount,
   EMPTY_LIST,
   formatTasks,
-  LIST_ID,
+  MAX_OWNER,
   MAX_SUBJECT,
   MAX_TASKS,
   parseTaskList,
@@ -32,6 +32,7 @@ import {
   TASK_STATUSES,
   TASK_TOOLS,
   TASK_UPDATE_TOOL,
+  taskListFile,
   TASKS_CHANNEL,
   TASKS_DIR_ENV,
   updateTask,
@@ -43,7 +44,7 @@ import {
 /** Turns without a task tool after which open tasks are shown to the model again. */
 export const REMIND_AFTER_TURNS = 10;
 /** Custom message type of the reminder (hidden in the chat). */
-export const REMINDER_MESSAGE = 'nc-tasks-reminder';
+const REMINDER_MESSAGE = 'nc-tasks-reminder';
 
 /** Set by the session's instance: reports a changed list of its session. */
 const PUBLISH = Symbol.for('nullcode.tasks.publish');
@@ -52,12 +53,11 @@ type Stash = { [PUBLISH]?: (listId: string, tasks: Task[]) => void };
 function fileOf(listId: string): string {
   const dir = process.env[TASKS_DIR_ENV];
   if (!dir) throw new Error(`${TASKS_DIR_ENV} is not set`);
-  if (!LIST_ID.test(listId)) throw new Error('invalid task list id');
-  return path.join(dir, `${listId}.json`);
+  return taskListFile(dir, listId);
 }
 
 /** The list, or an empty one when there is no file or it is unreadable. */
-export function loadList(listId: string): TaskList {
+function loadList(listId: string): TaskList {
   try {
     return parseTaskList(JSON.parse(readFileSync(fileOf(listId), 'utf8'))) ?? EMPTY_LIST;
   } catch {
@@ -66,16 +66,7 @@ export function loadList(listId: string): TaskList {
 }
 
 function saveList(listId: string, list: TaskList): void {
-  const file = fileOf(listId);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temp, JSON.stringify(list), { mode: 0o600 });
-    renameSync(temp, file);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
+  writeFileAtomicSync(fileOf(listId), JSON.stringify(list));
   (globalThis as Stash)[PUBLISH]?.(listId, list.tasks);
 }
 
@@ -98,11 +89,19 @@ const UPDATE_PARAMS = {
   required: ['id'],
   properties: {
     id: { type: 'integer', minimum: 1 },
-    status: { type: 'string', enum: [...TASK_STATUSES, 'deleted'], description: 'deleted removes the task.' },
+    status: { type: 'string', enum: [...TASK_STATUSES, 'deleted'] },
     subject: { type: 'string', maxLength: MAX_SUBJECT },
-    owner: { type: 'string', maxLength: 100, description: 'Who works on it, such as a subagent id; empty clears it.' },
+    owner: { type: 'string', maxLength: MAX_OWNER, description: 'Id of the subagent working on it; give that subagent the task id so it marks it completed. Empty clears.' },
   },
 } as const;
+
+/*
+ * Model-facing text, kept short: the declarations go with every request. The session's own
+ * instance owns the list; a subagent adds to it only when its brief asks.
+ */
+const CREATE_TEXT = 'Add tasks to the task list the user sees, shared with your subagents. Use it for work of three or more steps, not for one simple task. Add all known steps in one call. If every task is completed, the list starts over.';
+const CHILD_CREATE_TEXT = 'Add tasks to the task list of the agent that started you, which the user sees. Only when asked to.';
+const UPDATE_TEXT = 'Change one task. Set in_progress when you start it and completed as soon as it is done, both updates in one message. Keep one task of your own in_progress, delete tasks that no longer apply, and leave none in_progress when the work ends.';
 
 /** Options of one instance. */
 interface Options {
@@ -121,8 +120,8 @@ export function createTasksExtension(options: Options): ExtensionFactory {
     pi.registerTool({
       name: TASK_CREATE_TOOL,
       label: 'Create tasks',
-      description: `Add tasks to the task list the user sees, shared with your subagents. Use it for work of three or more steps, not for one simple task. Add the known steps at once; when every task is completed, this starts a new list. Mark each task in_progress when you start it and completed as soon as it is done, with ${TASK_UPDATE_TOOL}.`,
-      promptSnippet: 'Plan multi-step work as a task list the user sees',
+      description: options.top ? CREATE_TEXT : CHILD_CREATE_TEXT,
+      ...(options.top ? { promptSnippet: 'Track multi-step work in a task list the user sees' } : {}),
       parameters: CREATE_PARAMS as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const listId = options.listId(ctx);
@@ -136,7 +135,7 @@ export function createTasksExtension(options: Options): ExtensionFactory {
     pi.registerTool({
       name: TASK_UPDATE_TOOL,
       label: 'Update task',
-      description: 'Change one task: its status, subject or owner. Keep one task in_progress while you work; delete tasks that no longer match the work.',
+      description: UPDATE_TEXT,
       parameters: UPDATE_PARAMS as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const update = raw as TaskUpdate;
@@ -144,15 +143,15 @@ export function createTasksExtension(options: Options): ExtensionFactory {
         const r = updateTask(loadList(listId), update);
         if (!r.ok) throw new Error(r.error);
         saveList(listId, r.list);
-        const done = r.list.tasks.filter((t) => t.status === 'completed').length;
-        return result(`Updated #${update.id}. ${done}/${r.list.tasks.length} completed.`, r.list.tasks);
+        const { tasks } = r.list;
+        return result(`${update.status === 'deleted' ? 'Deleted' : 'Updated'} #${update.id}. ${doneCount(tasks)}/${tasks.length} completed.`, tasks);
       },
     });
 
     pi.registerTool({
       name: TASK_LIST_TOOL,
       label: 'List tasks',
-      description: 'Show the task list: id, status and owner of each task.',
+      description: 'Show the task list. Needed only when subagents may have changed it.',
       parameters: { type: 'object', additionalProperties: false, properties: {} } as never,
       async execute(_id, _raw, _signal, _onUpdate, ctx) {
         const { tasks } = loadList(options.listId(ctx));
@@ -164,14 +163,16 @@ export function createTasksExtension(options: Options): ExtensionFactory {
 
     /** Turns since the last one that used a task tool. */
     let turns = 0;
+    /** This turn called a task tool; `tool_call` also sees calls from codemode scripts, which `turn_end`'s `toolResults` do not. */
     let used = false;
     let compacted = false;
+    /** The reminder text, or null when nothing is open; either way the next one is due in `REMIND_AFTER_TURNS`. */
     const reminder = (ctx: ExtensionContext): string | null => {
-      const { tasks } = loadList(options.listId(ctx));
-      if (allDone(tasks)) return null;
       turns = 0;
       compacted = false;
-      return `Your task list:\n${formatTasks(tasks)}\nKeep it current with ${TASK_UPDATE_TOOL}; if it no longer matches the work, update or delete the tasks.`;
+      const { tasks } = loadList(options.listId(ctx));
+      if (allDone(tasks)) return null;
+      return `Automatic reminder, not from the user; do not mention it. Task list:\n${formatTasks(tasks)}\nUpdate it with ${TASK_UPDATE_TOOL} if it is out of date.`;
     };
 
     pi.on('session_start', (_event, ctx) => {

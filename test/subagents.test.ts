@@ -18,6 +18,7 @@ import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/s
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
+import { until } from './helpers/until.ts';
 
 interface Req { who: 'session' | 'child' | 'grand'; tools: string[]; users: string[]; system: string; authorization: string | undefined }
 
@@ -88,12 +89,6 @@ before(async () => {
 function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
   return harness.service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'subagent' && match(p.event.snapshot), 30_000)
     .then((p) => (p.event as { snapshot: SubagentSnapshot }).snapshot);
-}
-
-/** Waits until a condition holds (polling; for server-side state). */
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 1500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(check(), `timed out waiting for ${what}`);
 }
 
 type Msg = { role: string; content: unknown };

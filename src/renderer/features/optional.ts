@@ -223,14 +223,19 @@ export const tasksFeature: FeatureDef = {
     'The agent\'s task list above the input: the agent creates it for work of several steps and checks steps off as it goes; subagents work on the same list. Kept in the data folder, one file per session.'),
   apply(ctx) {
     const lists = viewState(() => signal<Task[]>([]));
+    /** `fetched`: the file was asked for; `evented`: an event set the list, so a later file read is older. */
+    const state = viewState(() => ({ fetched: false, evented: false }));
     ctx.provide('tasks', { of: lists });
     ctx.on('pi/event', ({ view, event }) => {
-      if (event.type === 'tasks') lists(view).value = event.tasks;
+      if (event.type !== 'tasks') return;
+      state(view).evented = true;
+      lists(view).value = event.tasks;
     });
-    // The file has the list of a session that is not running, and of one opened in a reloaded window.
+    // Once per view, from the file (a session that is not running, a reloaded window); events keep it current after that.
     ctx.on('session/activated', ({ view }) => {
-      if (!view.id) return;
-      void call('tasks.list', { sessionId: view.id }).then((r) => { if (r.ok) lists(view).value = r.value; });
+      if (!view.id || state(view).fetched) return;
+      state(view).fetched = true;
+      void call('tasks.list', { sessionId: view.id }).then((r) => { if (r.ok && !state(view).evented) lists(view).value = r.value; });
     });
     ctx.register('ui.composer', 'tasks', { place: 'above', component: TaskListSlot });
     for (const tool of TASK_TOOLS) ctx.register('ui.items', `tool:${tool}`, TaskCallView);
