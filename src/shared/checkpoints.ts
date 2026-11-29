@@ -2,12 +2,14 @@
  * Protocol between the checkpoints pi extension (pi-extensions/checkpoints.ts) and the main process.
  *
  * - The extension snapshots a file before `write`/`edit` and, after the tool ran, appends one
- *   `nc-checkpoint` custom entry per changed file (`CheckpointRecord`). Old content lives in a blob
- *   store: `<NULLCODE_CHECKPOINT_DIR>/<store session id>/<sha256>`; entries keep the store id, so
- *   forks and clones (which copy entries) still find the blobs of their parent.
+ *   `nc-checkpoint` custom entry per changed file (`CheckpointRecord`). Old content lives as blobs
+ *   in `checkpoints/<sha256>` of the session's data folder (src/shared/session-data.ts); entries
+ *   keep the id of that session (`store`), so forks and clones (which copy entries) find the blobs
+ *   of their parent while it exists.
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-checkpoints <nonce>` lists, `/nc-revert <nonce> <base64url JSON RevertRequest>` reverts.
  */
+import { SESSION_DIR_ID, sessionDataDir } from './session-data.ts';
 
 /** Custom entry type of a recorded change. */
 export const CHECKPOINT_ENTRY = 'nc-checkpoint';
@@ -17,23 +19,28 @@ export const REVERT_ENTRY = 'nc-revert';
 export const LIST_COMMAND = 'nc-checkpoints';
 /** Command that reverts the last change of one file. */
 export const REVERT_COMMAND = 'nc-revert';
-/** Environment variable naming the blob store root (`<userData>/checkpoints`). */
-export const CHECKPOINT_DIR_ENV = 'NULLCODE_CHECKPOINT_DIR';
 /** Files larger than this are recorded without content and cannot be reverted. */
 export const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 /** A blob name: the sha256 hex of its content. */
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
-/** A blob store directory name (a session id; never `.`, `..` or a path). */
-export const STORE_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+/**
+ * Path of a blob.
+ * @param sessionsDir `<userData>/sessions`.
+ * @param store Id of the session that stored it; throws for anything else.
+ * @param hash sha256 hex of the content.
+ */
+export function blobFile(sessionsDir: string, store: string, hash: string): string {
+  return `${sessionDataDir(sessionsDir, store)}/checkpoints/${hash}`;
+}
 
 /**
- * Where a record's old content lives in the blob store, after checking both names, since records
- * come from session files.
+ * Where a record's old content lives, after checking both names, since records come from session files.
+ * @param sessionsDir `<userData>/sessions`.
  * @param record `store` and `before` of a checkpoint.
- * @returns `[storeDir, blobName]` relative to the store root, or null when there is no valid blob reference.
+ * @returns The blob's path, or null when there is no valid blob reference.
  */
-export function blobRef(record: Pick<CheckpointRecord, 'store' | 'before'>): [string, string] | null {
-  return record.before && SHA256_HEX.test(record.before) && STORE_ID.test(record.store) ? [record.store, record.before] : null;
+export function blobPath(sessionsDir: string, record: Pick<CheckpointRecord, 'store' | 'before'>): string | null {
+  return record.before && SHA256_HEX.test(record.before) && SESSION_DIR_ID.test(record.store) ? blobFile(sessionsDir, record.store, record.before) : null;
 }
 
 /** Data of one `nc-checkpoint` entry. */

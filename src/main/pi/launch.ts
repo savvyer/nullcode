@@ -4,8 +4,8 @@
  */
 import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
-import { CHECKPOINT_DIR_ENV } from '../../shared/checkpoints.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
+import { SESSIONS_DIR_ENV } from '../../shared/session-data.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** A pi model and effort. */
@@ -22,8 +22,10 @@ export interface LaunchSpec {
   /** Resume this file (`--session`), or start a new session with a fixed id (`--session-id`, used to restart an unsaved session), or a fresh one. */
   session: { file: string } | { id: string } | null;
   /**
-   * Passed as `--session-dir` on every spawn (`piSessionDir`). It outranks the `sessionDir` setting
-   * that pi reads from the project's `.pi/settings.json` before trust is decided.
+   * `<userData>/sessions`, passed as `--session-dir` on every spawn, so every session of every
+   * project lands flat in it, forks and clones too (pi writes them next to the current file). It
+   * outranks the `sessionDir` setting that pi reads from the project's `.pi/settings.json` before
+   * trust is decided.
    */
   sessionDir: string;
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
@@ -57,30 +59,14 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   return args;
 }
 
-/**
- * The session directory pi uses when nothing overrides it, so pinned sessions keep pi's layout
- * (`<agentDir>/sessions/--<cwd>--/`, scanned by src/main/sessions/session-index.ts). A resumed file
- * keeps its own folder, as `SessionManager.open` does without a session dir; otherwise the folder
- * is derived from the cwd as `getDefaultSessionDirPath` in pi's core/session-manager.js does.
- * @param agentDir pi agent dir.
- * @param cwd pi's working directory as pi sees it (`process.cwd()`: the realpath).
- * @param sessionFile The session file being resumed, if any.
- * @returns Absolute session directory.
- */
-export function piSessionDir(agentDir: string, cwd: string, sessionFile?: string): string {
-  if (sessionFile) return path.dirname(path.resolve(sessionFile));
-  const encoded = `--${path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
-  return path.join(path.resolve(agentDir), 'sessions', encoded);
-}
-
 /** Inputs of the child environment. */
 export interface EnvInput {
   /** The parent's environment (copied, then filtered). */
   base: NodeJS.ProcessEnv;
   /** pi agent dir (`<userData>/pi`). */
   agentDir: string;
-  /** Checkpoint blob store root. */
-  checkpointDir: string;
+  /** `<userData>/sessions`, for the extensions' per-session data (src/shared/session-data.ts). */
+  sessionsDir: string;
   /** Bundled fd/rg directory, put first on PATH; null when not available. */
   binDir: string | null;
   /** Provider env vars from the secret store (e.g. `{ OPENCODE_API_KEY: '...' }`); they win over `base`. */
@@ -152,7 +138,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_OFFLINE'] = '1';
   env['PI_SKIP_VERSION_CHECK'] = '1';
   env['PI_TELEMETRY'] = '0';
-  env[CHECKPOINT_DIR_ENV] = input.checkpointDir;
+  env[SESSIONS_DIR_ENV] = input.sessionsDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {

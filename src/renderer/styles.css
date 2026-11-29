@@ -159,6 +159,22 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 
 /* composer */
 .composer-wrap { padding: 0 max(16px, 3vw) 12px; }
+/* Task list above the input (src/renderer/ui/tasks.ts). */
+.tasks { max-width: 780px; margin: 0 auto 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; }
+.tasks-h { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
+.tasks-h:hover { color: var(--fg); }
+.tasks-l { list-style: none; margin: 4px 0 2px; padding: 0; max-height: 180px; overflow-y: auto; }
+.task { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
+.task-st { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.task-o { width: 9px; height: 9px; border: 1.5px solid var(--faint); border-radius: 50%; }
+.task-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-w { color: var(--faint); font-size: 12px; flex: none; }
+.task.completed { color: var(--faint); }
+.task.completed .task-s { text-decoration: line-through; }
+.task.completed .task-st { color: var(--ok); }
+.task.in_progress .task-s { color: var(--fg); font-weight: 500; }
+.tool.task-call { border: 0; background: none; }
+.tool.task-call .tool-h { padding: 2px 12px; color: var(--muted); font-size: 13px; }
 .composer { position: relative; max-width: 780px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); padding: 10px 10px 8px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 .composer:focus-within { border-color: var(--faint); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 24px; max-height: 200px; padding: 2px 0; line-height: 1.5; }

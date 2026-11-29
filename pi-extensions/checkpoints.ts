@@ -15,8 +15,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathKey, writeFileAtomic } from '../src/main/fs-util.ts';
 import {
-  blobRef,
-  CHECKPOINT_DIR_ENV,
+  blobFile,
+  blobPath,
   CHECKPOINT_ENTRY,
   LIST_COMMAND,
   MAX_SNAPSHOT_BYTES,
@@ -31,6 +31,7 @@ import {
 } from '../src/shared/checkpoints.ts';
 import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
+import { SESSIONS_DIR_ENV } from '../src/shared/session-data.ts';
 
 /** Snapshot taken in `tool_call`, completed into a record in `tool_result`. */
 interface Pending {
@@ -103,7 +104,7 @@ async function currentHash(file: string): Promise<string | null | undefined> {
 /** Writes a blob once, atomically. */
 async function storeBlob(root: string, store: string, data: Buffer): Promise<string> {
   const hash = sha256(data);
-  const target = path.join(root, store, hash);
+  const target = blobFile(root, store, hash);
   try {
     await stat(target);
     return hash;
@@ -170,9 +171,13 @@ async function revert(root: string, ctx: ExtensionContext, request: { path: stri
   let restored: 'written' | 'deleted';
   try {
     if (target.existed && target.before) {
-      const ref = blobRef(target);
-      if (!ref) return failure('io', 'malformed checkpoint record');
-      const data = await readFile(path.join(root, ...ref));
+      const blob = blobPath(root, target);
+      if (!blob) return failure('io', 'malformed checkpoint record');
+      // A branch keeps records of changes made before it branched; their blobs go with the session that made them.
+      const data = await readFile(blob).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        throw new Error(target.store === ctx.sessionManager.getSessionId() ? 'the old content is missing' : 'the old content was deleted with the session it was branched from');
+      });
       if (sha256(data) !== target.before) return failure('io', `snapshot of ${target.relPath} is corrupted`);
       await mkdir(path.dirname(target.path), { recursive: true });
       await writeFile(target.path, data);
@@ -188,9 +193,17 @@ async function revert(root: string, ctx: ExtensionContext, request: { path: stri
   return { ok: true, checkpoint: { ...target, reverted: true, latest: false }, restored };
 }
 
-/** Extension entry point. */
-export default function checkpoints(pi: ExtensionAPI): void {
-  const root = process.env[CHECKPOINT_DIR_ENV];
+/**
+ * Builds the extension.
+ * @param storeOf The session whose data folder keeps the blobs: its own, or for a subagent the
+ *   top-level session's, so deleting that session removes them.
+ */
+export function createCheckpoints(storeOf: (ctx: ExtensionContext) => string): (pi: ExtensionAPI) => void {
+  return (pi) => checkpoints(pi, storeOf);
+}
+
+function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => string): void {
+  const root = process.env[SESSIONS_DIR_ENV];
   const pending = new Map<string, Pending[]>();
 
   pi.on('tool_call', async (event, ctx) => {
@@ -198,7 +211,7 @@ export default function checkpoints(pi: ExtensionAPI): void {
     const input = event.input as { path?: unknown };
     if (typeof input.path !== 'string' || input.path === '') return;
     const file = resolveToolPath(input.path, ctx.cwd);
-    const store = ctx.sessionManager.getSessionId();
+    const store = storeOf(ctx);
     const state = await readState(file);
     const snapshot: Pending = { toolCallId: event.toolCallId, tool: event.toolName, path: file, existed: state.kind !== 'missing', before: null, size: 0, binary: false, store };
     if (event.parentToolCallId) snapshot.parentToolCallId = event.parentToolCallId;
@@ -272,7 +285,7 @@ export default function checkpoints(pi: ExtensionAPI): void {
     handler: async (args, ctx) => {
       const [nonce = '', encoded = ''] = args.trim().split(/\s+/);
       if (!NONCE.test(nonce)) return;
-      if (!root) return reply(ctx, nonce, failure('io', `${CHECKPOINT_DIR_ENV} is not set`));
+      if (!root) return reply(ctx, nonce, failure('io', `${SESSIONS_DIR_ENV} is not set`));
       if (!ctx.isIdle()) return reply(ctx, nonce, failure('busy', 'stop the agent before reverting'));
       let request: { path: string; force: boolean };
       try {
@@ -286,3 +299,6 @@ export default function checkpoints(pi: ExtensionAPI): void {
     },
   });
 }
+
+/** Extension entry point: the session's own blobs. */
+export default createCheckpoints((ctx) => ctx.sessionManager.getSessionId());

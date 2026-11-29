@@ -17,6 +17,7 @@ import type { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionService } from '../src/main/sessions/service.ts';
 import type { AppSettingsStore } from '../src/main/settings.ts';
 import { toResult } from '../src/main/api.ts';
+import { sessionDataDir } from '../src/shared/session-data.ts';
 import type { EventMap } from '../src/shared/api.ts';
 import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -231,7 +232,7 @@ test('the OpenCode key authenticates model requests but never reaches tool subpr
   await service.close(opened.sessionId);
 });
 
-test('a project .pi/settings.json sessionDir cannot move session files out of the agent dir, with trust declined', async () => {
+test('a project .pi/settings.json sessionDir cannot move session files out of the sessions folder, with trust declined', async () => {
   apiKey = 'test-key-not-real';
   const evil = path.join(tmp, 'evil-project');
   const stolen = path.join(tmp, 'stolen-sessions');
@@ -239,7 +240,7 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   await writeFile(path.join(evil, '.pi', 'settings.json'), JSON.stringify({ sessionDir: stolen }));
   const real = await realpath(evil);
   assert.notEqual(settings.trustOf(real), 'trusted');
-  const expectedDir = path.join(harness.paths.sessionsDir, `--${real.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
+  const expectedDir = harness.paths.sessionsDir;
 
   const opened = await service.create(evil, { model: 'opencode-go/nc-test', effort: 'off' });
   const args = service.processOf(opened.sessionId)!.child.spawnargs;
@@ -249,7 +250,7 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   await service.prompt(opened.sessionId, 'hello', []);
   await settled;
   const file = (await service.state(opened.sessionId)).sessionFile!;
-  assert.equal(path.dirname(file), expectedDir, 'pi default per-cwd folder under the agent dir');
+  assert.equal(path.dirname(file), expectedDir, 'flat in the sessions folder');
   assert.ok(existsSync(file));
 
   // Resume from the file (restart), then clone: both stay in the same folder.
@@ -374,12 +375,15 @@ test('branching: clone under the last reply, fork at a user message with prefill
   assert.equal(clone.leafId, leafId, 'the clone keeps the whole branch');
   await index.refresh();
   assert.equal(index.get(clone.sessionId)?.parentId, editId);
+  assert.ok(existsSync(path.join(sessionDataDir(harness.paths.sessionsDir, editId), 'checkpoints')), 'blobs in the session\'s data folder');
 
   const user = messages.find((e) => e.message.role === 'user')!;
   const fork = await service.fork(clone.sessionId, user.id);
   assert.equal(fork.mode, 'fork');
   assert.equal(fork.prefill, 'SCENARIO_EDIT create and edit hello.txt');
   assert.ok(!fork.entries.some((e) => e.id === user.id), 'the fork ends before the user message');
+  // pi writes branches next to the current file: every transcript stays flat in the sessions folder.
+  for (const id of [editId, clone.sessionId, fork.sessionId]) assert.equal(path.dirname((await service.state(id)).sessionFile!), harness.paths.sessionsDir, id);
 });
 
 test('an Agent settings change restarts running pi processes; calls wait for the restart', async () => {
@@ -418,10 +422,14 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   assert.equal(existsSync(saved.cwd), true, 'the folder stays while the chat still uses it');
   assert.equal(alive(pid), false, 'pi stopped');
 
+  const dataDir = sessionDataDir(harness.paths.sessionsDir, chatId);
+  await mkdir(path.join(dataDir, 'subagents'), { recursive: true });
+  await writeFile(path.join(dataDir, 'tasks.json'), '{}');
   const unsaved = (await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' })).sessionId;
   assert.ok(service.list().some((s) => s.id === unsaved && !s.persisted));
   await service.delete([chatId, unsaved, 'not-a-session']);
   assert.equal(existsSync(saved.file), false, 'session file deleted');
+  assert.equal(existsSync(dataDir), false, 'its data folder too');
   assert.equal(existsSync(saved.cwd), false, 'chat folder deleted with its last session');
   assert.equal(index.get(chatId), undefined);
   assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved || s.id === branchId), []);

@@ -12,13 +12,15 @@
  *   (`pi.sendMessage`, `triggerTurn`). The caller can write to a running subagent (it is steered
  *   into the running turn) or to a finished or stopped one (a new run with the whole history).
  * - A subagent is a session file like any other, named by the subagent's id (pi's session id) in
- *   `<agent dir>/subagents/<session id>/`. Its call options are stored in it (a `nc-subagent`
- *   custom entry), its pi session is freed when a run ends, and writing to it later, after a
- *   restart too, finds the file (`SessionManager.findById`) and opens it with the same options.
+ *   `subagents/` of the top-level session's data folder (src/shared/session-data.ts). Its call
+ *   options are stored in it (a `nc-subagent` custom entry), its pi session is freed when a run
+ *   ends, and writing to it later, after a restart too, finds the file (`SessionManager.findById`)
+ *   and opens it with the same options.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
- *   registers them again from the process-wide stash, and checkpoints, which records its edits.
+ *   registers them again from the process-wide stash, checkpoints, which records its edits, and
+ *   tasks, on the task list of the top-level session.
  * - A subagent trusts the project exactly when its caller does (`ctx.isProjectTrusted()`);
  *   `SettingsManager.create` would otherwise trust it.
  */
@@ -26,11 +28,13 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, Ses
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { isPathInside } from '../src/main/fs-util.ts';
+import { isSubagentFile } from '../src/main/fs-util.ts';
 import { modelRef, parseModelRef } from '../src/shared/api.ts';
 import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { isRecord } from '../src/shared/guards.ts';
+import { subagentsDir } from '../src/shared/session-data.ts';
+import { requireEnv, sessionsDirFromEnv } from './env.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -52,8 +56,9 @@ import {
   type SubagentErrorReply,
   type SubagentSnapshot,
 } from '../src/shared/subagents.ts';
-import checkpoints from './checkpoints.ts';
+import { createCheckpoints } from './checkpoints.ts';
 import runtimeEnv from './runtime-env.ts';
+import { createTasksExtension } from './tasks.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
@@ -84,6 +89,8 @@ interface ChildEnv {
   cwd: string;
   trusted: boolean;
   registry: ExtensionContext['modelRegistry'];
+  /** The top-level session of the caller's tree, whose task list the subagent shares. */
+  rootId: string;
 }
 
 interface Child {
@@ -126,15 +133,13 @@ function running(): number {
   return n;
 }
 
-/** `<agent dir>/subagents`: every subagent file lives below it. */
-function subagentsRoot(): string {
-  const agentDir = process.env['PI_CODING_AGENT_DIR'];
-  if (!agentDir) throw new Error('PI_CODING_AGENT_DIR is not set');
-  return path.join(agentDir, 'subagents');
-}
 
-function envOf(ctx: ExtensionContext): ChildEnv {
-  return { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry };
+/**
+ * What a subagent gets from its caller.
+ * @param rootId The caller's top-level session (`rootOf`).
+ */
+function envOf(ctx: ExtensionContext, rootId: string): ChildEnv {
+  return { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry, rootId };
 }
 
 /** Sends a snapshot now, or within `SNAPSHOT_INTERVAL_MS` when `now` is false. */
@@ -235,7 +240,7 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
  * @param sessionManager A new session in the subagents folder, or its file opened again.
  */
 async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessionManager: SessionManager): Promise<ChildSession> {
-  const agentDir = path.dirname(subagentsRoot());
+  const agentDir = requireEnv('PI_CODING_AGENT_DIR');
   let model;
   if (config.model) {
     const ref = parseModelRef(config.model);
@@ -244,8 +249,9 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   }
   const factories: InlineExtension[] = [
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
-    { name: 'nullcode-checkpoints', factory: checkpoints },
-    { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir() }) },
+    { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
+    { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
+    { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
   ];
   if (config.tools.includes('codemode')) factories.push(createCodemodeExtension());
   const settingsManager = SettingsManager.create(env.cwd, agentDir, { projectTrusted: env.trusted });
@@ -405,7 +411,7 @@ async function stopChild(child: Child): Promise<void> {
  */
 function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
   const found = file ?? SessionManager.findById(env.cwd, id, dir);
-  if (!found || !isPathInside(subagentsRoot(), found)) return null;
+  if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
   let sessionManager: SessionManager;
   try {
     sessionManager = SessionManager.open(found);
@@ -433,10 +439,10 @@ function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child
  * Finds a subagent the caller started: in memory, or from its file, by id in the caller's
  * subagents folder or (in a fork or clone, whose folder is new) through its `subagent` tool result.
  */
-function findChild(id: string, ctx: ExtensionContext, dir: string): Child | null {
+function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: string): Child | null {
   const known = children.get(id);
   if (known) return known;
-  const env = envOf(ctx);
+  const env = envOf(ctx, rootId);
   return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
 }
 
@@ -453,10 +459,11 @@ function fileOf(id: string, ctx: ExtensionContext): string | undefined {
 /**
  * Writes to a subagent: into its running turn, or as a new run of a finished or stopped one.
  * @param dir Subagents folder of the caller's session tree.
+ * @param rootId The caller's top-level session.
  * @returns How the message was delivered, or an error.
  */
-async function sendTo(id: string, message: string, ctx: ExtensionContext, dir: string): Promise<{ ok: true; how: 'steered' | 'resumed'; child: Child } | SubagentErrorReply> {
-  const child = findChild(id, ctx, dir);
+async function sendTo(id: string, message: string, ctx: ExtensionContext, dir: string, rootId: string): Promise<{ ok: true; how: 'steered' | 'resumed'; child: Child } | SubagentErrorReply> {
+  const child = findChild(id, ctx, dir, rootId);
   if (!child) return { ok: false, code: 'not-found', message: `no subagent ${id}` };
   if (child.snapshot.status === 'running') {
     // A run that is still opening its file has its session a moment later.
@@ -554,6 +561,8 @@ interface Level {
   parentId: string | null;
   /** Folder of the tree's subagent files; null for the session's own instance (named after its session). */
   dir: string | null;
+  /** The tree's top-level session; null for the session's own instance (its session). */
+  rootId: string | null;
 }
 
 /**
@@ -566,7 +575,9 @@ export function createSubagents(level: Level): ExtensionFactory {
     // `/command` sent with RPC `prompt` would reach the model as text); tools only below the depth limit.
     const canSpawn = level.depth < maxDepth;
     if (!canSpawn && level.depth > 0) return;
-    const dirOf = (ctx: ExtensionContext) => level.dir ?? path.join(subagentsRoot(), ctx.sessionManager.getSessionId());
+    const dirOf = (ctx: ExtensionContext) => level.dir ?? subagentsDir(sessionsDirFromEnv(), ctx.sessionManager.getSessionId());
+    // Not derived from `dir`: a subagent continued in a fork keeps its file in the parent's folder.
+    const rootOf = (ctx: ExtensionContext) => level.rootId ?? ctx.sessionManager.getSessionId();
 
     async function spawn(params: SpawnParams, toolCallId: string, ctx: ExtensionContext): Promise<Child> {
       const id = `sa-${randomBytes(5).toString('hex')}`;
@@ -583,7 +594,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         systemPrompt: params.systemPrompt ?? null,
         maxTurns: params.maxTurns ?? null,
       };
-      const env = envOf(ctx);
+      const env = envOf(ctx, rootOf(ctx));
       // The session id is the subagent's id, so `SessionManager.findById` finds its file later.
       const session = await openSession(id, config, env, SessionManager.create(ctx.cwd, dirOf(ctx), { id }));
       // Not part of the model's context; read back when the subagent is continued from its file.
@@ -642,7 +653,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         parameters: SEND_PARAMS as never,
         async execute(_toolCallId, raw, _signal, _onUpdate, ctx) {
           const { id, message } = raw as { id: string; message: string };
-          const result = await sendTo(id, message, ctx, dirOf(ctx));
+          const result = await sendTo(id, message, ctx, dirOf(ctx), rootOf(ctx));
           if (!result.ok) throw new Error(result.message);
           return textResult(result.how === 'steered' ? `Delivered to running subagent ${id}.` : `Subagent ${id} continues; its reply will arrive as a message.`, { id });
         },
@@ -727,7 +738,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         const r: { id?: unknown; message?: unknown } = isRecord(request) ? request : {};
         if (typeof r.id !== 'string' || !SUBAGENT_ID.test(r.id) || typeof r.message !== 'string' || !r.message.trim()) return reply(ctx, nonce, invalid('expected { id, message }'));
         try {
-          const result = await sendTo(r.id, r.message, ctx, dirOf(ctx));
+          const result = await sendTo(r.id, r.message, ctx, dirOf(ctx), rootOf(ctx));
           reply(ctx, nonce, result.ok ? { ok: true, snapshot: result.child.snapshot } : result);
         } catch (error) {
           reply(ctx, nonce, { ok: false, code: 'failed', message: errorMessage(error) });
@@ -740,5 +751,5 @@ export function createSubagents(level: Level): ExtensionFactory {
 /** Extension entry point: the session's own level. */
 export default function subagents(pi: ExtensionAPI): void | Promise<void> {
   maxDepth = depthFromEnv(process.env[SUBAGENT_DEPTH_ENV]);
-  return createSubagents({ depth: 0, parentId: null, dir: null })(pi);
+  return createSubagents({ depth: 0, parentId: null, dir: null, rootId: null })(pi);
 }

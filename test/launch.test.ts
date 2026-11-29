@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPiArgs, buildPiEnv, piRuntime, piSessionDir, type LaunchSpec } from '../src/main/pi/launch.ts';
+import { buildPiArgs, buildPiEnv, piRuntime, type LaunchSpec } from '../src/main/pi/launch.ts';
 import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
@@ -15,7 +13,7 @@ const base: LaunchSpec = {
   cwd: '/p',
   model: { provider: 'opencode-go', id: 'kimi-k3.1-pro', level: 'high' },
   session: null,
-  sessionDir: '/u/pi/sessions/--p--',
+  sessionDir: '/u/sessions',
   trust: 'none',
   codemode: true,
   extensions: ['/app/out/pi-extensions/runtime-env.js', '/app/out/pi-extensions/checkpoints.js'],
@@ -24,7 +22,7 @@ const base: LaunchSpec = {
 test('project sessions load only codemode and our extensions', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
-    '--session-dir', '/u/pi/sessions/--p--',
+    '--session-dir', '/u/sessions',
     '--no-extensions',
     '-e', 'builtin:codemode', '--tools', '+codemode',
     '-e', '/app/out/pi-extensions/runtime-env.js',
@@ -34,7 +32,7 @@ test('project sessions load only codemode and our extensions', () => {
 
 test('resume, fixed id, trust and codemode off', () => {
   const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve', codemode: false });
-  assert.deepEqual(resumed.slice(0, 6), ['--model', 'opencode-go/kimi-k3.1-pro:high', '--session-dir', '/u/pi/sessions/--p--', '--session', '/s/a.jsonl']);
+  assert.deepEqual(resumed.slice(0, 6), ['--model', 'opencode-go/kimi-k3.1-pro:high', '--session-dir', '/u/sessions', '--session', '/s/a.jsonl']);
   assert.ok(!resumed.includes('builtin:codemode'));
   assert.equal(resumed.at(-1), '--approve');
   const fixed = buildPiArgs({ ...base, session: { id: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, trust: 'deny' });
@@ -53,22 +51,8 @@ test('folderless chats get no tools, skills, context files or codemode', () => {
 });
 
 test('chats also pin the session dir', () => {
-  const args = buildPiArgs({ ...base, kind: 'chat', sessionDir: '/u/pi/sessions/--c--' });
-  assert.equal(args[args.indexOf('--session-dir') + 1], '/u/pi/sessions/--c--');
-});
-
-test('the pinned session dir is the folder pi itself uses by default', async () => {
-  const { getDefaultSessionDir } = (await import(pathToFileURL(path.join(PI_DIST, 'core', 'session-manager.js')).href)) as { getDefaultSessionDir: (cwd: string, agentDir: string) => string };
-  const agentDir = await mkdtemp(path.join(os.tmpdir(), 'nullcode-sessiondir-'));
-  try {
-    for (const cwd of ['/Users/me/proj', '/tmp/a b/c-d', '/', path.join(agentDir, 'x')]) {
-      assert.equal(piSessionDir(agentDir, cwd), getDefaultSessionDir(cwd, agentDir), cwd);
-    }
-  } finally {
-    await rm(agentDir, { recursive: true, force: true });
-  }
-  // A resumed file keeps its folder, as pi's SessionManager.open does without a session dir.
-  assert.equal(piSessionDir('/u/pi', '/elsewhere', '/u/pi/sessions/--p--/x.jsonl'), path.resolve('/u/pi/sessions/--p--'));
+  const args = buildPiArgs({ ...base, kind: 'chat', sessionDir: '/u/sessions' });
+  assert.equal(args[args.indexOf('--session-dir') + 1], '/u/sessions');
 });
 
 test('keys handed to pi as literal config values resolve to themselves', async () => {
@@ -81,7 +65,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   const env = buildPiEnv({
     base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell' },
     agentDir: '/u/pi',
-    checkpointDir: '/u/checkpoints',
+    sessionsDir: '/u/sessions',
     binDir: '/app/bin/darwin-arm64',
     apiKeys: { OPENCODE_API_KEY: 'saved-key' },
     platform: 'darwin',
@@ -95,7 +79,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['NULLCODE_SMOKE'], undefined);
   assert.equal(env['ELECTRON_ENABLE_LOGGING'], undefined);
   assert.equal(env['ELECTRON_RUN_AS_NODE'], '1');
-  assert.equal(env['NULLCODE_CHECKPOINT_DIR'], '/u/checkpoints');
+  assert.equal(env['NULLCODE_SESSIONS_DIR'], '/u/sessions');
   assert.equal(env['NULLCODE_SUBAGENT_DEPTH'], '2');
   assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
   assert.equal(env['KIMI_API_KEY'], undefined, 'a key from the shell never reaches pi');
@@ -104,7 +88,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
 });
 
 test('Windows keeps the Path spelling and uses ;', () => {
-  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', checkpointDir: 'c', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32', subagentDepth: 1 });
+  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', sessionsDir: 's', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32', subagentDepth: 1 });
   assert.equal(env['Path'], 'C:\\app\\bin;C:\\Windows');
   assert.equal(env['PATH'], undefined);
 });

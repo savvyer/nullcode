@@ -69,6 +69,7 @@ export const CALL_NAMES = [
   'subagents.stop',
   'subagents.send',
   'subagents.entries',
+  'tasks.list',
 ] as const satisfies readonly CallName[];
 
 /** Compile-time check that `CALL_NAMES` lists every `CallMap` key. */

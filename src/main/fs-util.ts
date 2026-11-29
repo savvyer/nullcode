@@ -2,6 +2,7 @@
  * Small filesystem helpers shared by the main-process stores (no `electron` import).
  */
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -19,6 +20,24 @@ export async function writeFileAtomic(file: string, data: string | Uint8Array, m
     await rename(temp, file);
   } catch (error) {
     await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * `writeFileAtomic` without yielding, for a read-modify-write that nothing in the process may interleave with.
+ * @param file Target path; parent directories are created.
+ * @param data Content.
+ * @param mode File mode for new files.
+ */
+export function writeFileAtomicSync(file: string, data: string, mode = 0o600): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, data, { mode });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
     throw error;
   }
 }
@@ -68,4 +87,15 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
   const c = pathKey(child, platform);
   if (c === p) return true;
   return c.startsWith(p.endsWith(api.sep) ? p : p + api.sep);
+}
+
+/**
+ * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
+ * (`subagentsDir`, src/shared/session-data.ts).
+ * @param sessionsDir `<userData>/sessions`.
+ * @param file Path to check.
+ */
+export function isSubagentFile(sessionsDir: string, file: string): boolean {
+  const dir = path.dirname(path.resolve(file));
+  return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && pathKey(path.dirname(path.dirname(dir))) === pathKey(sessionsDir);
 }

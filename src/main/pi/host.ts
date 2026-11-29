@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
 import { isSnapshot, SUBAGENT_CHANNEL, type SubagentStatus } from '../../shared/subagents.ts';
+import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import type { PiEvent, PiState } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { LineDecoder } from './jsonl.ts';
@@ -309,6 +310,8 @@ export class PiHost extends Emitter<HostEvents> {
         if (pushed.channel === SUBAGENT_CHANNEL && isSnapshot(pushed.value)) {
           proc.subagents.set(pushed.value.id, pushed.value.status);
           this.emit('event', { process: proc, event: { type: 'subagent', snapshot: pushed.value } });
+        } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
+          this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
         }
         return;
       }

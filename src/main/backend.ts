@@ -96,7 +96,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
   const paths = dataPaths(await realpath(app.getPath('userData')));
-  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.checkpointsDir].map((dir) => mkdir(dir, { recursive: true })));
+  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir].map((dir) => mkdir(dir, { recursive: true })));
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });
   const exe = process.platform === 'win32' ? '.exe' : '';
@@ -144,8 +144,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
     platform: process.platform,
   });
   await sessions.syncPiSettings();
-  const checkpoints = new CheckpointService(paths.checkpointsDir, (id) => sessions.ensure(id));
-  const subagents = new SubagentService(paths.subagentsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
+  const checkpoints = new CheckpointService(paths.sessionsDir, (id) => sessions.ensure(id));
+  const subagents = new SubagentService(paths.sessionsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
@@ -172,6 +172,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     subagents,
+    sessionsDir: paths.sessionsDir,
     systemInfo,
     pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),

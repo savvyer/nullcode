@@ -1,7 +1,7 @@
 /**
  * Main-process side of subagents (protocol in src/shared/subagents.ts): the card's list, stop and
  * write calls go to the subagents extension of the session's running process; a subagent's
- * transcript is read from its session file, which lives under `<agent dir>/subagents/`.
+ * transcript is read from its session file in `subagents/` of the session's data folder.
  *
  * A session without a running process has no running subagents: listing returns nothing and stop
  * fails with `not-found`. Writing to a subagent starts the session's pi, which continues the
@@ -12,7 +12,7 @@ import { AppFailure, type AppErrorCode } from '../shared/errors.ts';
 import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { SessionEntry } from '../shared/pi-types.ts';
 import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
-import { isPathInside } from './fs-util.ts';
+import { isSubagentFile } from './fs-util.ts';
 import type { PiProcess } from './pi/host.ts';
 import { readLines, record } from './sessions/parse.ts';
 import { unwrap } from './sessions/service.ts';
@@ -31,7 +31,7 @@ export class SubagentService {
   readonly #ensure: (sessionId: string) => Promise<PiProcess>;
 
   /**
-   * @param root `<agent dir>/subagents`.
+   * @param root `<userData>/sessions`; subagent files are `<root>/<session id>/subagents/*.jsonl`.
    * @param processOf The session's running process, if any (never starts one).
    * @param ensure The session's process, started if needed.
    */
@@ -43,9 +43,8 @@ export class SubagentService {
 
   /** The resolved path of a subagent session file; throws for any other path. */
   #subagentFile(file: string): string {
-    const resolved = path.resolve(file);
-    if (!resolved.endsWith('.jsonl') || !isPathInside(this.#root, resolved)) throw new AppFailure('invalid-argument', 'not a subagent session file');
-    return resolved;
+    if (!isSubagentFile(this.#root, file)) throw new AppFailure('invalid-argument', 'not a subagent session file');
+    return path.resolve(file);
   }
 
   async #call<T extends { ok: true }>(proc: PiProcess, command: string, args: string[] = []): Promise<T> {
