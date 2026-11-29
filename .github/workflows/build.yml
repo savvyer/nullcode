@@ -135,11 +135,17 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
 
   # One stable status for the whole matrix: fails unless every target passed (also after a failed build).
+  # On a draft it fails rather than skips: GitHub counts a skipped required check as passed, and the
+  # draft run's result stays the latest `ci` until the ready run's builds finish, so a skip would let
+  # auto-merge land the PR before CI.
   ci:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() }}
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      - name: Not a draft
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: echo "::error::Draft pull request; the builds run once it is ready for review." && exit 1
       - name: Every target passed
         run: test "${{ needs.build.result }}" = success
 
