@@ -3,9 +3,10 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { text as readBody } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
-import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, wrapUntrusted } from '../pi-extensions/web.ts';
-import { unwrapWeb } from '../src/shared/web.ts';
+import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS } from '../pi-extensions/web.ts';
+import { unwrapWeb, wrapUntrusted } from '../src/shared/web.ts';
 
 type Tool = { name: string; execute: (id: string, args: unknown, signal?: AbortSignal) => Promise<{ content: Array<{ text: string }> }> };
 type Reply = { status?: number; type?: string; body: string; headers?: Record<string, string> };
@@ -16,14 +17,10 @@ let reply: Reply;
 const requests: Array<{ headers: http.IncomingHttpHeaders; body: any }> = [];
 
 before(async () => {
-  server = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (c) => (raw += c));
-    req.on('end', () => {
-      requests.push({ headers: req.headers, body: JSON.parse(raw) });
-      res.writeHead(reply.status ?? 200, { 'content-type': reply.type ?? 'text/event-stream', ...reply.headers });
-      res.end(reply.body);
-    });
+  server = http.createServer(async (req, res) => {
+    requests.push({ headers: req.headers, body: JSON.parse(await readBody(req)) });
+    res.writeHead(reply.status ?? 200, { 'content-type': reply.type ?? 'text/event-stream', ...reply.headers });
+    res.end(reply.body);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
@@ -35,7 +32,7 @@ const ok = (text: string): Reply => sse({ jsonrpc: '2.0', id: 1, result: { conte
 
 function tools(enabled = true): Map<string, Tool> {
   const map = new Map<string, Tool>();
-  createWeb({ endpoint, enabled: () => enabled })({ registerTool: (t: Tool) => map.set(t.name, t) } as unknown as ExtensionAPI);
+  createWeb({ endpoint, enabled })({ registerTool: (t: Tool) => map.set(t.name, t) } as unknown as ExtensionAPI);
   return map;
 }
 
@@ -101,8 +98,11 @@ test('the turn signal cancels a call', async () => {
   await assert.rejects(tools().get('web_search')!.execute('1', { query: 'q' }, controller.signal), { name: 'AbortError' });
 });
 
-test('wrapped output is capped and its tag is unguessable', () => {
-  const big = wrapUntrusted('a'.repeat(MAX_OUTPUT_CHARS + 10));
-  assert.match(big, /\[truncated at 100000 characters\]\n<\/web-content-[0-9a-f]+>$/);
+test('output is capped, and the wrapper tag is unguessable', async () => {
+  reply = ok('a'.repeat(MAX_OUTPUT_CHARS + 10));
+  const big = (await tools().get('web_search')!.execute('1', { query: 'q' })).content[0]!.text;
+  assert.match(big, /\[truncated at 100000 characters\]\n<\/web-content-[0-9a-f]{12}>$/);
+  assert.equal(unwrapWeb(big).length, MAX_OUTPUT_CHARS + '\n[truncated at 100000 characters]'.length);
   assert.notEqual(wrapUntrusted('x').split('\n')[1], wrapUntrusted('x').split('\n')[1]);
+  assert.equal(unwrapWeb('plain'), 'plain');
 });

@@ -614,7 +614,7 @@ export class SessionService extends Emitter<EventMap> {
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
     if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, web: agent.webTools, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions,
+      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }
@@ -631,7 +631,7 @@ export class SessionService extends Emitter<EventMap> {
       platform: this.#d.platform,
       // Chats have no tools, so no subagents either.
       subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
-      web: spec.web,
+      web: this.#d.settings.agent().webTools,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

@@ -14,7 +14,7 @@ export interface LaunchModel { provider: string; id: string; level: ThinkingLeve
 
 /** What a pi process should run. */
 export interface LaunchSpec {
-  /** `project`: tools, skills, context files, codemode. `chat`: folderless, only the web tools when `web` is on. */
+  /** `project`: tools, skills, context files, codemode. `chat`: folderless, only the web tools. */
   kind: 'project' | 'chat';
   /** Working directory: the project folder or the chat's empty folder. */
   cwd: string;
@@ -31,8 +31,6 @@ export interface LaunchSpec {
   sessionDir: string;
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
   trust: 'approve' | 'deny' | 'none';
-  /** Web tools on (pi-extensions/web.ts reads `NULLCODE_WEB`; a chat also names them in `--tools`). */
-  web: boolean;
   /** Load pi's built-in codemode extension and tool (project sessions only). */
   codemode: boolean;
   /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
@@ -66,8 +64,9 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   // tool-search); explicit -e paths still load.
   args.push('--no-extensions');
   if (spec.kind === 'chat') {
-    // An allowlist: a chat gets no built-in tools and none of our other extensions' tools.
-    args.push('--tools', spec.web ? WEB_TOOLS.join(',') : '', '--no-skills', '--no-context-files');
+    // An allowlist: no built-in tools and none of our other extensions' tools. The web tools exist
+    // only while `NULLCODE_WEB` is 1; pi skips listed names that no tool has.
+    args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-context-files');
   } else if (spec.codemode) {
     args.push('-e', 'builtin:codemode', '--tools', '+codemode');
   }

@@ -12,7 +12,6 @@ const base: LaunchSpec = {
   kind: 'project',
   cwd: '/p',
   model: { provider: 'opencode-go', id: 'kimi-k3.1-pro', level: 'high' },
-  web: true,
   session: null,
   sessionDir: '/u/sessions',
   trust: 'none',
@@ -43,11 +42,8 @@ test('resume, fixed id, trust and codemode off', () => {
 });
 
 test('folderless chats get no tools but the web ones, no skills, context files or codemode', () => {
-  const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve', web: false });
-  const tools = args.indexOf('--tools');
-  assert.equal(args[tools + 1], '');
-  const web = buildPiArgs({ ...base, kind: 'chat', web: true });
-  assert.equal(web[web.indexOf('--tools') + 1], 'web_search,web_fetch');
+  const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve' });
+  assert.equal(args[args.indexOf('--tools') + 1], 'web_search,web_fetch');
   for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('builtin:codemode'));
   assert.ok(!args.includes('--approve'));
