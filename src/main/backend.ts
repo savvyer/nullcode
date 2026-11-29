@@ -14,6 +14,7 @@ import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
 import { CheckpointService } from './checkpoints.ts';
+import { SubagentService } from './subagents.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
@@ -143,6 +144,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   });
   await sessions.syncPiSettings();
   const checkpoints = new CheckpointService(paths.checkpointsDir, (id) => sessions.ensure(id));
+  const subagents = new SubagentService(paths.subagentsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
@@ -168,6 +170,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     catalog,
     files,
     checkpoints,
+    subagents,
     systemInfo,
     pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),

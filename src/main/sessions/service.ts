@@ -43,7 +43,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string };
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: `process.execPath` (Electron in Node mode, or node in tests). */
   nodePath: string;
@@ -88,12 +88,13 @@ interface ProcRecord {
 }
 
 /**
- * Throws `busy` while a turn runs: commands that replace the session or touch its files need an idle agent.
+ * Throws `busy` while a turn runs or a subagent works: commands that replace the session (which
+ * ends its subagents) or touch its files need an idle agent.
  * @param proc The session's process.
  * @param what What needs the idle agent, for the message.
  */
 export function requireIdle(proc: PiProcess, what: string): void {
-  if (proc.streaming) throw new AppFailure('busy', `stop the agent before ${what}`);
+  if (proc.busy) throw new AppFailure('busy', `stop the agent${proc.streaming ? '' : '\'s subagents'} before ${what}`);
 }
 
 /**
@@ -316,6 +317,9 @@ export class SessionService extends Emitter<EventMap> {
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
     const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
+    // Its subagents' transcripts go with it (pi-extensions/subagents.ts files them by session id).
+    const subagentsDir = path.join(this.#d.paths.subagentsDir, sessionId);
+    if (isPathInside(this.#d.paths.subagentsDir, subagentsDir)) await rm(subagentsDir, { recursive: true, force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
     await rm(file, { force: true });
     return { file, chatDir };
@@ -473,8 +477,9 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
-        if (proc.streaming) rec.restartPending = true;
-        else await this.#restart(proc, undefined, true).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+        // Running subagents live in the process: a restart would end them.
+        if (proc.busy) rec.restartPending = true;
+        else await this.#restartLogged(proc, true);
       }),
     );
   }
@@ -571,6 +576,8 @@ export class SessionService extends Emitter<EventMap> {
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,
+      // Chats have no tools, so no subagents either.
+      subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
@@ -598,7 +605,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.streaming || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
     }
     return out;
   }
@@ -666,6 +673,21 @@ export class SessionService extends Emitter<EventMap> {
     }
   }
 
+  /** `#restart` for callers that do not wait: a failure is logged. */
+  #restartLogged(proc: PiProcess, synced = false): Promise<unknown> {
+    return this.#restart(proc, undefined, synced).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+  }
+
+  /**
+   * Runs the restart a settings change left pending, once the process is no longer busy.
+   * @returns Whether it restarts.
+   */
+  #restartIfPending(proc: PiProcess): boolean {
+    if (proc.busy || !this.#procs.get(proc)?.restartPending) return false;
+    void this.#restartLogged(proc);
+    return true;
+  }
+
   /**
    * Replaces a process with a fresh one for the same session (optionally another model).
    * Launch flags (trust, codemode, extensions) follow the current settings.
@@ -713,16 +735,17 @@ export class SessionService extends Emitter<EventMap> {
     switch (event.type) {
       case 'agent_settled':
         void this.#refreshIndex(proc);
-        if (this.#procs.get(proc)?.restartPending) {
-          void this.#restart(proc).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
-          break;
-        }
+        if (this.#restartIfPending(proc)) break;
         void proc.refreshState();
         void this.#pushStats(proc);
         this.armIdle();
         break;
       case 'compaction_end':
         void this.#pushStats(proc);
+        break;
+      case 'subagent':
+        // The last running subagent of an idle session ended: a pending restart or the idle timer can go on.
+        if (!proc.busy && !this.#restartIfPending(proc)) this.armIdle();
         break;
       case 'session_info_changed':
         void this.#refreshIndex(proc);

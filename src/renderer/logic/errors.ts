@@ -25,7 +25,7 @@ export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
     hint: T('pi не знает эту модель или для её провайдера нет ключа. Выберите другую модель или добавьте ключ.', 'pi does not know this model or its provider has no key. Pick another model or add a key.'),
     action: 'open-keys',
   },
-  busy: { title: T('Агент занят', 'The agent is busy'), hint: T('Дождитесь конца хода или остановите его.', 'Wait for the turn to end or stop it.'), action: null },
+  busy: { title: T('Агент занят', 'The agent is busy'), hint: T('Дождитесь конца хода и работы субагентов или остановите их (субагентов — кнопкой на их карточке).', 'Wait for the turn and the subagents to finish, or stop them (a subagent with the button on its card).'), action: null },
   'pi-exited': { title: T('Процесс pi завершился', 'The pi process exited'), hint: T('История сессии сохранена. Перезапустите pi, чтобы продолжить.', 'The session history is saved. Restart pi to continue.'), action: 'restart' },
   'pi-start-failed': { title: T('Не удалось запустить pi', 'pi failed to start'), hint: null, action: 'restart' },
   'pi-error': { title: T('Ошибка pi', 'pi error'), hint: null, action: null },

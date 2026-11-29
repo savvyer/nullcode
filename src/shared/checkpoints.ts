@@ -101,27 +101,3 @@ export interface ErrorReply {
   code: 'not-found' | 'conflict' | 'not-revertible' | 'busy' | 'invalid-argument' | 'io';
   message: string;
 }
-
-/**
- * Encodes a JSON value as base64url without padding (safe as one command argument).
- * @param value Any JSON-serializable value.
- * @returns The encoded text.
- */
-export function encodeArg(value: unknown): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-/**
- * Decodes `encodeArg` output.
- * @param text base64url text.
- * @returns The parsed value; throws on malformed input.
- */
-export function decodeArg(text: string): unknown {
-  const base64 = text.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(bytes));
-}

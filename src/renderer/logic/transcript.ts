@@ -43,11 +43,13 @@ export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'comp
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
 /** A failure shown with guidance (no key, crash, provider error). */
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
+/** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
+export interface CustomItem { kind: 'custom'; id: string; customType: string; text: string; details: unknown }
 /** An extension dialog (`select`, `confirm`, `input`, `editor`) waiting for `turn.respondUi`. */
 export interface ExtUiItem { kind: 'ext-ui'; id: string; request: ExtensionUiRequest; answer: { value?: string; confirmed?: boolean; cancelled?: boolean } | null }
 
 /** Everything the transcript shows. */
-export type Item = UserItem | TextItem | ThinkingItem | ToolItem | CompactionItem | NoticeItem | ErrorItem | ExtUiItem;
+export type Item = UserItem | TextItem | ThinkingItem | ToolItem | CompactionItem | NoticeItem | ErrorItem | ExtUiItem | CustomItem;
 
 /** Transcript state of one session. */
 export interface Transcript {
@@ -236,6 +238,9 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   else if (entry.type === 'compaction') {
     const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
     items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '', live: false }];
+  } else if (entry.type === 'custom_message') {
+    const c = entry as Extract<SessionEntry, { type: 'custom_message' }>;
+    if (c.display) items = [{ kind: 'custom', id: `e:${entry.id}`, customType: c.customType, text: messageText(c.content), details: c.details }];
   } else if (sawUser && entry.type === 'model_change') {
     items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'model-change', tone: 'info', data: { model: String((entry as Extract<SessionEntry, { type: 'model_change' }>).modelId) } }];
   } else if (sawUser && entry.type === 'thinking_level_change') {
@@ -482,6 +487,10 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const message = event.message;
       if (message.role === 'toolResult') {
         f.update<ToolItem>(`t:${message.toolCallId}`, (i) => (i.status === 'done' || i.status === 'error' ? i : withResult(i, message)));
+        return;
+      }
+      if (message.role === 'custom') {
+        if (message.display) f.add((id) => ({ kind: 'custom', id, customType: message.customType, text: messageText(message.content), details: message.details }));
         return;
       }
       if (message.role !== 'assistant') return;

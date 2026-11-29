@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
+import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { modelGroups } from '../logic/models.ts';
@@ -189,7 +190,12 @@ export function AgentSettingsSection(): VNode {
         <select id="cm" class="sel" value=${p.codemode} onChange=${(e: Event) => void set({ codemode: (e.target as HTMLSelectElement).value as AgentSettings['codemode'] })}>
           <option value="on">${L('Включён', 'On')}</option><option value="only">${L('Только code mode', 'Code mode only')}</option><option value="off">${L('Выключен', 'Off')}</option></select><//>
     </section>
-    <div class="p-note">${L('Значения записываются в settings.json папки pi внутри данных приложения; изменения перезапускают процессы pi (идущий ход — после его конца).', "Values are written to settings.json in the pi folder inside the app data; changes restart the pi processes (a running turn first finishes).")}</div>
+    <section class="set-sec">
+      <h4 class="set-h">${L('Субагенты', 'Subagents')}</h4>
+      <${Field} id="sa-depth" label=${L('Глубина вложенности', 'Nesting depth')} hint=${L('0 — субагентов нет. 1 — субагенты не запускают своих. 2 и больше — столько уровней ниже основного чата.', '0: no subagents. 1: subagents cannot start their own. 2 or more: that many levels below the main chat.')}>
+        <${NumIn} id="sa-depth" value=${p.subagentDepth} min=${0} max=${MAX_SUBAGENT_DEPTH} onChange=${(v: number) => void set({ subagentDepth: v })} /><//>
+    </section>
+    <div class="p-note">${L('Значения записываются в settings.json папки pi внутри данных приложения; изменения перезапускают процессы pi (идущий ход и работающие субагенты сначала заканчивают).', "Values are written to settings.json in the pi folder inside the app data; changes restart the pi processes (a running turn and working subagents finish first).")}</div>
     <div class="row"><button class="btn" onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}</button></div>`}`;
 }
 

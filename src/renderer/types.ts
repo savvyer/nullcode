@@ -3,6 +3,7 @@
  * provide, the values of the UI registries, and the kernel's service, event and hook names
  * (declaration-merged into `ServiceMap`, `KernelEventMap` and `HookMap` of src/renderer/kernel.ts).
  */
+import type { SubagentSnapshot } from '../shared/subagents.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, PromptAttachment, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
@@ -158,6 +159,15 @@ export interface CheckpointsService {
   content(view: LiveView, checkpointId: string): Promise<Result<CheckpointContent>>;
 }
 
+/** Subagents of the sessions (service `subagents`; src/shared/subagents.ts). */
+export interface SubagentsService {
+  /** Snapshots by subagent id, all depths, as the extension last reported them. */
+  of(view: SessionView): Signal<Map<string, SubagentSnapshot>>;
+  stop(view: LiveView, id: string): Promise<void>;
+  /** Writes to a subagent from its panel (continuing it from its file if needed); false when it failed (shown as a toast). */
+  send(view: LiveView, id: string, message: string): Promise<boolean>;
+}
+
 /** Files picked from the "@" list (service `attachments`). */
 export interface AttachmentsService {
   /** Picked paths mentioned in a prompt, sent as file attachments. */
@@ -246,8 +256,10 @@ declare module './kernel.ts' {
     favorites: FavoritesService;
     settings: SettingsDialogService;
     checkpoints: CheckpointsService;
+    subagents: SubagentsService;
     attachments: AttachmentsService;
     commands: Registry<CommandDef>;
+    /** Keyed by item kind, or `tool:<name>` / `custom:<customType>` for one tool or extension message. */
     'ui.items': Registry<ComponentType<ItemProps>>;
     'ui.panels': Registry<PanelDef>;
     'ui.composer': Registry<ComposerSlot>;

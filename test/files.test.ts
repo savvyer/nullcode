@@ -152,6 +152,7 @@ test('handlers validate before touching services and only accept known projects'
     catalog: stub as never,
     files: stub as never,
     checkpoints: stub as never,
+    subagents: stub as never,
     systemInfo: () => { throw new Error('unused'); },
     pickFolder: async () => null,
     pickFiles: async () => [],

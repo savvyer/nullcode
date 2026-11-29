@@ -62,7 +62,7 @@ function toIso(value: unknown): string | null {
 }
 
 /** Parses one line; null for blank or malformed lines (an interrupted write: pi skips them too). */
-function record(line: string): Record<string, unknown> | null {
+export function record(line: string): Record<string, unknown> | null {
   if (line.trim() === '') return null;
   try {
     const value: unknown = JSON.parse(line);
@@ -84,7 +84,7 @@ function chatMessage(r: Record<string, unknown>): { role: 'user' | 'assistant'; 
  * Calls `onLine` for each complete line from byte `start`; `onLine` returns false to stop.
  * @returns The offset after the last line handed to `onLine`, and the unterminated rest (when not stopped).
  */
-async function readLines(file: string, start: number, onLine: (line: string) => boolean | void): Promise<{ offset: number; tail: string }> {
+export async function readLines(file: string, start: number, onLine: (line: string) => boolean | void): Promise<{ offset: number; tail: string }> {
   let offset = start;
   let pending: Buffer[] = [];
   let pendingBytes = 0;

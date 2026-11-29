@@ -1,0 +1,354 @@
+/**
+ * Subagents through the real pi, nullcode's host and session service, against a scripted local
+ * OpenAI server: background run and result message, the parent passing a new user message to a
+ * running subagent, the card's stop and write calls, a pending restart that waits for running
+ * subagents, nesting up to the depth setting, depth 0, and where subagent session files go.
+ *
+ * The server tells the agents apart by the first user message of a request: `SA_*` is the session,
+ * `CHILD*` a subagent, `GRAND` a subagent's subagent.
+ */
+import assert from 'node:assert/strict';
+import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { SubagentService } from '../src/main/subagents.ts';
+import { messageText } from '../src/shared/pi-types.ts';
+import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
+import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
+import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { startHarness, type Harness } from './helpers/harness.ts';
+import { tempDir } from './helpers/temp.ts';
+
+interface Req { who: 'session' | 'child' | 'grand'; tools: string[]; users: string[]; system: string; authorization: string | undefined }
+
+// Registered before `tempDir`, whose removal is also an `after` hook: hooks run in order, and on
+// Windows the folder cannot be removed while pi still has files in it open.
+after(async () => {
+  await harness?.close();
+  await server?.close();
+});
+
+const tmp = await tempDir('nullcode-subagents-');
+const requests: Req[] = [];
+let server: FakeServer;
+let harness: Harness;
+let subagents: SubagentService;
+let project = '';
+
+/** The scripted model. */
+async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
+  const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
+  const first = users[0] ?? '';
+  const who: Req['who'] = first.startsWith('GRAND') ? 'grand' : first.startsWith('CHILD') ? 'child' : 'session';
+  const system = req.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('\n');
+  requests.push({ who, tools: req.tools, users, system, authorization: req.authorization });
+  const last = req.messages.at(-1);
+  const lastText = messageText(last?.content);
+  const toolTexts = req.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
+  if (who === 'session') {
+    const started = toolTexts.map((t) => /Started subagent (sa-[a-z0-9]+)/.exec(t)?.[1]).find(Boolean);
+    if (last?.role === 'user' && lastText.startsWith('SA_BG')) out.call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_NESTBG')) out.call('subagent', { prompt: 'CHILD_NESTBG', description: 'nest bg' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
+    else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
+    else out.text(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
+  } else if (who === 'child' && first.startsWith('CHILD_HOLD')) {
+    // Holds only its first request, so a continued run answers at once.
+    if (toolTexts.length === 0 && users.length === 1) {
+      await out.hold();
+      out.call('bash', { command: 'echo hi' });
+    } else out.text(`child saw: ${users.join(' | ')}`);
+  } else if (who === 'child' && first.startsWith('CHILD_NESTBG')) {
+    if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND_HOLD task' });
+    else if (lastText.includes('<subagent_result')) out.text(`child final after ${lastText.includes('grand done') ? 'grand' : '?'}`);
+    else out.text('child waits');
+  } else if (who === 'child' && first.startsWith('CHILD_NEST')) {
+    if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND task', background: false });
+    else out.text(`child got: ${toolTexts[0]}`);
+  } else if (first.startsWith('GRAND_HOLD')) {
+    await out.hold();
+    out.text('grand done');
+  } else out.text('grand done');
+}
+
+before(async () => {
+  server = await startFakeOpenAI(answer);
+  harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
+  await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
+  subagents = new SubagentService(harness.paths.subagentsDir, (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
+  project = path.join(tmp, 'project');
+  await mkdir(project);
+});
+
+
+/** Next snapshot of a session that matches. */
+function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
+  return harness.service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'subagent' && match(p.event.snapshot), 30_000)
+    .then((p) => (p.event as { snapshot: SubagentSnapshot }).snapshot);
+}
+
+/** Waits until a condition holds (polling; for server-side state). */
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 1500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(check(), `timed out waiting for ${what}`);
+}
+
+type Msg = { role: string; content: unknown };
+const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
+/** Whether a subagent request after `since` ended with `text`. */
+const childGot = (text: string, since: number) => requests.slice(since).some((r) => r.who === 'child' && r.users.at(-1) === text);
+
+/** Kills a session's pi and waits for the crash report. */
+async function killPi(sessionId: string): Promise<void> {
+  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
+  harness.service.processOf(sessionId)!.child.kill('SIGKILL');
+  await crashed;
+}
+
+const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
+
+test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
+  const snap: SubagentSnapshot = {
+    id: 'sa-abc', parentId: null, toolCallId: 'c', depth: 1, description: 'd', background: true, status: 'running', partial: false,
+    file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, startedAt: 1, endedAt: null, error: null,
+  };
+  assert.deepEqual(parseEvent(eventMessage('subagent', snap)), { channel: 'subagent', value: snap });
+  assert.ok(isSnapshot(snap));
+  assert.equal(parseEvent('hello'), null);
+  assert.deepEqual(parseEvent('nc-ev:subagent:{bad'), { channel: 'subagent', value: undefined });
+  assert.deepEqual(parseEvent('nc-ev:../x:{}'), { channel: '', value: undefined });
+  for (const bad of [{ ...snap, id: '../x' }, { ...snap, status: 'weird' }, { ...snap, thinking: 'loud' }, { ...snap, usage: [] }, [snap]]) assert.equal(isSnapshot(bad), false);
+  assert.deepEqual([undefined, '', 'x', '-1', '0', '3', '99'].map((v) => depthFromEnv(v)), [1, 1, 1, 1, 0, 3, 5]);
+});
+
+let bgSession = '';
+let bgId = '';
+
+test('a background subagent runs with the key, without subagent tools, and the parent passes on a new user message', async () => {
+  const opened = await harness.service.create(project);
+  bgSession = opened.sessionId;
+  const running = snapshot(bgSession, (s) => s.status === 'running');
+  await harness.service.prompt(bgSession, 'SA_BG go', []);
+  const first = await running;
+  bgId = first.id;
+  assert.equal(first.depth, 1);
+  assert.equal(first.parentId, null);
+  assert.equal(first.description, 'probe');
+  assert.equal(first.background, true);
+  await until(() => server.held === 1, 'the subagent request');
+  await until(() => harness.service.status(bgSession) === 'idle', 'the session turn to end');
+
+  const child = requests.find((r) => r.who === 'child')!;
+  assert.equal(child.authorization, 'Bearer test-key', 'the key reaches the subagent from pi\'s memory');
+  assert.ok(!child.tools.some((t) => t.startsWith('subagent')), `depth 1: no subagent tools, got ${child.tools.join(',')}`);
+  const session = requests.find((r) => r.who === 'session')!;
+  assert.ok(session.tools.includes('subagent'));
+  // The system prompt lists the tools and adds the delegation rules; the subagent gets its own preamble.
+  assert.match(session.system, /- subagent: Delegate a self-contained task/);
+  assert.match(session.system, /- subagent_send: Pass new information/);
+  assert.match(session.system, /pass it with subagent_send instead of starting a new subagent/);
+  assert.match(child.system, /You are a subagent: another agent started you/);
+  assert.ok(!child.system.includes('subagent_send'), 'depth 1: no delegation rules for the subagent');
+
+  // The user writes in the main chat; the model forwards it with subagent_send.
+  await harness.service.prompt(bgSession, 'UPDATE: use port 8080', []);
+  await until(() => requests.some((r) => r.who === 'session' && r.users.at(-1)?.startsWith('UPDATE') === true) && harness.service.status(bgSession) === 'idle', 'the forward');
+  assert.ok((await assistantTexts(bgSession)).some((t) => t.startsWith('tool said: Delivered to running subagent')));
+
+  const done = snapshot(bgSession, (s) => s.id === bgId && s.status === 'idle');
+  server.release();
+  const finished = await done;
+  assert.ok(finished.turns >= 2);
+  assert.ok(finished.usage.input > 0);
+  await until(() => requests.some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result'))), 'the result message to wake the session');
+  await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
+  const texts = await assistantTexts(bgSession);
+  assert.ok(texts.some((t) => t.startsWith('GOT') && t.includes('child saw: CHILD_HOLD do the thing | UPDATE: use port 8080')), texts.join('\n'));
+});
+
+test('subagent session files stay out of the session list and are readable for the card', async () => {
+  const [listed] = await subagents.list(bgSession);
+  assert.equal(listed?.id, bgId);
+  assert.ok(listed?.file?.startsWith(path.join(harness.paths.subagentsDir, bgSession)), listed?.file ?? 'no file');
+  const { entries, next } = await subagents.entries(listed!.file!, 0);
+  assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
+  assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));
+  await harness.index.refresh();
+  // The subagent's id is its pi session id, which names its file.
+  const childSessionId = /_(sa-[0-9a-f]+)\.jsonl$/.exec(listed!.file!)?.[1];
+  assert.equal(childSessionId, bgId);
+  assert.ok(harness.service.list().some((s) => s.id === bgSession));
+  assert.ok(!harness.service.list().some((s) => s.id === childSessionId), 'the subagent session is not listed');
+  assert.deepEqual(await readdir(path.join(harness.paths.subagentsDir, bgSession)), [path.basename(listed!.file!)]);
+  await assert.rejects(subagents.entries(path.join(tmp, 'elsewhere.jsonl'), 0), /not a subagent session file/);
+});
+
+test('the card continues a finished subagent, and a stopped one too', async () => {
+  const resumed = snapshot(bgSession, (s) => s.id === bgId && s.status === 'idle');
+  const running = await subagents.send(bgSession, bgId, 'CARD follow-up');
+  assert.equal(running.status, 'running');
+  assert.ok((await resumed).turns >= 3);
+  await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
+
+  const opened = await harness.service.create(project);
+  const started = snapshot(opened.sessionId, (x) => x.status === 'running');
+  await harness.service.prompt(opened.sessionId, 'SA_STOPME go', []);
+  const { id } = await started;
+  await until(() => server.held === 1, 'the held subagent');
+  assert.equal((await subagents.stop(opened.sessionId, id)).status, 'stopped');
+  server.release();
+  const continued = snapshot(opened.sessionId, (x) => x.id === id && x.status === 'idle');
+  await subagents.send(opened.sessionId, id, 'CONTINUE after stop');
+  await continued;
+  await until(() => childGot('CONTINUE after stop', 0), 'the continued run');
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+});
+
+test('a subagent continues from its file after its pi process is gone, from the card and from the model', async () => {
+  await killPi(bgSession);
+  assert.deepEqual(await subagents.list(bgSession), [], 'nothing in memory without pi');
+
+  // The card: starts pi again, which opens the subagent's file with its stored options.
+  const before = requests.length;
+  await subagents.send(bgSession, bgId, 'AFTER restart');
+  await until(() => childGot('AFTER restart', before), 'the continued run');
+  const child = requests.slice(before).find((r) => r.who === 'child')!;
+  assert.ok(child.users.includes('CHILD_HOLD do the thing') && child.users.includes('UPDATE: use port 8080'), 'the whole history is back');
+  assert.ok(!child.tools.some((t) => t.startsWith('subagent')), 'stored options: still no subagent tools');
+  assert.match(child.system, /You are a subagent/);
+  await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('AFTER restart'))), 'the result in the session');
+
+  // The model: finds the file through its own subagent tool result.
+  await killPi(bgSession);
+  const before2 = requests.length;
+  await harness.service.prompt(bgSession, 'UPDATE: from the model after restart', []);
+  await until(() => childGot('UPDATE: from the model after restart', before2), 'the model-continued run');
+  await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before2).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the model after restart'))), 'its result in the session');
+  await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
+});
+
+test('a running subagent blocks branching, and an Agent settings change waits for it before restarting pi', async () => {
+  const proc = harness.service.processOf(bgSession)!;
+  const running = snapshot(bgSession, (s) => s.status === 'running');
+  await harness.service.prompt(bgSession, 'SA_BG again', []);
+  const second = await running;
+  await until(() => server.held === 1 && harness.service.status(bgSession) === 'idle', 'the held subagent');
+  // Replacing the session would end the subagent, so branching waits for it like for a turn.
+  const userEntry = (await harness.service.entries(bgSession)).entries.find((e) => e.type === 'message' && (e.message as { role: string }).role === 'user')!;
+  await assert.rejects(harness.service.fork(bgSession, userEntry.id), /subagents/);
+  await harness.settings.updateAgent({ subagentDepth: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(harness.service.processOf(bgSession), proc, 'not restarted while a subagent runs');
+  server.release();
+  await snapshot(bgSession, (s) => s.id === second.id && s.status === 'idle');
+  await until(() => harness.service.processOf(bgSession) !== proc && harness.service.processOf(bgSession) !== undefined, 'the restart');
+});
+
+test('with depth 2 a subagent can start one, whose own has no subagent tools', async () => {
+  const opened = await harness.service.create(project);
+  const grand = snapshot(opened.sessionId, (s) => s.depth === 2 && s.status === 'idle');
+  await harness.service.prompt(opened.sessionId, 'SA_NEST go', []);
+  const g = await grand;
+  assert.match(g.parentId ?? '', /^sa-/);
+  const child = requests.find((r) => r.who === 'child' && r.users[0] === 'CHILD_NEST')!;
+  const grandReq = requests.find((r) => r.who === 'grand')!;
+  assert.ok(child.tools.includes('subagent'), `depth 1 of 2 has the tool: ${child.tools.join(',')}`);
+  assert.ok(!grandReq.tools.some((t) => t.startsWith('subagent')), `depth 2 of 2 has none: ${grandReq.tools.join(',')}`);
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the turn');
+  const texts = await assistantTexts(opened.sessionId);
+  assert.ok(texts.some((t) => t.includes('child got: <subagent_result') && t.includes('grand done')), texts.join('\n'));
+});
+
+test('a finished subagent continues, tracked, when its own background subagent reports, and its reply reaches the session', async () => {
+  const opened = await harness.service.create(project);
+  const childIdle = snapshot(opened.sessionId, (x) => x.depth === 1 && x.status === 'idle');
+  await harness.service.prompt(opened.sessionId, 'SA_NESTBG go', []);
+  const child = await childIdle;
+  await until(() => server.held === 1, 'the held grandchild');
+  const resumed = snapshot(opened.sessionId, (x) => x.id === child.id && x.status === 'running');
+  const childDone = snapshot(opened.sessionId, (x) => x.id === child.id && x.status === 'idle' && x.turns > child.turns);
+  server.release();
+  await resumed;
+  await childDone;
+  await until(() => harness.service.status(opened.sessionId) === 'idle' && requests.some((r) => r.who === 'session' && r.users.some((u) => u.includes('child final after grand'))), 'the child reply in the session');
+});
+
+test('stopping the session\'s turn stops a subagent it waits for', async () => {
+  const opened = await harness.service.create(project);
+  const running = snapshot(opened.sessionId, (s) => s.status === 'running' && !s.background);
+  await harness.service.prompt(opened.sessionId, 'SA_SYNC go', []);
+  const s = await running;
+  await until(() => server.held === 1, 'the held subagent');
+  const stopped = snapshot(opened.sessionId, (x) => x.id === s.id && x.status === 'stopped');
+  await harness.service.abort(opened.sessionId);
+  await stopped;
+  server.release();
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the aborted turn');
+});
+
+test('a subagent loads project .pi/ skills only when the project is trusted', async () => {
+  await mkdir(path.join(tmp, 'pi-project', '.pi', 'skills', 'proj-secret'), { recursive: true });
+  // Trust decisions are keyed by the resolved path, as the app records them.
+  const dir = await realpath(path.join(tmp, 'pi-project'));
+  await writeFile(path.join(dir, '.pi', 'skills', 'proj-secret', 'SKILL.md'), '---\nname: proj-secret\ndescription: A project skill\n---\nDo things.\n');
+  for (const trusted of [false, true]) {
+    await harness.settings.setTrust(dir, trusted);
+    const opened = await harness.service.create(dir);
+      const done = snapshot(opened.sessionId, (x) => x.status === 'idle');
+    const before = requests.length;
+    await harness.service.prompt(opened.sessionId, 'SA_BG trust', []);
+    await until(() => server.held === 1, 'the held subagent');
+    server.release();
+    await done;
+    const child = requests.slice(before).find((r) => r.who === 'child')!;
+    const session = requests.slice(before).find((r) => r.who === 'session')!;
+    assert.equal(session.system.includes('proj-secret'), trusted, `session, trusted=${trusted}`);
+    assert.equal(child.system.includes('proj-secret'), trusted, `subagent, trusted=${trusted}`);
+    await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+  }
+});
+
+test('depth 0 removes the subagent tools', async () => {
+  await harness.settings.updateAgent({ subagentDepth: 0 });
+  const opened = await harness.service.create(project);
+  const before = requests.length;
+  await harness.service.prompt(opened.sessionId, 'plain', []);
+  await until(() => requests.length > before && harness.service.status(opened.sessionId) === 'idle', 'the turn');
+  assert.ok(!requests.at(-1)!.tools.some((t) => t.startsWith('subagent')), requests.at(-1)!.tools.join(','));
+  const system = requests.at(-1)!.system;
+  assert.ok(!/- subagent:|subagent_send/.test(system), 'no subagent tools or rules in the system prompt');
+  // The card's calls still reach the extension: listing answers without a model request.
+  const count = requests.length;
+  assert.deepEqual(await subagents.list(opened.sessionId), []);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(requests.length, count, 'no model request from the list command');
+});
+
+test('deleting a session removes its subagents\' transcripts', async () => {
+  await harness.settings.updateAgent({ subagentDepth: 1 });
+  const opened = await harness.service.create(project);
+  const done = snapshot(opened.sessionId, (x) => x.status === 'idle');
+  await harness.service.prompt(opened.sessionId, 'SA_BG delete', []);
+  await until(() => server.held === 1, 'the held subagent');
+  server.release();
+  await done;
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+  const dir = path.join(harness.paths.subagentsDir, opened.sessionId);
+  assert.equal((await readdir(dir)).length, 1);
+  await harness.service.delete([opened.sessionId]);
+  await assert.rejects(readdir(dir), /ENOENT/);
+});
+
+test('a clone continues the subagents of its origin, found through its copied tool result', async () => {
+  const { entries } = await harness.service.entries(bgSession);
+  const lastReply = entries.findLast((e) => e.type === 'message' && (e.message as { role: string }).role === 'assistant')!;
+  const clone = await harness.service.fork(bgSession, lastReply.id);
+  assert.equal(clone.mode, 'clone');
+  const before = requests.length;
+  await harness.service.prompt(clone.sessionId, 'UPDATE: from the clone', []);
+  await until(() => childGot('UPDATE: from the clone', before), 'the continued run');
+  await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
+});

@@ -7,6 +7,7 @@
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
+import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
@@ -268,9 +269,11 @@ export interface AgentSettings {
   skillCommands: boolean;
   /** `codemode.mode`, plus `off` = codemode not loaded. */
   codemode: (typeof CODEMODES)[number];
+  /** nullcode's own: how deep subagents may nest (`NULLCODE_SUBAGENT_DEPTH`); 0 = no subagents, 1 = subagents cannot start their own. */
+  subagentDepth: number;
 }
 
-/** pi 1.6.0 defaults of the Agent keys (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.6.0 defaults of the Agent keys, and nullcode's default for `subagentDepth` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,
@@ -281,6 +284,7 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   shellPath: '',
   skillCommands: true,
   codemode: 'on',
+  subagentDepth: DEFAULT_SUBAGENT_DEPTH,
 });
 
 /** A file picked with the "+" dialog; content stays in the main process until the prompt. */
@@ -404,6 +408,15 @@ export interface CallMap {
   /** Reverts the last change of a file. `conflict` when it changed since; retry with `force`. */
   'checkpoints.revert': { arg: { sessionId: string; path: string; force?: boolean }; result: RevertResult };
   'checkpoints.content': { arg: { sessionId: string; checkpointId: string }; result: CheckpointContent };
+
+  /** Subagents of the session's running process (src/shared/subagents.ts); [] when it is not running. */
+  'subagents.list': { arg: { sessionId: string }; result: SubagentSnapshot[] };
+  /** Stops a subagent's current run. */
+  'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
+  /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
+  'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
+  /** Entries of a subagent's session file (under `<agent dir>/subagents/`) from byte `from`, and the offset to continue from. */
+  'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
 }
 
 /** A call name. */

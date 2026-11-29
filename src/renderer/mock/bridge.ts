@@ -12,6 +12,7 @@
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
+import type { SubagentSnapshot } from '../../shared/subagents.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
 import { activeBranch, planFork } from '../../shared/fork.ts';
@@ -121,6 +122,39 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
   return s;
 }
 
+/** Demo of the subagent card: one finished background subagent and one still working. */
+const SUB_SESSION = '01a2sub0-0000-7000-8000-000000000001';
+const SUB_FILE = '/home/demo/.nullcode/pi/subagents/01a2sub0/2026-11-28_child.jsonl';
+const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: string | null): SubagentSnapshot => ({
+  id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
+  model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
+  activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
+});
+const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, 'bash')];
+function subagentDemo(): SessionEntry[] {
+  const out: SessionEntry[] = [];
+  const add = (message: AgentMessage | null, extra?: Record<string, unknown>) => {
+    const e = { id: entryId(), parentId: out.at(-1)?.id ?? null, timestamp: iso(30), ...(message ? { type: 'message', message } : extra) } as SessionEntry;
+    out.push(e);
+  };
+  const call = (id: string, description: string, prompt: string): AgentMessage => ({ role: 'assistant', content: [{ type: 'toolCall', id, name: 'subagent', arguments: { description, prompt } }], stopReason: 'toolUse', timestamp: Date.now() });
+  const result = (id: string, sa: string): AgentMessage => ({ role: 'toolResult', toolCallId: id, toolName: 'subagent', content: [{ type: 'text', text: `Started subagent ${sa} in the background.` }], details: { id: sa, file: SUB_FILE }, isError: false, timestamp: Date.now() } as AgentMessage);
+  add({ role: 'user', content: [{ type: 'text', text: 'Проверь изменения перед релизом и прогони тесты.' }], timestamp: Date.now() });
+  add(call('call_sub_1', 'Ревью изменений в src/', 'Review the diff of src/ against main; list real bugs with file:line.'));
+  add(result('call_sub_1', 'sa-review1'));
+  add(call('call_sub_2', 'Прогнать тесты и найти падения', 'Run npm test; for each failure, find the cause.'));
+  add(result('call_sub_2', 'sa-tests02'));
+  add({ role: 'assistant', content: [{ type: 'text', text: 'Запустил двух субагентов: ревью и тесты. Сообщу, когда они закончат.' }], stopReason: 'stop', timestamp: Date.now() });
+  add(null, { type: 'custom_message', customType: 'nc-subagent-result', display: true, details: { id: 'sa-review1', status: 'idle' }, content: '<subagent_result id="sa-review1" status="idle">\nНашёл одну ошибку:\n\n- `src/store.js:42`: `JSON.parse` без `try` — повреждённая строка роняет загрузку.\n</subagent_result>' });
+  add({ role: 'assistant', content: [{ type: 'text', text: 'Ревью готово: одна ошибка в `src/store.js:42`. Тесты ещё идут.' }], stopReason: 'stop', timestamp: Date.now() });
+  return out;
+}
+const SUB_CHILD: SessionEntry[] = [
+  { type: 'message', id: 'c0000001', parentId: null, timestamp: iso(29), message: { role: 'user', content: [{ type: 'text', text: 'Run npm test; for each failure, find the cause.' }], timestamp: Date.now() } },
+  { type: 'message', id: 'c0000002', parentId: 'c0000001', timestamp: iso(29), message: { role: 'assistant', content: [{ type: 'text', text: 'Запускаю тесты.' }, { type: 'toolCall', id: 'cc1', name: 'bash', arguments: { command: 'npm test' } }], stopReason: 'toolUse', timestamp: Date.now() } },
+  { type: 'message', id: 'c0000003', parentId: 'c0000002', timestamp: iso(28), message: { role: 'toolResult', toolCallId: 'cc1', toolName: 'bash', content: [{ type: 'text', text: '✔ notes: add\n✖ store: load (2ms)\n  SyntaxError: Unexpected token' }], isError: false, timestamp: Date.now() } as AgentMessage },
+];
+
 if (!params.has('empty')) {
   const rec = addSession({ id: REC.sessionId, title: REC.prompt, cwd: NOTES, minutesAgo: 12, base: REC.entries.entries, checkpoints: REC.checkpoints });
   rec.leafId = REC.entries.leafId;
@@ -130,6 +164,7 @@ if (!params.has('empty')) {
   const b3 = addSession({ title: 'Английская версия', cwd: NOTES, parentId: b2.summary.id, minutesAgo: 7, base: b2.entries, turns: [['А теперь то же на английском.', 'Перевёл раздел; таблица осталась той же.']] });
   addSession({ title: 'Короче', cwd: NOTES, parentId: b3.summary.id, minutesAgo: 6, base: b3.entries, turns: [['Сократи до двух строк.', 'Оставил две строки: `npm test` и запуск одного файла.']] });
   addSession({ title: 'С примером вывода', cwd: NOTES, parentId: rec.summary.id, minutesAgo: 5, base: upToUser, turns: [['Покажи в гайде пример вывода тестов.', 'Добавил блок с выводом `node --test`: 1 тест, 1 прошёл.']] });
+  addSession({ id: SUB_SESSION, title: 'Ревью перед релизом', cwd: NOTES, minutesAgo: 30, base: subagentDemo() });
   addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
   addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
   addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/chats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
@@ -470,6 +505,16 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const c = REC.contents[base];
     return c ? ok(c) : fail('not-found', 'no checkpoint');
   },
+  // Only the demo session has subagents; writing to one is not simulated.
+  'subagents.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_SNAPS : []),
+  'subagents.stop': ({ id }) => {
+    const snap = SUB_SNAPS.find((x) => x.id === id);
+    if (!snap) return fail('not-found', 'no subagent');
+    Object.assign(snap, { status: 'stopped', activity: null, endedAt: Date.now() });
+    return ok(snap);
+  },
+  'subagents.send': () => fail('not-found', 'the mock does not run subagents'),
+  'subagents.entries': ({ file, from }) => (file === SUB_FILE ? ok({ entries: from ? [] : SUB_CHILD, next: 1 }) : fail('not-found', 'no subagent')),
 };
 
 function secretsStatus(): SecretsStatus {

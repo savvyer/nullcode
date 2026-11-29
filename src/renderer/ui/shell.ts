@@ -5,7 +5,7 @@
  */
 import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
-import { Component, type VNode } from 'preact';
+import { Component, type ComponentType, type VNode } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
@@ -31,6 +31,19 @@ function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, Message
   </div>`;
 }
 
+/** The `ui.items` component of an item: `tool:<name>` or `custom:<customType>` first, then its kind. */
+export function itemView(it: Item): ComponentType<ItemProps> | undefined {
+  const items = reg('ui.items');
+  const specific = it.kind === 'tool' ? `tool:${it.name}` : it.kind === 'custom' ? `custom:${it.customType}` : null;
+  return (specific ? items?.get(specific) : undefined) ?? items?.get(it.kind);
+}
+
+/** An item through its `ui.items` component, or the fallback view when none is registered. */
+export function ItemBody({ it, s }: ItemProps): VNode {
+  const C = itemView(it);
+  return C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
+}
+
 /** Renders one item only when the item object, the session or a registry changes. */
 interface RowProps { it: Item; s: SessionView; items: unknown; acts: unknown }
 class ItemRow extends Component<RowProps> {
@@ -40,8 +53,7 @@ class ItemRow extends Component<RowProps> {
   }
   override render(): VNode {
     const { it, s } = this.props;
-    const C = reg('ui.items')?.get(it.kind);
-    const body = C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
+    const body = html`<${ItemBody} it=${it} s=${s} />`;
     const acts = sorted(reg('ui.messageActions')).filter(([, a]) => a.kinds.includes(it.kind));
     if (!acts.length) return body;
     return html`<div class=${'msg-wrap ' + it.kind}>${body}<${MessageActs} it=${it} s=${s} acts=${acts} /></div>`;

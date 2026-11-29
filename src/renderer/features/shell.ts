@@ -61,6 +61,8 @@ export const uiShell: FeatureDef = {
       },
     });
     ctx.register('ui.items', 'user', UserItemView);
+    // An extension message without its own `custom:<type>` view stays hidden, as in pi's TUI.
+    ctx.register('ui.items', 'custom', () => null);
     ctx.register('ui.items', 'text', TextItemView);
     ctx.register('ui.items', 'thinking', ThinkingItemView);
     ctx.register('ui.items', 'notice', NoticeItemView);

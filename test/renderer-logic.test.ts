@@ -375,3 +375,17 @@ test('favorites: uses per day in a 30-day rolling window, most used first, only 
   assert.deepEqual(ids(favoriteModels(many, (ref) => six.find((x) => x.ref === ref), now, all)), ['f', 'e', 'd', 'c', 'b'].slice(0, FAVORITES_LIMIT));
   assert.deepEqual(loadUsage({ 'p/a': { '2026-11-28': 'x', bad: 1 }, 'p/b': [1], 'p/c': null, 'p/d': { '2026-11-28': 2, '2025-01-01': 3 } }, now), { 'p/d': { '2026-11-28': 2 } }, 'malformed and old entries are dropped on load');
 });
+
+test('extension messages: shown when display is set, from entries and live', () => {
+  const base = { parentId: null, timestamp: '2026-11-28T00:00:00.000Z' };
+  const entries = [
+    { ...base, id: 'a', type: 'custom_message', customType: 'nc-subagent-result', content: 'reply', display: true, details: { id: 'sa-1' } },
+    { ...base, parentId: 'a', id: 'b', type: 'custom_message', customType: 'hidden', content: 'x', display: false },
+  ] as SessionEntry[];
+  const items = fromEntries(entries, 'b').items;
+  assert.deepEqual(items.map((i) => i.kind === 'custom' && [i.customType, i.text, i.details]), [['nc-subagent-result', 'reply', { id: 'sa-1' }]]);
+  const live = applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'custom', customType: 'nc-subagent-result', content: [{ type: 'text', text: 'done' }], display: true } } as PiEvent, 0);
+  assert.equal(live.items.length, 1);
+  assert.equal(live.items[0]!.kind === 'custom' && live.items[0]!.text, 'done');
+  assert.equal(applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'custom', customType: 'x', content: 'y', display: false } } as PiEvent, 0).items.length, 0);
+});

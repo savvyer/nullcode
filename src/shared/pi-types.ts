@@ -3,6 +3,7 @@
  * They describe what pi sends; fields nullcode does not read are left open (`[key: string]: unknown`)
  * so a newer pi with extra fields still type-checks at runtime boundaries.
  */
+import type { SubagentSnapshot } from './subagents.ts';
 
 /** pi thinking levels, lowest to highest (`--thinking`, `set_thinking_level`). */
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -81,7 +82,18 @@ export interface SystemMessage { role: 'system'; content: string; sections?: Rec
 /** Output of a user `bash` RPC command kept in context. */
 export interface BashExecutionMessage { role: 'bashExecution'; [key: string]: unknown }
 /** Any message pi stores or streams; extensions may add custom roles. */
-export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | SystemMessage | BashExecutionMessage;
+export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | SystemMessage | BashExecutionMessage | CustomMessage;
+
+/** A message an extension added with `pi.sendMessage` (role `custom`; sent to the model as user content). */
+export interface CustomMessage {
+  role: 'custom';
+  customType: string;
+  content: string | Array<TextContent | ImageContent>;
+  /** Whether a UI should show it. */
+  display: boolean;
+  details?: unknown;
+  timestamp?: number;
+}
 
 /** The model record pi reports in `get_state` and `set_model`. */
 export interface PiModel {
@@ -160,9 +172,10 @@ export type SessionEntry =
   | (EntryBase & { type: 'compaction'; summary: string; firstKeptEntryId: string; tokensBefore: number; details?: unknown })
   | (EntryBase & { type: 'context_edit'; targetId: string; replacement: unknown })
   | (EntryBase & { type: 'custom'; customType: string; data?: unknown })
+  | (EntryBase & { type: 'custom_message'; customType: string; content: string | Array<TextContent | ImageContent>; display: boolean; details?: unknown })
   | (EntryBase & { type: 'label'; targetId?: string; label?: string })
   | OtherEntry;
-/** Entry types nullcode does not interpret (`usage`, `branch_summary`, `custom_message`, ...). */
+/** Entry types nullcode does not interpret (`usage`, `branch_summary`, ...). */
 export interface OtherEntry extends EntryBase { type: string; [key: string]: unknown }
 
 /** Streaming delta inside `message_update` (pi-ai `AssistantMessageEvent` without `partial`). */
@@ -230,5 +243,7 @@ export type PiEvent =
   | { type: 'bash_execution_update'; id?: string; delta: string }
   | { type: 'extension_error'; extensionPath: string; event: string; error: string }
   | ExtensionUiRequest
+  /** Made by the pi host from a subagents-extension notify (src/shared/subagents.ts), not a pi record. */
+  | { type: 'subagent'; snapshot: SubagentSnapshot }
   /** A record of a type nullcode does not know, as pi sent it. */
   | { type: 'unknown'; record: { type: string; [key: string]: unknown } };

@@ -9,6 +9,7 @@ import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
 import { AGENT_DEFAULTS } from '../src/shared/api.ts';
+import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const tmp = await tempDir('nullcode-stores-');
@@ -101,6 +102,8 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
       shellPath: '',
       skillCommands: d['enableSkillCommands'],
       codemode: d['codemode'].mode,
+      // nullcode's own key, not pi's.
+      subagentDepth: DEFAULT_SUBAGENT_DEPTH,
     },
   );
 });

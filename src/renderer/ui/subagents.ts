@@ -1,0 +1,192 @@
+/**
+ * Subagent UI: the card of a `subagent` tool call, the line of a background subagent's result
+ * message, and the right panel with a subagent's transcript, where the user can write to it or
+ * stop it. State comes from the `subagents` service (snapshots the extension reports, per view).
+ */
+import { computed, signal } from '@preact/signals';
+import { html } from 'htm/preact';
+import type { VNode } from 'preact';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { SessionEntry } from '../../shared/pi-types.ts';
+import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
+import { call } from '../bridge.ts';
+import { svc } from '../ctx.ts';
+import { L, locale } from '../i18n.ts';
+import { fmtDuration, fmtK } from '../logic/format.ts';
+import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript.ts';
+import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
+import { I, IC } from './icons.ts';
+import { Markdown } from './md.ts';
+import { str } from './items.ts';
+import { ItemBody } from './shell.ts';
+import { openPanel } from './state.ts';
+import { Status } from './widgets.ts';
+
+/** Panel id of the subagent transcript. */
+export const SUBAGENT_PANEL = 'subagent';
+
+/** The subagent the panel shows. */
+export interface OpenSubagent { view: SessionView; id: string | null; file: string | null; title: string }
+export const openSubagent = signal<OpenSubagent | null>(null);
+
+/** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
+interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
+
+const STATUS_LABEL: Record<CardData['status'], () => string> = {
+  pending: () => L('запускается', 'starting'),
+  running: () => L('работает', 'working'),
+  idle: () => L('готово', 'done'),
+  error: () => L('ошибка', 'failed'),
+  stopped: () => L('остановлен', 'stopped'),
+};
+
+/**
+ * The snapshot of one subagent: the component re-renders when that snapshot changes, not on every
+ * snapshot of the view. The computed is rebuilt when `key` (what `match` looks for) changes, since
+ * it only re-runs when the snapshot map does.
+ */
+function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, SubagentSnapshot>) => SubagentSnapshot | undefined): SubagentSnapshot | undefined {
+  const subs = svc('subagents');
+  return useMemo(() => computed(() => (subs ? match(subs.of(s).value) : undefined)), [subs, s, key]).value;
+}
+
+function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
+  const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
+  const args = t.args as { description?: unknown; prompt?: unknown };
+  // Without a snapshot (pi stopped, or an older session) the tool call is all there is.
+  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status === 'done' ? 'idle' : 'pending');
+  return {
+    id: snap?.id ?? (str(details.id) || null),
+    file: snap?.file ?? (str(details.file) || null),
+    title: snap?.description ?? (str(args.description) || str(args.prompt).slice(0, 80)),
+    status,
+    snap: snap ?? null,
+  };
+}
+
+/** Model, effort and usage: turns, tokens, cost, time. */
+function usageText(s: SubagentSnapshot): string {
+  const parts = [[s.model, s.thinking].filter(Boolean).join(':'), L(`ходов: ${s.turns}`, `${s.turns} turns`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
+  if (s.usage.cost > 0) parts.push(`$${s.usage.cost.toFixed(s.usage.cost < 0.1 ? 4 : 2)}`);
+  if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.startedAt, locale.value));
+  return parts.filter(Boolean).join(' · ');
+}
+
+function StatusIcon({ status }: { status: CardData['status'] }): VNode {
+  return html`<${Status} st=${status === 'running' || status === 'pending' ? 'running' : status === 'idle' ? 'done' : status === 'error' ? 'error' : 'cancelled'} />`;
+}
+
+/** Card of a `subagent` tool call (`ui.items` `tool:subagent`). */
+export function SubagentCard({ it, s }: ItemProps): VNode {
+  const t = it as ToolItem;
+  const subs = svc('subagents');
+  const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
+  const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
+  const d = cardData(t, snap);
+  const open = () => {
+    openSubagent.value = { view: s, id: d.id, file: d.file, title: d.title };
+    openPanel(SUBAGENT_PANEL);
+  };
+  return html`<div class=${'tool sub ' + d.status}>
+    <div class="sub-h">
+      <span class="tool-st"><${StatusIcon} status=${d.status} /></span>
+      <span class="tool-n">${L('Субагент', 'Subagent')}</span>
+      <span class="tool-t" title=${d.title}>${d.title}</span>
+      <span class="tool-d">${STATUS_LABEL[d.status]()}</span>
+    </div>
+    <div class="sub-b">
+      <span class="sub-meta">
+        ${snap?.status === 'running' && snap.activity && html`<span class="sub-act">${snap.activity}…</span>`}
+        ${snap && html`<span>${usageText(snap)}</span>`}
+        ${snap?.partial && html`<span class="warn-t">${L('остановлен по лимиту ходов', 'stopped at the turn limit')}</span>`}
+        ${snap?.error && html`<span class="warn-t">${snap.error}</span>`}
+        ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
+      </span>
+      <span class="grow"></span>
+      ${d.status === 'running' && d.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, d.id!)}>${L('Остановить', 'Stop')}</button>`}
+      ${(d.file || d.id) && html`<button class="btn sm" onClick=${open}>${L('Открыть', 'Open')}<${I} d=${IC.chev} /></button>`}
+    </div>
+  </div>`;
+}
+
+/** The final reply inside `<subagent_result ...>`, without the wrapper the model reads. */
+function resultBody(text: string): string {
+  return text.replace(/^<subagent_result[^>]*>\n?/, '').replace(/\n?<\/subagent_result>\s*$/, '');
+}
+
+/** A background subagent's result message (`ui.items` `custom:nc-subagent-result`). */
+export function SubagentResultView({ it, s }: ItemProps): VNode {
+  const c = it as CustomItem;
+  const [expanded, setExpanded] = useState(false);
+  const details = (c.details ?? {}) as { id?: unknown; status?: unknown };
+  const id = str(details.id);
+  const snap = useSnapshot(s, id, (m) => m.get(id));
+  const status = str(details.status);
+  const label = status === 'stopped' ? L('Субагент остановлен', 'Subagent stopped') : status === 'error' ? L('Субагент завершился с ошибкой', 'Subagent failed') : L('Ответ субагента', 'Subagent reply');
+  return html`<div class="sub-res">
+    <button class="sub-res-h" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>
+      <${I} d=${IC.chev} cls=${expanded ? 'rot' : ''} />${label}${snap ? `: ${snap.description}` : ''}
+    </button>
+    ${expanded && html`<div class="sub-res-b"><${Markdown} text=${resultBody(c.text)} /></div>`}
+  </div>`;
+}
+
+/** Entries of the open subagent's file read so far, and where to continue. */
+interface Loaded { file: string; entries: SessionEntry[]; next: number }
+
+/** Right panel: the open subagent's transcript, its state, and a field to write to it. */
+export function SubagentPanel({ s }: ViewProps): VNode {
+  const subs = svc('subagents');
+  const o = openSubagent.value;
+  const openId = o?.id ?? '';
+  const snap = useSnapshot(s, openId, (m) => (openId ? m.get(openId) : undefined));
+  const file = snap?.file ?? o?.file ?? null;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  // Reads on from the last offset when the subagent finished a message, a tool call or its run; at most every 300 ms.
+  const progress = snap ? `${snap.status}:${snap.turns}:${snap.activity === null}` : '';
+  const current = loaded?.file === file ? loaded : null;
+  useEffect(() => {
+    if (!file) return;
+    const from = current?.next ?? 0;
+    const timer = setTimeout(async () => {
+      const r = await call('subagents.entries', { file, from });
+      if (!r.ok) return setError(r.error.message);
+      setError(null);
+      // A read that started from an offset another read already moved past is dropped.
+      setLoaded((prev) => {
+        const known = prev?.file === file ? prev : null;
+        if ((known?.next ?? 0) !== from) return prev;
+        return { file, entries: known ? [...known.entries, ...r.value.entries] : r.value.entries, next: r.value.next };
+      });
+    }, current ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [file, progress]);
+  const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
+  if (!o || o.view !== s) return html`<div class="p-empty">${L('Откройте субагента из его карточки в чате.', 'Open a subagent from its card in the chat.')}</div>`;
+  const running = snap?.status === 'running';
+  // A subagent can always be continued: its pi session is opened again from its file.
+  const canWrite = !!o.id && isLive(s);
+  const send = async () => {
+    const message = text.trim();
+    if (!message || !o.id || !isLive(s) || !subs) return;
+    if (await subs.send(s, o.id, message)) setText('');
+  };
+  return html`<div class="sub-panel">
+    <div class="sub-p-h">
+      <b>${snap?.description ?? o.title}</b>
+      ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
+      ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
+    </div>
+    ${error && html`<div class="p-note warn">${error}</div>`}
+    ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
+    <div class="sub-p-items">${items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`)}</div>
+    ${canWrite && html`<div class="sub-p-in">
+      <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
+        onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
+        onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
+      <button class="btn" disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}</button>
+    </div>`}
+  </div>`;
+}

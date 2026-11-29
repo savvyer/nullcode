@@ -85,6 +85,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
     binDir: '/app/bin/darwin-arm64',
     apiKeys: { OPENCODE_API_KEY: 'saved-key' },
     platform: 'darwin',
+    subagentDepth: 2,
   });
   assert.equal(env['PI_CODING_AGENT_DIR'], '/u/pi');
   assert.equal(env['PI_OFFLINE'], '1');
@@ -95,6 +96,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['ELECTRON_ENABLE_LOGGING'], undefined);
   assert.equal(env['ELECTRON_RUN_AS_NODE'], '1');
   assert.equal(env['NULLCODE_CHECKPOINT_DIR'], '/u/checkpoints');
+  assert.equal(env['NULLCODE_SUBAGENT_DEPTH'], '2');
   assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
   assert.equal(env['KIMI_API_KEY'], undefined, 'a key from the shell never reaches pi');
   assert.equal(env['PATH'], '/app/bin/darwin-arm64:/usr/bin');
@@ -102,7 +104,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
 });
 
 test('Windows keeps the Path spelling and uses ;', () => {
-  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', checkpointDir: 'c', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32' });
+  const env = buildPiEnv({ base: { Path: 'C:\\Windows' }, agentDir: 'a', checkpointDir: 'c', binDir: 'C:\\app\\bin', apiKeys: {}, platform: 'win32', subagentDepth: 1 });
   assert.equal(env['Path'], 'C:\\app\\bin;C:\\Windows');
   assert.equal(env['PATH'], undefined);
 });

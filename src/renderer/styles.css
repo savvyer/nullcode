@@ -125,6 +125,21 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-d { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
 .tool-b { margin: 0; border-top: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; max-height: 320px; background: var(--raised); border-radius: 0 0 10px 10px; white-space: pre; }
 .tool-b.term { background: var(--term-bg); color: var(--term-fg); }
+/* Subagent card, result line and panel (src/renderer/ui/subagents.ts). */
+.sub-h { padding: 8px 12px 2px; min-width: 0; }
+.tool.sub.idle .tool-st { color: var(--ok); }
+.tool.sub.error .tool-st, .tool.sub.stopped .tool-st { color: var(--err); }
+.sub-b { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px 36px; min-width: 0; }
+.sub-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 0; }
+.sub-act { color: var(--muted); }
+.sub-res-h { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.sub-res-h:hover { color: var(--fg); }
+.sub-res-b { margin: 6px 0 0 20px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 13.5px; }
+.sub-panel { display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
+.sub-p-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.sub-p-items { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.sub-p-in { position: sticky; bottom: -18px; display: flex; gap: 8px; align-items: flex-end; padding: 10px 0 18px; background: var(--surface); }
+.sub-p-in textarea { flex: 1; resize: vertical; min-height: 56px; font: inherit; }
 .dl { display: block; padding: 0 6px; margin: 0 -6px; }
 .dl.add { background: var(--add); } .dl.del { background: var(--del); }
 
