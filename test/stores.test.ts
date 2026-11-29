@@ -29,7 +29,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   await store.load();
   await store.set('opencode-go', 'sk-test-1234567890abcd');
   await store.set('kimi-coding', 'sk-kimi-zzzz-9999');
-  await assert.rejects(store.set('anthropic', 'sk-ant-zzzz-9999'), /unknown provider/);
+  await assert.rejects(store.set('amazon-bedrock', 'aws-zzzz-9999'), /unknown provider/);
   const onDisk = await readFile(file, 'utf8');
   assert.doesNotMatch(onDisk, /sk-test-1234567890abcd/);
   const status = await store.status();
@@ -38,7 +38,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.equal(go?.last4, 'abcd');
   assert.doesNotMatch(JSON.stringify(status), /sk-test/);
   assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
-  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
+  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'anthropic', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
   assert.equal(status.providers[0]?.name, 'OpenCode Go · OpenCode Zen');
   assert.equal(store.hasKey('opencode'), true, 'Zen uses the OpenCode Go key');
   await assert.rejects(store.set('opencode', 'sk-zen-1234567890'), /unknown provider/);

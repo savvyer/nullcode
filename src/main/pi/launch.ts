@@ -87,7 +87,7 @@ export interface EnvInput {
   platform: NodeJS.Platform;
 }
 
-/** Environment variable prefixes removed from the inherited environment. */
+/** Environment variable prefixes removed from the inherited environment (`ANTHROPIC_*`: see `isDroppedEnvKey`). */
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
 /**
@@ -96,6 +96,7 @@ const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
  */
 export function isDroppedEnvKey(key: string): boolean {
   const upper = key.toUpperCase();
+  if (upper.startsWith('ANTHROPIC_')) return upper !== 'ANTHROPIC_API_KEY';
   return DROPPED_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
@@ -104,7 +105,9 @@ export function isDroppedEnvKey(key: string): boolean {
  *
  * Inherited variables pass through (the agent's bash needs the user's PATH, HOME, locale), except
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags) and
- * `ELECTRON_*` (set below). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain
+ * `ELECTRON_*` (set below), and every `ANTHROPIC_*` but `ANTHROPIC_API_KEY`: pi's Anthropic provider
+ * would prefer an inherited `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_OAUTH_TOKEN` (a subscription token)
+ * to the key, and the bundled SDK reads `ANTHROPIC_BASE_URL`, profiles and federation settings. `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain
  * Node. pi-extensions/runtime-env.ts removes it and the provider keys from pi's own environment
  * once pi runs, so tool subprocesses inherit neither.
  * @param input See `EnvInput`.

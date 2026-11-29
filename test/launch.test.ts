@@ -79,7 +79,7 @@ test('keys handed to pi as literal config values resolve to themselves', async (
 
 test('the child env is private, offline and has the bundled tools first on PATH', () => {
   const env = buildPiEnv({
-    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', OPENCODE_API_KEY: 'from-shell' },
+    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', OPENCODE_API_KEY: 'from-shell', ANTHROPIC_API_KEY: 'shell-key', ANTHROPIC_OAUTH_TOKEN: 'sub', ANTHROPIC_AUTH_TOKEN: 'bearer', ANTHROPIC_BASE_URL: 'http://proxy' },
     agentDir: '/u/pi',
     checkpointDir: '/u/checkpoints',
     binDir: '/app/bin/darwin-arm64',
@@ -96,6 +96,10 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['ELECTRON_RUN_AS_NODE'], '1');
   assert.equal(env['NULLCODE_CHECKPOINT_DIR'], '/u/checkpoints');
   assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
+  assert.equal(env['ANTHROPIC_API_KEY'], 'shell-key');
+  assert.equal(env['ANTHROPIC_OAUTH_TOKEN'], undefined);
+  assert.equal(env['ANTHROPIC_AUTH_TOKEN'], undefined);
+  assert.equal(env['ANTHROPIC_BASE_URL'], undefined);
   assert.equal(env['PATH'], '/app/bin/darwin-arm64:/usr/bin');
   assert.equal(env['HOME'], '/h');
 });
