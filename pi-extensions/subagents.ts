@@ -336,7 +336,10 @@ interface Level {
  */
 export function createSubagents(level: Level): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    if (level.depth >= level.maxDepth) return;
+    // The session's own instance always loads, so the main process's commands exist (an unknown
+    // `/command` sent with RPC `prompt` would reach the model as text); tools only below the depth limit.
+    const canSpawn = level.depth < level.maxDepth;
+    if (!canSpawn && level.depth > 0) return;
 
     async function spawn(params: SpawnParams, toolCallId: string, ctx: ExtensionContext): Promise<Child> {
       const agentDir = process.env['PI_CODING_AGENT_DIR'];
@@ -417,73 +420,75 @@ export function createSubagents(level: Level): ExtensionFactory {
       return child;
     }
 
-    pi.registerTool({
-      name: SUBAGENT_TOOL,
-      label: 'Subagent',
-      description: [
-        'Start a subagent: an agent with a fresh context that works on one task and returns only its final reply.',
-        'It has not seen this conversation, so the prompt must be a complete brief.',
-        'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
-        `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
-      ].join(' '),
-      promptSnippet: SPAWN_SNIPPET,
-      promptGuidelines: SPAWN_GUIDELINES,
-      parameters: SPAWN_PARAMS as never,
-      async execute(toolCallId, raw, signal, _onUpdate, ctx) {
-        const params = raw as SpawnParams;
-        if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running. Their replies will arrive as messages; start this one after one of them finishes, or do the task yourself.`);
-        starting++;
-        let child: Child;
-        try {
-          child = await spawn(params, toolCallId, ctx);
-        } finally {
-          starting--;
-        }
-        const { id } = child.snapshot;
-        if (child.snapshot.background) {
-          void startRun(child, params.prompt);
-          return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
-        }
-        // Progress reaches the card through snapshots, not tool updates.
-        const abort = () => void stopChild(child);
-        signal?.addEventListener('abort', abort, { once: true });
-        try {
-          await startRun(child, params.prompt);
-        } finally {
-          signal?.removeEventListener('abort', abort);
-        }
-        return textResult(resultText(child), { id, file: child.snapshot.file });
-      },
-    });
+    if (canSpawn) {
+      pi.registerTool({
+        name: SUBAGENT_TOOL,
+        label: 'Subagent',
+        description: [
+          'Start a subagent: an agent with a fresh context that works on one task and returns only its final reply.',
+          'It has not seen this conversation, so the prompt must be a complete brief.',
+          'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
+          `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
+        ].join(' '),
+        promptSnippet: SPAWN_SNIPPET,
+        promptGuidelines: SPAWN_GUIDELINES,
+        parameters: SPAWN_PARAMS as never,
+        async execute(toolCallId, raw, signal, _onUpdate, ctx) {
+          const params = raw as SpawnParams;
+          if (running() >= MAX_RUNNING_SUBAGENTS) throw new Error(`${MAX_RUNNING_SUBAGENTS} subagents are already running. Their replies will arrive as messages; start this one after one of them finishes, or do the task yourself.`);
+          starting++;
+          let child: Child;
+          try {
+            child = await spawn(params, toolCallId, ctx);
+          } finally {
+            starting--;
+          }
+          const { id } = child.snapshot;
+          if (child.snapshot.background) {
+            void startRun(child, params.prompt);
+            return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
+          }
+          // Progress reaches the card through snapshots, not tool updates.
+          const abort = () => void stopChild(child);
+          signal?.addEventListener('abort', abort, { once: true });
+          try {
+            await startRun(child, params.prompt);
+          } finally {
+            signal?.removeEventListener('abort', abort);
+          }
+          return textResult(resultText(child), { id, file: child.snapshot.file });
+        },
+      });
 
-    pi.registerTool({
-      name: SUBAGENT_SEND_TOOL,
-      label: 'Message subagent',
-      description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished one continues with its whole history, and its new final reply arrives as a message. A stopped one cannot be continued.',
-      promptSnippet: SEND_SNIPPET,
-      parameters: SEND_PARAMS as never,
-      async execute(_toolCallId, raw) {
-        const { id, message } = raw as { id: string; message: string };
-        const result = await sendTo(id, message);
-        if (!result.ok) throw new Error(result.message);
-        return textResult(result.how === 'steered' ? `Delivered to running subagent ${id}.` : `Subagent ${id} continues; its reply will arrive as a message.`, { id });
-      },
-    });
+      pi.registerTool({
+        name: SUBAGENT_SEND_TOOL,
+        label: 'Message subagent',
+        description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished one continues with its whole history, and its new final reply arrives as a message. A stopped one cannot be continued.',
+        promptSnippet: SEND_SNIPPET,
+        parameters: SEND_PARAMS as never,
+        async execute(_toolCallId, raw) {
+          const { id, message } = raw as { id: string; message: string };
+          const result = await sendTo(id, message);
+          if (!result.ok) throw new Error(result.message);
+          return textResult(result.how === 'steered' ? `Delivered to running subagent ${id}.` : `Subagent ${id} continues; its reply will arrive as a message.`, { id });
+        },
+      });
 
-    pi.registerTool({
-      name: SUBAGENT_STOP_TOOL,
-      label: 'Stop subagent',
-      description: 'Stop a subagent you started, for example when its task is no longer needed. A stopped subagent cannot be continued.',
-      promptSnippet: STOP_SNIPPET,
-      parameters: STOP_PARAMS as never,
-      async execute(_toolCallId, raw) {
-        const { id } = raw as { id: string };
-        const child = children.get(id);
-        if (!child) throw new Error(`no subagent ${id}`);
-        await stopChild(child);
-        return textResult(`Stopped subagent ${id}.`, { id });
-      },
-    });
+      pi.registerTool({
+        name: SUBAGENT_STOP_TOOL,
+        label: 'Stop subagent',
+        description: 'Stop a subagent you started, for example when its task is no longer needed. A stopped subagent cannot be continued.',
+        promptSnippet: STOP_SNIPPET,
+        parameters: STOP_PARAMS as never,
+        async execute(_toolCallId, raw) {
+          const { id } = raw as { id: string };
+          const child = children.get(id);
+          if (!child) throw new Error(`no subagent ${id}`);
+          await stopChild(child);
+          return textResult(`Stopped subagent ${id}.`, { id });
+        },
+      });
+    }
 
     if (level.depth > 0) return;
 

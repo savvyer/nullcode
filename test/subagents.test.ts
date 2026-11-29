@@ -271,4 +271,9 @@ test('depth 0 removes the subagent tools', async () => {
   assert.ok(!requests.at(-1)!.tools.some((t) => t.startsWith('subagent')), requests.at(-1)!.tools.join(','));
   const system = requests.at(-1)!.system;
   assert.ok(!/- subagent:|subagent_send/.test(system), 'no subagent tools or rules in the system prompt');
+  // The card's calls still reach the extension: listing answers without a model request.
+  const count = requests.length;
+  assert.deepEqual(await subagents.list(opened.sessionId), []);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(requests.length, count, 'no model request from the list command');
 });
