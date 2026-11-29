@@ -197,6 +197,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   if (options.scenario === 'turn') {
     const file = path.join(options.project, 'hello.txt');
     await page('a prompt in the draft starts a session and runs a pi turn with tools', `
+      // The reply must end while the window has no focus; on Linux CI the window has it.
+      document.hasFocus = () => false;
       await send('SCENARIO_EDIT create and edit hello.txt');
       await until(() => {
         if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
@@ -207,10 +209,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
       return true;`);
     check('the edit is on disk', (await readFile(file, 'utf8')) === 'hello pi\n', 'hello.txt is not "hello pi"');
-    // The e2e window stays minimized, so the reply ends while it has no focus.
     await page('a reply that ends while the window has no focus marks the session; focusing the window clears it', `
-      if (document.hasFocus()) throw new Error('the window has focus');
       await until(() => $('.sess.on .dot.unread'), 'the unread dot');
+      delete document.hasFocus;
       window.dispatchEvent(new Event('focus'));
       await until(() => !$('.sess-list .dot.unread'), 'the dot to go');
       return true;`);
