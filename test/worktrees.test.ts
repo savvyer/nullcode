@@ -53,7 +53,9 @@ test('gitInfo reads the current and default branch', async () => {
   gitSync(repo, 'switch', '-q', '-c', 'feat/other');
   assert.deepEqual(await gitInfo(repo), { root: repo, hasCommits: true, branch: 'feat/other', defaultBranch: 'main' });
   // origin/HEAD names the default branch when it exists locally.
-  gitSync(repo, 'branch', 'trunk', 'main');
+  gitSync(repo, 'tag', 'main');
+  assert.equal((await gitInfo(repo)).defaultBranch, 'main', 'a tag called main does not hide the branch');
+  gitSync(repo, 'branch', 'trunk', 'refs/heads/main');
   gitSync(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
   assert.equal((await gitInfo(repo)).defaultBranch, 'trunk');
 });
@@ -97,6 +99,16 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   assert.equal(existsSync(ref.root), false);
   assert.equal(existsSync(path.join(dir, 'task-a1b2c3.json')), false);
   assert.equal(gitSync(repo, 'branch', '--list', ref.branch).replace(/^[*+ ]+/, ''), ref.branch);
+
+  // A project folder that exists only on the current branch has no counterpart in a worktree from main.
+  await mkdir(path.join(repo, 'only-here'));
+  await writeFile(path.join(repo, 'only-here', 'x.txt'), 'x\n');
+  gitSync(repo, 'add', '.');
+  gitSync(repo, 'commit', '-q', '-m', 'only here');
+  await assert.rejects(store.add(path.join(repo, 'only-here'), repo, 'missing-0a0b0c', 'main'), /only-here does not exist on main/);
+  assert.equal(existsSync(path.join(dir, 'missing-0a0b0c')), false, 'the worktree is removed again');
+  assert.equal(existsSync(path.join(dir, 'missing-0a0b0c.json')), false);
+  assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/missing-0a0b0c'), '');
 
   const second = await store.add(repo, repo, 'second-d4e5f6', null);
   assert.equal(await store.remove(store.of(second)!), null, 'a clean worktree without new commits goes with its branch');

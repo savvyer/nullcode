@@ -99,7 +99,17 @@ export class WorktreeStore {
       this.#records.delete(name);
       throw error;
     }
-    return path.join(root, path.relative(repo, cwd));
+    const next = path.join(root, path.relative(repo, cwd));
+    // A project subfolder that exists only on the current branch has no counterpart in a worktree made from the default one.
+    if (!existsSync(next)) {
+      // Just made, nothing to lose: force both.
+      await git(repo, ['worktree', 'remove', '--force', root]).catch(() => {});
+      await git(repo, ['branch', '-D', branch]).catch(() => {});
+      await rm(this.#record(name), { force: true });
+      this.#records.delete(name);
+      throw new Error(`${path.relative(repo, cwd)} does not exist on ${base ?? 'HEAD'}`);
+    }
+    return next;
   }
 
   /**
@@ -150,10 +160,11 @@ export async function gitInfo(dir: string): Promise<GitInfo> {
     gitOrNull(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']),
     gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
     gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']),
-    gitOrNull(dir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/main', 'refs/heads/master']),
+    // Full names: `:short` turns into `heads/main` when a tag is called main too.
+    gitOrNull(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master']),
   ]);
   if (root === null) return { root: null, hasCommits: false, branch: null, defaultBranch: null };
-  const existing = new Set(local?.split('\n').filter(Boolean));
+  const existing = new Set(local?.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/heads\//, '')));
   const remote = remoteHead?.startsWith('origin/') ? remoteHead.slice('origin/'.length) : null;
   if (remote && !existing.has(remote) && (await gitOrNull(dir, ['show-ref', '--verify', '--quiet', `refs/heads/${remote}`])) !== null) existing.add(remote);
   const defaultBranch = [remote, 'main', 'master'].find((name) => name && existing.has(name)) ?? null;

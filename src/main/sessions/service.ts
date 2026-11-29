@@ -299,7 +299,7 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all([...owned.values()].map(async ({ root, worktree }) => {
       if (!worktree) return rm(root, { recursive: true, force: true });
       const refused = await this.#d.worktrees.remove(worktree);
-      if (refused) console.error(`nullcode: kept worktree ${root}: ${refused}`);
+      if (refused) console.error(`nullcode: git kept part of worktree ${root} (its folder or branch): ${refused}`);
     }));
     if (!changed) this.emit('sessions.changed', {});
   }

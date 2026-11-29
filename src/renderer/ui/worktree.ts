@@ -59,5 +59,5 @@ export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
       `The session works in its own copy of the repository (git worktree) on a new branch from ${git.defaultBranch ?? 'HEAD'}, so parallel sessions do not edit the same files.`);
   return html`<label class=${'pick wt' + (forced ? ' static' : '')} title=${title}>
     <input type="checkbox" checked=${forced || worktreePref.value} disabled=${forced} onChange=${(e: Event) => { worktreePref.value = (e.target as HTMLInputElement).checked; }} />
-    <span>Worktree</span></label>`;
+    <span>${L('Worktree', 'Worktree')}</span></label>`;
 }

@@ -73,16 +73,6 @@ export class ProjectRegistry {
     return match;
   }
 
-  /**
-   * A known project folder, or the folder a worktree session works in ("@" files of that session).
-   * @param folder Absolute path from the renderer.
-   * @returns The folder as stored; throws `not-found` otherwise.
-   */
-  resolveWorkFolder(folder: string): string {
-    const key = pathKey(folder);
-    const tree = this.#index.list().find((s) => s.worktree && pathKey(s.cwd) === key);
-    return tree ? tree.cwd : this.resolve(folder);
-  }
 
   /**
    * The record shown in pickers.

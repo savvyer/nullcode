@@ -144,8 +144,10 @@ test('validators reject unknown fields, wrong types and malformed ids', () => {
 test('handlers validate before touching services and only accept known projects', async () => {
   const touched: string[] = [];
   const stub = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(String(prop)); return Promise.resolve(args); }) });
+  const worktreeCwd = path.join(tmp, 'worktrees', 'x');
   const handlers = createHandlers({
-    sessions: stub as never,
+    // Lookups only: the session list says which worktree folders are known.
+    sessions: { list: () => [{ cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }] } as never,
     index: { list: () => [{ kind: 'project', cwd: project, project, worktree: null }] } as never,
     worktrees: { projectOf: (p: string) => p } as never,
     settings: { trustOf: () => undefined } as never,
@@ -173,6 +175,7 @@ test('handlers validate before touching services and only accept known projects'
   const listed = await dispatch(handlers['files.list'], { projectPath: project, query: 'p' });
   assert.equal(listed.ok, true);
   assert.deepEqual(touched, ['list']);
+  assert.equal((await dispatch(handlers['files.list'], { projectPath: worktreeCwd })).ok, true, 'a worktree session folder is known too');
   const picked = await dispatch(handlers['projects.pick'], undefined);
   assert.deepEqual(picked, { ok: true, value: null });
 });

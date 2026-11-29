@@ -13,7 +13,7 @@ import type { SubagentService } from './subagents.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
 import { parseTaskList, taskListFile } from '../shared/tasks.ts';
 import type { FileService } from './files.ts';
-import { readJson } from './fs-util.ts';
+import { pathKey, readJson } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
 import { gitInfo, type WorktreeStore } from './worktrees.ts';
 import type { SecretStore } from './secrets.ts';
@@ -84,8 +84,12 @@ export function createHandlers(d: ApiDeps): Handlers {
   const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
   /** A project folder the user picked or that has sessions. */
   const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
-  /** A project folder, or the folder a worktree session works in. */
-  const workFolder: Check<string> = (value, name) => projects.resolveWorkFolder(absPath(value, name));
+  /** A project folder, or the folder a worktree session works in (saved or not). */
+  const workFolder: Check<string> = (value, name) => {
+    const folder = absPath(value, name);
+    const own = d.sessions.list().find((s) => s.worktree && pathKey(s.cwd) === pathKey(folder));
+    return own ? own.cwd : projects.resolve(folder);
+  };
   const session = obj({ sessionId });
   const agentState = () => ({ values: d.settings.agent(), defaults: { ...AGENT_DEFAULTS } });
 
