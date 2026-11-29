@@ -125,7 +125,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
 
 /** Demo of the subagent card: one finished background subagent and one still working. */
 const SUB_SESSION = '01a2sub0-0000-7000-8000-000000000001';
-const SUB_FILE = '/home/demo/.nullcode/pi/subagents/01a2sub0/2026-11-28_child.jsonl';
+const SUB_FILE = '/home/demo/.nullcode/sessions/01a2sub0-0000-7000-8000-000000000001/subagents/2026-11-28_sa-tests02.jsonl';
 const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: string | null): SubagentSnapshot => ({
   id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
@@ -179,7 +179,7 @@ if (!params.has('empty')) {
   addSession({ id: SUB_SESSION, title: 'Ревью перед релизом', cwd: NOTES, minutesAgo: 30, base: subagentDemo() });
   addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
   addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
-  addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/chats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
+  addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/justchats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
     ;
 }
 
@@ -361,7 +361,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   },
   'sessions.createChat': async () => {
     await sleep(200);
-    return ok(opened(create(`/home/demo/.nullcode/chats/${uuid().slice(-8)}`, 'chat')));
+    return ok(opened(create(`/home/demo/.nullcode/justchats/${uuid().slice(-8)}`, 'chat')));
   },
   'sessions.close': ({ sessionId }) => {
     const s = need(sessionId);

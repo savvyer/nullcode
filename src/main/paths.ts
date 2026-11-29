@@ -9,18 +9,12 @@ import { fileURLToPath } from 'node:url';
 /** Paths derived from userData. */
 export interface DataPaths {
   userData: string;
-  /** pi agent dir (`PI_CODING_AGENT_DIR`): settings.json, models.json, sessions/. */
+  /** pi agent dir (`PI_CODING_AGENT_DIR`): settings.json, models.json; no sessions. */
   agentDir: string;
-  /** pi session files: `<agentDir>/sessions/--<cwd>--/*.jsonl`. */
+  /** Every session, flat: its transcript `<timestamp>_<id>.jsonl` and its data folder `<id>/` (src/shared/session-data.ts). */
   sessionsDir: string;
-  /** Parent of the per-chat empty working folders of folderless chats. */
+  /** Parent of the per-chat empty working folders of "Just chat" sessions. */
   chatsDir: string;
-  /** Checkpoint blob store (one subdir per session id). */
-  checkpointsDir: string;
-  /** Subagent session files, by top-level session id (pi-extensions/subagents.ts). */
-  subagentsDir: string;
-  /** Task lists, one file per top-level session id (src/shared/tasks.ts). */
-  tasksDir: string;
   /** App settings (language, defaults, projects, trust). */
   appSettingsFile: string;
   /** Encrypted API keys. */
@@ -41,12 +35,8 @@ export function dataPaths(userData: string): DataPaths {
   return {
     userData,
     agentDir,
-    sessionsDir: path.join(agentDir, 'sessions'),
-    chatsDir: path.join(userData, 'chats'),
-    checkpointsDir: path.join(userData, 'checkpoints'),
-    subagentsDir: path.join(agentDir, 'subagents'),
-    // `agent/`: what the agent keeps between runs outside pi's own folder; one subfolder per kind.
-    tasksDir: path.join(userData, 'agent', 'tasks'),
+    sessionsDir: path.join(userData, 'sessions'),
+    chatsDir: path.join(userData, 'justchats'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),

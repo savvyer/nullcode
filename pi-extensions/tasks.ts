@@ -17,6 +17,7 @@ import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory 
 import { readFileSync } from 'node:fs';
 import { writeFileAtomicSync } from '../src/main/fs-util.ts';
 import { eventMessage } from '../src/shared/extension-rpc.ts';
+import { sessionsDirFromEnv } from './env.ts';
 import {
   addTasks,
   allDone,
@@ -34,7 +35,6 @@ import {
   TASK_UPDATE_TOOL,
   taskListFile,
   TASKS_CHANNEL,
-  TASKS_DIR_ENV,
   updateTask,
   type Task,
   type TaskList,
@@ -51,9 +51,7 @@ const PUBLISH = Symbol.for('nullcode.tasks.publish');
 type Stash = { [PUBLISH]?: (listId: string, tasks: Task[]) => void };
 
 function fileOf(listId: string): string {
-  const dir = process.env[TASKS_DIR_ENV];
-  if (!dir) throw new Error(`${TASKS_DIR_ENV} is not set`);
-  return taskListFile(dir, listId);
+  return taskListFile(sessionsDirFromEnv(), listId);
 }
 
 /** The list, or an empty one when there is no file or it is unreadable. */

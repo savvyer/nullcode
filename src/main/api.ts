@@ -31,8 +31,8 @@ export interface ApiDeps {
   files: FileService;
   checkpoints: CheckpointService;
   subagents: SubagentService;
-  /** Task list folder (src/shared/tasks.ts). */
-  tasksDir: string;
+  /** `<userData>/sessions` (src/shared/session-data.ts). */
+  sessionsDir: string;
   systemInfo: () => SystemInfo;
   /** System folder dialog; null when cancelled. */
   pickFolder: () => Promise<string | null>;
@@ -206,7 +206,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'subagents.entries': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.subagents.entries(a.file, a.from ?? 0)),
 
     // Read from the file, so a session without a running process shows its list too.
-    'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.tasksDir, a.sessionId)))?.tasks ?? []),
+    'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.sessionsDir, a.sessionId)))?.tasks ?? []),
   };
 }
 

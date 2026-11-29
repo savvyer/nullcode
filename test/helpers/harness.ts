@@ -55,7 +55,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await build({ outDir });
   // As in backend.ts: data paths in realpath form, as pi reports them.
   const paths = dataPaths(path.join(await realpath(options.root), 'userData'));
-  for (const dir of [paths.agentDir, paths.chatsDir, paths.checkpointsDir]) await mkdir(dir, { recursive: true });
+  for (const dir of [paths.agentDir, paths.sessionsDir, paths.chatsDir]) await mkdir(dir, { recursive: true });
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
@@ -86,7 +86,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     platform: process.platform,
     ...(options.clock ? { clock: options.clock } : {}),
   });
-  const checkpoints = new CheckpointService(paths.checkpointsDir, (id) => service.ensure(id));
+  const checkpoints = new CheckpointService(paths.sessionsDir, (id) => service.ensure(id));
   return {
     paths,
     settings,

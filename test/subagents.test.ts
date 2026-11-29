@@ -15,6 +15,7 @@ import { SubagentService } from '../src/main/subagents.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
 import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
+import { subagentsDir } from '../src/shared/session-data.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -79,7 +80,7 @@ before(async () => {
   server = await startFakeOpenAI(answer);
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
-  subagents = new SubagentService(harness.paths.subagentsDir, (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
+  subagents = new SubagentService(harness.paths.sessionsDir, (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
   project = path.join(tmp, 'project');
   await mkdir(project);
 });
@@ -167,7 +168,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
 test('subagent session files stay out of the session list and are readable for the card', async () => {
   const [listed] = await subagents.list(bgSession);
   assert.equal(listed?.id, bgId);
-  assert.ok(listed?.file?.startsWith(path.join(harness.paths.subagentsDir, bgSession)), listed?.file ?? 'no file');
+  assert.ok(listed?.file?.startsWith(subagentsDir(harness.paths.sessionsDir, bgSession)), listed?.file ?? 'no file');
   const { entries, next } = await subagents.entries(listed!.file!, 0);
   assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
   assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));
@@ -177,7 +178,7 @@ test('subagent session files stay out of the session list and are readable for t
   assert.equal(childSessionId, bgId);
   assert.ok(harness.service.list().some((s) => s.id === bgSession));
   assert.ok(!harness.service.list().some((s) => s.id === childSessionId), 'the subagent session is not listed');
-  assert.deepEqual(await readdir(path.join(harness.paths.subagentsDir, bgSession)), [path.basename(listed!.file!)]);
+  assert.deepEqual(await readdir(subagentsDir(harness.paths.sessionsDir, bgSession)), [path.basename(listed!.file!)]);
   await assert.rejects(subagents.entries(path.join(tmp, 'elsewhere.jsonl'), 0), /not a subagent session file/);
 });
 
@@ -331,7 +332,7 @@ test('deleting a session removes its subagents\' transcripts', async () => {
   server.release();
   await done;
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
-  const dir = path.join(harness.paths.subagentsDir, opened.sessionId);
+  const dir = subagentsDir(harness.paths.sessionsDir, opened.sessionId);
   assert.equal((await readdir(dir)).length, 1);
   await harness.service.delete([opened.sessionId]);
   await assert.rejects(readdir(dir), /ENOENT/);

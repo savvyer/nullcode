@@ -88,3 +88,14 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
   if (c === p) return true;
   return c.startsWith(p.endsWith(api.sep) ? p : p + api.sep);
 }
+
+/**
+ * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
+ * (`subagentsDir`, src/shared/session-data.ts).
+ * @param sessionsDir `<userData>/sessions`.
+ * @param file Path to check.
+ */
+export function isSubagentFile(sessionsDir: string, file: string): boolean {
+  const dir = path.dirname(path.resolve(file));
+  return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && pathKey(path.dirname(path.dirname(dir))) === pathKey(sessionsDir);
+}

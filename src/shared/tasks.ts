@@ -3,16 +3,15 @@
  * main process and the renderer, and the list operations, which are pure.
  *
  * - One list per top-level session, shared by the session and its subagents (they run in the
- *   same pi process): `<NULLCODE_TASKS_DIR>/<session id>.json`. A fork or clone starts without
- *   one; the agent creates a new list if it needs one.
+ *   same pi process): `tasks.json` in the session's data folder (src/shared/session-data.ts). A
+ *   fork or clone starts without one; the agent creates a new list if it needs one.
  * - The extension reports the list after every change on the `tasks` event channel of
  *   src/shared/extension-rpc.ts; the pi host turns it into a `tasks` event. A session without a
  *   running process is read from its file.
  */
 import { isRecord } from './guards.ts';
+import { sessionDataDir } from './session-data.ts';
 
-/** Environment variable naming the list folder (`<userData>/agent/tasks`). */
-export const TASKS_DIR_ENV = 'NULLCODE_TASKS_DIR';
 /** Event channel of list updates. */
 export const TASKS_CHANNEL = 'tasks';
 
@@ -24,18 +23,13 @@ export const TASK_TOOLS: readonly string[] = [TASK_CREATE_TOOL, TASK_UPDATE_TOOL
 export const MAX_TASKS = 100;
 export const MAX_SUBJECT = 300;
 export const MAX_OWNER = 100;
-/** A list file name without `.json`: a session id (never `.`, `..` or a path). */
-export const LIST_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
-
 /**
- * Where a session's list lives. Joined with `/`, which Node accepts on every platform, so the
- * module needs no `node:path` (the renderer imports it too).
- * @param dir `NULLCODE_TASKS_DIR`.
+ * Where a session's list lives.
+ * @param sessionsDir `<userData>/sessions`.
  * @param listId Top-level session id; throws for anything else.
  */
-export function taskListFile(dir: string, listId: string): string {
-  if (!LIST_ID.test(listId)) throw new Error('invalid task list id');
-  return `${dir}/${listId}.json`;
+export function taskListFile(sessionsDir: string, listId: string): string {
+  return `${sessionDataDir(sessionsDir, listId)}/tasks.json`;
 }
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';

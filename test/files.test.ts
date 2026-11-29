@@ -153,7 +153,7 @@ test('handlers validate before touching services and only accept known projects'
     files: stub as never,
     checkpoints: stub as never,
     subagents: stub as never,
-    tasksDir: path.join(project, 'no-tasks'),
+    sessionsDir: path.join(project, 'no-sessions'),
     systemInfo: () => { throw new Error('unused'); },
     pickFolder: async () => null,
     pickFiles: async () => [],

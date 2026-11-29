@@ -12,9 +12,10 @@
  *   (`pi.sendMessage`, `triggerTurn`). The caller can write to a running subagent (it is steered
  *   into the running turn) or to a finished or stopped one (a new run with the whole history).
  * - A subagent is a session file like any other, named by the subagent's id (pi's session id) in
- *   `<agent dir>/subagents/<session id>/`. Its call options are stored in it (a `nc-subagent`
- *   custom entry), its pi session is freed when a run ends, and writing to it later, after a
- *   restart too, finds the file (`SessionManager.findById`) and opens it with the same options.
+ *   `subagents/` of the top-level session's data folder (src/shared/session-data.ts). Its call
+ *   options are stored in it (a `nc-subagent` custom entry), its pi session is freed when a run
+ *   ends, and writing to it later, after a restart too, finds the file (`SessionManager.findById`)
+ *   and opens it with the same options.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
@@ -27,11 +28,13 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, Ses
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { isPathInside } from '../src/main/fs-util.ts';
+import { isSubagentFile } from '../src/main/fs-util.ts';
 import { modelRef, parseModelRef } from '../src/shared/api.ts';
 import { errorMessage } from '../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
 import { isRecord } from '../src/shared/guards.ts';
+import { subagentsDir } from '../src/shared/session-data.ts';
+import { requireEnv, sessionsDirFromEnv } from './env.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -53,7 +56,7 @@ import {
   type SubagentErrorReply,
   type SubagentSnapshot,
 } from '../src/shared/subagents.ts';
-import checkpoints from './checkpoints.ts';
+import { createCheckpoints } from './checkpoints.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 
@@ -130,12 +133,6 @@ function running(): number {
   return n;
 }
 
-/** `<agent dir>/subagents`: every subagent file lives below it. */
-function subagentsRoot(): string {
-  const agentDir = process.env['PI_CODING_AGENT_DIR'];
-  if (!agentDir) throw new Error('PI_CODING_AGENT_DIR is not set');
-  return path.join(agentDir, 'subagents');
-}
 
 /**
  * What a subagent gets from its caller.
@@ -243,7 +240,7 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
  * @param sessionManager A new session in the subagents folder, or its file opened again.
  */
 async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessionManager: SessionManager): Promise<ChildSession> {
-  const agentDir = path.dirname(subagentsRoot());
+  const agentDir = requireEnv('PI_CODING_AGENT_DIR');
   let model;
   if (config.model) {
     const ref = parseModelRef(config.model);
@@ -252,7 +249,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   }
   const factories: InlineExtension[] = [
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
-    { name: 'nullcode-checkpoints', factory: checkpoints },
+    { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
   ];
@@ -414,7 +411,7 @@ async function stopChild(child: Child): Promise<void> {
  */
 function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
   const found = file ?? SessionManager.findById(env.cwd, id, dir);
-  if (!found || !isPathInside(subagentsRoot(), found)) return null;
+  if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
   let sessionManager: SessionManager;
   try {
     sessionManager = SessionManager.open(found);
@@ -578,7 +575,7 @@ export function createSubagents(level: Level): ExtensionFactory {
     // `/command` sent with RPC `prompt` would reach the model as text); tools only below the depth limit.
     const canSpawn = level.depth < maxDepth;
     if (!canSpawn && level.depth > 0) return;
-    const dirOf = (ctx: ExtensionContext) => level.dir ?? path.join(subagentsRoot(), ctx.sessionManager.getSessionId());
+    const dirOf = (ctx: ExtensionContext) => level.dir ?? subagentsDir(sessionsDirFromEnv(), ctx.sessionManager.getSessionId());
     // Not derived from `dir`: a subagent continued in a fork keeps its file in the parent's folder.
     const rootOf = (ctx: ExtensionContext) => level.rootId ?? ctx.sessionManager.getSessionId();
 

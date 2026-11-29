@@ -11,7 +11,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { REMIND_AFTER_TURNS } from '../pi-extensions/tasks.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, updateTask, type Task, type TaskList } from '../src/shared/tasks.ts';
+import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, taskListFile, updateTask, type Task, type TaskList } from '../src/shared/tasks.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -57,7 +57,7 @@ before(async () => {
   await mkdir(project);
 });
 
-const listFile = (sessionId: string) => path.join(harness.paths.tasksDir, `${sessionId}.json`);
+const listFile = (sessionId: string) => taskListFile(harness.paths.sessionsDir, sessionId);
 
 test('the session and its subagent share one list; each change is reported; deleting the session deletes it', async () => {
   const { sessionId } = await harness.service.create(project);

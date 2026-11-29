@@ -11,10 +11,10 @@
  * status go `stopped` → `starting` → `idle`. A busy process is never stopped.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { taskListFile } from '../../shared/tasks.ts';
+import { sessionDataDir } from '../../shared/session-data.ts';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
@@ -24,7 +24,7 @@ import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isPathInside, pathKey } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
-import { buildPiArgs, buildPiEnv, piSessionDir, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
+import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
@@ -44,7 +44,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string; checkpointsDir: string; subagentsDir: string; tasksDir: string };
+  paths: { agentDir: string; sessionsDir: string; chatsDir: string };
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
@@ -96,21 +96,6 @@ interface ProcRecord {
  */
 export function requireIdle(proc: PiProcess, what: string): void {
   if (proc.busy) throw new AppFailure('busy', `stop the agent${proc.streaming ? '' : '\'s subagents'} before ${what}`);
-}
-
-/**
- * The cwd as pi's `process.cwd()` reports it (the realpath), which pi encodes into its default
- * session folder name.
- * @param cwd Spawn directory.
- * @returns Its realpath, or `cwd` itself when it cannot be resolved.
- */
-function piCwd(cwd: string): string {
-  try {
-    return realpathSync.native(cwd);
-  } catch {
-    // A missing folder fails the spawn itself with a clear error; the session dir no longer matters.
-    return cwd;
-  }
 }
 
 /** Sessions service. */
@@ -281,9 +266,9 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * Deletes sessions for good: stops their pi processes (a running turn too), removes their session
-   * files and, for folderless chats, their folder under chatsDir. Unknown ids are skipped. Checkpoint
-   * blobs stay: the store is shared by content hash across sessions.
+   * Deletes sessions for good: stops their pi processes (a running turn too), removes their
+   * transcripts and data folders (src/shared/session-data.ts) and, for folderless chats, their
+   * folder under chatsDir. Unknown ids are skipped.
    * @param sessionIds Session ids.
    */
   async delete(sessionIds: readonly string[]): Promise<void> {
@@ -318,10 +303,8 @@ export class SessionService extends Emitter<EventMap> {
     const cwd = saved?.cwd ?? spec?.cwd;
     // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
     const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && pathKey(cwd) !== pathKey(this.#d.paths.chatsDir) ? cwd : null;
-    // Its subagents' transcripts go with it (pi-extensions/subagents.ts files them by session id).
-    const subagentsDir = path.join(this.#d.paths.subagentsDir, sessionId);
-    if (isPathInside(this.#d.paths.subagentsDir, subagentsDir)) await rm(subagentsDir, { recursive: true, force: true });
-    await rm(taskListFile(this.#d.paths.tasksDir, sessionId), { force: true });
+    // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
+    await rm(sessionDataDir(this.#d.paths.sessionsDir, sessionId), { recursive: true, force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir };
     await rm(file, { force: true });
     return { file, chatDir };
@@ -564,8 +547,7 @@ export class SessionService extends Emitter<EventMap> {
     const agent = this.#d.settings.agent();
     let trust: LaunchSpec['trust'] = 'none';
     if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(cwd) === 'trusted' ? 'approve' : 'deny';
-    const sessionDir = piSessionDir(this.#d.paths.agentDir, piCwd(cwd), session && 'file' in session ? session.file : undefined);
-    return { kind, cwd, model, session, sessionDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions };
+    return { kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' && agent.codemode !== 'off', extensions: this.#d.resources.extensions };
   }
 
   /** Starts a process; `synced`: pi's settings.json was just written (by `restartAll`). */
@@ -574,8 +556,7 @@ export class SessionService extends Emitter<EventMap> {
     const env = buildPiEnv({
       base: this.#d.baseEnv,
       agentDir: this.#d.paths.agentDir,
-      checkpointDir: this.#d.paths.checkpointsDir,
-      tasksDir: this.#d.paths.tasksDir,
+      sessionsDir: this.#d.paths.sessionsDir,
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,

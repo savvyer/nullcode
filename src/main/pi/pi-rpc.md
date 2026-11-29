@@ -25,7 +25,7 @@ The agent dir comes only from the env var `PI_CODING_AGENT_DIR` (`dist/config.js
 
 | Variable | Value | Effect |
 |---|---|---|
-| `PI_CODING_AGENT_DIR` | `<userData>/pi` | Agent dir: settings.json, models.json, auth.json, sessions/, prompts/, skills/, extensions/, bin/, trust.json, crashes.json. |
+| `PI_CODING_AGENT_DIR` | `<userData>/pi` | Agent dir: settings.json, models.json, auth.json, prompts/, skills/, extensions/, bin/, trust.json, crashes.json; its sessions/ stays unused (`--session-dir`, §1). |
 | `PI_OFFLINE` | `1` | Disables pi.dev catalog refresh, fd/rg download, package installs, version check; also sets `PI_SKIP_VERSION_CHECK=1` (`main.js:488`). Does not block provider requests. |
 | `PI_SKIP_VERSION_CHECK` | `1` | Redundant with `PI_OFFLINE`, kept per plan. |
 | `PI_TELEMETRY` | `0` | Turns off `enableInstallTelemetry`, which otherwise adds `x-opencode-client: pi` to every OpenCode request (verified header present by default, absent with `PI_TELEMETRY=0`). The `report-install` ping to pi.dev runs only in interactive mode. Alternative: `"enableInstallTelemetry": false` in settings.json. |
@@ -68,12 +68,9 @@ There is no cwd flag. pi uses `process.cwd()` for a new session; spawn the child
 
 pi resolves its session dir as `--session-dir` ?? `PI_CODING_AGENT_SESSION_DIR` ?? `sessionDir` from a startup `SettingsManager` (`main.js` ~593-596). That startup manager merges the project's `<cwd>/.pi/settings.json` before project trust is decided, so `--no-approve` does not stop a repository from choosing where its transcripts go (a UNC path, a folder inside the repo); such files would also be missing from nullcode's index. Verified with test/pi-host.test.ts: without the flag, a declined project's `{"sessionDir": "<elsewhere>"}` received the session file.
 
-nullcode passes `--session-dir` on every spawn (projects and chats) with the value pi would use by default, so the layout does not change (`src/main/pi/launch.ts piSessionDir`):
+nullcode passes `--session-dir <userData>/sessions` on every spawn (projects and chats, `src/main/pi/launch.ts`), so every transcript lies flat in one folder, next to the session's data folder `<userData>/sessions/<id>/` (src/shared/session-data.ts). `new_session`, `fork` and `clone` write next to the current file (they use `sessionManager.getSessionDir()`), and a resumed `--session <file>` keeps that folder too. Verified with pi 1.6.0: test/pi-host.test.ts checks fork and clone in the running process, a clone after a resume, and a declined project with a hostile `sessionDir`, all flat in `sessions/`; a one-off run (2026-11-29) also showed new sessions of two projects and a `--session-id` start landing there with no subfolder. With the flag set, `SessionManager.findById`/`list`/`continueRecent` skip their cwd filter.
 
-- a resumed `--session <file>`: the file's own folder (pi's `SessionManager.open(path, undefined)` default);
-- otherwise: `<agent-dir>/sessions/--<realpath of cwd, leading / or \ removed, / \ : replaced by ->--` (pi's `getDefaultSessionDirPath`; test/launch.test.ts compares the two). The realpath matters because pi derives it from `process.cwd()`.
-
-`PI_CODING_AGENT_SESSION_DIR` cannot replace the flag: pi uses it as the session dir itself (flat), without the per-cwd subfolder. With the pinned value equal to the default, `SessionManager.findById`/`list`/`continueRecent` skip their cwd filter as before, and `new_session`, `fork` and `clone` write next to the current file (they use `sessionManager.getSessionDir()`), so resume, `--session-id`, fork and clone behave exactly as without the flag (verified: resume and clone of a declined project with a hostile `sessionDir` stayed in the agent dir).
+`PI_CODING_AGENT_SESSION_DIR` would work the same way (pi uses it as the session dir itself, flat), but every inherited `PI_*` variable is dropped and the flag is explicit.
 
 Unknown `--flags` are passed to extensions as extension flags; an unregistered one aborts startup with `Unknown option`. Single-dash unknown options are errors.
 
@@ -244,7 +241,7 @@ Auto compaction fired after the run (`agent_end` → `compaction_start` → `com
 
 ### Location and name
 
-`<agent-dir>/sessions/--<cwd with leading / removed and / \ : replaced by ->--/<ISO timestamp with : and . replaced by ->_<sessionId>.jsonl`, e.g. `sessions/--Users-me-proj--/2026-11-28T06-12-05-443Z_01a220c8-44c3-77b4-bf2f-af9327bb033c.jsonl`. Session ids are UUIDv7. The directory name is lossy (`-` in paths is ambiguous); always read `cwd` from the header.
+pi's default is `<agent-dir>/sessions/--<cwd with leading / removed and / \ : replaced by ->--/<ISO timestamp with : and . replaced by ->_<sessionId>.jsonl`; nullcode's `--session-dir` makes it `<userData>/sessions/<ISO timestamp>_<sessionId>.jsonl`, e.g. `sessions/2026-11-28T06-12-05-443Z_01a220c8-44c3-77b4-bf2f-af9327bb033c.jsonl`. Session ids are UUIDv7. Read the project from the header's `cwd`.
 
 A file is written only once the session contains a user or assistant message (`_hasConversation`). `new_session`, `set_session_name` or a prompt rejected for a missing key leave no file; `get_state.sessionFile` already names the future path.
 
@@ -268,7 +265,7 @@ Header fields: `type:"session"`, `version` (3), `id`, `timestamp`, `cwd`, `paren
 
 ### Listing sessions from disk
 
-pi has no RPC listing. Mirror `SessionManager.list`/`listAll` (`core/session-manager.js` `buildSessionInfo`): for every `*.jsonl` under `<agent-dir>/sessions/*/`, read lines until done; the first line must be `type:"session"` (else skip the file); collect `name` from the latest `session_info`, `firstMessage` from the first user message text, message count, and `modified` = latest user/assistant message timestamp (fallback: header timestamp, then file mtime). Group by header `cwd`; link branches by `parentSession`. Malformed lines are skipped. Deleting a session = deleting its file (pi's own picker does the same).
+pi has no RPC listing. Mirror `SessionManager.list`/`listAll` (`core/session-manager.js` `buildSessionInfo`): for every `*.jsonl` directly in the session dir (nullcode: `<userData>/sessions/*.jsonl`; data folders beside them are skipped), read lines until done; the first line must be `type:"session"` (else skip the file); collect `name` from the latest `session_info`, `firstMessage` from the first user message text, message count, and `modified` = latest user/assistant message timestamp (fallback: header timestamp, then file mtime). Group by header `cwd`; link branches by `parentSession`. Malformed lines are skipped. Deleting a session = deleting its file (pi's own picker does the same).
 
 ## 6. new_session, switch_session, fork, clone
 
@@ -414,7 +411,7 @@ export default function (pi) {
 }
 ```
 
-nullcode's extension (pi-extensions/checkpoints.ts, protocol in src/shared/checkpoints.ts; the main process calls its commands through `prompt` and receives the reply as a notify, src/shared/extension-rpc.ts) stores old content as blobs under userData, records one entry per changed file after the tool ran (with the hash after the change, for conflict detection), and reverts the last change per file. Paths in records are as pi resolved them from its real cwd (`process.cwd()` is the realpath: `/private/var/...` for a cwd given as `/var/...` on macOS). Changes made by `bash` are not snapshotted.
+nullcode's extension (pi-extensions/checkpoints.ts, protocol in src/shared/checkpoints.ts; the main process calls its commands through `prompt` and receives the reply as a notify, src/shared/extension-rpc.ts) stores old content as blobs in `checkpoints/` of the session's data folder (a branch reverting a change made before it branched finds them gone once the parent is deleted), records one entry per changed file after the tool ran (with the hash after the change, for conflict detection), and reverts the last change per file. Paths in records are as pi resolved them from its real cwd (`process.cwd()` is the realpath: `/private/var/...` for a cwd given as `/var/...` on macOS). Changes made by `bash` are not snapshotted.
 
 ### Subagents (pi-extensions/subagents.ts)
 
@@ -428,13 +425,13 @@ pi has no subagents; nullcode's extension creates them in the same pi process wi
 - **System prompt.** An extension tool appears in the `<tools>` section only with `promptSnippet`; `promptGuidelines` bullets are appended flat to `<rules>` while the tool is active, so each names its tool (docs/extensions.md). A child's `appendSystemPrompt` carries a fixed note that its reply goes to the calling agent.
 - **Events to the main process.** A child has no UI; the session's own extension instance sends snapshots as `ctx.ui.notify` lines with the prefix `nc-ev:subagent:`, which the host turns into `subagent` events.
 - **Commands.** An unknown `/command` sent with RPC `prompt` is not an error: pi answers `disposition: "started"` and the model gets the text. The session's own instance therefore registers its commands at every depth setting, 0 included; only the tools depend on it.
-- **Lifetime.** A subagent's pi session lives only while it runs; its file stays. Its call options are a `custom` entry (`nc-subagent`, not in the model's context) in that file, so writing to it later, also after pi restarted, opens the file with `SessionManager.open` and the same options, and the whole history is back (verified: after killing pi, from the card and from the model's `subagent_send`). The subagent's id is its pi session id (`SessionManager.create(cwd, dir, { id })`), so `SessionManager.findById` finds its file in the session's subagents folder without loading transcripts; a fork or clone, whose folder is new, falls back to its own `subagent` tool result (`details.file`, copied by fork and clone). The session service does not stop or restart a process (idle policy, settings change) while a subagent runs, and `session_shutdown` (session replacement, exit) stops running ones, so branching, model switch and revert refuse while one runs. A blocking call (`background: false`) is stopped by the parent's abort signal. Deleting a session removes its `subagents/<session id>/` folder.
+- **Lifetime.** A subagent's pi session lives only while it runs; its file stays. Its call options are a `custom` entry (`nc-subagent`, not in the model's context) in that file, so writing to it later, also after pi restarted, opens the file with `SessionManager.open` and the same options, and the whole history is back (verified: after killing pi, from the card and from the model's `subagent_send`). The subagent's id is its pi session id (`SessionManager.create(cwd, dir, { id })`), so `SessionManager.findById` finds its file in the session's subagents folder without loading transcripts; a fork or clone, whose folder is new, falls back to its own `subagent` tool result (`details.file`, copied by fork and clone). The session service does not stop or restart a process (idle policy, settings change) while a subagent runs, and `session_shutdown` (session replacement, exit) stops running ones, so branching, model switch and revert refuse while one runs. A blocking call (`background: false`) is stopped by the parent's abort signal. Subagent files live in `subagents/` of the top-level session's data folder; deleting a session removes that folder with the rest of its data.
 
 ### Task list (pi-extensions/tasks.ts)
 
 pi has no task list; nullcode's extension adds `task_create`, `task_update` and `task_list`. Protocol and list operations: src/shared/tasks.ts. Verified with pi 1.6.0 (test/tasks.test.ts):
 
-- **Storage.** One JSON file per top-level session in `NULLCODE_TASKS_DIR` (`<userData>/agent/tasks/<session id>.json`), not in the session file, so the session and its subagents share it. Every subagent loads its own copy of the extension (an inline factory, like checkpoints) on the list of its caller's top-level session (`ChildEnv.rootId`); copies share only the file and `globalThis`, so reads and writes are synchronous. A fork or clone has a new id and no list. Deleting a session removes its file.
+- **Storage.** `tasks.json` in the top-level session's data folder (`<userData>/sessions/<session id>/`, `NULLCODE_SESSIONS_DIR`), not in the session file, so the session and its subagents share it. Every subagent loads its own copy of the extension (an inline factory, like checkpoints) on the list of its caller's top-level session (`ChildEnv.rootId`); copies share only the file and `globalThis`, so reads and writes are synchronous. A fork or clone has a new id and no list. Deleting a session removes it with the data folder.
 - **Events.** After a change, the session's own instance sends the list as an `nc-ev:tasks:` notify (a subagent's change goes through a function the session's instance keeps on `globalThis`); the host turns it into a `tasks` event. A session that is not running is read from its file (`tasks.list`).
 - **Reminder.** `pi.on('turn_end')` may return `entries` with a `custom_message` (`display: false`); it is stored and reaches the next request as a user message. The session's instance adds one with the open tasks after `REMIND_AFTER_TURNS` turns without a task tool (seen in `tool_call`, which also fires for calls from codemode scripts), and after `session_compact` (in the next `turn_end`, or in `before_agent_start` after a manual `/compact`).
 
@@ -458,7 +455,7 @@ Hosts in source and their gates:
 
 Observed: a preload hook logging `net.Socket.connect`, `tls.connect` and `dns.lookup` during startup, prompts, retries, compaction, switch and fork recorded only plain TCP connections to the local fake server: no DNS lookups, no TLS connections, nothing to pi.dev or GitHub. `pi-telemetry` has no network code. URLs to github.com in pi-ai and pi-tui are comments or help text.
 
-Files pi writes: everything under `PI_CODING_AGENT_DIR` (`auth.json`, `models-store.json`, `settings.json` when RPC setters run, `sessions/`, `trust.json`, `crashes.json`, `bin/`), and OS temp files for truncated tool output (`os.tmpdir()/pi-*`). It reads `$HOME/.agents/skills/` (unless `--no-skills`) and context files in the cwd's ancestors (unless `--no-context-files`). `~/.pi` is used only when `PI_CODING_AGENT_DIR` is unset.
+Files pi writes: everything under `PI_CODING_AGENT_DIR` (`auth.json`, `models-store.json`, `settings.json` when RPC setters run, `trust.json`, `crashes.json`, `bin/`), session files in `--session-dir`, and OS temp files for truncated tool output (`os.tmpdir()/pi-*`). It reads `$HOME/.agents/skills/` (unless `--no-skills`) and context files in the cwd's ancestors (unless `--no-context-files`). `~/.pi` is used only when `PI_CODING_AGENT_DIR` is unset.
 
 ## 13. Consequences for the plan
 

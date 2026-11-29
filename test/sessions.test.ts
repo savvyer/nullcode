@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { subagentsDir } from '../src/shared/session-data.ts';
 import { before, test } from 'node:test';
 import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
@@ -21,12 +22,13 @@ const line = (v: unknown) => `${JSON.stringify(v)}\n`;
 const msg = (id: string, parentId: string | null, role: string, content: unknown, ts = 1795846325486) => ({ type: 'message', id, parentId, timestamp: '2026-11-28T06:12:05.443Z', message: { role, content, timestamp: ts } });
 
 before(async () => {
-  sessionsDir = path.join(tmp, 'pi', 'sessions');
-  chatsDir = path.join(tmp, 'chats');
-  const projDir = path.join(sessionsDir, '--proj--');
-  const chatDir = path.join(sessionsDir, '--chat--');
-  await mkdir(projDir, { recursive: true });
-  await mkdir(chatDir, { recursive: true });
+  sessionsDir = path.join(tmp, 'sessions');
+  chatsDir = path.join(tmp, 'justchats');
+  // Flat: every transcript next to the others, each session's data folder beside it.
+  const projDir = sessionsDir;
+  const chatDir = sessionsDir;
+  await mkdir(subagentsDir(sessionsDir, ID_A), { recursive: true });
+  await writeFile(`${subagentsDir(sessionsDir, ID_A)}/x_sa-0000000001.jsonl`, line({ type: 'session', version: 3, id: 'sa-0000000001', timestamp: 't', cwd: '/work/proj' }));
   const fileA = path.join(projDir, `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
   await writeFile(fileA, [
     line({ type: 'session', version: 3, id: ID_A, timestamp: '2026-11-28T06:12:05.443Z', cwd: '/work/proj' }),
@@ -57,7 +59,7 @@ test('titles drop inline attachments and collapse whitespace', () => {
 });
 
 test('parseSessionFile reads header, model, effort, first message, counts and text', async () => {
-  const file = path.join(sessionsDir, '--proj--', `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
+  const file = path.join(sessionsDir, `2026-11-28T06-12-05-443Z_${ID_A}.jsonl`);
   const parsed = await parseSessionFile(file);
   assert.ok(parsed);
   const s = parsed.session;
@@ -72,8 +74,8 @@ test('parseSessionFile reads header, model, effort, first message, counts and te
   assert.match(text, /tokenizer needle/);
   assert.doesNotMatch(text, /secret thoughts/);
   assert.equal((await readSessionText(file, 5))?.length, 6, 'text stops at the limit');
-  assert.equal(await parseSessionFile(path.join(sessionsDir, '--chat--', 'not-a-session.jsonl')), null);
-  assert.equal(await readSessionText(path.join(sessionsDir, '--chat--', 'not-a-session.jsonl'), 100), null);
+  assert.equal(await parseSessionFile(path.join(sessionsDir, 'not-a-session.jsonl')), null);
+  assert.equal(await readSessionText(path.join(sessionsDir, 'not-a-session.jsonl'), 100), null);
 });
 
 test('an appended file is parsed from where the last parse ended; a rewritten one from the start', async () => {
@@ -104,7 +106,7 @@ test('the index groups projects and chats, links branches and searches', async (
   assert.equal(await index.refresh(), false, 'unchanged files are not re-parsed');
   assert.equal(changes.length, 1);
   const list = index.list();
-  assert.deepEqual(list.map((s) => s.id).sort(), [ID_A, ID_B, ID_C].sort());
+  assert.deepEqual(list.map((s) => s.id).sort(), [ID_A, ID_B, ID_C].sort(), 'transcripts only: a subagent file in a data folder is not a session');
   assert.equal(index.get(ID_B)?.parentId, ID_A);
   assert.equal(index.get(ID_B)?.name, 'Branch name');
   assert.equal(index.get(ID_C)?.kind, 'chat');

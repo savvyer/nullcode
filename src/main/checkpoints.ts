@@ -5,9 +5,8 @@
  * The last listing per session is kept, so reading old content needs no extension call.
  */
 import { readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
 import type { CheckpointContent, RevertResult } from '../shared/api.ts';
-import { blobRef, LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
+import { blobPath, LIST_COMMAND, REVERT_COMMAND, type CheckpointInfo, type ErrorReply, type ListReply, type RevertReply } from '../shared/checkpoints.ts';
 import { AppFailure, type AppErrorCode } from '../shared/errors.ts';
 import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { PiProcess } from './pi/host.ts';
@@ -81,9 +80,8 @@ export class CheckpointService {
     const checkpoint = find(this.#listings.get(sessionId)) ?? find(await this.list(sessionId));
     if (!checkpoint) throw new AppFailure('not-found', `checkpoint ${checkpointId} not found`);
     if (!checkpoint.existed) return { text: null, binary: false, size: 0, existed: false };
-    const ref = blobRef(checkpoint);
-    if (!ref) return { text: null, binary: checkpoint.binary, size: checkpoint.size, existed: true };
-    const blob = path.join(this.#root, ...ref);
+    const blob = blobPath(this.#root, checkpoint);
+    if (!blob) return { text: null, binary: checkpoint.binary, size: checkpoint.size, existed: true };
     const info = await stat(blob).catch(() => null);
     if (!info) throw new AppFailure('not-found', 'the snapshot file is missing');
     if (checkpoint.binary || info.size > MAX_CONTENT_BYTES) return { text: null, binary: checkpoint.binary, size: info.size, existed: true };

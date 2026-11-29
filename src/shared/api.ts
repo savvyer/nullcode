@@ -149,7 +149,7 @@ export interface SessionSummary {
   firstMessage: string | null;
   /** Working directory from the session header. */
   cwd: string;
-  /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/chats). */
+  /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/justchats). */
   kind: 'project' | 'chat';
   /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
   parentId: string | null;
@@ -416,7 +416,7 @@ export interface CallMap {
   'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
   /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
-  /** Entries of a subagent's session file (under `<agent dir>/subagents/`) from byte `from`, and the offset to continue from. */
+  /** Entries of a subagent's session file (`subagentsDir`, src/shared/session-data.ts) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
 
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */
