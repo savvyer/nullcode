@@ -27,7 +27,7 @@ export const appData: FeatureDef = {
       const owners = new Set((secrets.value?.providers ?? []).filter(has).map((p) => p.id));
       return new Set(PROVIDERS.filter((p) => owners.has(keyOwner(p.id))).map((p) => p.id));
     };
-    const keyed = computed(() => providersWith((p) => p.configured || p.fromEnvironment));
+    const keyed = computed(() => providersWith((p) => p.configured));
     const hasKey = computed(() => keyed.value.size > 0);
     const byRef = computed(() => new Map((catalog.value?.models ?? []).map((m) => [m.ref, m])));
     const svc: AppService = {

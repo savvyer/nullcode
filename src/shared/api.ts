@@ -220,8 +220,6 @@ export interface ProviderKeyStatus {
   configured: boolean;
   last4: string | null;
   savedAt: string | null;
-  /** The variable is set in the app's own environment (used when no key is saved). */
-  fromEnvironment: boolean;
 }
 
 /** Secret store status for Settings → Providers. */

@@ -38,7 +38,7 @@ if (!requested.includes('real') && !process.env['OPENCODE_API_KEY']) console.log
 function baseEnv(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (isDroppedEnvKey(key) || key === 'OPENCODE_API_KEY') continue;
+    if (isDroppedEnvKey(key)) continue;
     env[key] = value;
   }
   // pi reads ~/.agents/skills; the scenarios must not see the user's skills. Not on macOS:

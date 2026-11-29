@@ -477,7 +477,7 @@ function secretsStatus(): SecretsStatus {
     backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
-      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null, fromEnvironment: false };
+      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null };
     }),
   };
 }

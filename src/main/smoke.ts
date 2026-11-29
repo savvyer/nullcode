@@ -37,7 +37,7 @@ interface PageProbe {
     unknownRejected: boolean;
     /** A folderless chat started through the bridge (pi spawned by the Electron binary in Node mode). */
     chat: { ok: boolean; model?: string; error?: string };
-    /** Prompt without a key; null when the environment has a key (no request is sent then). */
+    /** Prompt without a key; null when a provider has a key (no request is sent then). */
     prompt: { code?: string } | null;
     /** `clipboard.writeText` through the bridge (the page itself has no clipboard permission). */
     clipboard: { ok: boolean; error?: string };

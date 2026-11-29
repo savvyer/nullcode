@@ -37,6 +37,8 @@ export interface BackendOptions {
   allowLoopbackHttp: boolean;
   /** Replaces the folder dialog (e2e runs); null shows the dialog. */
   pickFolder: (() => Promise<string | null>) | null;
+  /** Provider keys by variable that an e2e run hands in; empty otherwise (`SecretStore`). */
+  fixedKeys: Record<string, string>;
 }
 
 /** Running backend. */
@@ -109,7 +111,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
       decryptString: (encrypted) => safeStorage.decryptStringAsync(encrypted),
       backend: () => backendName(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined),
     },
-    process.env,
+    options.fixedKeys,
   );
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
