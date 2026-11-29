@@ -4,6 +4,7 @@
  */
 import path from 'node:path';
 import { CHECKPOINT_DIR_ENV } from '../../shared/checkpoints.ts';
+import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** A pi model and effort. */
@@ -85,6 +86,8 @@ export interface EnvInput {
   apiKeys: Record<string, string>;
   /** Target platform (PATH key and separator). */
   platform: NodeJS.Platform;
+  /** Subagent nesting depth for the subagents extension (src/shared/subagents.ts); 0 = no subagents. */
+  subagentDepth: number;
 }
 
 /** Environment variable prefixes removed from the inherited environment. */
@@ -122,6 +125,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_SKIP_VERSION_CHECK'] = '1';
   env['PI_TELEMETRY'] = '0';
   env[CHECKPOINT_DIR_ENV] = input.checkpointDir;
+  env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").

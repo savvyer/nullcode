@@ -34,8 +34,8 @@ export function Toggle({ id, on, onChange, label, disabled }: { id: string; on: 
 }
 
 /** A non-negative integer field that commits on change. */
-export function NumIn({ id, value, onChange, step = 1, min = 0 }: { id: string; value: number; onChange: (v: number) => void; step?: number; min?: number }): VNode {
-  return html`<input id=${id} class="num" type="number" min=${min} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0))} />`;
+export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }): VNode {
+  return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
 }
 
 /** A settings row: label with the setting key in small text and a hint, control on the right. */

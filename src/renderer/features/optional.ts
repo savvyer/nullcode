@@ -1,13 +1,14 @@
 /**
  * Optional features (each can be switched off in Settings → Features): keys, agent settings,
  * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
- * project trust, extension dialogs.
+ * project trust, extension dialogs, subagents.
  */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import type { CheckpointContent } from '../../shared/api.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
+import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
 import { call } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
@@ -18,12 +19,13 @@ import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
 import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/favorites.ts';
 import type { Item } from '../logic/transcript.ts';
-import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView } from '../types.ts';
+import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView, type SubagentsService } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
 import { CompactionItemView, ExtUiItemView, OpenKeysAction, ToolItemView } from '../ui/items.ts';
 import { SearchModal, trustAsk, TrustModal } from '../ui/modals.ts';
+import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
 import { MOD, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
@@ -151,6 +153,49 @@ export const diffPanel: FeatureDef = {
   desc: T('Вкладка «Изменения»: файлы, которые правил агент, дифф последней правки и откат по снимку. Разворачивается на весь экран.', 'The Changes tab: files the agent changed, the diff of the last change and revert from the checkpoint. Expands to full screen.'),
   apply(ctx) {
     ctx.register('ui.panels', 'diff', { label: T('Изменения', 'Changes'), icon: IC.diff, order: 10, component: ChangesPanel });
+  },
+};
+
+export const subagentsFeature: FeatureDef = {
+  id: 'subagents',
+  name: T('Субагенты', 'Subagents'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Карточка субагента в чате, его ответ и правая панель с перепиской, где субагенту можно написать или остановить его. Глубина вложенности — в Настройки → Агент.',
+    'The subagent card in the chat, its reply, and the right panel with its transcript, where you can write to it or stop it. Nesting depth is in Settings → Agent.'),
+  apply(ctx) {
+    const snaps = viewState(() => signal(new Map<string, SubagentSnapshot>()));
+    const put = (view: SessionView, list: SubagentSnapshot[]) => {
+      const next = new Map(snaps(view).value);
+      for (const s of list) next.set(s.id, s);
+      snaps(view).value = next;
+    };
+    const service: SubagentsService = {
+      of: snaps,
+      async stop(view, id) {
+        const r = await call('subagents.stop', { sessionId: view.id, id });
+        if (r.ok) put(view, [r.value]);
+        else toast(r.error);
+      },
+      async send(view, id, message) {
+        const r = await call('subagents.send', { sessionId: view.id, id, message });
+        if (r.ok) put(view, [r.value]);
+        else toast(r.error);
+        return r.ok;
+      },
+    };
+    ctx.provide('subagents', service);
+    ctx.on('pi/event', ({ view, event }) => {
+      if (event.type === 'subagent') put(view, [event.snapshot]);
+    });
+    // Snapshots sent before this view existed (a reloaded window) come from the process.
+    ctx.on('session/activated', ({ view }) => {
+      if (!isLive(view) || snaps(view).value.size > 0) return;
+      void call('subagents.list', { sessionId: view.id }).then((r) => { if (r.ok && r.value.length) put(view, r.value); });
+    });
+    ctx.register('ui.items', 'tool:subagent', SubagentCard);
+    ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, SubagentResultView);
+    ctx.register('ui.panels', SUBAGENT_PANEL, { label: T('Субагент', 'Subagent'), icon: IC.term, tab: false, component: SubagentPanel });
   },
 };
 

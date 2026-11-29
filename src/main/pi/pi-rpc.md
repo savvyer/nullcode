@@ -416,6 +416,18 @@ export default function (pi) {
 
 nullcode's extension (pi-extensions/checkpoints.ts, protocol in src/shared/checkpoints.ts; the main process calls its commands through `prompt` and receives the reply as a notify, src/shared/extension-rpc.ts) stores old content as blobs under userData, records one entry per changed file after the tool ran (with the hash after the change, for conflict detection), and reverts the last change per file. Paths in records are as pi resolved them from its real cwd (`process.cwd()` is the realpath: `/private/var/...` for a cwd given as `/var/...` on macOS). Changes made by `bash` are not snapshotted.
 
+### Subagents (pi-extensions/subagents.ts)
+
+pi has no subagents; nullcode's extension creates them in the same pi process with the SDK (`createAgentSession`, `DefaultResourceLoader`, `SessionManager`, `SettingsManager`, all importable from an extension). Protocol: src/shared/subagents.ts. Verified with pi 1.6.0 (test/subagents.test.ts):
+
+- **Keys.** The parent's key exists only in pi's memory (runtime-env), and `ctx.modelRegistry` keeps its runtime private. A child loader with `noExtensions: true` and `extensionFactories: [runtimeEnv, …]` registers the key again from the process-wide stash; requests of the child carry it.
+- **Trust.** `SettingsManager.create(cwd, agentDir)` defaults to `projectTrusted: true`, so a child built without it loads `.pi/` skills of a project the user declined (verified by removing the option). The child gets `{ projectTrusted: ctx.isProjectTrusted() }`.
+- **Tools.** `createAgentSession({ tools })` is an allowlist; extension tools of the child's own loader are added to it explicitly. Tool parameters are plain JSON Schema objects (pi validates against them; `typebox` is not importable from the repo).
+- **Writing to a child.** `session.steer(text)` during its run is read before its next model request; `session.prompt(text)` after the run continues with the whole history. An extension command sent with RPC `prompt` runs while the parent's turn streams (answered `handled` at once), so the card can write to a child at any time.
+- **Results.** `pi.sendMessage({ customType, content, display: true, details }, { deliverAs: 'followUp', triggerTurn: true })` starts a parent turn when the parent is idle and waits for the running turn otherwise. It arrives as `message_start`/`message_end` with `role: "custom"`, is stored as a `custom_message` entry, and reaches the model as a user message. With `triggerTurn: false` an idle parent stores it without a turn.
+- **Events to the main process.** A child has no UI; the session's own extension instance sends snapshots as `ctx.ui.notify` lines with the prefix `nc-ev:subagent:`, which the host turns into `subagent` events.
+- **Lifetime.** Children live as long as the pi process: the session service does not stop or restart a process (idle policy, settings change) while a child runs. `session_shutdown` (session replacement, exit) stops and disposes them. A blocking call (`background: false`) is stopped by the parent's abort signal.
+
 ## 12. Network and filesystem with PI_OFFLINE=1
 
 Hosts in source and their gates:
@@ -458,4 +470,5 @@ Files pi writes: everything under `PI_CODING_AGENT_DIR` (`auth.json`, `models-st
 - `openai-responses`, `anthropic-messages`, `google-generative-ai` streaming shapes (only `openai-completions` was exercised; pi normalizes all to the same events per docs).
 - Overflow-recovery compaction, `summarization_retry_*`, `auto_retry_end` failure, `extension_error`, dialog `extension_ui_request`s, image prompts.
 - Codemode nested tool calls reaching `tool_call` (source only).
+- Subagents: a child with `codemode` in its tools (`createCodemodeExtension`), `maxTurns`, the limit of 10 running, an exception thrown inside a child's run, real models choosing to delegate.
 - `set_auto_compaction` / `set_auto_retry` / `cycle_model` writing settings.json (source only; `set_steering_mode` was observed).

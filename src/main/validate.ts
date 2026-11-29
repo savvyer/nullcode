@@ -8,6 +8,7 @@ import path from 'node:path';
 import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
+import { MAX_SUBAGENT_DEPTH } from '../shared/subagents.ts';
 
 /** Validates an unknown value and returns it typed. */
 export type Check<T> = (value: unknown, name: string) => T;
@@ -177,4 +178,5 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   shellPath,
   skillCommands: bool,
   codemode: oneOf(CODEMODES),
+  subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
 };

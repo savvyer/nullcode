@@ -473,7 +473,8 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
-        if (proc.streaming) rec.restartPending = true;
+        // Running subagents live in the process: a restart would end them.
+        if (proc.streaming || proc.subagentsRunning > 0) rec.restartPending = true;
         else await this.#restart(proc, undefined, true).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
       }),
     );
@@ -571,6 +572,8 @@ export class SessionService extends Emitter<EventMap> {
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,
+      // Chats have no tools, so no subagents either.
+      subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
@@ -598,7 +601,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.streaming || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.streaming || proc.subagentsRunning > 0 || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
     }
     return out;
   }
@@ -713,7 +716,7 @@ export class SessionService extends Emitter<EventMap> {
     switch (event.type) {
       case 'agent_settled':
         void this.#refreshIndex(proc);
-        if (this.#procs.get(proc)?.restartPending) {
+        if (this.#procs.get(proc)?.restartPending && proc.subagentsRunning === 0) {
           void this.#restart(proc).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
           break;
         }
@@ -723,6 +726,13 @@ export class SessionService extends Emitter<EventMap> {
         break;
       case 'compaction_end':
         void this.#pushStats(proc);
+        break;
+      case 'subagent':
+        // The last running subagent ended while the session was idle: a pending restart can run now.
+        if (event.snapshot.status !== 'running' && !proc.streaming && proc.subagentsRunning === 0) {
+          if (this.#procs.get(proc)?.restartPending) void this.#restart(proc).catch((error: unknown) => console.error(`nullcode: restart failed: ${errorMessage(error)}`));
+          else this.armIdle();
+        }
         break;
       case 'session_info_changed':
         void this.#refreshIndex(proc);

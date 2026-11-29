@@ -20,7 +20,7 @@ type RpcRecord = { id?: string; type: string; command?: string; success?: boolea
 /** Starts pi in RPC mode, sends the commands, and collects stdout records until every command has a response. */
 async function rpc(commands: Array<Record<string, unknown>>): Promise<RpcRecord[]> {
   const cwd = await mkdtemp(path.join(tmp, 'cwd-'));
-  const env = buildPiEnv({ base: { PATH: process.env['PATH'] ?? '', HOME: tmp }, agentDir: path.join(tmp, 'agent'), checkpointDir: path.join(tmp, 'checkpoints'), binDir: null, apiKeys: {}, platform: process.platform });
+  const env = buildPiEnv({ base: { PATH: process.env['PATH'] ?? '', HOME: tmp }, agentDir: path.join(tmp, 'agent'), checkpointDir: path.join(tmp, 'checkpoints'), binDir: null, apiKeys: {}, platform: process.platform, subagentDepth: 0 });
   const child = spawn(process.execPath, [resolvePiEntry(), '--model', 'opencode-go/kimi-k3.1-pro', '--no-extensions'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env });
   const records: RpcRecord[] = [];
   let stderr = '';

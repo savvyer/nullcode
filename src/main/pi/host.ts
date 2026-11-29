@@ -13,6 +13,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { parseReply } from '../../shared/extension-rpc.ts';
+import { parseEvent, type SubagentStatus } from '../../shared/subagents.ts';
 import type { PiEvent, PiState } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { LineDecoder } from './jsonl.ts';
@@ -62,6 +63,8 @@ export class PiProcess {
   readonly child: ChildProcessWithoutNullStreams;
   /** True between `agent_start` and `agent_settled`. */
   streaming = false;
+  /** Last reported status of each subagent of this process (src/shared/subagents.ts). */
+  readonly subagents = new Map<string, SubagentStatus>();
   phase: 'starting' | 'ready' | 'exited' = 'starting';
   /** Set by `stop()`: the exit is expected. */
   stopping = false;
@@ -94,6 +97,13 @@ export class PiProcess {
   set state(next: PiState | null) {
     this.#state = next;
     this.#onState(this);
+  }
+
+  /** Subagents of this process that are working; they outlive the turn that started them. */
+  get subagentsRunning(): number {
+    let n = 0;
+    for (const status of this.subagents.values()) if (status === 'running') n++;
+    return n;
   }
 
   /** The session pi currently runs (changes after fork, clone, new and switch). */
@@ -284,7 +294,16 @@ export class PiHost extends Emitter<HostEvents> {
   }
 
   #onEvent(proc: PiProcess, event: PiEvent): void {
-    if (isUiRequest(event) && event.method === 'notify' && typeof event.message === 'string' && proc.takeReply(event.message)) return;
+    if (isUiRequest(event) && event.method === 'notify' && typeof event.message === 'string') {
+      if (proc.takeReply(event.message)) return;
+      const snapshot = parseEvent(event.message);
+      if (snapshot === 'invalid') return;
+      if (snapshot) {
+        proc.subagents.set(snapshot.id, snapshot.status);
+        this.emit('event', { process: proc, event: { type: 'subagent', snapshot } });
+        return;
+      }
+    }
     let forwarded = event;
     switch (event.type) {
       case 'agent_start':

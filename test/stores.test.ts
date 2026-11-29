@@ -100,6 +100,8 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
       shellPath: '',
       skillCommands: d['enableSkillCommands'],
       codemode: d['codemode'].mode,
+      // nullcode's own key, not pi's.
+      subagentDepth: 1,
     },
   );
 });

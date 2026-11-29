@@ -65,6 +65,10 @@ export const CALL_NAMES = [
   'checkpoints.list',
   'checkpoints.revert',
   'checkpoints.content',
+  'subagents.list',
+  'subagents.stop',
+  'subagents.send',
+  'subagents.entries',
 ] as const satisfies readonly CallName[];
 
 /** Compile-time check that `CALL_NAMES` lists every `CallMap` key. */

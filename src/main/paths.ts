@@ -17,6 +17,8 @@ export interface DataPaths {
   chatsDir: string;
   /** Checkpoint blob store (one subdir per session id). */
   checkpointsDir: string;
+  /** Subagent session files, by top-level session id (pi-extensions/subagents.ts). */
+  subagentsDir: string;
   /** App settings (language, defaults, projects, trust). */
   appSettingsFile: string;
   /** Encrypted API keys. */
@@ -40,6 +42,7 @@ export function dataPaths(userData: string): DataPaths {
     sessionsDir: path.join(agentDir, 'sessions'),
     chatsDir: path.join(userData, 'chats'),
     checkpointsDir: path.join(userData, 'checkpoints'),
+    subagentsDir: path.join(agentDir, 'subagents'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),
@@ -80,7 +83,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
   return {
     piEntry,
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    extensions: ['runtime-env.js', 'checkpoints.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
+    extensions: ['runtime-env.js', 'checkpoints.js', 'subagents.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }

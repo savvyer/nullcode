@@ -9,6 +9,8 @@
 import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import type { CheckpointService } from './checkpoints.ts';
+import type { SubagentService } from './subagents.ts';
+import { SUBAGENT_ID } from '../shared/subagents.ts';
 import type { FileService } from './files.ts';
 import { ProjectRegistry } from './projects.ts';
 import type { SecretStore } from './secrets.ts';
@@ -26,6 +28,7 @@ export interface ApiDeps {
   catalog: { state: CatalogState; refresh(): Promise<{ state: CatalogState; changed: boolean }> };
   files: FileService;
   checkpoints: CheckpointService;
+  subagents: SubagentService;
   systemInfo: () => SystemInfo;
   /** System folder dialog; null when cancelled. */
   pickFolder: () => Promise<string | null>;
@@ -51,6 +54,8 @@ export type Handlers = { [K in CallName]: Handler<CallResult<K>> };
 function on<A, R>(check: Check<A>, run: (arg: A) => Promise<R>): Handler<R> {
   return { check, run };
 }
+
+const subagentId = str({ min: 4, max: 40, pattern: SUBAGENT_ID });
 
 const attachment = variant('kind', {
   upload: obj({ kind: oneOf(['upload'] as const), token: str({ max: 64, pattern: /^[0-9a-f-]{36}$/ }) }),
@@ -190,6 +195,11 @@ export function createHandlers(d: ApiDeps): Handlers {
     'checkpoints.list': on(session, async (a) => d.checkpoints.list(a.sessionId)),
     'checkpoints.revert': on(obj({ sessionId, path: absPath, force: optional(bool) }), async (a) => d.checkpoints.revert(a.sessionId, a.path, a.force === true)),
     'checkpoints.content': on(obj({ sessionId, checkpointId: str({ min: 1, max: 256 }) }), async (a) => d.checkpoints.content(a.sessionId, a.checkpointId)),
+
+    'subagents.list': on(session, async (a) => d.subagents.list(a.sessionId)),
+    'subagents.stop': on(obj({ sessionId, id: subagentId }), async (a) => d.subagents.stop(a.sessionId, a.id)),
+    'subagents.send': on(obj({ sessionId, id: subagentId, message: str({ min: 1, max: 1_000_000, trim: true }) }), async (a) => d.subagents.send(a.sessionId, a.id, a.message)),
+    'subagents.entries': on(obj({ file: absPath }), async (a) => d.subagents.entries(a.file)),
   };
 }
 
