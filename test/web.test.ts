@@ -61,6 +61,8 @@ test('web_fetch checks URLs and clamps sizes; JSON bodies work too', async () =>
   reply = { type: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '# Page' }] } }) };
   await tools().get('web_fetch')!.execute('1', { urls: ['http://Example.com/a b'], maxCharacters: 10_000_000 });
   assert.deepEqual(requests[0]!.body.params.arguments, { urls: ['http://example.com/a%20b'], maxCharacters: 30_000 });
+  await tools().get('web_search')!.execute('1', { query: 'q', numResults: 'many' });
+  assert.equal(requests[1]!.body.params.arguments.numResults, 5);
 });
 
 test('local and private URLs never leave the machine', async () => {

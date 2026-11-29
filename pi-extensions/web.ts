@@ -175,7 +175,7 @@ function result(text: string): AgentToolResult<undefined> {
 }
 
 // Arguments of calls from codemode scripts may not have passed pi's schema check.
-const clamp = (value: number | undefined, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(value ?? fallback), 1), max);
+const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
 
 /**
  * The extension.
