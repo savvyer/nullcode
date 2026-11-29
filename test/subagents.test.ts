@@ -168,7 +168,8 @@ test('a background subagent runs with the key, without subagent tools, and the p
 test('subagent session files stay out of the session list and are readable for the card', async () => {
   const [listed] = await subagents.list(bgSession);
   assert.equal(listed?.id, bgId);
-  assert.ok(listed?.file?.startsWith(subagentsDir(harness.paths.sessionsDir, bgSession)), listed?.file ?? 'no file');
+  // `subagentsDir` joins with `/`; pi reports the platform's separators.
+  assert.equal(path.dirname(listed?.file ?? ''), path.resolve(subagentsDir(harness.paths.sessionsDir, bgSession)));
   const { entries, next } = await subagents.entries(listed!.file!, 0);
   assert.deepEqual((await subagents.entries(listed!.file!, next)).entries, [], 'reading on from the end gives nothing new');
   assert.ok(messagesOf(entries).some((m) => m.role === 'user' && messageText(m.content).startsWith('UPDATE')));
