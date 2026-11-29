@@ -35,10 +35,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: darwin-arm64, exe: nullcode.app/Contents/MacOS/nullcode, archive: zip }
-          - { os: ubuntu-24.04, target: linux-x64, exe: nullcode, archive: tar.gz }
-          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: nullcode, archive: tar.gz }
-          - { os: windows-2025, target: win32-x64, exe: nullcode.exe, archive: zip }
+          # `release`: the release file names (scripts/installers.mjs), without the version prefix.
+          - { os: macos-15, target: darwin-arm64, exe: nullcode.app/Contents/MacOS/nullcode, release: mac-arm64.dmg }
+          - { os: ubuntu-24.04, target: linux-x64, exe: nullcode, release: linux-x64.tar.gz linux-x64.deb linux-x64.rpm }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: nullcode, release: linux-arm64.tar.gz linux-arm64.deb linux-arm64.rpm }
+          - { os: windows-2025, target: win32-x64, exe: nullcode.exe, release: win-x64.exe }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +60,8 @@ jobs:
         run: node scripts/fetch-tools.mjs --target ${{ matrix.target }}
       - name: Linux display and sandbox prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+        # rpm for rpmbuild (the .rpm); dpkg-deb comes with Ubuntu.
+        run: sudo apt-get update && sudo apt-get install -y xvfb rpm
       - name: Chromium SUID sandbox helper of the dev Electron (downloaded on first require)
         if: runner.os == 'Linux'
         run: |
@@ -113,7 +115,15 @@ jobs:
           dir="dist/nullcode-$version-${{ matrix.target }}"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "exe=$dir/${{ matrix.exe }}" >> "$GITHUB_OUTPUT"
-          echo "archive=dist/nullcode-$version-${{ matrix.target }}.${{ matrix.archive }}" >> "$GITHUB_OUTPUT"
+          # package.mjs skips a release file whose tool is missing; on CI every one must exist.
+          files=""
+          for name in ${{ matrix.release }}; do
+            file="dist/nullcode-$version-$name"
+            if [ ! -f "$file" ]; then echo "missing release file $file"; exit 1; fi
+            files="$files$file"$'\n'
+          done
+          { echo "files<<EOF"; printf '%s' "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          echo "first=dist/nullcode-$version-$(echo ${{ matrix.release }} | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Chromium SUID sandbox helper (unprivileged user namespaces are restricted on Ubuntu 24.04)
         if: runner.os == 'Linux'
         run: |
@@ -127,10 +137,44 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
           $run node scripts/e2e.ts --app "${{ steps.app.outputs.exe }}"
+      # The release files themselves, installed as a user would, then smoke-tested and removed.
+      - name: Install the .dmg's app and smoke it
+        if: runner.os == 'macOS'
+        run: |
+          mnt="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "${{ steps.app.outputs.first }}"
+          test -L "$mnt/Applications"
+          codesign --verify --deep "$mnt/nullcode.app"
+          NULLCODE_SMOKE=1 "$mnt/nullcode.app/Contents/MacOS/nullcode"
+          hdiutil detach "$mnt"
+      - name: Install the .deb, smoke it, remove it; check the .rpm
+        if: runner.os == 'Linux'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          arch=$(echo "${{ matrix.target }}" | cut -d- -f2)
+          sudo apt-get install -y "./dist/nullcode-$version-linux-$arch.deb"
+          ls -l /opt/nullcode/chrome-sandbox | grep -q '^-rwsr-xr-x.* root root '
+          NULLCODE_SMOKE=1 xvfb-run -a nullcode
+          sudo apt-get remove -y nullcode
+          test ! -e /opt/nullcode
+          rpm -qplv "dist/nullcode-$version-linux-$arch.rpm" | grep -q '^-rwsr-xr-x .* root *root .*/opt/nullcode/chrome-sandbox$'
+      - name: Install with the .exe, smoke it, uninstall it
+        if: runner.os == 'Windows'
+        # Git Bash would turn the installer's /SWITCHES into paths.
+        env:
+          MSYS_NO_PATHCONV: '1'
+        run: |
+          "${{ steps.app.outputs.first }}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+          app="$LOCALAPPDATA/Programs/nullcode"
+          NULLCODE_SMOKE=1 "$app/nullcode.exe"
+          "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          # The uninstaller re-runs itself from a temp copy and returns at once.
+          for _ in $(seq 30); do [ -e "$app/nullcode.exe" ] || exit 0; sleep 2; done
+          echo "nullcode.exe is still there after uninstall"; exit 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nullcode-${{ matrix.target }}
-          path: ${{ steps.app.outputs.archive }}
+          path: ${{ steps.app.outputs.files }}
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
 

@@ -148,8 +148,8 @@ export interface UpdateCheck {
   /** Whether `latest` is newer than the running app's version. */
   newer: boolean;
   publishedAt: string | null;
-  /** This platform's archive in that release, or null when it has none. */
-  asset: string | null;
+  /** This platform's files in that release (src/shared/release.ts), the one to suggest first; [] when it has none. */
+  assets: string[];
 }
 
 /** Run state of a session's pi process. */

@@ -5,6 +5,7 @@
  */
 import { RELEASES_REPO, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
+import { RELEASE_EXTS, releaseFileName } from '../shared/release.ts';
 import { isRecord } from './fs-util.ts';
 import { fetchJson, type FetchLike } from './http.ts';
 
@@ -50,16 +51,12 @@ export async function checkForUpdate(o: UpdateCheckOptions): Promise<UpdateCheck
   const latest = body['tag_name'].replace(/^v/, '');
   const order = compareVersions(latest, o.currentVersion);
   if (order === null) throw new AppFailure('network', `unexpected release: cannot compare ${JSON.stringify(body['tag_name'])} with ${o.currentVersion}`);
-  // Archives are named `nullcode-<version>-<platform>-<arch>.<ext>` (scripts/package.mjs); the
-  // release's own list decides which targets exist.
-  const base = `nullcode-${latest}-${o.platform}-${o.arch}`;
-  const archives = [`${base}.zip`, `${base}.tar.gz`];
-  const assets = Array.isArray(body['assets']) ? body['assets'] : [];
-  const asset = assets.flatMap((a) => (isRecord(a) && typeof a['name'] === 'string' && archives.includes(a['name']) ? [a['name']] : []))[0] ?? null;
+  const names = new Set((Array.isArray(body['assets']) ? body['assets'] : []).flatMap((a) => (isRecord(a) && typeof a['name'] === 'string' ? [a['name']] : [])));
+  const wanted = (RELEASE_EXTS[o.platform] ?? []).map((ext) => releaseFileName(latest, o.platform, o.arch, ext));
   return {
     latest,
     newer: order > 0,
     publishedAt: typeof body['published_at'] === 'string' ? body['published_at'] : null,
-    asset,
+    assets: wanted.filter((name) => names.has(name)),
   };
 }

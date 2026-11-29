@@ -13,17 +13,19 @@
  *   extensions with jiti, so nothing needs unpacking.
  * - `<resources>/bin/<platform>-<arch>/`: fd and rg (scripts/fetch-tools.mjs, fetched if missing).
  *
- * Output in dist/: `nullcode-<version>-<target>/` (the unpacked app) and the archive:
- * darwin-arm64 `.zip` (ad-hoc signed with `codesign --sign -` when built on macOS: arm64 macOS
- * runs no unsigned code, and the bundle changes invalidate Electron's signature; not notarized),
- * or with the identity named by `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code
- * signing certificate): a stable identity keeps the Keychain's "Always Allow" for the app's safe
- * storage key across rebuilds, while an ad-hoc signature changes with every build,
- * linux-x64 / linux-arm64 `.tar.gz`, win32-x64 `.zip`.
+ * Output in dist/: `nullcode-<version>-<target>/` (the unpacked app) and the release files of
+ * scripts/installers.mjs that this host can build: macOS `.dmg` (on macOS; the bundle is first
+ * signed ad-hoc with `codesign --sign -`, since arm64 macOS runs no unsigned code and the bundle
+ * changes invalidate Electron's signature; not notarized), or with the identity named by
+ * `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code signing certificate): a stable
+ * identity keeps the Keychain's "Always Allow" for the app's safe storage key across rebuilds,
+ * while an ad-hoc signature changes with every build; Windows installer `.exe` (on Windows with
+ * Inno Setup 6); Linux `.tar.gz` (anywhere), `.deb` and `.rpm` (on Linux with dpkg-deb, rpmbuild).
  *
  * Usage: node scripts/package.mjs [--target <platform-arch>]... [--all]
  * Without --target it packages the running machine's target. Host tools used: `ditto` and
- * `codesign` (macOS), `unzip`, `tar`, `zip` (Linux, macOS), `tar` (Windows 10+).
+ * `codesign`, `hdiutil` (macOS), `unzip`, `tar` (Linux, macOS), `tar` (Windows 10+), `ISCC`
+ * (Windows), `dpkg-deb`, `rpmbuild` (Linux).
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -34,13 +36,14 @@ import { parseArgs } from 'node:util';
 import { errorMessage } from '../src/shared/errors.ts';
 import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
+import { buildDeb, buildDmg, buildRpm, buildWindowsInstaller, canBuildWindowsInstaller, hasTool, releaseFileName } from './installers.mjs';
 
-/** Supported targets: Electron release platform-arch and the executable name. */
+/** Supported targets (Electron release platform-arch) and their release files (scripts/installers.mjs). */
 export const TARGETS = /** @type {const} */ ({
-  'darwin-arm64': { archive: 'zip' },
-  'linux-x64': { archive: 'tar.gz' },
-  'linux-arm64': { archive: 'tar.gz' },
-  'win32-x64': { archive: 'zip' },
+  'darwin-arm64': { files: ['dmg'] },
+  'linux-x64': { files: ['tar.gz', 'deb', 'rpm'] },
+  'linux-arm64': { files: ['tar.gz', 'deb', 'rpm'] },
+  'win32-x64': { files: ['exe'] },
 });
 const NAME = 'nullcode';
 const BUNDLE_ID = 'io.github.savvyer.nullcode';
@@ -292,11 +295,10 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
  * Packages one target.
  * @param {string} target
  * @param {string} app Staged app folder.
- * @returns {Promise<{ dir: string, archive: string }>}
+ * @returns {Promise<{ dir: string, files: string[] }>} The unpacked app and the release files built here.
  */
 export async function packageTarget(target, app) {
-  const spec = TARGETS[/** @type {keyof typeof TARGETS} */ (target)];
-  if (!spec) throw new Error(`unsupported target ${target}; known: ${Object.keys(TARGETS).join(', ')}`);
+  if (!(target in TARGETS)) throw new Error(`unsupported target ${target}; known: ${Object.keys(TARGETS).join(', ')}`);
   const manifest = await appManifest();
   const { version } = manifest;
   const zip = await electronZip(await electronVersion(), target);
@@ -319,28 +321,45 @@ export async function packageTarget(target, app) {
   await fetchTarget(target);
   await cp(path.join(BIN_ROOT, target), path.join(resources, 'bin', target), { recursive: true, filter: (src) => path.basename(src) !== '.tools.json' });
 
-  const archive = path.join(DIST, `${base}.${spec.archive}`);
-  await rm(archive, { force: true });
+  /** @type {string[]} */
+  const files = [];
+  /** @param {string} what @param {string} why */
+  const skip = (what, why) => console.warn(`package: skipping ${what}: ${why}`);
+  const [, arch] = target.split('-');
   if (platform === 'darwin') {
-    const bundle = path.join(dir, `${NAME}.app`);
     if (process.platform === 'darwin') {
-      run('codesign', ['--force', '--deep', '--sign', process.env['NULLCODE_SIGN_IDENTITY'] || '-', bundle]);
-      run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, archive]);
-    } else {
-      console.warn('package: macOS packages are signed and zipped on macOS only (ditto, codesign); skipping the archive');
-      return { dir, archive: '' };
-    }
-  } else if (spec.archive === 'tar.gz') {
+      run('codesign', ['--force', '--deep', '--sign', process.env['NULLCODE_SIGN_IDENTITY'] || '-', path.join(dir, `${NAME}.app`)]);
+      const dmg = path.join(DIST, releaseFileName(version, target, 'dmg'));
+      await buildDmg(dir, dmg);
+      files.push(dmg);
+    } else skip('the .dmg', 'macOS packages are signed and imaged on macOS only (codesign, hdiutil)');
+  } else if (platform === 'win32') {
+    if (canBuildWindowsInstaller()) {
+      const exe = path.join(DIST, releaseFileName(version, target, 'exe'));
+      await buildWindowsInstaller(dir, exe, manifest, path.join(ICON_DIR, 'icon.ico'));
+      files.push(exe);
+    } else skip('the installer', 'it is built on Windows with Inno Setup 6 (ISCC.exe) only');
+  } else {
+    const tarGz = path.join(DIST, releaseFileName(version, target, 'tar.gz'));
+    await rm(tarGz, { force: true });
     // Owner root in the headers (not the builder's user name); no AppleDouble files from macOS tar.
     const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'];
-    run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', archive, '-C', DIST, base], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
-  } else if (process.platform === 'win32') {
-    run(WINDOWS_TAR, ['-a', '-cf', archive, '-C', DIST, base]);
-  } else {
-    // -X: no extra attributes (owner ids, macOS metadata).
-    run('zip', ['-qryX', archive, base], { cwd: DIST });
+    run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', tarGz, '-C', DIST, base], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    files.push(tarGz);
+    // Both need a Linux host: the tree keeps Unix modes (setuid chrome-sandbox) and symlinks.
+    const icon = path.join(ICON_DIR, 'icon.png');
+    if (process.platform === 'linux' && hasTool('dpkg-deb')) {
+      const deb = path.join(DIST, releaseFileName(version, target, 'deb'));
+      await buildDeb(dir, deb, arch ?? '', manifest, icon);
+      files.push(deb);
+    } else skip('the .deb', 'it is built on Linux with dpkg-deb only');
+    if (process.platform === 'linux' && hasTool('rpmbuild')) {
+      const rpm = path.join(DIST, releaseFileName(version, target, 'rpm'));
+      await buildRpm(dir, rpm, arch ?? '', manifest, icon);
+      files.push(rpm);
+    } else skip('the .rpm', 'it is built on Linux with rpmbuild only');
   }
-  return { dir, archive };
+  return { dir, files };
 }
 
 /**
@@ -363,9 +382,9 @@ if (import.meta.main) {
     const app = await stageApp();
     console.log(`package: app folder ${(await sizeOf(app) / 1048576).toFixed(0)} MB (out/ + production node_modules)`);
     for (const target of wanted) {
-      const { dir, archive } = await packageTarget(target, app);
-      const archiveSize = archive ? `, ${path.relative(ROOT, archive)} ${(await sizeOf(archive) / 1048576).toFixed(0)} MB` : '';
-      console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${archiveSize}`);
+      const { dir, files } = await packageTarget(target, app);
+      const sizes = await Promise.all(files.map(async (file) => `, ${path.relative(ROOT, file)} ${(await sizeOf(file) / 1048576).toFixed(0)} MB`));
+      console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${sizes.join('')}`);
     }
   } catch (error) {
     console.error(`package: ${errorMessage(error)}`);
