@@ -18,6 +18,10 @@
  *   `captureBeyondViewport` it also lays the page out again. So pictures of the viewport and of
  *   elements are the whole viewport as it is, cut and scaled by the owner (`Images`); only a
  *   full-page picture uses a clip.
+ * - `Page.captureScreenshot` pending when the page's own frame commits a navigation is never
+ *   answered (shown tab or not, with a clip or without), and one sent in that instant fails with
+ *   "Not attached to an active page"; sent after the commit it works. So pictures go through
+ *   `#steady`.
  */
 import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog, type Rect } from '../../shared/browser.ts';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -58,6 +62,10 @@ const MAX_EVAL_CHARS = 20_000;
 const LOAD_TIMEOUT_MS = 30_000;
 /** After an action: how long a navigation it started may take to begin. */
 const SETTLE_MS = 300;
+/** A picture takes well under a second; past this the page will not give one. */
+const PICTURE_TIMEOUT_MS = 20_000;
+/** A picture caught by a navigation is taken once more: with the waits for the load, more would pass the extension's limit for a call. */
+const PICTURE_ATTEMPTS = 2;
 /** Longest full-page screenshot (CSS pixels). */
 const MAX_SHOT_HEIGHT = 10_000;
 const STATIC_TYPES = new Set(['Image', 'Font', 'Stylesheet', 'Script', 'Media', 'Manifest', 'TextTrack']);
@@ -182,6 +190,9 @@ export class PageDriver {
   #answer: ((answer: { accept: boolean; text: string }) => void) | null = null;
   #dialogWaiters = new Set<() => void>();
   #loadWaiters = new Set<() => void>();
+  /** The page's own frame is loading a document. */
+  #loading = false;
+  #commitWaiters = new Set<() => void>();
   #mocks: MockRule[] = [];
   /** `#mocks` patterns, compiled once. */
   #mockPatterns: RegExp[] = [];
@@ -210,6 +221,31 @@ export class PageDriver {
       ? { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: Math.max(1, page.width), height: Math.max(1, page.height), scale: 1 / page.dpr } }
       : { format: 'png' });
     return Buffer.from(shot.data, 'base64');
+  }
+
+  /**
+   * Runs `take`, which measures and captures one document. A navigation that commits meanwhile
+   * leaves its capture unanswered (see the file comment), so `take` is given up and run again on
+   * the page that loaded; nothing here waits for an answer without a limit.
+   */
+  async #steady<T>(take: () => Promise<T>, attempts = PICTURE_ATTEMPTS): Promise<T> {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt && this.#loading) await this.#nextLoad(LOAD_TIMEOUT_MS).promise;
+      const commit = this.#next(this.#commitWaiters, PICTURE_TIMEOUT_MS);
+      let done: { value: T } | { error: unknown } | boolean;
+      try {
+        done = await Promise.race([take().then((value) => ({ value }), (error: unknown) => ({ error })), commit.promise]);
+      } finally {
+        commit.cancel();
+      }
+      if (done === false) throw new Error(`the page gave no picture in ${PICTURE_TIMEOUT_MS / 1000} s (it may be busy or loading); try again, or read it with browser_snapshot`);
+      if (done !== true) {
+        if ('value' in done) return done.value;
+        // What a capture sent while the navigation commits fails with; any other failure is the caller's.
+        if (!/Not attached to an active page/.test(errorMessage(done.error))) throw done.error;
+      }
+    }
+    throw new Error('the page navigated while its picture was being taken; wait until it settles (browser_wait), then take it again');
   }
 
   #metrics(): Promise<LayoutMetrics> {
@@ -252,8 +288,16 @@ export class PageDriver {
       case 'Page.loadEventFired':
         this.#wakeLoad();
         break;
-      case 'Page.navigatedWithinDocument':
+      case 'Page.frameStartedLoading':
+        if (params['frameId'] === this.#mainFrameId) this.#loading = true;
+        break;
       case 'Page.frameStoppedLoading':
+        if (params['frameId'] === this.#mainFrameId) {
+          this.#loading = false;
+          this.#wakeLoad();
+        }
+        break;
+      case 'Page.navigatedWithinDocument':
         // Iframes report these too; only the page's own frame ends a wait.
         if (params['frameId'] === this.#mainFrameId) this.#wakeLoad();
         break;
@@ -261,6 +305,7 @@ export class PageDriver {
         const frame = params['frame'] as { id?: string; parentId?: string; url?: string } | undefined;
         if (frame && !frame.parentId && frame.id) {
           this.#mainFrameId = frame.id;
+          this.#wake(this.#commitWaiters);
           // A question of the page that is gone must not stand over the new one.
           if (this.#dialog) {
             this.dismissDialog();
@@ -349,21 +394,30 @@ export class PageDriver {
     }
   }
 
-  #wakeLoad(): void {
-    for (const wake of this.#loadWaiters) wake();
-    this.#loadWaiters.clear();
+  #wake(waiters: Set<() => void>): void {
+    for (const wake of waiters) wake();
+    waiters.clear();
   }
 
-  /** Resolves on the next load (or same-document navigation), or after `ms`; true when it loaded. */
-  #nextLoad(ms: number): { promise: Promise<boolean>; cancel: () => void } {
+  #wakeLoad(): void {
+    this.#wake(this.#loadWaiters);
+  }
+
+  /** Resolves when `waiters` are woken, or after `ms`; true when woken. */
+  #next(waiters: Set<() => void>, ms: number): { promise: Promise<boolean>; cancel: () => void } {
     let wake: () => void = () => {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     const promise = new Promise<boolean>((resolve) => {
       wake = () => { clearTimeout(timer); resolve(true); };
-      timer = setTimeout(() => { this.#loadWaiters.delete(wake); resolve(false); }, ms);
-      this.#loadWaiters.add(wake);
+      timer = setTimeout(() => { waiters.delete(wake); resolve(false); }, ms);
+      waiters.add(wake);
     });
-    return { promise, cancel: () => { clearTimeout(timer); this.#loadWaiters.delete(wake); } };
+    return { promise, cancel: () => { clearTimeout(timer); waiters.delete(wake); } };
+  }
+
+  /** The next load (or same-document navigation). */
+  #nextLoad(ms: number): { promise: Promise<boolean>; cancel: () => void } {
+    return this.#next(this.#loadWaiters, ms);
   }
 
   /**
@@ -706,6 +760,11 @@ export class PageDriver {
 
   async screenshot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
     this.#noDialog();
+    // A ref is of the document it was read in: on the page that loaded it may name another element.
+    return this.#steady(() => this.#shoot(options), options.ref ? 1 : PICTURE_ATTEMPTS);
+  }
+
+  async #shoot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
     if (options.fullPage && !options.ref) {
       const [metrics, dpr] = await Promise.all([this.#metrics(), this.#dpr()]);
       const size = metrics.cssContentSize;
@@ -798,7 +857,8 @@ export class PageDriver {
       this.#metrics(),
       this.#dpr(),
       this.#box(backendNodeId),
-      this.#capture().catch(() => null),
+      // One attempt: the page that loaded after a navigation is not the one the element was picked in.
+      this.#steady(() => this.#capture(), 1).catch(() => null),
     ]);
     const vv = metrics.cssVisualViewport;
     const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }) : null;
