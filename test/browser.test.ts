@@ -13,7 +13,8 @@ import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/exte
 import { unwrapWeb } from '../src/shared/web.ts';
 import { createHandlers, dispatch } from '../src/main/api.ts';
 import { FileService } from '../src/main/files.ts';
-import { drawFrame, MAX_PICTURE_SIDE, planPicture } from '../src/main/browser/picture.ts';
+import { PageDriver, type Images } from '../src/main/browser/page.ts';
+import { drawFrame, MAX_PICTURE_SIDE, planPicture, quadsBox } from '../src/main/browser/picture.ts';
 import { formatSnapshot, parseRef, type AxNode } from '../src/main/browser/snapshot.ts';
 import { agentUrl, describeMock, emulationPatch, mockRule } from '../src/main/browser/tools.ts';
 import { parseUserText } from '../src/renderer/logic/transcript.ts';
@@ -240,4 +241,41 @@ test('a picked element is pictured as the whole viewport with the element framed
   assert.equal(px(1, 1), '170,0,255,255', 'the frame lies outside the element (BGRA magenta)');
   assert.equal(px(4, 4), '0,0,0,0', 'the element itself is untouched');
   assert.equal(px(0, 0), '0,0,0,0');
+  assert.deepEqual(quadsBox([[10, 20, 30, 20, 30, 40, 10, 40], [5, 50, 15, 50, 15, 60, 5, 60]]), { x: 5, y: 20, width: 25, height: 40 });
+  assert.equal(quadsBox([]), null);
+});
+
+test('only a full-page picture uses a clip: viewport, element and picked-element pictures never do (a clip makes the shown tab flicker)', async () => {
+  const shots: Array<Record<string, unknown>> = [];
+  const pictures: Array<{ viewportWidth: number; options: unknown }> = [];
+  const replies: Record<string, unknown> = {
+    'Page.getLayoutMetrics': { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 }, cssContentSize: { width: 800, height: 3000 } },
+    'Runtime.evaluate': { result: { value: 2 } },
+    'DOM.resolveNode': { object: { objectId: 'o1' } },
+    'DOM.scrollIntoViewIfNeeded': {},
+    'DOM.getContentQuads': { quads: [[100, 100, 300, 100, 300, 140, 100, 140]] },
+    'Runtime.callFunctionOn': { result: { value: { label: 'p', selector: 'p', text: 'hi', html: '<p>hi</p>', siblings: ['[picked] p'], styles: {}, components: [], source: null } } },
+  };
+  const cdp = {
+    send: async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'Page.captureScreenshot') {
+        shots.push(params ?? {});
+        return { data: 'AAAA' } as never;
+      }
+      if (!(method in replies)) throw new Error(`unexpected ${method}`);
+      return replies[method] as never;
+    },
+  };
+  const images: Images = { picture: (png, viewportWidth, options) => (pictures.push({ viewportWidth, options }), png) };
+  const page = new PageDriver(cdp, images);
+  await page.screenshot({});
+  await page.screenshot({ ref: 'e5' });
+  const picked = await page.pickInfo(5);
+  assert.equal(shots.length, 3);
+  for (const shot of shots) assert.deepEqual(shot, { format: 'png' }, 'the viewport as shown, no clip');
+  assert.deepEqual(pictures[1], { viewportWidth: 800, options: { region: { x: 100, y: 100, width: 200, height: 40 }, factor: 1 } }, 'the element is cut out afterwards');
+  assert.deepEqual(pictures[2], { viewportWidth: 800, options: { factor: 1, frame: { x: 100, y: 100, width: 200, height: 40 } } }, 'the picked element is framed on the whole viewport');
+  assert.match(picked.facts, /magenta frame at 100,100, 200×40 px/);
+  await page.screenshot({ fullPage: true });
+  assert.deepEqual(shots[3], { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 800, height: 3000, scale: 0.5 } });
 });

@@ -34,20 +34,24 @@ const MAX_TABS_PER_SESSION = 20;
 
 /** Picture work of the page drivers, with Electron's nativeImage. */
 const IMAGES: Images = {
-  cut(png, viewportWidth, rect, factor) {
-    const img = nativeImage.createFromBuffer(png);
+  picture(png, viewportWidth, { region, factor, frame }) {
+    let img = nativeImage.createFromBuffer(png);
     const ratio = img.getSize().width / viewportWidth;
-    const part = img.crop({ x: Math.round(rect.x * ratio), y: Math.round(rect.y * ratio), width: Math.max(1, Math.round(rect.width * ratio)), height: Math.max(1, Math.round(rect.height * ratio)) });
-    const size = { width: Math.max(1, Math.round(rect.width * factor)), height: Math.max(1, Math.round(rect.height * factor)) };
-    const sized = size.width === part.getSize().width ? part : part.resize({ ...size, quality: 'best' });
-    return sized.toPNG();
-  },
-  frame(png, frame) {
-    const img = nativeImage.createFromBuffer(png);
-    const size = img.getSize();
+    const css = region ?? { x: 0, y: 0, width: viewportWidth, height: img.getSize().height / ratio };
+    const size = { width: Math.max(1, Math.round(css.width * factor)), height: Math.max(1, Math.round(css.height * factor)) };
+    if (!region && !frame && Math.abs(ratio - factor) < 1e-6) return png;
+    if (region) {
+      // Edges rounded separately, then kept inside the capture.
+      const full = img.getSize();
+      const x = Math.min(full.width - 1, Math.max(0, Math.round(css.x * ratio))), y = Math.min(full.height - 1, Math.max(0, Math.round(css.y * ratio)));
+      const right = Math.min(full.width, Math.round((css.x + css.width) * ratio)), bottom = Math.min(full.height, Math.round((css.y + css.height) * ratio));
+      img = img.crop({ x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) });
+    }
+    if (img.getSize().width !== size.width) img = img.resize({ ...size, quality: 'best' });
+    if (!frame) return img.toPNG();
     const bitmap = img.toBitmap();
-    drawFrame(bitmap, size, frame);
-    return nativeImage.createFromBitmap(bitmap, size).toPNG();
+    drawFrame(bitmap, img.getSize(), frame);
+    return nativeImage.createFromBitmap(bitmap, img.getSize()).toPNG();
   },
 };
 
@@ -609,7 +613,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     ].filter(Boolean).join('\n')
       // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
       .replace(/<\/element/gi, '<\\/element');
-    const body = `An element the user picked in the built-in browser${p.image ? '; a picture of the whole viewport with the element framed in magenta is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
+    const body = `An element the user picked in the built-in browser${p.image ? '; a picture of it is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,

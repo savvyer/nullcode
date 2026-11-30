@@ -23,21 +23,26 @@ import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPatte
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
-import { planPicture } from './picture.ts';
+import { planPicture, quadsBox } from './picture.ts';
 import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.ts';
 
 /** Picture work the driver leaves to its owner (Electron's nativeImage in the app). */
 export interface Images {
   /**
-   * Cuts part of a viewport picture.
+   * Makes a picture from a viewport capture in one decode and one encode; returns the capture
+   * itself when there is nothing to do.
    * @param png The whole viewport at device resolution.
-   * @param viewportWidth The viewport's width in CSS pixels (the picture's scale follows from it).
-   * @param rect The part to keep, in viewport CSS pixels.
-   * @param factor Image pixels per CSS pixel of the result.
+   * @param viewportWidth The viewport's width in CSS pixels (the capture's scale follows from it).
+   * @param options `region`: the part to keep (viewport CSS pixels; default all); `factor`: image
+   *   pixels per CSS pixel of the result; `frame`: a frame to draw (`drawFrame`, picture.ts; image pixels of the result).
    */
-  cut(png: Buffer, viewportWidth: number, rect: Rect, factor: number): Buffer;
-  /** Draws a frame (`drawFrame`, src/main/browser/picture.ts) into a picture. */
-  frame(png: Buffer, frame: Rect): Buffer;
+  picture(png: Buffer, viewportWidth: number, options: { region?: Rect; factor: number; frame?: Rect }): Buffer;
+}
+
+/** `Page.getLayoutMetrics`, as far as it is used. */
+interface LayoutMetrics {
+  cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number };
+  cssContentSize: { width: number; height: number };
 }
 
 /** Sends CDP commands. */
@@ -194,10 +199,31 @@ export class PageDriver {
     this.#images = images;
   }
 
-  /** The whole viewport as shown, at device resolution: no clip, so the shown tab does not redraw. */
-  async #viewportPicture(): Promise<Buffer> {
-    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+  /**
+   * The only place pictures are taken. The viewport as shown, at device resolution and without a
+   * clip, so the shown tab does not redraw; or, for `page`, the whole page laid out beyond the
+   * viewport, which redraws the shown tab while it is taken (a full-page picture cannot be had otherwise).
+   * @param page The page's size in CSS pixels and the device pixel ratio, for a full-page picture.
+   */
+  async #capture(page?: { width: number; height: number; dpr: number }): Promise<Buffer> {
+    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', page
+      // Device pixels would make phone pictures three times as large: CSS pixels are enough.
+      ? { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: Math.max(1, page.width), height: Math.max(1, page.height), scale: 1 / page.dpr } }
+      : { format: 'png' });
     return Buffer.from(shot.data, 'base64');
+  }
+
+  #metrics(): Promise<LayoutMetrics> {
+    return this.#cdp.send<LayoutMetrics>('Page.getLayoutMetrics');
+  }
+
+  #dpr(): Promise<number> {
+    return this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1);
+  }
+
+  /** An element's bounding box in viewport CSS pixels, or null when it has none. */
+  #box(backendNodeId: number): Promise<Rect | null> {
+    return this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).then((r) => quadsBox(r.quads), () => null);
   }
 
   get dialog(): PageDialog | null {
@@ -681,42 +707,27 @@ export class PageDriver {
   /** `browser_screenshot`: the image and its type. */
   async screenshot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
     this.#noDialog();
+    if (options.fullPage && !options.ref) {
+      const [metrics, dpr] = await Promise.all([this.#metrics(), this.#dpr()]);
+      const size = metrics.cssContentSize;
+      const height = Math.min(size.height, MAX_SHOT_HEIGHT);
+      const note = size.height > MAX_SHOT_HEIGHT ? `The page is ${Math.round(size.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.` : '';
+      return { data: await this.#capture({ width: size.width, height, dpr }), mimeType: 'image/jpeg', note };
+    }
     // Scrolled first: the metrics then describe the view the element is in.
     const target = options.ref ? await this.#object(options.ref, true) : null;
-    const [metrics, dpr] = await Promise.all([
-      this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }; cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics'),
-      this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1),
-    ]);
+    const [metrics, box] = await Promise.all([this.#metrics(), target ? this.#box(target.backendNodeId) : null]);
     const vv = metrics.cssVisualViewport;
-    let region = { x: 0, y: 0, width: vv.clientWidth, height: vv.clientHeight };
+    let region: Rect | undefined;
     let note = '';
-    if (options.fullPage && !options.ref) {
-      // A whole page must be laid out beyond the viewport: the shown tab redraws while it is taken.
-      const height = Math.min(metrics.cssContentSize.height, MAX_SHOT_HEIGHT);
-      if (metrics.cssContentSize.height > MAX_SHOT_HEIGHT) note = `The page is ${Math.round(metrics.cssContentSize.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.`;
-      const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
-        format: 'jpeg',
-        quality: 80,
-        captureBeyondViewport: true,
-        // Device pixels would make phone pictures three times as large: CSS pixels are enough.
-        clip: { x: 0, y: 0, width: Math.max(1, metrics.cssContentSize.width), height: Math.max(1, height), scale: 1 / dpr },
-      });
-      return { data: Buffer.from(shot.data, 'base64'), mimeType: 'image/jpeg', note };
-    }
-    if (options.ref && target) {
-      const { backendNodeId } = target;
-      const { quads } = await this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).catch(() => ({ quads: [] as number[][] }));
-      const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
-      const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
-      // The part of the element inside the viewport (quads are viewport-relative).
-      const left = Math.max(0, Math.min(...xs)), top = Math.max(0, Math.min(...ys));
-      const right = Math.min(vv.clientWidth, Math.max(...xs)), bottom = Math.min(vv.clientHeight, Math.max(...ys));
-      if (!quads.length || right - left < 1 || bottom - top < 1) throw new Error(`element ${options.ref} is not visible`);
-      if (Math.min(...xs) < 0 || Math.min(...ys) < 0 || Math.max(...xs) > vv.clientWidth || Math.max(...ys) > vv.clientHeight) note = `The element is larger than the viewport; the picture shows its visible part.`;
-      region = { x: left, y: top, width: right - left, height: bottom - top };
+    if (target) {
+      const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }) : null;
+      if (!plan) throw new Error(`element ${options.ref} is not visible`);
+      region = plan.visible;
+      if (Object.values(plan.beyond).some((n) => n > 0)) note = 'The element is larger than the viewport; the picture shows its visible part.';
     }
     // CSS pixels: device pixels would make phone pictures three times as large.
-    return { data: this.#images.cut(await this.#viewportPicture(), vv.clientWidth, region, 1), mimeType: 'image/png', note };
+    return { data: this.#images.picture(await this.#capture(), vv.clientWidth, { ...(region ? { region } : {}), factor: 1 }), mimeType: 'image/png', note };
   }
 
   // ---- emulation ----
@@ -792,27 +803,24 @@ export class PageDriver {
   async pickInfo(backendNodeId: number): Promise<PickedInfo> {
     const ref = refOf(backendNodeId);
     const { objectId } = await this.#object(ref);
-    const [info, metrics, dpr, quads] = await Promise.all([
+    const [info, metrics, dpr, box, whole] = await Promise.all([
       this.#call<ElementInfo>(objectId, ELEMENT_INFO),
-      this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics'),
-      this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1),
-      this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).then((r) => r.quads, () => [] as number[][]),
+      this.#metrics(),
+      this.#dpr(),
+      this.#box(backendNodeId),
+      // Taken with the rest, so it shows the page as the metrics describe it.
+      this.#capture().catch(() => null),
     ]);
     const vv = metrics.cssVisualViewport;
-    const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
-    const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
-    const box = xs.length ? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : null;
     const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }) : null;
     const r = (n: number) => Math.round(n);
     const facts = [
       `viewport ${r(vv.clientWidth)}×${r(vv.clientHeight)} CSS px, device pixel ratio ${dpr}, scrolled to ${r(vv.pageX)},${r(vv.pageY)}`,
       box ? `element box in the page: ${r(box.x + vv.pageX)},${r(box.y + vv.pageY)}, ${r(box.width)}×${r(box.height)}` : 'element has no box (not rendered)',
-      plan ? `the picture is the whole viewport${plan.factor === 1 ? ', 1 image px per CSS px' : `, ${Math.round(plan.factor * 100) / 100} image px per CSS px`}; the element is in the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px` : '',
+      plan && whole ? `the picture is the whole viewport${plan.factor === 1 ? ', 1 image px per CSS px' : `, ${Math.round(plan.factor * 100) / 100} image px per CSS px`}; the element is in the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px` : '',
       plan && Object.values(plan.beyond).some((n) => n > 0) ? `the element reaches past the viewport (top ${plan.beyond.top}, right ${plan.beyond.right}, bottom ${plan.beyond.bottom}, left ${plan.beyond.left} CSS px): the picture shows its visible part` : '',
     ].filter(Boolean).join('\n');
-    if (!plan) return { info, image: null, facts };
-    const whole = await this.#viewportPicture().catch(() => null);
-    const image = whole ? this.#images.frame(this.#images.cut(whole, vv.clientWidth, { x: 0, y: 0, width: vv.clientWidth, height: vv.clientHeight }, plan.factor), plan.frame) : null;
+    const image = plan && whole ? this.#images.picture(whole, vv.clientWidth, { factor: plan.factor, frame: plan.frame }) : null;
     return { info, image, facts };
   }
 }

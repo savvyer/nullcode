@@ -160,6 +160,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
     const firstUser = body.messages.find((m) => m.role === 'user');
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
+    const last = lastUser(body.messages);
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
     const envScenario = textOf(firstUser?.content).includes('SCENARIO_ENV');
     const keyScenario = textOf(firstUser?.content).includes('SCENARIO_KEYENV');
@@ -189,9 +190,9 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       : undefined;
     if (script) {
       // Answered by the script above.
-    } else if (lastUser(body.messages).text.includes('<element ')) {
+    } else if (last.text.includes('<element ')) {
       // A picked element (src/main/browser/service.ts): say what of it reached the model.
-      const { text, images } = lastUser(body.messages);
+      const { text, images } = last;
       const missing = ['text: ', 'siblings (in order): ', '[picked] ', 'the magenta frame at ', 'viewport '].filter((part) => !text.includes(part));
       res.write(chunk({ role: 'assistant', content: missing.length || !images ? `ELEMENT_MISSING ${JSON.stringify(missing)} images=${images}` : 'ELEMENT_SEEN' }));
       res.write(chunk({}, 'stop'));

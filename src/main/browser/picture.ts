@@ -13,8 +13,22 @@ const FRAME_WIDTH = 2;
 /** Magenta: rare in interfaces, so the frame is not mistaken for the page's own border. */
 const FRAME_COLOR = { r: 255, g: 0, b: 170 };
 
+/**
+ * The bounding box of `DOM.getContentQuads` quads (viewport CSS pixels).
+ * @returns The box, or null for no quads (an element without a box).
+ */
+export function quadsBox(quads: readonly number[][]): Rect | null {
+  const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
+  const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
+  if (!xs.length) return null;
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
 /** The picture of a picked element. */
 export interface PicturePlan {
+  /** The element's visible part, in viewport CSS pixels. */
+  visible: Rect;
   /** Image pixels per CSS pixel: 1, or less for a viewport wider or taller than `MAX_PICTURE_SIDE`. */
   factor: number;
   /** The element on the picture, in image pixels (its visible part). */
@@ -35,6 +49,7 @@ export function planPicture(element: Rect, viewport: { width: number; height: nu
   if (right - left < 1 || bottom - top < 1) return null;
   const factor = Math.min(1, MAX_PICTURE_SIDE / viewport.width, MAX_PICTURE_SIDE / viewport.height);
   return {
+    visible: { x: left, y: top, width: right - left, height: bottom - top },
     factor,
     frame: { x: Math.round(left * factor), y: Math.round(top * factor), width: Math.round((right - left) * factor), height: Math.round((bottom - top) * factor) },
     beyond: {
