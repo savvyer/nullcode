@@ -13,11 +13,15 @@
  *   `openDialog` while the page waits. An input event or evaluation that opens one does not
  *   complete until it is answered, so actions race it.
  * - DevTools of a tab and this driver work side by side (both are CDP clients).
+ * - `Page.captureScreenshot` with `captureBeyondViewport` lays the page out again at the size of
+ *   the picture (the page gets a `resize` and the shown tab visibly redraws), so only a full-page
+ *   picture uses it; an element is scrolled into view and taken from the viewport.
  */
-import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog } from '../../shared/browser.ts';
+import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog, type Rect } from '../../shared/browser.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
+import { planPicture } from './picture.ts';
 import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.ts';
 
 /** Sends CDP commands. */
@@ -66,10 +70,25 @@ interface ExceptionDetails { text?: string; exception?: RemoteObject; url?: stri
 export interface ElementInfo {
   label: string;
   selector: string;
+  /** Its visible text, whitespace collapsed (cut at 500 characters). */
+  text: string;
   html: string;
+  /** Its parent's children as `tag.class` (the element marked), at most 15. */
+  siblings: string[];
   styles: Record<string, string>;
   components: string[];
   source: string | null;
+}
+
+/** A picked element: what the page says about it, its picture and where it sits. */
+export interface PickedInfo {
+  info: ElementInfo;
+  /** PNG of the element with space around it, or null when it could not be taken. */
+  image: Buffer | null;
+  /** The element on the picture (image pixels): where to draw its frame. */
+  frame: Rect | null;
+  /** Facts for the agent: viewport, scroll, the element's box, what lies past the viewport. */
+  facts: string;
 }
 
 /** Collects what nullcode tells the agent about an element; runs in the page with `this` = the element. */
@@ -101,7 +120,15 @@ const ELEMENT_INFO = `function () {
     if (!source && f._debugSource) source = f._debugSource.fileName + ':' + f._debugSource.lineNumber;
   }
   const html = el.outerHTML;
-  return { label, selector: parts.join(' > '), html: html.length > 4000 ? html.slice(0, 4000) + '…' : html, styles, components, source };
+  const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+  const tagOf = (n) => n.tagName.toLowerCase() + [...n.classList].slice(0, 2).map((c) => '.' + c).join('');
+  const kids = el.parentElement ? [...el.parentElement.children] : [el];
+  const at = kids.indexOf(el);
+  const from = Math.max(0, Math.min(at - 7, kids.length - 15));
+  const siblings = kids.slice(from, from + 15).map((n) => (n === el ? '[picked] ' : '') + tagOf(n));
+  if (from > 0) siblings.unshift('… ' + from + ' before');
+  if (from + 15 < kids.length) siblings.push('… ' + (kids.length - from - 15) + ' after');
+  return { label, selector: parts.join(' > '), text: text.length > 500 ? text.slice(0, 500) + '…' : text, html: html.length > 4000 ? html.slice(0, 4000) + '…' : html, siblings, styles, components, source };
 }`;
 
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}… [${s.length - max} more characters]` : s);
@@ -643,11 +670,14 @@ export class PageDriver {
     if (options.ref && target) {
       const { backendNodeId } = target;
       const { quads } = await this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).catch(() => ({ quads: [] as number[][] }));
-      if (!quads.length) throw new Error(`element ${options.ref} is not visible`);
       const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
       const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
-      const left = Math.min(...xs), top = Math.min(...ys);
-      clipRect = { x: left + vv.pageX, y: top + vv.pageY, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+      // The part of the element inside the viewport (quads are viewport-relative).
+      const left = Math.max(0, Math.min(...xs)), top = Math.max(0, Math.min(...ys));
+      const right = Math.min(vv.clientWidth, Math.max(...xs)), bottom = Math.min(vv.clientHeight, Math.max(...ys));
+      if (!quads.length || right - left < 1 || bottom - top < 1) throw new Error(`element ${options.ref} is not visible`);
+      if (Math.min(...xs) < 0 || Math.min(...ys) < 0 || Math.max(...xs) > vv.clientWidth || Math.max(...ys) > vv.clientHeight) note = `The element is larger than the viewport; the picture shows its visible part.`;
+      clipRect = { x: left + vv.pageX, y: top + vv.pageY, width: right - left, height: bottom - top };
     } else if (options.fullPage) {
       const height = Math.min(metrics.cssContentSize.height, MAX_SHOT_HEIGHT);
       if (metrics.cssContentSize.height > MAX_SHOT_HEIGHT) note = `The page is ${Math.round(metrics.cssContentSize.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.`;
@@ -657,7 +687,7 @@ export class PageDriver {
     const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
       format,
       ...(format === 'jpeg' ? { quality: 80 } : {}),
-      captureBeyondViewport: !!options.fullPage || !!options.ref,
+      captureBeyondViewport: !!options.fullPage && !options.ref,
       // Device pixels would make phone pictures three times as large: CSS pixels are enough.
       clip: { x: clipRect.x, y: clipRect.y, width: Math.max(1, clipRect.width), height: Math.max(1, clipRect.height), scale: 1 / dpr },
     });
@@ -730,11 +760,38 @@ export class PageDriver {
       : { mode: 'none', highlightConfig: {} });
   }
 
-  /** What the agent gets about a picked element, and a picture of it. */
-  async pickInfo(backendNodeId: number): Promise<{ info: ElementInfo; image: Buffer | null }> {
+  /**
+   * What the agent gets about a picked element: its data, and a picture of it in context, taken
+   * from the viewport as it is (the user just clicked it there; nothing is scrolled or laid out).
+   */
+  async pickInfo(backendNodeId: number): Promise<PickedInfo> {
     const ref = refOf(backendNodeId);
     const { objectId } = await this.#object(ref);
-    const [info, image] = await Promise.all([this.#call<ElementInfo>(objectId, ELEMENT_INFO), this.screenshot({ ref }).then((s) => s.data, () => null)]);
-    return { info, image };
+    const [info, metrics, dpr, quads] = await Promise.all([
+      this.#call<ElementInfo>(objectId, ELEMENT_INFO),
+      this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics'),
+      this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1),
+      this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).then((r) => r.quads, () => [] as number[][]),
+    ]);
+    const vv = metrics.cssVisualViewport;
+    const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
+    const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
+    const box = xs.length ? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : null;
+    const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }, dpr) : null;
+    const r = (n: number) => Math.round(n);
+    const facts = [
+      `viewport ${r(vv.clientWidth)}×${r(vv.clientHeight)} CSS px, device pixel ratio ${dpr}, scrolled to ${r(vv.pageX)},${r(vv.pageY)}`,
+      box ? `element box in the page: ${r(box.x + vv.pageX)},${r(box.y + vv.pageY)}, ${r(box.width)}×${r(box.height)}` : 'element has no box (not rendered)',
+      plan ? `on the picture: the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px (${plan.factor === 1 ? '1 image px per CSS px' : `${Math.round(plan.factor * 100) / 100} image px per CSS px`})` : '',
+      plan && Object.values(plan.beyond).some((n) => n > 0) ? `the element reaches past the viewport (top ${plan.beyond.top}, right ${plan.beyond.right}, bottom ${plan.beyond.bottom}, left ${plan.beyond.left} CSS px): the picture shows its visible part` : '',
+    ].filter(Boolean).join('\n');
+    if (!plan) return { info, image: null, frame: null, facts };
+    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
+      format: 'png',
+      // Never beyond the viewport: that lays the page out again and the shown tab flickers.
+      captureBeyondViewport: false,
+      clip: { x: plan.clip.x + vv.pageX, y: plan.clip.y + vv.pageY, width: plan.clip.width, height: plan.clip.height, scale: plan.factor / dpr },
+    }).catch(() => null);
+    return { info, image: shot ? Buffer.from(shot.data, 'base64') : null, frame: shot ? plan.frame : null, facts };
   }
 }

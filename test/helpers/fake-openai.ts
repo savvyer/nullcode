@@ -5,6 +5,8 @@
  * - a user message containing `SCENARIO_ENV`: a `bash` call printing the tool environment, then text;
  * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
  * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
+ * - a last user message with an `<element>` block: `ELEMENT_SEEN` when its text, siblings, facts
+ *   and picture all arrived, else `ELEMENT_MISSING` with what did not;
  * - a user message containing `SCENARIO_BROWSER`: `browser_*` calls against `GET /page` of this
  *   server (`browserStep`), then `BROWSER_OK`, or `BROWSER_FAIL` with what did not match;
  * - anything else: a short text reply.
@@ -28,6 +30,13 @@ export interface FakeServer {
   /** Lets every held reply continue. */
   release(): void;
   close(): Promise<void>;
+}
+
+/** The last user message: its text and how many images it carries. */
+function lastUser(messages: ChatMessage[]): { text: string; images: number } {
+  const m = [...messages].reverse().find((x) => x.role === 'user');
+  const images = Array.isArray(m?.content) ? m.content.filter((c) => (c as { type?: string }).type === 'image_url').length : 0;
+  return { text: textOf(m?.content), images };
 }
 
 /** Splits text into word-sized stream deltas. */
@@ -180,6 +189,12 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       : undefined;
     if (script) {
       // Answered by the script above.
+    } else if (lastUser(body.messages).text.includes('<element ')) {
+      // A picked element (src/main/browser/service.ts): say what of it reached the model.
+      const { text, images } = lastUser(body.messages);
+      const missing = ['text: ', 'siblings (in order): ', '[picked] ', 'the magenta frame at ', 'viewport '].filter((part) => !text.includes(part));
+      res.write(chunk({ role: 'assistant', content: missing.length || !images ? `ELEMENT_MISSING ${JSON.stringify(missing)} images=${images}` : 'ELEMENT_SEEN' }));
+      res.write(chunk({}, 'stop'));
     } else if (browser) {
       if ('tool' in browser) res.write(toolCall(`call_${browser.tool}_${toolResults}`, browser.tool, browser.args));
       else res.write(chunk({ role: 'assistant', content: browser.text }));

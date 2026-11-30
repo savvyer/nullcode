@@ -13,6 +13,7 @@ import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/exte
 import { unwrapWeb } from '../src/shared/web.ts';
 import { createHandlers, dispatch } from '../src/main/api.ts';
 import { FileService } from '../src/main/files.ts';
+import { drawFrame, MAX_PICTURE_SIDE, planPicture } from '../src/main/browser/picture.ts';
 import { formatSnapshot, parseRef, type AxNode } from '../src/main/browser/snapshot.ts';
 import { agentUrl, describeMock, emulationPatch, mockRule } from '../src/main/browser/tools.ts';
 import { parseUserText } from '../src/renderer/logic/transcript.ts';
@@ -217,4 +218,26 @@ test('a picked element becomes a prompt block, a picture and a transcript chip',
   const parsed = parseUserText(built.message);
   assert.deepEqual(parsed, { chips: [{ kind: 'element', name: 'button.login-btn', path: 'http://localhost:3000/', picture: true }], text: 'fix it' });
   await assert.rejects(files.buildPrompt('x', [{ kind: 'element', token: 't2' }], { cwd: tmp, transcript: async () => null }), /not available/);
+});
+
+test('a picked element is pictured with space around it, sharp when small, and framed', () => {
+  const viewport = { width: 1000, height: 800 };
+  const small = planPicture({ x: 100, y: 300, width: 600, height: 34 }, viewport, 2)!;
+  assert.deepEqual(small.clip, { x: 0, y: 252, width: 850, height: 130 }, 'a quarter of the size, at least 48 px, clamped to the viewport');
+  assert.equal(small.factor, 1, 'wider than 200 px: CSS pixels');
+  assert.deepEqual(small.frame, { x: 100, y: 48, width: 600, height: 34 });
+  const icon = planPicture({ x: 500, y: 400, width: 16, height: 16 }, viewport, 2)!;
+  assert.equal(icon.factor, 2, 'a small element at device resolution');
+  assert.deepEqual(icon.frame, { x: 96, y: 96, width: 32, height: 32 });
+  const tall = planPicture({ x: 0, y: -100, width: 1000, height: 3000 }, viewport, 1)!;
+  assert.deepEqual(tall.beyond, { top: 100, right: 0, bottom: 2100, left: 0 });
+  assert.ok(tall.clip.width * tall.factor <= MAX_PICTURE_SIDE && tall.clip.height * tall.factor <= MAX_PICTURE_SIDE);
+  assert.equal(planPicture({ x: 0, y: 900, width: 100, height: 100 }, viewport, 1), null, 'nothing visible');
+  const size = { width: 10, height: 10 };
+  const bitmap = Buffer.alloc(size.width * size.height * 4);
+  drawFrame(bitmap, size, { x: 3, y: 3, width: 4, height: 4 });
+  const px = (x: number, y: number) => [...bitmap.subarray((y * size.width + x) * 4, (y * size.width + x) * 4 + 4)].join(',');
+  assert.equal(px(1, 1), '170,0,255,255', 'the frame lies outside the element (BGRA magenta)');
+  assert.equal(px(4, 4), '0,0,0,0', 'the element itself is untouched');
+  assert.equal(px(0, 0), '0,0,0,0');
 });

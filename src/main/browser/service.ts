@@ -13,7 +13,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
+import { nativeImage, session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
 import { elementBlock } from '../../shared/attachment-blocks.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -23,13 +23,23 @@ import type { ImageContent } from '../../shared/pi-types.ts';
 import { wrapUntrusted } from '../../shared/web.ts';
 import { sessionDataDir } from '../session-paths.ts';
 import { PageDriver, type ElementInfo } from './page.ts';
-import { runTool, type ToolHost, type ToolTab } from './tools.ts';
+import { drawFrame } from './picture.ts';
+import { describeEmulation, runTool, type ToolHost, type ToolTab } from './tools.ts';
 
 /** Partition of the browser's Electron session; no `persist:` prefix, so nothing is written to disk. */
 export const BROWSER_PARTITION = 'nullcode-browser';
 /** Viewport of a responsive tab that has not been shown yet. */
 const DEFAULT_FILL = { width: 1280, height: 800 };
 const MAX_TABS_PER_SESSION = 20;
+
+/** A picture with the element's frame drawn in. */
+function framed(png: Buffer, frame: Rect): Buffer {
+  const img = nativeImage.createFromBuffer(png);
+  const size = img.getSize();
+  const bitmap = img.toBitmap();
+  drawFrame(bitmap, size, frame);
+  return nativeImage.createFromBitmap(bitmap, size).toPNG();
+}
 
 /** Whether web contents belong to the built-in browser (index.ts applies their navigation policy). */
 export function isBrowserContents(contents: WebContents): boolean {
@@ -60,7 +70,10 @@ interface Picked {
   sessionId: string;
   url: string;
   info: ElementInfo;
+  /** PNG with the element's frame drawn in. */
   image: Buffer | null;
+  /** Viewport, emulation, the element's box and the picture's frame, for the agent. */
+  facts: string;
 }
 
 /** Events for the renderer. */
@@ -554,10 +567,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
   // ---- picked elements ----
 
   async #onPick(sessionId: string, tab: Tab, backendNodeId: number): Promise<void> {
-    const { info, image } = await tab.page.pickInfo(backendNodeId);
+    const { info, image, frame, facts } = await tab.page.pickInfo(backendNodeId);
     const token = randomUUID();
     const url = tab.url();
-    this.#picked.set(token, { sessionId, url, info, image });
+    this.#picked.set(token, { sessionId, url, info, image: image && frame ? framed(image, frame) : image, facts: `${describeEmulation(tab.emulation)}\n${facts}` });
     while (this.#picked.size > MAX_PICKED) this.#picked.delete(this.#picked.keys().next().value!);
     this.emit('picked', { sessionId, element: { token, label: info.label, url } });
   }
@@ -577,14 +590,16 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const i = p.info;
     const page = [
       `selector: ${i.selector}`,
+      i.text ? `text: ${i.text}` : '',
       i.components.length ? `React components: ${i.components.join(' › ')}${i.source ? ` (${i.source})` : ''}` : '',
       `styles: ${Object.entries(i.styles).map(([k, v]) => `${k}: ${v}`).join('; ')}`,
+      `siblings (in order): ${i.siblings.join(', ')}`,
       'html:',
       i.html,
     ].filter(Boolean).join('\n')
       // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
       .replace(/<\/element/gi, '<\\/element');
-    const body = `An element the user picked in the built-in browser${p.image ? '; its picture is attached' : ''}.\n${wrapUntrusted(page)}`;
+    const body = `An element the user picked in the built-in browser${p.image ? '; its picture (the element framed in magenta, with what is around it) is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,

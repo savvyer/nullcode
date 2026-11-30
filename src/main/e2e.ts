@@ -340,18 +340,26 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     if (!guest) throw new StepError('the browser tab with the strict page is not found');
     const at = (await guest.executeJavaScript(`(async () => {${LOCATE(`document.querySelector('p')`)}})()`)) as { x: number; y: number } | null;
     if (!at) throw new StepError('the paragraph of the strict page is not found');
+    // Picking must not lay the page out again (it flickered: the element's picture used to resize the page).
+    await guest.executeJavaScript(`window.__resizes = 0; addEventListener('resize', () => { window.__resizes++; }); true`);
     guest.focus();
     clickAt(guest, at);
     await page('a click on a page element puts it into the composer at once; the message carries it', `
       const chip = await until(() => $$('.composer .att').find((a) => text(a).trim() === 'p'), () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
       if (!/strict$/.test(chip.getAttribute('title') || '')) throw new Error('chip title ' + chip.getAttribute('title'));
+      return true;`);
+    const resizes = (await guest.executeJavaScript('window.__resizes')) as number;
+    check('picking an element does not resize the page', resizes === 0, `the page got ${resizes} resize events`);
+    await page('the message carries the picked element', `
       ${OWN}
       await window.nullcode.call('browser.pick', { sessionId: own.id, on: false });
       await send('what is this element');
       await until(() => {
         if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
-        return $$('.col .att-row.in-msg .att').some((a) => text(a).trim() === 'p') && idle();
-      }, 'the sent message with the element chip', 30000);
+        return $$('.col .att-row.in-msg .att').some((a) => text(a).trim() === 'p') && /ELEMENT_(SEEN|MISSING)/.test(text($('.col'))) && idle();
+      }, 'the sent message with the element chip, and the reply', 30000);
+      const t = text($('.col'));
+      if (!/ELEMENT_SEEN/.test(t)) throw new Error('the model did not get the element in full: ' + t.slice(t.indexOf('ELEMENT_MISSING'), t.indexOf('ELEMENT_MISSING') + 300));
       if ($$('.composer .att').length) throw new Error('the composer kept the chip');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
       return true;`);
