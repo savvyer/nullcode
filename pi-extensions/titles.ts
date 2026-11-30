@@ -15,11 +15,13 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
+import { errorMessage } from '../src/shared/errors.ts';
+import { messageText } from '../src/shared/pi-types.ts';
 import { cleanTitle, TITLE_SYSTEM_PROMPT, titleInput } from '../src/shared/titles.ts';
 
 /** Longest wait for the title. */
 const TIMEOUT_MS = 60_000;
-/** Output budget: enough for a model that reasons although asked not to. */
+/** Output budget: the title is a few tokens, the rest is room for a model that cannot turn reasoning off. */
 const MAX_TOKENS = 2048;
 
 /**
@@ -39,27 +41,28 @@ async function requestTitle(ctx: ExtensionContext, text: string, signal: AbortSi
   );
   const reply = await stream.result();
   if (reply.stopReason === 'error' || reply.stopReason === 'aborted') return null;
-  return cleanTitle(reply.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n'));
+  return cleanTitle(messageText(reply.content));
 }
 
 /** Extension entry point. */
 export default function titles(pi: ExtensionAPI): void {
-  let pending: AbortController | null = null;
+  // Decided at the first user prompt this instance sees: later prompts cannot be the session's first.
+  let decided = false;
+  const controller = new AbortController();
   pi.on('before_agent_start', (event, ctx) => {
-    if (event.messageType !== 'user' || pending || pi.getSessionName()) return;
-    if (ctx.sessionManager.getEntries().some((e) => e.type === 'message' && e.message.role === 'user')) return;
+    if (event.messageType !== 'user' || decided) return;
+    decided = true;
     const text = titleInput(event.prompt);
-    if (!text) return;
-    const controller = new AbortController();
-    pending = controller;
+    if (!text || pi.getSessionName()) return;
+    if (ctx.sessionManager.getEntries().some((e) => e.type === 'message' && e.message.role === 'user')) return;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)]);
     requestTitle(ctx, text, signal)
       .then((title) => {
         if (title && !signal.aborted && !pi.getSessionName()) pi.setSessionName(title);
       })
       .catch((error: unknown) => {
-        if (!signal.aborted) console.error(`nullcode titles: ${error instanceof Error ? error.message : String(error)}`);
+        if (!signal.aborted) console.error(`nullcode titles: ${errorMessage(error)}`);
       });
   });
-  pi.on('session_shutdown', () => pending?.abort());
+  pi.on('session_shutdown', () => controller.abort());
 }

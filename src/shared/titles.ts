@@ -4,7 +4,7 @@
  * `title` agent, Claude Code's session titles), the title names the task in a few words, in the
  * language of the message.
  */
-import { INLINE_BLOCKS } from './attachment-blocks.ts';
+import { typedText } from './attachment-blocks.ts';
 
 /** System prompt of the title request; the test model server recognises the request by it. */
 export const TITLE_SYSTEM_PROMPT = [
@@ -15,18 +15,18 @@ export const TITLE_SYSTEM_PROMPT = [
   'If the message has no topic (a greeting, a test), reply with a short neutral title in its language, such as "New conversation".',
 ].join(' ');
 
-/** Longest part of the first message the request carries. */
-export const TITLE_INPUT_MAX = 4000;
-/** Longest title kept; longer replies are cut at a word. */
-export const TITLE_MAX = 60;
+/** Longest part of the first message the request carries: the opening names the task. */
+export const TITLE_INPUT_MAX = 1500;
+/** Longest generated title kept; longer replies are cut at a word. */
+export const GENERATED_TITLE_MAX = 60;
 
 /**
- * The user's typed text of a prompt, without the inline attachment blocks (src/shared/attachment-blocks.ts).
+ * The user's typed text of a prompt (`typedText`), cut to `TITLE_INPUT_MAX`.
  * @param prompt The prompt as pi received it.
- * @returns Trimmed text, cut to `TITLE_INPUT_MAX`; empty when the message is only attachments.
+ * @returns The text; empty when the message is only attachments.
  */
 export function titleInput(prompt: string): string {
-  return prompt.replace(INLINE_BLOCKS, ' ').trim().slice(0, TITLE_INPUT_MAX);
+  return typedText(prompt).slice(0, TITLE_INPUT_MAX);
 }
 
 /**
@@ -36,9 +36,9 @@ export function titleInput(prompt: string): string {
  * @returns The title, or null when nothing usable is left.
  */
 export function cleanTitle(reply: string): string | null {
-  const text = reply.replace(/<think>[\s\S]*?<\/think>/g, '');
-  const line = text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+  const line = reply.replace(/<think>[\s\S]*?<\/think>/g, '').trim().split('\n')[0] ?? '';
   let title = line
+    .trim()
     .replace(/^#+\s*/, '')
     .replace(/^(title|название|заголовок)\s*:\s*/i, '')
     .replace(/^[*_`]+|[*_`]+$/g, '')
@@ -46,10 +46,10 @@ export function cleanTitle(reply: string): string | null {
     .replace(/[.。]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (title.length > TITLE_MAX) {
-    const cut = title.slice(0, TITLE_MAX);
+  if (title.length > GENERATED_TITLE_MAX) {
+    const cut = title.slice(0, GENERATED_TITLE_MAX);
     const space = cut.lastIndexOf(' ');
-    title = `${(space > TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+    title = `${(space > GENERATED_TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
   }
   return title.length > 0 ? title : null;
 }

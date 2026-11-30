@@ -6,7 +6,7 @@ import { subagentsDir } from '../src/main/session-paths.ts';
 import { before, test } from 'node:test';
 import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
-import { cleanTitle, TITLE_INPUT_MAX, TITLE_MAX, titleInput } from '../src/shared/titles.ts';
+import { cleanTitle, GENERATED_TITLE_MAX, TITLE_INPUT_MAX, titleInput } from '../src/shared/titles.ts';
 import { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionEntry } from '../src/shared/pi-types.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -64,7 +64,7 @@ test('generated titles: the typed text goes in, one clean line comes out', () =>
   assert.equal(cleanTitle('# Parser fix'), 'Parser fix');
   assert.equal(cleanTitle('  \n<think>x</think>'), null);
   const long = cleanTitle('word '.repeat(30))!;
-  assert.ok(long.length <= TITLE_MAX && long.endsWith('…') && !long.includes(' …'), long);
+  assert.ok(long.length <= GENERATED_TITLE_MAX && long.endsWith('…') && !long.includes(' …'), long);
 });
 
 test('titles drop inline attachments and collapse whitespace', () => {
