@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { messageText } from '../src/shared/pi-types.ts';
@@ -41,8 +41,7 @@ const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   web: { tools: /^web_/, max: 1400 },
   codemode: { tools: /^codemode$/, max: 1850 },
 };
-// Holds the project's path, whose length differs between machines.
-const SYSTEM_PROMPT_MAX = 5600;
+const SYSTEM_PROMPT_MAX = 5400;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');
@@ -59,8 +58,8 @@ test('the first request of a default project session stays within its size budge
     assert.ok(group, `tool ${name} belongs to no budget group: add it to one`);
     sizes[group] = sizes[group]! + JSON.stringify(declaration).length;
   }
-  const system = request.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('').length;
-  assert.deepEqual(request.tools.filter((name) => name.startsWith('browser')), ['browser'], 'the browser is one tool');
+  // Without the project's path (pi reports realpaths), whose length differs between machines.
+  const system = request.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('').replaceAll(await realpath(project), '').length;
   for (const [group, { max }] of Object.entries(BUDGETS)) assert.ok(sizes[group]! > 0 && sizes[group]! <= max, `${group} tools: ${sizes[group]} characters, budget ${max}`);
   assert.ok(system > 0 && system <= SYSTEM_PROMPT_MAX, `system prompt: ${system} characters, budget ${SYSTEM_PROMPT_MAX}`);
 });

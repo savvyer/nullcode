@@ -10,8 +10,7 @@ import { L, locale, T, tx, type Tx } from '../i18n.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall } from '../logic/transcript.ts';
-import type { CompactionItem, ErrorItem, ExtUiItem, Item, NoticeItem, TextItem, ThinkingItem, ToolItem, UserItem } from '../logic/transcript.ts';
+import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { Markdown } from './md.ts';
@@ -76,14 +75,18 @@ export function editDiff(t: ToolItem): DiffLine[] | null {
   return lines;
 }
 
+function argsText(args: Record<string, unknown>): string {
+  const json = JSON.stringify(args);
+  return json === '{}' ? '' : json.slice(0, 160);
+}
+
 export function toolView(t: ToolItem): { label: string; target: string; kind: 'code' | 'term' | 'diff'; text: string; lines: DiffLine[] | null; open: boolean } {
   const a = t.args;
   const path = str(a['path']) || str(a['file_path']);
   const failed = t.status === 'error';
   const browser = browserCall(t.name, a);
   if (browser) {
-    const json = JSON.stringify(browser.args);
-    return { label: L('Браузер', 'Browser'), target: [browser.action, json === '{}' ? '' : json.slice(0, 160)].filter(Boolean).join(' '), kind: 'code', text: t.output, lines: null, open: failed };
+    return { label: L('Браузер', 'Browser'), target: [browser.action, argsText(browser.args)].filter(Boolean).join(' '), kind: 'code', text: t.output, lines: null, open: failed };
   }
   switch (t.name) {
     case 'read': {
@@ -109,8 +112,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
       return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
     }
     default: {
-      const json = JSON.stringify(a);
-      return { label: t.name, target: json === '{}' ? '' : json.slice(0, 160), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: t.name, target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
     }
   }
 }

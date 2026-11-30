@@ -5,7 +5,8 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.ts';
-import { ACTION_DEFS, createBrowser, DESCRIPTION, foldArguments, help, usage } from '../pi-extensions/browser.ts';
+import { createBrowser, DESCRIPTION, foldArguments } from '../pi-extensions/browser.ts';
+import { ACTION_DEFS, help, usage } from '../src/shared/browser-actions.ts';
 import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_ACTIONS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
 import { elementBlock, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
 import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/extension-rpc.ts';
@@ -222,6 +223,7 @@ test('the extension carries a call to the main process and its reply back', asyn
   const one = await tool.execute('call4', { action: 'help', args: { action: 'wait' } }, undefined, undefined, ctx);
   assert.equal(one.content[0]!.text, help('wait'));
   assert.equal((await tool.execute('call5', { action: 'help' }, undefined, undefined, ctx)).content[0]!.text, help());
+  await assert.rejects(tool.execute('call6', { action: 'help', args: { action: 'clik' } }, undefined, undefined, ctx), /^Error: unknown action clik; use one of tabs, .*\nUsage: help \[action:string\]$/);
   assert.deepEqual(notes, [], 'help is answered without the main process');
 });
 
@@ -246,7 +248,8 @@ test('arguments given next to action are moved into args before pi checks the ca
   assert.deepEqual(foldArguments({ action: 'click', ref: 'e3', double: true }), { action: 'click', args: { ref: 'e3', double: true } });
   assert.deepEqual(foldArguments({ action: 'type', ref: 'e3', args: { text: 'a', ref: 'e4' } }), { action: 'type', args: { ref: 'e4', text: 'a' } });
   assert.deepEqual(foldArguments({ action: 'wait', args: null, text: 'Done' }), { action: 'wait', args: { text: 'Done' } });
-  for (const kept of [{ action: 'snapshot' }, { action: 'click', args: { ref: 'e3' } }, { action: 'click', args: 'e3', ref: 'e3' }, { ref: 'e3' }, null, 'click']) assert.equal(foldArguments(kept), kept, JSON.stringify(kept));
+  assert.deepEqual(foldArguments({ action: 'click', args: '{"ref":"e3"}' }), { action: 'click', args: { ref: 'e3' } }, 'args as a JSON string');
+  for (const kept of [{ action: 'snapshot' }, { action: 'click', args: { ref: 'e3' } }, { action: 'click', args: 'e3', ref: 'e3' }, { action: 'click', args: '[1]' }, { ref: 'e3' }, null, 'click']) assert.equal(foldArguments(kept), kept, JSON.stringify(kept));
 });
 
 test('the main process names what an action misses or does not know', async () => {
@@ -254,6 +257,9 @@ test('the main process names what an action misses or does not know', async () =
   const host = { agentTab: async () => tab, tabs: () => [], emulate: async () => {} } as unknown as ToolHost;
   await assert.rejects(runTool(host, 'click', {}, false), /^Error: ref is required$/);
   await assert.rejects(runTool(host, 'dialog', {}, false), /^Error: accept is required$/);
+  await assert.rejects(runTool(host, 'mock', { pattern: '*/api/*', status: 503 }, false), /^Error: action is required$/, 'what a flat call of mock becomes');
+  await assert.rejects(runTool(host, 'screenshot', { full_page: true }, false), /^Error: unknown argument full_page$/);
+  await assert.rejects(runTool(host, 'click', { ref: 'e1', toString: 1 }, false), /^Error: unknown argument toString$/);
   await assert.rejects(runTool(host, 'wait', {}, false), /^Error: give text or gone$/);
   await assert.rejects(runTool(host, 'emulate', { device: 'iPhone 14' }, false), /^Error: unknown device iPhone 14; use responsive, custom or one of iphone-se, iphone-15, /);
 });
@@ -263,6 +269,7 @@ test('browser calls of sessions written with a tool per action read like the sin
   assert.deepEqual(browserCall('browser', { action: 'click', args: { ref: 'e3' } }), { action: 'click', args: { ref: 'e3' } });
   assert.deepEqual(browserCall('browser', { action: 'snapshot' }), { action: 'snapshot', args: {} });
   assert.equal(browserCall('bash', { command: 'browser' }), null);
+  assert.equal(browserCall('browser_tab_list', {}), null, 'another server\'s tool');
 });
 
 test('bridge calls of the browser check their arguments before reaching it', async () => {

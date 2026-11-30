@@ -6,6 +6,7 @@
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
 import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserAction, type Emulation, type MockRule } from '../../shared/browser.ts';
+import { actionDef } from '../../shared/browser-actions.ts';
 import type { PageDriver } from './page.ts';
 
 export interface ToolTab {
@@ -158,9 +159,14 @@ async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string
  * @returns The reply; failures are thrown.
  */
 export async function runTool(host: ToolHost, action: BrowserAction, args: Args, images: boolean): Promise<BrowserReply> {
+  const def = actionDef(action);
+  const known = { ...def?.required, ...def?.optional };
+  // An argument that is ignored looks like success to the model: a misspelt one is refused instead.
+  for (const key of Object.keys(args)) if (!Object.hasOwn(known, key)) throw new Error(`unknown argument ${key}`);
+  for (const key of Object.keys(def?.required ?? {})) if (args[key] === undefined || args[key] === null) throw new Error(`${key} is required`);
   switch (action) {
     case 'tabs': {
-      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const) ?? 'list';
+      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
       if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
         const tab = await host.newTab(raw ? agentUrl(raw) : null);
@@ -228,7 +234,6 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
     }
     case 'dialog': {
       const tab = await ownTab(host);
-      if (arg(args, 'accept', boolCheck) === undefined) throw new Error('accept is required');
       return ok(await tab.page.answerDialog(bool(args, 'accept'), str(args, 'text', { max: 10_000 })));
     }
     case 'wait': {
@@ -274,7 +279,7 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
     }
     case 'mock': {
       const tab = await ownTab(host);
-      const op = oneOf(args, 'action', ['add', 'remove', 'list'] as const) ?? 'list';
+      const op = oneOf(args, 'action', ['add', 'remove', 'list'] as const);
       let rules = tab.page.mocks;
       if (op === 'add') {
         const rule = mockRule(args);
@@ -288,7 +293,7 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       return ok(rules.length ? `Active mocks of tab ${tab.id}:\n${rules.map(describeMock).join('\n')}` : `No mocks are active on tab ${tab.id}.`);
     }
     case 'cookies': {
-      const op = oneOf(args, 'action', ['list', 'set', 'delete', 'clear'] as const) ?? 'list';
+      const op = oneOf(args, 'action', ['list', 'set', 'delete', 'clear'] as const);
       if (op === 'clear') {
         await host.cookies.clear();
         return ok('Deleted every cookie of the built-in browser.');

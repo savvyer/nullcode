@@ -7,7 +7,9 @@
  */
 import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
+import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
+import { isRecord } from '../../shared/guards.ts';
 import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
@@ -35,10 +37,12 @@ export interface ToolItem {
  * tool per action (`browser_click` with the action's arguments at the top level).
  */
 export function browserCall(name: string, args: Record<string, unknown>): { action: string; args: Record<string, unknown> } | null {
-  if (name.startsWith('browser_')) return { action: name.slice('browser_'.length), args };
+  // Only the former names: an MCP server may have its own `browser_*` tools.
+  const old = name.startsWith('browser_') ? name.slice('browser_'.length) : '';
+  if ((BROWSER_ACTIONS as readonly string[]).includes(old)) return { action: old, args };
   if (name !== 'browser') return null;
   const inner = args['args'];
-  return { action: typeof args['action'] === 'string' ? args['action'] : '', args: typeof inner === 'object' && inner !== null && !Array.isArray(inner) ? inner as Record<string, unknown> : {} };
+  return { action: typeof args['action'] === 'string' ? args['action'] : '', args: isRecord(inner) ? inner : {} };
 }
 
 export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string; live: boolean }

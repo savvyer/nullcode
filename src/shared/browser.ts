@@ -61,7 +61,6 @@ export function dialogScript(token: string): string {
 
 export const BROWSER_REPLY_COMMAND = 'nc-browser-reply';
 
-/** What the `browser` tool does, as its `action`. */
 export const BROWSER_ACTIONS = ['tabs', 'navigate', 'snapshot', 'click', 'hover', 'type', 'fill_form', 'select', 'press', 'dialog', 'wait', 'screenshot', 'console', 'network', 'evaluate', 'emulate', 'mock', 'cookies'] as const;
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
