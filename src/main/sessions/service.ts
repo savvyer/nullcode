@@ -29,7 +29,7 @@ import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatu
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
-import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
+import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isPathInside, pathKey, samePath } from '../fs-util.ts';
@@ -60,6 +60,8 @@ export interface SessionServiceDeps {
   /** Session worktrees in `<userData>/worktrees`. */
   worktrees: WorktreeStore;
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
+  /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
+  elements?: { takeElement(token: string, comment: string): { block: string; image: ImageContent | null } };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
   baseEnv: NodeJS.ProcessEnv;
@@ -407,6 +409,7 @@ export class SessionService extends Emitter<EventMap> {
         const body = await this.#d.index.transcript(id, FILE_LIMITS.chatChars);
         return s && body !== null ? { title: s.name ?? s.firstMessage ?? '', text: body } : null;
       },
+      ...(this.#d.elements ? { element: (token: string, comment: string) => this.#d.elements!.takeElement(token, comment) } : {}),
     });
     const fields: PiCommandMap['prompt']['req'] = { message };
     if (images.length > 0) fields.images = images;
@@ -649,6 +652,8 @@ export class SessionService extends Emitter<EventMap> {
       // Chats have only the web tools, so no subagents.
       subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
       web: this.#d.settings.agent().webTools,
+      // The browser belongs to project sessions (a chat's tool allowlist leaves it out anyway).
+      browser: spec.kind === 'project' && this.#d.settings.agent().browserTools,
     });
     const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

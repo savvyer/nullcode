@@ -15,6 +15,7 @@ import { errorMessage, type AppError, type Result } from '../../shared/errors.ts
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
 import { isSnapshot, SUBAGENT_CHANNEL, type SubagentStatus } from '../../shared/subagents.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
+import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import type { PiEvent, PiState } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { LineDecoder } from './jsonl.ts';
@@ -40,6 +41,8 @@ export interface HostEvents {
   status: { process: PiProcess };
   /** `process.state` changed (a `get_state` answer, or an effort or name change pi announced). */
   state: { process: PiProcess };
+  /** A browser tool call (src/shared/browser.ts); the answer goes back with `callExtension`. */
+  browser: { process: PiProcess; request: BrowserRequest };
   /** The process exited without `stop()`. */
   crashed: { process: PiProcess; code: number | null; signal: string | null; stderr: string };
 }
@@ -312,6 +315,8 @@ export class PiHost extends Emitter<HostEvents> {
           this.emit('event', { process: proc, event: { type: 'subagent', snapshot: pushed.value } });
         } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
           this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
+        } else if (pushed.channel === BROWSER_CHANNEL && isBrowserRequest(pushed.value)) {
+          this.emit('browser', { process: proc, request: pushed.value });
         }
         return;
       }

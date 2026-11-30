@@ -3,14 +3,18 @@
  * (the format pi's CLI uses for `@file` arguments, cli/file-processor.js): `<file name="...">` with
  * the file text or a folder listing (empty for images, which travel as `ImageContent`), and
  * `<chat title="..." session="...">` with another session's transcript. Attribute values are
- * escaped with `escapeAttr`. Producer: src/main/files.ts; readers: session titles
+ * escaped with `escapeAttr`, and `<element name="..." url="...">` with an element picked in the built-in
+ * browser (src/main/browser/service.ts). Producer: src/main/files.ts; readers: session titles
  * (src/main/sessions/parse.ts) and the transcript chips of the renderer.
  */
 
 /** Every inline block with its trailing newline; for `String.replace` only (global, stateful). */
-export const INLINE_BLOCKS = /<(file|chat)\b[^>]*>[\s\S]*?<\/\1>\n?/g;
+export const INLINE_BLOCKS = /<(file|chat|element)\b[^>]*>[\s\S]*?<\/\1>\n?/g;
 /** Opening tag of a block at the start of a text: tag name and raw attributes. */
-export const BLOCK_START = /^<(file|chat)\s([^>]*)>/;
+export const BLOCK_START = /^<(file|chat|element)\s([^>]*)>/;
+
+/** Said in an `<element>` block whose picture is one of the message's images. */
+export const ELEMENT_PICTURE = '(its picture is attached)';
 
 /** Escapes an attribute value (`&` and `"`). */
 export const escapeAttr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');

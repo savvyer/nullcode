@@ -1,0 +1,220 @@
+/** The built-in browser's pure parts: addresses, patterns, keys, layout, snapshots, tool arguments, the extension's round trip and the bridge checks. */
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { createBrowser, TOOL_DEFS } from '../pi-extensions/browser.ts';
+import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_TOOLS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
+import { ELEMENT_PICTURE, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
+import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/extension-rpc.ts';
+import { unwrapWeb } from '../src/shared/web.ts';
+import { createHandlers, dispatch } from '../src/main/api.ts';
+import { FileService } from '../src/main/files.ts';
+import { formatSnapshot, parseRef, type AxNode } from '../src/main/browser/snapshot.ts';
+import { agentUrl, describeMock, emulationPatch, mockRule } from '../src/main/browser/tools.ts';
+import { parseUserText } from '../src/renderer/logic/transcript.ts';
+
+const tmp = await mkdtemp(path.join(os.tmpdir(), 'nullcode-browser-'));
+after(() => rm(tmp, { recursive: true, force: true }));
+
+test('addresses: a scheme is added, only http, https and about:blank open', () => {
+  assert.equal(normalizeAddress('localhost:5173'), 'http://localhost:5173/');
+  assert.equal(normalizeAddress(':3000/login'), 'http://localhost:3000/login');
+  assert.equal(normalizeAddress('127.0.0.1:8080'), 'http://127.0.0.1:8080/');
+  assert.equal(normalizeAddress('app.test'), 'http://app.test/');
+  assert.equal(normalizeAddress('example.com/a?b=1'), 'https://example.com/a?b=1');
+  assert.equal(normalizeAddress('https://example.com'), 'https://example.com/');
+  assert.equal(normalizeAddress('about:blank'), 'about:blank');
+  for (const bad of ['', 'hello world', 'react', 'file:///etc/passwd', 'javascript:alert(1)', 'chrome://settings', 'ftp://x.org', 'https://user:pw@example.com']) assert.equal(normalizeAddress(bad), null, bad);
+  assert.equal(isOpenableUrl('data:text/html,hi'), false);
+  assert.equal(isOpenableUrl('http://localhost:3000/'), true);
+  assert.equal(agentUrl(' http://localhost:3000 '), 'http://localhost:3000/');
+  assert.throws(() => agentUrl('file:///etc/passwd'), /only http and https/);
+});
+
+test('mock patterns match whole URLs with * and ?', () => {
+  const p = urlPattern('*/api/orders*');
+  assert.ok(p.test('http://localhost:3000/api/orders'));
+  assert.ok(p.test('https://x.dev/v1/api/orders?page=2'));
+  assert.ok(!p.test('http://localhost:3000/api/users'));
+  assert.ok(urlPattern('https://a.b/c?.json').test('https://a.b/c1.json'));
+  assert.ok(!urlPattern('https://a.b/c.json').test('https://a.b/cXjson'), 'a dot is literal');
+  assert.ok(!urlPattern('https://a.b/').test('https://a.b/x'), 'no implicit wildcard');
+});
+
+test('keys: names, letters, modifiers, and typed text only without Control, Alt or Meta', () => {
+  assert.deepEqual(parseKey('Enter'), { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r', modifiers: 0 });
+  assert.deepEqual(parseKey('a'), { key: 'a', code: 'KeyA', keyCode: 65, text: 'a', modifiers: 0 });
+  assert.deepEqual(parseKey('Shift+a'), { key: 'A', code: 'KeyA', keyCode: 65, text: 'A', modifiers: 8 });
+  assert.deepEqual(parseKey('Control+A'), { key: 'A', code: 'KeyA', keyCode: 65, text: '', modifiers: 2 });
+  assert.equal(parseKey('Meta+Shift+ArrowLeft').modifiers, 12);
+  assert.equal(parseKey('F5').keyCode, 116);
+  assert.equal(parseKey('Control++').key, '+');
+  assert.equal(parseKey('7').code, 'Digit7');
+  assert.throws(() => parseKey('Hyper+a'), /unknown modifier/);
+  assert.throws(() => parseKey('Return2'), /unknown key/);
+});
+
+test('an emulated device is centered in the panel, shrunk to fit and never enlarged', () => {
+  const area = { x: 1000, y: 100, width: 440, height: 700 };
+  const phone = emulatedViewport({ ...DEFAULT_EMULATION, device: 'iphone-15' })!;
+  assert.deepEqual([phone.width, phone.height, phone.mobile], [393, 852, true]);
+  const fit = fitDevice(area, phone);
+  assert.ok(fit.scale < 1 && fit.height <= area.height - 16 - 24);
+  assert.equal(fit.x, area.x + Math.round((area.width - fit.width) / 2));
+  const small = fitDevice({ x: 0, y: 0, width: 2000, height: 2000 }, { width: 375, height: 667 });
+  assert.deepEqual([small.scale, small.width, small.height], [1, 375, 667]);
+  const land = emulatedViewport({ ...DEFAULT_EMULATION, device: 'iphone-se', landscape: true })!;
+  assert.deepEqual([land.width, land.height], [667, 375]);
+  assert.equal(emulatedViewport(DEFAULT_EMULATION), null, 'responsive fills the view');
+  assert.deepEqual(emulatedViewport({ ...DEFAULT_EMULATION, device: 'custom', width: 900, height: 600 }), { width: 900, height: 600, dpr: 1, mobile: false, userAgent: null });
+});
+
+test('snapshots: roles, names, states and refs; structure and repeated text left out', () => {
+  const nodes: AxNode[] = [
+    { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Login' }, childIds: ['2', '6'], backendDOMNodeId: 1 },
+    { nodeId: '2', parentId: '1', role: { value: 'generic' }, childIds: ['3', '4'], backendDOMNodeId: 2 },
+    { nodeId: '3', parentId: '2', role: { value: 'heading' }, name: { value: 'Sign in' }, properties: [{ name: 'level', value: { value: 1 } }], childIds: ['3t'], backendDOMNodeId: 3 },
+    { nodeId: '3t', parentId: '3', role: { value: 'StaticText' }, name: { value: 'Sign in' }, childIds: ['3i'] },
+    { nodeId: '3i', parentId: '3t', role: { value: 'InlineTextBox' }, name: { value: 'Sign in' } },
+    { nodeId: '4', parentId: '2', role: { value: 'textbox' }, name: { value: 'Email' }, value: { value: 'a@b.c' }, properties: [{ name: 'focused', value: { value: true } }, { name: 'required', value: { value: false } }], backendDOMNodeId: 40 },
+    { nodeId: '6', parentId: '1', ignored: true, childIds: ['7', '8'] },
+    { nodeId: '7', parentId: '6', role: { value: 'button' }, name: { value: 'Log "in"' }, properties: [{ name: 'disabled', value: { value: true } }], backendDOMNodeId: 70 },
+    { nodeId: '8', parentId: '6', role: { value: 'StaticText' }, name: { value: 'Forgot   your\npassword?' } },
+  ];
+  assert.equal(formatSnapshot(nodes), [
+    '- heading "Sign in" [level=1] [ref=e3]',
+    '- textbox "Email" [focused] [ref=e40]: "a@b.c"',
+    '- button "Log \\"in\\"" [disabled] [ref=e70]',
+    '- text "Forgot your password?"',
+  ].join('\n'));
+  assert.equal(formatSnapshot([]), '(empty page)');
+  assert.equal(parseRef(' e70 '), 70);
+  assert.throws(() => parseRef('#submit'), /not a ref/);
+  const many: AxNode[] = [{ nodeId: 'r', role: { value: 'RootWebArea' }, childIds: Array.from({ length: 3000 }, (_, i) => `n${i}`) }, ...Array.from({ length: 3000 }, (_, i): AxNode => ({ nodeId: `n${i}`, parentId: 'r', role: { value: 'link' }, name: { value: `link number ${i} `.repeat(3) }, backendDOMNodeId: i + 10 }))];
+  const cut = formatSnapshot(many);
+  assert.ok(cut.length <= 60_200 && cut.endsWith('for the rest]'), 'long pages are cut with a note');
+});
+
+test('tool arguments: emulation patches, mock rules', () => {
+  const phone = emulationPatch(DEFAULT_EMULATION, { device: 'pixel-8', colorScheme: 'dark' });
+  assert.deepEqual([phone.device, phone.colorScheme, phone.network], ['pixel-8', 'dark', 'online']);
+  const custom = emulationPatch(phone, { width: 900, height: 700 });
+  assert.deepEqual([custom.device, custom.width, custom.height, custom.colorScheme], ['custom', 900, 700, 'dark']);
+  assert.throws(() => emulationPatch(DEFAULT_EMULATION, { device: 'nokia-3310' }), /unknown device/);
+  assert.throws(() => emulationPatch(DEFAULT_EMULATION, { width: 50 }), /width/);
+  assert.throws(() => emulationPatch(DEFAULT_EMULATION, { cpu: 3 }), /cpu/);
+  const json = mockRule({ pattern: '*/api/x', body: '{"a":1}' });
+  assert.deepEqual([json.status, json.contentType], [200, 'application/json']);
+  assert.equal(mockRule({ pattern: '*', status: 503 }).body, '');
+  assert.equal(describeMock(mockRule({ pattern: '*/slow', delayMs: 2000 })), '*/slow → pass through after 2000 ms');
+  assert.equal(describeMock(mockRule({ pattern: '*/x', abort: true })), '*/x → fail');
+  assert.throws(() => mockRule({ pattern: '*/x' }), /give status/);
+  assert.throws(() => mockRule({ pattern: '*/x', status: 200, headers: { 'bad name': 'v' } }), /header/);
+});
+
+test('requests and replies are checked on both sides', () => {
+  assert.ok(isBrowserRequest({ id: 'abc_-1', tool: 'browser_click', args: { ref: 'e1' }, images: false }));
+  for (const bad of [{ id: 'a b', tool: 'browser_click', args: {}, images: false }, { id: 'a', tool: 'rm', args: {}, images: false }, { id: 'a', tool: 'browser_click', args: [], images: false }, { id: 'a', tool: 'browser_click', args: {} }]) assert.ok(!isBrowserRequest(bad), JSON.stringify(bad));
+  assert.ok(isBrowserReply({ ok: true, text: 'x', page: 'y', image: { file: '/f.png', mimeType: 'image/png' } }));
+  assert.ok(isBrowserReply({ ok: false, message: 'no' }));
+  assert.ok(!isBrowserReply({ ok: true }));
+  assert.ok(!isBrowserReply({ ok: true, text: 'x', image: { file: 1 } }));
+  assert.deepEqual(TOOL_DEFS.map((d) => d.name), [...BROWSER_TOOLS], 'every tool is defined, in order');
+});
+
+/** A fake pi: registered tools and commands, and the notify lines the extension writes. */
+function fakePi(enabled: boolean) {
+  const tools = new Map<string, { execute: (...a: unknown[]) => Promise<{ content: Array<{ type: string; text?: string; data?: string }> }> }>();
+  const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+  const notes: string[] = [];
+  const pi = { registerTool: (t: { name: string }) => tools.set(t.name, t as never), registerCommand: (name: string, c: unknown) => commands.set(name, c as never) } as unknown as ExtensionAPI;
+  createBrowser(enabled)(pi);
+  const ctx = { ui: { notify: (m: string) => notes.push(m) }, model: { input: ['text', 'image'] } };
+  return { tools, commands, notes, ctx };
+}
+
+test('the extension carries a call to the main process and its reply back', async () => {
+  assert.equal(fakePi(false).tools.size, 0, 'nothing without NULLCODE_BROWSER=1');
+  const { tools, commands, notes, ctx } = fakePi(true);
+  assert.equal(tools.size, BROWSER_TOOLS.length);
+  const running = tools.get('browser_screenshot')!.execute('call1', { fullPage: true }, undefined, undefined, ctx);
+  const event = parseEvent(notes.shift()!)!;
+  assert.equal(event.channel, BROWSER_CHANNEL);
+  const request = event.value as { id: string; tool: string; args: unknown; images: boolean };
+  assert.deepEqual([request.tool, request.args, request.images], ['browser_screenshot', { fullPage: true }, true]);
+  const file = path.join(tmp, 'shot.png');
+  await writeFile(file, Buffer.from([1, 2, 3]));
+  await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n1 ${request.id} ${encodeArg({ ok: true, text: 'Screenshot.', page: 'title: <b>evil</b>', image: { file, mimeType: 'image/png' } })}`, ctx);
+  assert.deepEqual(parseReply(notes.shift()!), { nonce: 'n1', text: '{"ok":true}' });
+  const result = await running;
+  assert.equal(result.content[0]!.text!.split('\n')[0], 'Screenshot.');
+  assert.equal(unwrapWeb(result.content[0]!.text!.slice('Screenshot.\n'.length)), 'title: <b>evil</b>', 'page text is wrapped as untrusted');
+  assert.deepEqual([result.content[1]!.type, result.content[1]!.data], ['image', 'AQID']);
+  assert.ok(!existsSync(file), 'the picture file is deleted once read');
+
+  const failing = tools.get('browser_click')!.execute('call2', { ref: 'e1' }, undefined, undefined, ctx);
+  const id = (parseEvent(notes.shift()!)!.value as { id: string }).id;
+  await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n2 ${id} ${encodeArg({ ok: false, message: 'element e1 is gone' })}`, ctx);
+  await assert.rejects(failing, /element e1 is gone/);
+  notes.shift();
+
+  const aborter = new AbortController();
+  const aborted = tools.get('browser_snapshot')!.execute('call3', {}, aborter.signal, undefined, ctx);
+  notes.shift();
+  aborter.abort();
+  await assert.rejects(aborted, /aborted/);
+  await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n3 nobody ${encodeArg({ ok: true, text: 'late' })}`, ctx);
+  assert.deepEqual(parseReply(notes.shift()!), { nonce: 'n3', text: '{"ok":true}' }, 'a late reply is acknowledged and dropped');
+  await commands.get(BROWSER_REPLY_COMMAND)!.handler('n4 x not-base64!', ctx);
+  assert.deepEqual(parseReply(notes.shift()!), { nonce: 'n4', text: '{"ok":false}' });
+  assert.deepEqual(decodeArg(encodeArg({ a: 'é' })), { a: 'é' });
+});
+
+test('bridge calls of the browser check their arguments before reaching it', async () => {
+  const touched: string[] = [];
+  const browser = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(`${String(prop)} ${JSON.stringify(args)}`); return Promise.resolve({}); }) });
+  const handlers = createHandlers({ browser } as never);
+  const sessionId = '01a220c8-44c3-77b4-bf2f-af9327bb033c';
+  const bad = [
+    ['browser.setView', { sessionId, area: { x: 0, y: 0, width: -1, height: 10 } }],
+    ['browser.setView', { sessionId: 'x', area: null }],
+    ['browser.closeTab', { sessionId, tabId: '../tab1' }],
+    ['browser.navigate', { sessionId, tabId: 'tab1', target: '' }],
+    ['browser.emulate', { sessionId, tabId: 'tab1', emulation: { ...DEFAULT_EMULATION, cpu: 3 } }],
+    ['browser.emulate', { sessionId, tabId: 'tab1', emulation: { ...DEFAULT_EMULATION, width: 99999 } }],
+    ['browser.discardElement', { token: 'nope' }],
+  ] as const;
+  for (const [name, arg] of bad) {
+    const r = await dispatch(handlers[name] as never, arg);
+    assert.equal(!r.ok && r.error.code, 'invalid-argument', `${name} ${JSON.stringify(arg)}`);
+  }
+  assert.deepEqual(touched, []);
+  assert.equal((await dispatch(handlers['browser.setView'], { sessionId: null, area: null })).ok, true);
+  assert.equal((await dispatch(handlers['browser.emulate'], { sessionId, tabId: 'tab3', emulation: { ...DEFAULT_EMULATION, device: 'iphone-15' } })).ok, true);
+  assert.deepEqual((touched as string[]).map((t) => t.split(' ')[0]), ['setView', 'emulate']);
+});
+
+test('a picked element becomes a prompt block, a picture and a transcript chip', async () => {
+  const files = new FileService(null);
+  const block = `<element name="button.login-btn" url="http://localhost:3000/">\nThe user's note: too low\nAn element the user picked in the built-in browser ${ELEMENT_PICTURE}.\n</element>\n`;
+  const taken: string[] = [];
+  const built = await files.buildPrompt('fix it', [{ kind: 'element', token: 't1', comment: 'too low' }], {
+    cwd: tmp,
+    transcript: async () => null,
+    element: (token, comment) => {
+      taken.push(`${token}:${comment}`);
+      return { block, image: { type: 'image', mimeType: 'image/png', data: 'AQID' } };
+    },
+  });
+  assert.deepEqual(taken, ['t1:too low']);
+  assert.equal(built.message, `${block}fix it`);
+  assert.equal(built.images.length, 1);
+  assert.equal(built.message.replace(INLINE_BLOCKS, ''), 'fix it', 'session titles drop the block');
+  const parsed = parseUserText(built.message);
+  assert.deepEqual(parsed, { chips: [{ kind: 'element', name: 'button.login-btn', path: 'http://localhost:3000/', picture: true }], text: 'fix it' });
+  await assert.rejects(files.buildPrompt('x', [{ kind: 'element', token: 't2' }], { cwd: tmp, transcript: async () => null }), /not available/);
+});

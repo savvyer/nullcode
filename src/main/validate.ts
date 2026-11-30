@@ -55,6 +55,11 @@ export function arrayOf<T>(item: Check<T>, maxLength: number): Check<T[]> {
   };
 }
 
+/** A value or null. */
+export function nullable<T>(check: Check<T>): Check<T | null> {
+  return (value, name) => (value === null ? null : check(value, name));
+}
+
 /** Optional field: undefined passes through. */
 export function optional<T>(check: Check<T>): Check<T | undefined> {
   return (value, name) => (value === undefined ? undefined : check(value, name));
@@ -181,4 +186,5 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   codemode: oneOf(CODEMODES),
   subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
   webTools: bool,
+  browserTools: bool,
 };

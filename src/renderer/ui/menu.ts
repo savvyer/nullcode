@@ -7,12 +7,18 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { tx, type Tx } from '../i18n.ts';
-import { I } from './icons.ts';
+import { I, IC } from './icons.ts';
 
 export interface MenuItem {
-  label: Tx;
+  label: Tx | string;
   icon: string;
   danger?: boolean;
+  /** Text at the right (a size, a shortcut). */
+  hint?: string;
+  /** The current choice of a list: a check mark instead of the icon. */
+  checked?: boolean;
+  /** Heading shown above this item when it differs from the previous item's. */
+  section?: Tx | string;
   run: () => void;
 }
 
@@ -83,6 +89,9 @@ export function Menu(): VNode | null {
   if (!m) return null;
   const style = pos ? { left: `${pos.x}px`, top: `${pos.y}px` } : { left: `${m.x}px`, top: `${m.y}px`, visibility: 'hidden' };
   return html`<div class="menu" role="menu" aria-label=${m.label} ref=${box} style=${style} onContextMenu=${(e: MouseEvent) => e.preventDefault()}>
-    ${m.items.map((it, i) => html`<button key=${i} role="menuitem" class=${it.danger ? 'danger' : ''} onClick=${() => { menu.value = null; it.run(); }}><${I} d=${it.icon} />${tx(it.label)}</button>`)}
+    ${m.items.map((it, i) => {
+      const head = it.section && (i === 0 || tx(m.items[i - 1]!.section ?? '') !== tx(it.section)) ? html`<div class="menu-h" role="presentation">${tx(it.section)}</div>` : null;
+      return html`${head}<button key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} class=${it.danger ? 'danger' : ''} onClick=${() => { menu.value = null; it.run(); }}><${I} d=${it.checked ? IC.check : it.icon} cls=${it.checked === false ? 'off' : ''} /><span class="menu-l">${tx(it.label)}</span>${it.hint && html`<span class="menu-hint">${it.hint}</span>`}</button>`;
+    })}
   </div>`;
 }

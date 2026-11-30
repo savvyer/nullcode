@@ -4,6 +4,7 @@
  * resolve to `Result<T>` (src/shared/errors.ts); events arrive through `window.nullcode.on(name, fn)`.
  * Channel names live in src/shared/ipc.ts.
  */
+import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
@@ -301,9 +302,11 @@ export interface AgentSettings {
   subagentDepth: number;
   /** nullcode's own: the tools `web_search` and `web_fetch` (pi-extensions/web.ts, `NULLCODE_WEB`), in projects and chats. */
   webTools: boolean;
+  /** nullcode's own: the `browser_*` tools of the built-in browser (pi-extensions/browser.ts, `NULLCODE_BROWSER`), in projects. */
+  browserTools: boolean;
 }
 
-/** pi 1.6.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth` and `webTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.6.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,
@@ -316,6 +319,7 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   codemode: 'on',
   subagentDepth: DEFAULT_SUBAGENT_DEPTH,
   webTools: true,
+  browserTools: true,
 });
 
 /** A file picked with the "+" dialog; content stays in the main process until the prompt. */
@@ -335,7 +339,9 @@ export type PromptAttachment =
   /** A project file or folder from "@" (path relative to the session cwd, `/` separators). */
   | { kind: 'file'; path: string }
   /** Another session's transcript from "@". */
-  | { kind: 'chat'; sessionId: string };
+  | { kind: 'chat'; sessionId: string }
+  /** An element picked in the built-in browser, with the user's note about it. */
+  | { kind: 'element'; token: string; comment?: string };
 
 /** One "@" completion. */
 export interface FileEntry {
@@ -459,6 +465,32 @@ export interface CallMap {
 
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */
   'tasks.list': { arg: { sessionId: string }; result: Task[] };
+
+  /** The session's built-in browser (src/shared/browser.ts). */
+  'browser.state': { arg: { sessionId: string }; result: BrowserState };
+  /** Opens a tab the user sees (not the agent's), with an address typed in the panel. */
+  'browser.openTab': { arg: { sessionId: string; url?: string }; result: BrowserState };
+  'browser.closeTab': { arg: { sessionId: string; tabId: string }; result: BrowserState };
+  'browser.selectTab': { arg: { sessionId: string; tabId: string }; result: BrowserState };
+  /** An address typed in the panel, or `back`, `forward`, `reload`, `stop`. */
+  'browser.navigate': { arg: { sessionId: string; tabId: string; target: string }; result: BrowserState };
+  /** Where the panel shows the session's active tab (window coordinates); nulls hide it (a menu or dialog covers the panel, another panel or session is shown). */
+  'browser.setView': { arg: { sessionId: string | null; area: Rect | null }; result: null };
+  'browser.emulate': { arg: { sessionId: string; tabId: string; emulation: Emulation }; result: BrowserState };
+  /** Element picking on the active tab: picked elements arrive as `browser.picked`. */
+  'browser.pick': { arg: { sessionId: string; on: boolean }; result: BrowserState };
+  /** Answers the page's alert, confirm or prompt. */
+  'browser.dialog': { arg: { sessionId: string; tabId: string; accept: boolean; text?: string }; result: BrowserState };
+  /** Removes the agent's mocks of a tab: one pattern or all. */
+  'browser.removeMocks': { arg: { sessionId: string; tabId: string; pattern?: string }; result: BrowserState };
+  /** Opens the tab's page in the system browser. */
+  'browser.openExternal': { arg: { sessionId: string; tabId: string }; result: null };
+  /** Chromium's developer tools for the tab. */
+  'browser.devtools': { arg: { sessionId: string; tabId: string }; result: null };
+  /** Deletes cookies, cache and storage of the built-in browser (every session's tabs). */
+  'browser.clearData': { arg: undefined; result: null };
+  /** Forgets a picked element that will not be sent. */
+  'browser.discardElement': { arg: { token: string }; result: null };
 }
 
 /** A call name. */
@@ -484,6 +516,10 @@ export interface EventMap {
   /** Session files changed on disk (new session, turn ended, rename, fork): reload `sessions.list`. */
   'sessions.changed': Record<string, never>;
   'catalog.updated': CatalogState;
+  /** A session's browser changed; `agentOpened`: the agent opened a tab (the panel may open itself). */
+  'browser.state': { sessionId: string; state: BrowserState; agentOpened: boolean };
+  /** The user picked an element in the browser panel. */
+  'browser.picked': { sessionId: string; element: PickedElement };
 }
 
 /** An event name. */

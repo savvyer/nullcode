@@ -299,6 +299,23 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(await until(() => $('.grp-h .grp-b[aria-label^="Новая сессия в"]'), 'the group + button'), 'the group + button');
       await until(() => !$('.sess.on') && $('.col .empty') && text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the draft in the project');
       return true;`);
+    await page('the agent drives the built-in browser; the Browser panel opens on its tab', `
+      await send('SCENARIO_BROWSER check the test page');
+      await until(() => {
+        if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
+        const t = text($('.col'));
+        if (/BROWSER_FAIL/.test(t)) throw new Error(t.slice(t.indexOf('BROWSER_FAIL'), t.indexOf('BROWSER_FAIL') + 1500));
+        return /BROWSER_OK/.test(t) && idle();
+      }, () => 'BROWSER_OK; transcript: ' + text($('.col')).slice(-600), 90000);
+      const panel = await until(() => $('aside.panel .br'), 'the Browser panel');
+      await until(() => $('.br-tab.on .br-agent', panel), "the agent tab, shown");
+      await until(() => /iPhone 15/.test(text($('.br-device', panel))), 'the device button showing iPhone 15');
+      await until(() => /393 × 852/.test(text($('.br-size', panel))), 'the device size under the page');
+      const own = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /SCENARIO_BROWSER/.test(x.title));
+      const state = (await window.nullcode.call('browser.state', { sessionId: own.id })).value;
+      if (state.mocks.length !== 1 || state.tabs[0].title !== 'clicked') throw new Error('browser state ' + JSON.stringify(state).slice(0, 400));
+      click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
+      return true;`);
     await page('Rename from the "…" menu of a session renames it', `
       const n = $$('.sess-list .sess').length;
       click($('.sess-list .sess-more'), 'the "…" button of the first session');

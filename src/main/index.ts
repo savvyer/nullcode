@@ -23,6 +23,8 @@ import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
 import { startBackend, type Backend } from './backend.ts';
+import { isBrowserContents } from './browser/service.ts';
+import { isOpenableUrl } from '../shared/browser.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
 import { dataPaths } from './paths.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
@@ -247,14 +249,19 @@ function lockDownSession(): void {
   ses.on('will-download', (event) => event.preventDefault());
 }
 
-/** Navigation policy for every web contents: stay on the app origin, no popups, no webviews. */
+/**
+ * Navigation policy for every web contents: stay on the app origin, no popups, no webviews. Pages
+ * of the built-in browser (src/main/browser/service.ts) may go to http and https instead; their
+ * popups become tabs there.
+ */
 function guardWebContents(): void {
   app.on('web-contents-created', (_event, contents) => {
+    const allowed = isBrowserContents(contents) ? isOpenableUrl : isAppUrl;
     contents.on('will-navigate', (event, url) => {
-      if (!isAppUrl(url)) event.preventDefault();
+      if (!allowed(url)) event.preventDefault();
     });
     contents.on('will-redirect', (event, url) => {
-      if (!isAppUrl(url)) event.preventDefault();
+      if (!allowed(url)) event.preventDefault();
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));

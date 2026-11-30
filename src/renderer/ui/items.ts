@@ -33,7 +33,7 @@ export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
 };
 
 const secs = (ms: number | null) => fmtDuration(ms, locale.value);
-const chipIcon = (kind: string) => (kind === 'chat' ? IC.chat : kind === 'folder' ? IC.folder : kind === 'image' ? IC.image : IC.file);
+const chipIcon = (kind: string) => (kind === 'chat' ? IC.chat : kind === 'element' ? IC.pointer : kind === 'folder' ? IC.folder : kind === 'image' ? IC.image : IC.file);
 
 export function UserItemView({ it }: ItemProps): VNode {
   const u = it as UserItem;

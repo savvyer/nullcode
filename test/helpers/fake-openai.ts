@@ -5,6 +5,8 @@
  * - a user message containing `SCENARIO_ENV`: a `bash` call printing the tool environment, then text;
  * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
  * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
+ * - a user message containing `SCENARIO_BROWSER`: `browser_*` calls against `GET /page` of this
+ *   server (`browserStep`), then `BROWSER_OK`, or `BROWSER_FAIL` with what did not match;
  * - anything else: a short text reply.
  * A `script` replaces these scenarios (test/subagents.test.ts).
  * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the
@@ -55,6 +57,44 @@ const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: strin
   },
 ];
 
+/** The test page of `SCENARIO_BROWSER`, and the API it calls. */
+const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta name="viewport" content="width=device-width"></head><body>
+<h1>Browser check</h1>
+<button onclick="document.title = 'clicked'; console.error('e2e-console-mark')">Press me</button>
+<input aria-label="Name">
+<script>fetch('/api/data')</script>
+</body></html>`;
+
+/**
+ * The next step of `SCENARIO_BROWSER` from the tool results so far: a call, or the final text with
+ * every expectation checked.
+ * @param origin This server's origin.
+ * @param results Text of the tool results in order.
+ */
+export function browserStep(origin: string, results: string[]): { tool: string; args: Record<string, unknown> } | { text: string } {
+  const snap = results[1] ?? '';
+  const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const steps: Array<{ tool: string; args: Record<string, unknown>; expect: RegExp }> = [
+    { tool: 'browser_navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
+    { tool: 'browser_snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
+    { tool: 'browser_click', args: { ref: button }, expect: /^Clicked e\d+\./ },
+    { tool: 'browser_type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
+    { tool: 'browser_evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
+    { tool: 'browser_console', args: {}, expect: /\[error\] e2e-console-mark/ },
+    { tool: 'browser_mock', args: { action: 'add', pattern: '*/api/data*', status: 503, body: '{"mocked":true}' }, expect: /\/api\/data\* → answer 503/ },
+    { tool: 'browser_evaluate', args: { expression: 'fetch("/api/data").then(async (r) => r.status + " " + await r.text())' }, expect: /503 \{\\"mocked\\":true\}/ },
+    { tool: 'browser_network', args: { filter: '/api/data' }, expect: /GET http:\/\/127\.0\.0\.1:\d+\/api\/data → 503/ },
+    { tool: 'browser_emulate', args: { device: 'iphone-15', colorScheme: 'dark' }, expect: /Emulating iPhone 15 393×852; color scheme dark/ },
+    { tool: 'browser_evaluate', args: { expression: 'innerWidth + "x" + matchMedia("(prefers-color-scheme: dark)").matches' }, expect: /"393xtrue"/ },
+    { tool: 'browser_screenshot', args: {}, expect: /Screenshot of the viewport|does not accept images/ },
+  ];
+  const step = steps[results.length];
+  if (step) return { tool: step.tool, args: step.args };
+  const failed = steps.flatMap((s, i) => (s.expect.test(results[i] ?? '') ? [] : [`${s.tool}#${i}: ${JSON.stringify((results[i] ?? '').slice(0, 300))}`]));
+  return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
+}
+
 /** A request as a script sees it. */
 export interface ScriptRequest {
   model: string;
@@ -80,6 +120,14 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
   const requests: FakeServer['requests'] = [];
   let holds: Array<() => void> = [];
   const server: Server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/page') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(BROWSER_PAGE);
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/data') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"real":true}');
+      return;
+    }
     if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
       res.writeHead(404).end();
       return;
@@ -113,8 +161,15 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       );
     }
     const demo = textOf(firstUser?.content).includes('SCENARIO_DEMO') ? DEMO_STEPS[Math.min(toolResults, DEMO_STEPS.length - 1)] : undefined;
+    const browser = textOf(firstUser?.content).includes('SCENARIO_BROWSER')
+      ? browserStep(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, body.messages.filter((m) => m.role === 'tool').map((m) => textOf(m.content)))
+      : undefined;
     if (script) {
       // Answered by the script above.
+    } else if (browser) {
+      if ('tool' in browser) res.write(toolCall(`call_${browser.tool}_${toolResults}`, browser.tool, browser.args));
+      else res.write(chunk({ role: 'assistant', content: browser.text }));
+      res.write(chunk({}, 'tool' in browser ? 'tool_calls' : 'stop'));
     } else if (demo) {
       for (const part of words(demo.thinking ?? '')) res.write(chunk({ role: 'assistant', reasoning_content: part }));
       for (const part of words(demo.text ?? '')) res.write(chunk({ role: 'assistant', content: part }));

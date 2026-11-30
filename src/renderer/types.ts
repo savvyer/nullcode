@@ -8,6 +8,7 @@ import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, PromptAttachment, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
+import type { BrowserState, PickedElement } from '../shared/browser.ts';
 import type { CheckpointInfo } from '../shared/checkpoints.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, ThinkingLevel } from '../shared/pi-types.ts';
@@ -20,7 +21,9 @@ import type { ModelGroup, PickerFilter } from './logic/models.ts';
 /** An attachment waiting in the composer. */
 export type ComposerAttachment =
   | { id: string; kind: 'upload'; token: string; name: string; size: number; fileKind: 'image' | 'text' }
-  | { id: string; kind: 'chat'; sessionId: string; name: string };
+  | { id: string; kind: 'chat'; sessionId: string; name: string }
+  /** An element picked in the built-in browser, with the user's note. */
+  | { id: string; kind: 'element'; token: string; name: string; comment: string };
 
 /**
  * Renderer state of one session (or of the draft: the empty chat before a session exists).
@@ -183,6 +186,13 @@ export interface TasksService {
   of(view: SessionView): Signal<Task[]>;
 }
 
+/** The session's built-in browser (feature `browser`, src/shared/browser.ts). */
+export interface BrowserViewService {
+  of(view: SessionView): Signal<BrowserState>;
+  /** Elements the user picked that wait for a note before going into the composer. */
+  picked(view: SessionView): Signal<PickedElement[]>;
+}
+
 /** Files picked from the "@" list (service `attachments`). */
 export interface AttachmentsService {
   /** Picked paths mentioned in a prompt, sent as file attachments. */
@@ -203,7 +213,7 @@ export interface ItemProps { it: Item; s: SessionView }
 export interface ViewProps { s: SessionView }
 
 /** A right-panel view (`ui.panels`); every panel with `tab !== false` gets a top bar tab. */
-export interface PanelDef { label: Tx; icon: string; order?: number; tab?: boolean; component: ComponentType<ViewProps> }
+export interface PanelDef { label: Tx; icon: string; order?: number; tab?: boolean; component: ComponentType<ViewProps>; /** A dot on the tab (something new while another panel is shown). */ dot?: () => boolean }
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
 /** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
@@ -273,6 +283,7 @@ declare module './kernel.ts' {
     checkpoints: CheckpointsService;
     subagents: SubagentsService;
     tasks: TasksService;
+    browser: BrowserViewService;
     attachments: AttachmentsService;
     unread: UnreadService;
     commands: Registry<CommandDef>;

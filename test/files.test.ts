@@ -170,6 +170,7 @@ test('handlers validate before touching services and only accept known projects'
     revealDataFolder: async () => {},
     openExternal: async (url) => { touched.push(`open ${url}`); },
     writeClipboard: async (text) => { touched.push(`clip ${text.length}`); },
+    browser: stub as never,
   });
   const bad = await dispatch(handlers['sessions.open'], { sessionId: 'x' });
   assert.equal(!bad.ok && bad.error.code, 'invalid-argument');

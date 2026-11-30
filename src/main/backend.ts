@@ -11,6 +11,9 @@ import path from 'node:path';
 import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
+import { BROWSER_REPLY_COMMAND } from '../shared/browser.ts';
+import { encodeArg } from '../shared/extension-rpc.ts';
+import { BrowserService } from './browser/service.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
 import { CheckpointService } from './checkpoints.ts';
@@ -60,6 +63,7 @@ interface Services {
   secrets: SecretStore;
   index: SessionIndex;
   sessions: SessionService;
+  browser: BrowserService;
 }
 
 /**
@@ -88,6 +92,7 @@ export function startBackend(options: BackendOptions): Backend {
       const services = await started.catch(() => null);
       if (!services) return;
       services.index.close();
+      services.browser.shutdown();
       await services.sessions.shutdown();
     },
   };
@@ -136,6 +141,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
   const host = new PiHost();
   const files = new FileService(fdPath);
+  const browser = new BrowserService({ window: options.window, sessionsDir: paths.sessionsDir });
   const sessions = new SessionService({
     host,
     index,
@@ -145,6 +151,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     secrets,
     catalog,
     gitBash,
+    elements: browser,
     paths,
     resources,
     nodePath: piRuntime(process.execPath, process.platform, existsSync),
@@ -197,6 +204,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     },
     openExternal: (url) => shell.openExternal(url),
     writeClipboard: (text) => clipboard.writeText(text),
+    browser,
   });
 
   const send = <K extends EventName>(name: K, payload: EventMap[K]) => {
@@ -204,10 +212,23 @@ async function startServices(options: BackendOptions): Promise<Services> {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.event, { name, payload });
   };
   for (const name of EVENT_NAMES) {
-    if (name === 'catalog.updated') continue;
+    if (name === 'catalog.updated' || name === 'browser.state' || name === 'browser.picked') continue;
     sessions.on(name, (payload) => send(name, payload as EventMap[typeof name]));
   }
   catalog.on('updated', (state) => send('catalog.updated', state));
+  browser.on('state', (payload) => send('browser.state', payload));
+  browser.on('picked', (payload) => send('browser.picked', payload));
+  // An unsaved session re-created under a new id keeps its tabs.
+  sessions.on('session.replaced', ({ previousId, sessionId, reason }) => { if (reason === 'restart') browser.renameSession(previousId, sessionId); });
+  // Tool calls of the agents: the reply goes back as an extension command (src/shared/browser.ts).
+  host.on('browser', ({ process: proc, request }) => {
+    const sessionId = proc.sessionId;
+    const reply = sessionId ? browser.handle(sessionId, request) : Promise.resolve({ ok: false as const, message: 'the session has no id yet' });
+    void reply
+      .then((value) => proc.callExtension(`/${BROWSER_REPLY_COMMAND}`, [request.id, encodeArg(value)]))
+      .then((result) => { if (!result.ok && proc.phase === 'ready') console.error(`nullcode: browser reply failed: ${result.error.message}`); })
+      .catch((error: unknown) => console.error(`nullcode: browser reply failed: ${errorMessage(error)}`));
+  });
 
   // A changed models.json restarts pi processes through the catalog's `modelsJsonChanged` event.
   if (options.fetchCatalogAtStart) void catalog.refresh();
@@ -215,7 +236,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Last resort if the process exits without the async shutdown (crash in main, app.exit).
   process.on('exit', () => host.killAllSync());
 
-  return { handlers, secrets, index, sessions };
+  return { handlers, secrets, index, sessions, browser };
 }
 
 function readPiVersion(packageDir: string): string {

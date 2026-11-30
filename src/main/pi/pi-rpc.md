@@ -438,6 +438,15 @@ pi has no web tools; nullcode's extension adds `web_search` and `web_fetch`, bot
 - **Gate.** The extension is always loaded (`-e`, and by every subagent) and registers its tools only with `NULLCODE_WEB=1`, which the app sets from the Agent setting `webTools`. A chat's `--tools` allowlist names exactly these two.
 - **Safety.** Only that host, no redirects, no cookies, no key; nothing is fetched locally. URLs with credentials and of local or private hosts (no dot, `.local`/`.internal`/`.lan`/`.localhost`, private, loopback, link-local and multicast IP literals) are refused before the request. Bodies over 2 MB cancel the request, output over 100,000 characters is cut, and everything returned is wrapped in a tag with a random nonce marked as untrusted data.
 
+### Browser tools (pi-extensions/browser.ts)
+
+pi has no browser; nullcode's extension adds the 18 `browser_*` tools, which drive the app's built-in browser in the main process (src/main/browser/, protocol in src/shared/browser.ts). Verified with pi 1.6.0 and Electron 45 (test/browser.test.ts; the `turn` e2e scenario drives a real page through every kind of call):
+
+- **Gate.** Loaded with `-e` and registered only with `NULLCODE_BROWSER=1`, which the app sets for project sessions from the Agent setting `browserTools`; chats (their `--tools` allowlist) and subagents (they do not load it) have no browser.
+- **Calls go out as events, replies come back as a command.** A tool's `execute` sends `nc-ev:browser:{id, tool, args, images}` with `ctx.ui.notify` and waits (2 minutes at most; the turn's abort signal ends the wait). The host emits it as its `browser` event; the main process runs the call and sends `/nc-browser-reply <nonce> <id> <base64url JSON>` through `prompt`, which pi runs while the turn streams (§11 commands). A reply for a call that was aborted is acknowledged and dropped. A screenshot is written to `browser/` in the session's data folder and named in the reply; the extension reads and deletes it. `images` is `ctx.model.input` including `image`: without it a screenshot returns only a note.
+- **Untrusted.** Text taken from the page (titles, snapshots, console, network, evaluate results) is wrapped like the web tools' output.
+- **CDP findings (Electron 45).** Domains can be enabled only after the page loaded something (`about:blank` first). A view that is not in the window lays out at 0×0 and takes no input or screenshots unless `Emulation.setDeviceMetricsOverride` sets its size, so every tab always has one; in a minimized window input also needs `Emulation.setFocusEmulationEnabled`. With an emulation `scale`, `Input.dispatch*` coordinates are CSS pixels times the scale; with touch emulation, mouse events do not click (taps are touch events). An input event that opens `alert`/`confirm` completes only after `Page.handleJavaScriptDialog`. `Runtime.evaluate` with `replMode` does not await a promise the expression returns.
+
 ### Task list (pi-extensions/tasks.ts)
 
 pi has no task list; nullcode's extension adds `task_create`, `task_update` and `task_list`. Protocol and list operations: src/shared/tasks.ts. Verified with pi 1.6.0 (test/tasks.test.ts):
@@ -461,6 +470,7 @@ Hosts in source and their gates:
 | `pi.dev/api/installer/releases`, npm/git | `package-manager-cli.js`, `core/package-manager.js` | `pi install/update` subcommands only; installs skipped offline. |
 | `radius.pi.dev` (Earendil gateway), `pi.dev/session/`, GitHub gist | bug report, `/share`, radius login | Interactive commands or `pi auth login` only; never in RPC. |
 | `mcp.exa.ai` (Exa) | pi-extensions/web.ts | Only when the model calls `web_search` or `web_fetch` (Agent setting `webTools`). |
+| Any http/https host the agent or the user opens | the built-in browser (src/main/browser/, not pi) | Pages load in the app's main process from the user's machine, only on `browser_*` calls (Agent setting `browserTools`) or addresses typed in the Browser panel. |
 | `pi.dev/oauth`, MCP server URLs | `extensions/mcp` | Only when `mcp.json` configures servers (`--no-mcp` to rule out). |
 | `huggingface.co`, local llama.cpp router | `extensions/llama` | Only through the `/llama` command. |
 | Other provider hosts in pi-ai (OpenAI, Anthropic, ...) | pi-ai providers | Only when such a model is selected. |

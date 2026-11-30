@@ -12,14 +12,14 @@
  * once; a rebuild reuses the items of entries it built before). Text the user sees is produced by
  * the UI (items carry codes and data, not localized strings).
  */
-import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
+import { BLOCK_START, blockAttr, ELEMENT_PICTURE } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
-export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image'; name: string; path: string }
+export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image' | 'element'; name: string; path: string; /** An element block whose picture travels as one of the message's images. */ picture?: boolean }
 
 export interface UserItem { kind: 'user'; id: string; entryId: string | null; text: string; chips: Chip[] }
 export interface TextItem { kind: 'text'; id: string; entryId: string | null; text: string; streaming: boolean }
@@ -104,6 +104,7 @@ export function parseUserText(text: string): { chips: Chip[]; text: string } {
     }
     const body = afterOpen.slice(0, Math.max(0, end - m[0].length - close.length));
     if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(m[2]!, 'title') || blockAttr(m[2]!, 'session'), path: blockAttr(m[2]!, 'session') });
+    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(m[2]!, 'name'), path: blockAttr(m[2]!, 'url'), picture: body.includes(ELEMENT_PICTURE) });
     else {
       const full = blockAttr(m[2]!, 'name');
       const folder = /[/\\]$/.test(full);
@@ -125,7 +126,7 @@ export function resultText(value: unknown): string {
 function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
   const parsed = parseUserText(messageText(message.content));
   const images = Array.isArray(message.content) ? message.content.filter((c) => c.type === 'image').length : 0;
-  const imageChips = parsed.chips.filter((c) => c.kind === 'image').length;
+  const imageChips = parsed.chips.filter((c) => c.kind === 'image' || c.picture).length;
   for (let i = imageChips; i < images; i++) parsed.chips.push({ kind: 'image', name: `image ${i + 1}`, path: '' });
   return { kind: 'user', id, entryId, text: parsed.text, chips: parsed.chips };
 }

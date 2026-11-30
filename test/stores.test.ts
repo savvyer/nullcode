@@ -105,6 +105,7 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
       // nullcode's own key, not pi's.
       subagentDepth: DEFAULT_SUBAGENT_DEPTH,
       webTools: true,
+      browserTools: true,
     },
   );
 });

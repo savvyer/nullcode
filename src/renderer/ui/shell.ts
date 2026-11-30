@@ -252,7 +252,7 @@ function TopBar({ s }: ViewProps): VNode {
     ${panels.length > 0 && html`<div class="tabs" role="tablist">
       ${panels.map(([id, p]) => {
         const on = panelOpen.value && panel.value === id;
-        return html`<button key=${id} role="tab" aria-selected=${on} class=${'tab' + (on ? ' on' : '')} title=${tx(p.label)} onClick=${() => togglePanel(id)}><${I} d=${p.icon} /><span class="tab-label">${tx(p.label)}</span></button>`;
+        return html`<button key=${id} role="tab" aria-selected=${on} class=${'tab' + (on ? ' on' : '')} title=${tx(p.label)} onClick=${() => togglePanel(id)}><${I} d=${p.icon} /><span class="tab-label">${tx(p.label)}</span>${!on && p.dot?.() && html`<span class="tab-dot" aria-label=${L('есть новое', 'new activity')}></span>`}</button>`;
       })}
     </div>`}
   </header>`;
