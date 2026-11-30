@@ -6,7 +6,7 @@
  */
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, isHistoryTarget, isOpenableUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
 import type { PageDriver } from './page.ts';
 
 /** A tab as the tools see it. */
@@ -58,6 +58,7 @@ const bool = (args: Args, key: string): boolean => arg(args, key, boolCheck) ?? 
 const num = (args: Args, key: string, min: number, max: number): number | undefined => arg(args, key, numCheck(min, max));
 const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]): T | undefined => arg(args, key, oneOfCheck(values));
 const refCheck = strCheck({ min: 1, max: 32 });
+const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 32 })!;
 
 /** Checks a URL the agent wants opened. */
 export function agentUrl(raw: string): string {
@@ -89,8 +90,9 @@ export function emulationPatch(current: Emulation, args: Args): Emulation {
 
 /** Describes an emulation in a line. */
 export function describeEmulation(e: Emulation): string {
-  const def = DEVICES.find((d) => d.id === e.device);
-  const view = e.device === 'responsive' ? 'responsive viewport (fills the panel)' : def ? `${def.name} ${e.landscape ? def.height : def.width}×${e.landscape ? def.width : def.height}${e.landscape ? ' landscape' : ''}` : `${e.landscape ? e.height : e.width}×${e.landscape ? e.width : e.height}`;
+  const vp = emulatedViewport(e);
+  const name = DEVICES.find((d) => d.id === e.device)?.name;
+  const view = !vp ? 'responsive viewport (fills the panel)' : `${name ? `${name} ` : ''}${vp.width}×${vp.height}${name && e.landscape ? ' landscape' : ''}`;
   return `Emulating ${view}; color scheme ${e.colorScheme}; network ${e.network}; CPU ${e.cpu === 1 ? 'not throttled' : `${e.cpu}× slower`}.`;
 }
 
@@ -205,14 +207,14 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
     case 'browser_click':
     case 'browser_hover': {
       const tab = await ownTab(host);
-      const ref = str(args, 'ref', { required: true, max: 32 })!;
+      const ref = refArg(args);
       const button = oneOf(args, 'button', ['left', 'right', 'middle'] as const);
       const note = await tab.page.click(ref, { double: bool(args, 'double'), ...(button ? { button } : {}), hoverOnly: tool === 'browser_hover' });
       return withSnapshot(tab, args, note, tool === 'browser_hover' ? `Hovered ${ref}.` : `Clicked ${ref}.`);
     }
     case 'browser_type': {
       const tab = await ownTab(host);
-      const ref = str(args, 'ref', { required: true, max: 32 })!;
+      const ref = refArg(args);
       const text = str(args, 'text', { required: true, max: 100_000 })!;
       const note = await tab.page.type(ref, text, bool(args, 'clear'), bool(args, 'submit'));
       return withSnapshot(tab, args, note, `Typed ${text.length} characters into ${ref}.`);
@@ -228,7 +230,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       const tab = await ownTab(host);
       const values = arg(args, 'values', arrayOf(strCheck({ max: 1000 }), 50)) ?? [];
       if (!values.length) throw new Error('values must list at least one option');
-      const note = await tab.page.select(str(args, 'ref', { required: true, max: 32 })!, values);
+      const note = await tab.page.select(refArg(args), values);
       return withSnapshot(tab, args, '', note);
     }
     case 'browser_press': {
@@ -311,7 +313,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
         return ok(`${list.length} cookie${list.length > 1 ? 's' : ''}:`, list.map((c) => `${c.name}=${c.value.length > 200 ? `${c.value.slice(0, 200)}…` : c.value}; domain=${c.domain ?? ''}; path=${c.path ?? '/'}${c.httpOnly ? '; httpOnly' : ''}${c.secure ? '; secure' : ''}${c.session || !c.expirationDate ? '; session' : `; expires=${new Date(c.expirationDate * 1000).toISOString()}`}`).join('\n'));
       }
       const url = rawUrl ? agentUrl(rawUrl) : (await ownTab(host).then((t) => t.url(), () => '')) || '';
-      if (!isOpenableUrl(url) || url === 'about:blank') throw new Error('give the url the cookie belongs to');
+      if (!isWebUrl(url)) throw new Error('give the url the cookie belongs to');
       const name = str(args, 'name', { required: true, max: 4096 })!;
       if (action === 'delete') {
         await host.cookies.remove(url, name);

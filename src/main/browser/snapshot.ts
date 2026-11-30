@@ -22,7 +22,7 @@ export interface AxNode {
 }
 
 /** Longest snapshot text; the rest is cut with a note. */
-export const MAX_SNAPSHOT_CHARS = 60_000;
+const MAX_SNAPSHOT_CHARS = 60_000;
 const MAX_NAME = 200;
 
 const SKIPPED = new Set(['InlineTextBox', 'LineBreak']);
@@ -36,14 +36,15 @@ const VALUED = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slide
 export const refOf = (backendNodeId: number): string => `e${backendNodeId}`;
 
 /** Whether text is a ref (`e12`). */
-export const isRef = (text: string): boolean => /^e\d{1,12}$/.test(text.trim());
+export const isRef = (text: string): boolean => REF.test(text.trim());
+const REF = /^e(\d{1,12})$/;
 
 /**
  * The backend DOM node id of a ref.
  * @returns The id; throws for text that is no ref.
  */
 export function parseRef(ref: string): number {
-  const m = /^e(\d{1,12})$/.exec(ref.trim());
+  const m = REF.exec(ref.trim());
   if (!m) throw new Error(`"${ref}" is not a ref; take one from browser_snapshot (like e12)`);
   return Number(m[1]);
 }

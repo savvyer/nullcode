@@ -2,10 +2,10 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
+import { tempDir } from './helpers/temp.ts';
 import { createBrowser, TOOL_DEFS } from '../pi-extensions/browser.ts';
 import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_TOOLS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
 import { elementBlock, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
@@ -19,8 +19,7 @@ import { formatSnapshot, parseRef, type AxNode } from '../src/main/browser/snaps
 import { agentUrl, describeMock, emulationPatch, mockRule, runTool, type ToolHost, type ToolTab } from '../src/main/browser/tools.ts';
 import { parseUserText } from '../src/renderer/logic/transcript.ts';
 
-const tmp = await mkdtemp(path.join(os.tmpdir(), 'nullcode-browser-'));
-after(() => rm(tmp, { recursive: true, force: true }));
+const tmp = await tempDir('nullcode-browser-');
 
 test('addresses: a scheme is added, only http, https and about:blank open', () => {
   assert.equal(normalizeAddress('localhost:5173'), 'http://localhost:5173/');

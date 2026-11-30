@@ -11,10 +11,9 @@
  * - Tabs belong to a session until it is deleted or the app quits; they outlive its pi process.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage, session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
-import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
 import { elementBlock } from '../../shared/attachment-blocks.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -22,12 +21,14 @@ import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import type { ImageContent } from '../../shared/pi-types.ts';
 import { wrapUntrusted } from '../../shared/web.ts';
 import { sessionDataDir } from '../session-paths.ts';
-import { PageDriver, type ElementInfo, type Images } from './page.ts';
+import { writeFileAtomic } from '../fs-util.ts';
+import { HARDENED_PREFERENCES, lockDownSession } from '../web-security.ts';
+import { PageDriver, type Images, type PickedInfo } from './page.ts';
 import { drawFrame } from './picture.ts';
 import { describeEmulation, runTool, type ToolHost, type ToolTab } from './tools.ts';
 
 /** Partition of the browser's Electron session; no `persist:` prefix, so nothing is written to disk. */
-export const BROWSER_PARTITION = 'nullcode-browser';
+const BROWSER_PARTITION = 'nullcode-browser';
 /** Viewport of a responsive tab that has not been shown yet. */
 const DEFAULT_FILL = { width: 1280, height: 800 };
 const MAX_TABS_PER_SESSION = 20;
@@ -74,6 +75,8 @@ interface Tab extends ToolTab {
 }
 
 interface SessionTabs {
+  /** The key in `#sessions`; `renameSession` changes it. */
+  id: string;
   tabs: Tab[];
   active: string | null;
   agent: string | null;
@@ -81,15 +84,8 @@ interface SessionTabs {
   picking: boolean;
 }
 
-interface Picked {
-  sessionId: string;
-  url: string;
-  info: ElementInfo;
-  /** PNG with the element's frame drawn in. */
-  image: Buffer | null;
-  /** Viewport, emulation, the element's box and the picture's frame, for the agent. */
-  facts: string;
-}
+/** A picked element until its message is sent; `facts` also describe the tab's emulation. */
+type Picked = PickedInfo & { sessionId: string; url: string };
 
 /** Events for the renderer. */
 export interface BrowserEvents {
@@ -121,10 +117,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   get #session(): Session {
     if (this.#ses) return this.#ses;
     const ses = electronSession.fromPartition(BROWSER_PARTITION);
-    ses.setPermissionRequestHandler((_c, _p, callback) => callback(false));
-    ses.setPermissionCheckHandler(() => false);
-    ses.setDevicePermissionHandler(() => false);
-    ses.on('will-download', (event) => event.preventDefault());
+    lockDownSession(ses);
     // A token is accepted only from its own tab: another tab that learned it cannot ask there.
     ses.webRequest.onBeforeRequest({ urls: [`${DIALOG_SCHEME}://*/*`] }, (details, callback) => {
       const tab = this.#dialogTab(details.url);
@@ -139,13 +132,13 @@ export class BrowserService extends Emitter<BrowserEvents> {
 
   #of(sessionId: string): SessionTabs {
     let s = this.#sessions.get(sessionId);
-    if (!s) this.#sessions.set(sessionId, (s = { tabs: [], active: null, agent: null, busy: 0, picking: false }));
+    if (!s) this.#sessions.set(sessionId, (s = { id: sessionId, tabs: [], active: null, agent: null, busy: 0, picking: false }));
     return s;
   }
 
+  /** The session's id, or null once it is closed. */
   #idOf(s: SessionTabs): string | null {
-    for (const [id, x] of this.#sessions) if (x === s) return id;
-    return null;
+    return this.#sessions.get(s.id) === s ? s.id : null;
   }
 
   #tab(sessionId: string, tabId: string): Tab {
@@ -159,16 +152,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
     if (s.tabs.length >= MAX_TABS_PER_SESSION) throw new AppFailure('invalid-argument', `at most ${MAX_TABS_PER_SESSION} tabs per session; close one first`);
     const view = new WebContentsView({
       webPreferences: {
+        ...HARDENED_PREFERENCES,
         session: this.#session,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInSubFrames: false,
-        webSecurity: true,
-        allowRunningInsecureContent: false,
-        webviewTag: false,
-        navigateOnDragDrop: false,
-        spellcheck: false,
         // A tab the agent works on is often not shown.
         backgroundThrottling: false,
         // Electron's system dialogs: the page's own are replaced (`dialogScript`).
@@ -251,14 +236,15 @@ export class BrowserService extends Emitter<BrowserEvents> {
     this.#emit(sessionId);
   }
 
-  #select(sessionId: string, tabId: string, agent: boolean): void {
+  #select(sessionId: string, tabId: string, agent: boolean): Tab {
     const s = this.#of(sessionId);
-    this.#tab(sessionId, tabId);
+    const tab = this.#tab(sessionId, tabId);
     if (s.picking && s.active !== tabId) void this.pick(sessionId, false).catch(() => {});
     s.active = tabId;
     if (agent) s.agent = tabId;
     this.#layout();
     this.#emit(sessionId);
+    return tab;
   }
 
   /** The tab a dialog URL names, if any. */
@@ -454,10 +440,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
         this.#emit(sessionId, true);
         return tab;
       },
-      selectTab: (id) => {
-        this.#select(sessionId, id, true);
-        return this.#tab(sessionId, id);
-      },
+      selectTab: (id) => this.#select(sessionId, id, true),
       closeTab: (id) => {
         this.#tab(sessionId, id);
         this.#remove(sessionId, id);
@@ -466,10 +449,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
         await this.#setEmulation(sessionId, tab as Tab, e);
       },
       writeImage: async (data, mimeType) => {
-        const dir = path.join(sessionDataDir(this.#sessionsDir, sessionId), 'browser');
-        await mkdir(dir, { recursive: true });
-        const file = path.join(dir, `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
-        await writeFile(file, data);
+        const file = path.join(sessionDataDir(this.#sessionsDir, sessionId), 'browser', `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
+        await writeFileAtomic(file, data);
         return file;
       },
       cookies: {
@@ -538,13 +519,13 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const s = this.#of(sessionId);
     const active = s.tabs.find((t) => t.id === s.active);
     await Promise.all(s.tabs.filter((tab) => tab !== active || !on).map((tab) => tab.page.setPicking(false).catch(() => {})));
-    if (on && !active) throw new AppFailure('invalid-argument', 'open a page first');
-    if (on && active) {
+    if (on) {
+      if (!active) throw new AppFailure('invalid-argument', 'open a page first');
       await active.ready;
       await active.page.setPicking(true);
       active.wc.focus();
     }
-    s.picking = on && !!active;
+    s.picking = on;
     this.#emit(sessionId);
     return this.state(sessionId);
   }
@@ -563,7 +544,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   /** Opens the tab's page in the system browser. */
   async openExternal(sessionId: string, tabId: string): Promise<void> {
     const url = this.#tab(sessionId, tabId).url();
-    if (!isOpenableUrl(url) || url === 'about:blank') throw new AppFailure('invalid-argument', 'the tab shows no web page');
+    if (!isWebUrl(url)) throw new AppFailure('invalid-argument', 'the tab shows no web page');
     await shell.openExternal(url);
   }
 
@@ -639,6 +620,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const s = this.#sessions.get(previousId);
     if (!s || this.#sessions.has(sessionId)) return;
     this.#sessions.delete(previousId);
+    s.id = sessionId;
     this.#sessions.set(sessionId, s);
     if (this.#shown?.sessionId === previousId) this.#shown = { ...this.#shown, sessionId };
     for (const p of this.#picked.values()) if (p.sessionId === previousId) p.sessionId = sessionId;

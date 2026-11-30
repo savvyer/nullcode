@@ -12,7 +12,7 @@
 import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
-import { DEFAULT_EMULATION, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
 import { addTasks, EMPTY_LIST, formatTasks, type Task } from '../../shared/tasks.ts';
@@ -336,7 +336,7 @@ const browsers = new Map<string, BrowserState>();
 let mockTabSeq = 0;
 function browserOf(sessionId: string): BrowserState {
   let b = browsers.get(sessionId);
-  if (!b) browsers.set(sessionId, (b = { tabs: [], activeTabId: null, agentTabId: null, agentBusy: false, emulation: { ...DEFAULT_EMULATION }, mocks: [], dialog: null, picking: false }));
+  if (!b) browsers.set(sessionId, (b = { ...structuredClone(EMPTY_BROWSER_STATE), emulation: { ...DEFAULT_EMULATION } }));
   return b;
 }
 function mockTab(url: string): BrowserTabState {
@@ -595,7 +595,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   }),
   'browser.selectTab': ({ sessionId, tabId }) => browserUpdate(sessionId, (b) => { b.activeTabId = tabId; }),
   'browser.navigate': ({ sessionId, tabId, target }) => {
-    if (['back', 'forward', 'reload', 'stop'].includes(target)) return ok(structuredClone(browserOf(sessionId)));
+    if (isHistoryTarget(target) || target === 'stop') return ok(structuredClone(browserOf(sessionId)));
     const url = normalizeAddress(target);
     if (!url) return fail('invalid-argument', 'not a web address');
     return browserUpdate(sessionId, (b) => {

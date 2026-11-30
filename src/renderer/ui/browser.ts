@@ -14,7 +14,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEVICES, emulatedViewport, fitDevice, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
@@ -40,9 +40,13 @@ function apply(view: LiveView, r: Result<BrowserState>): boolean {
 const tabTitle = (t: BrowserTabState): string => t.title || (t.url === 'about:blank' || !t.url ? L('Новая вкладка', 'New tab') : t.url.replace(/^https?:\/\//, ''));
 const deviceLabel = (e: Emulation): string => {
   if (e.device === 'responsive') return L('Адаптивный', 'Responsive');
-  if (e.device === 'custom') return `${e.landscape ? e.height : e.width} × ${e.landscape ? e.width : e.height}`;
-  return DEVICES.find((d) => d.id === e.device)?.name ?? e.device;
+  const def = DEVICES.find((d) => d.id === e.device);
+  if (def) return def.name;
+  const vp = emulatedViewport(e);
+  return vp ? `${vp.width} × ${vp.height}` : e.device;
 };
+const SCHEME_LABEL: Record<Emulation['colorScheme'], ReturnType<typeof T>> = { system: T('Как в системе', 'System'), light: T('Светлая', 'Light'), dark: T('Тёмная', 'Dark') };
+const NETWORK_LABEL: Record<Emulation['network'], ReturnType<typeof T>> = { online: T('Без ограничений', 'No throttling'), fast4g: T('Быстрый 4G', 'Fast 4G'), slow3g: T('Медленный 3G', 'Slow 3G'), offline: T('Офлайн', 'Offline') };
 const GROUP = { phone: T('Телефоны', 'Phones'), tablet: T('Планшеты', 'Tablets'), laptop: T('Ноутбук и монитор', 'Laptop and desktop') } as const;
 
 /** The page area in window coordinates, and whether an app popup covers it. */
@@ -93,9 +97,9 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
     ...DEVICES.map(device),
     { section: T('Размер', 'Size'), label: T('Свой размер…', 'Custom size…'), icon: IC.pencil, checked: em.device === 'custom', run: onCustom },
     ...(em.device !== 'responsive' ? [{ section: T('Размер', 'Size'), label: em.landscape ? T('Портретная ориентация', 'Portrait') : T('Альбомная ориентация', 'Landscape'), icon: IC.rotate, run: () => set({ landscape: !em.landscape }) }] : []),
-    ...(['system', 'light', 'dark'] as const).map((c): MenuItem => ({ section: T('Тема страницы', 'Page theme'), label: c === 'system' ? T('Как в системе', 'System') : c === 'light' ? T('Светлая', 'Light') : T('Тёмная', 'Dark'), icon: IC.gear, checked: em.colorScheme === c, run: () => set({ colorScheme: c }) })),
-    ...(['online', 'fast4g', 'slow3g', 'offline'] as const).map((n): MenuItem => ({ section: T('Сеть', 'Network'), label: n === 'online' ? T('Без ограничений', 'No throttling') : n === 'fast4g' ? T('Быстрый 4G', 'Fast 4G') : n === 'slow3g' ? T('Медленный 3G', 'Slow 3G') : T('Офлайн', 'Offline'), icon: IC.globe, checked: em.network === n, run: () => set({ network: n }) })),
-    ...([1, 4, 6] as const).map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${c} раза`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
+    ...COLOR_SCHEMES.map((c): MenuItem => ({ section: T('Тема страницы', 'Page theme'), label: SCHEME_LABEL[c], icon: IC.gear, checked: em.colorScheme === c, run: () => set({ colorScheme: c }) })),
+    ...NETWORKS.map((n): MenuItem => ({ section: T('Сеть', 'Network'), label: NETWORK_LABEL[n], icon: IC.globe, checked: em.network === n, run: () => set({ network: n }) })),
+    ...CPU_RATES.map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${c} раза`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
   ];
   openMenu(e, L('Устройство', 'Device'), items);
 }
@@ -179,10 +183,9 @@ function LivePanel({ view }: { view: LiveView }): VNode {
   const tab = st?.tabs.find((t) => t.id === st.activeTabId) ?? null;
 
   // The native view follows the page area; it is hidden while covered and when the panel goes away.
-  const hidden = covered;
   useEffect(() => {
-    void call('browser.setView', { sessionId: rect && !hidden ? view.id : null, area: rect && !hidden ? rect : null });
-  }, [rect?.x, rect?.y, rect?.width, rect?.height, hidden, view.id]);
+    void call('browser.setView', { sessionId: rect && !covered ? view.id : null, area: rect && !covered ? rect : null });
+  }, [rect?.x, rect?.y, rect?.width, rect?.height, covered, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
   useEffect(() => setAddress(null), [tab?.id, tab?.url]);
 
@@ -206,7 +209,6 @@ function LivePanel({ view }: { view: LiveView }): VNode {
   const frame = vp && rect ? fitDevice(rect, vp) : null;
 
   const agentLabel = st.agentBusy ? L('Агент управляет страницей', 'The agent is driving the page') : L('Вкладка агента', 'The agent\'s tab');
-  const dialog = tab && st.dialog;
 
   return html`<div class="br">
     <div class="br-tabs" role="tablist" aria-label=${L('Вкладки браузера', 'Browser tabs')}>
@@ -219,7 +221,7 @@ function LivePanel({ view }: { view: LiveView }): VNode {
       </div>`)}
       <button class="icon-btn br-new" title=${L('Новая вкладка', 'New tab')} aria-label=${L('Новая вкладка', 'New tab')} onClick=${newTab}><${I} d=${IC.plus} /></button>
     </div>
-    ${dialog && tab ? html`<${DialogBar} key=${`${tab.id}:${st.dialog?.message ?? ''}`} view=${view} tab=${tab} st=${st} />`
+    ${st.dialog && tab ? html`<${DialogBar} key=${`${tab.id}:${st.dialog?.message ?? ''}`} view=${view} tab=${tab} st=${st} />`
     : custom && tab ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
       <button class="icon-btn" disabled=${!tab?.canGoBack} title=${L('Назад', 'Back')} aria-label=${L('Назад', 'Back')} onClick=${() => nav('back')}><${I} d=${IC.back} /></button>
@@ -244,7 +246,7 @@ function LivePanel({ view }: { view: LiveView }): VNode {
         <p>${L('Откройте адрес выше или попросите агента проверить страницу.', 'Open an address above or ask the agent to check a page.')}</p>
         <p class="muted">${L('Отдельный профиль без ваших cookies: всё хранится в памяти до выхода из nullcode.', 'A separate profile without your cookies: everything stays in memory until nullcode quits.')}</p>
       </div>`}
-      ${tab && hidden && html`<div class="br-empty muted">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
+      ${tab && covered && html`<div class="br-empty muted">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
       ${tab && frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
         <div class="br-size" style=${{ top: `${frame.y - rect.y + frame.height + 6}px` }}>${vp!.width} × ${vp!.height}${frame.scale < 1 ? ` · ${Math.round(frame.scale * 100)}%` : ''}</div>`}
     </div>

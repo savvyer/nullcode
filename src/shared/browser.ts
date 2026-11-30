@@ -11,6 +11,7 @@
  *   (`{id, tool, args}`); the main process answers with the extension command
  *   `/nc-browser-reply <nonce> <id> <encoded reply>`, which pi runs while the turn streams.
  */
+import { NONCE } from './extension-rpc.ts';
 import { isRecord } from './guards.ts';
 
 /** Environment variable that turns the browser tools on (`1`); set by the app from the Agent setting `browserTools`. */
@@ -103,7 +104,7 @@ export type BrowserReply =
 
 /** Validates a request from the extension. */
 export function isBrowserRequest(value: unknown): value is BrowserRequest {
-  return isRecord(value) && typeof value['id'] === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value['id'])
+  return isRecord(value) && typeof value['id'] === 'string' && NONCE.test(value['id'])
     && typeof value['tool'] === 'string' && (BROWSER_TOOLS as readonly string[]).includes(value['tool'])
     && isRecord(value['args']) && typeof value['images'] === 'boolean';
 }
@@ -236,6 +237,9 @@ export function normalizeAddress(input: string): string | null {
 /** Navigation targets that are history moves rather than URLs. */
 export type HistoryTarget = 'back' | 'forward' | 'reload';
 export const isHistoryTarget = (target: string): target is HistoryTarget => target === 'back' || target === 'forward' || target === 'reload';
+
+/** Whether a URL is a web page: openable and not `about:blank`. */
+export const isWebUrl = (raw: string): boolean => raw !== 'about:blank' && isOpenableUrl(raw);
 
 /** Whether the browser may open a URL: http and https without credentials, and `about:blank`. */
 export function isOpenableUrl(raw: string): boolean {

@@ -238,7 +238,9 @@ export class PageDriver {
   async setup(dialogScript: string): Promise<void> {
     const [tree] = await Promise.all([
       this.#cdp.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree'),
-      ...['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Log.enable'].map((m) => this.#cdp.send(m)),
+      ...['Page.enable', 'Runtime.enable', 'DOM.enable', 'Log.enable'].map((m) => this.#cdp.send(m)),
+      // Bodies are kept for `browser_network`, which shows MAX_BODY_CHARS of one: bounded per tab.
+      this.#cdp.send('Network.enable', { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 5_000_000 }),
       this.#cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: dialogScript }),
       // Without it a page in a minimized or hidden window drops input events.
       this.#cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }),
@@ -689,15 +691,17 @@ export class PageDriver {
     const goneRef = options.gone && isRef(options.gone) ? options.gone : null;
     for (;;) {
       this.#noDialog();
-      const read = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'document.body ? document.body.innerText : ""', returnByValue: true }));
-      if (read === 'dialog') this.#noDialog();
-      const body = String((read as { result: RemoteObject }).result.value ?? '');
-      let ok = true;
-      if (options.text && !body.includes(options.text)) ok = false;
+      // Searched in the page: the body's text stays there.
+      const expression = `(() => { const b = document.body ? document.body.innerText : ''; return [${JSON.stringify(options.text ?? '')}, ${JSON.stringify(goneRef ? '' : options.gone ?? '')}].map((t) => !!t && b.includes(t)); })()`;
+      const read = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression, returnByValue: true }));
+      // The next round reports the dialog, or reads again if it is already answered.
+      if (read === 'dialog') continue;
+      const [hasText, hasGone] = Array.isArray(read.result.value) ? (read.result.value as boolean[]) : [false, false];
+      let ok = !options.text || hasText;
       if (ok && goneRef) {
         const alive = await this.#object(goneRef).then((o) => this.#call<boolean>(o.objectId, 'function () { return this.isConnected && !!(this.offsetWidth || this.offsetHeight || this.getClientRects().length); }'), () => false);
         if (alive) ok = false;
-      } else if (ok && options.gone && body.includes(options.gone)) ok = false;
+      } else if (ok && hasGone) ok = false;
       if (ok) return 'Done.';
       if (Date.now() >= until) throw new Error(`still waiting after ${options.timeoutMs / 1000} s`);
       await delay(200);
