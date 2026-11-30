@@ -77,6 +77,7 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <h1>Browser check</h1>
 <button onclick="document.title = 'clicked'; console.error('e2e-console-mark')">Press me</button>
 <input aria-label="Name">
+<input type="checkbox" aria-label="Agree">
 <button onclick="document.title = 'answer:' + confirm('Proceed?')">Ask</button>
 <script>fetch('/api/data')</script>
 </body></html>`;
@@ -92,12 +93,15 @@ export function browserStep(origin: string, results: string[]): { tool: string; 
   const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const ask = /button "Ask" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const agree = /checkbox "Agree"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const steps: Array<{ tool: string; args: Record<string, unknown>; expect: RegExp }> = [
     { tool: 'browser_navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
     { tool: 'browser_snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
     { tool: 'browser_click', args: { ref: button }, expect: /^Clicked e\d+\./ },
     { tool: 'browser_type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
     { tool: 'browser_evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
+    { tool: 'browser_fill_form', args: { fields: [{ ref: input, value: 'filled' }, { ref: agree, value: 'true' }] }, expect: /^Filled 2 fields\./ },
+    { tool: 'browser_evaluate', args: { expression: 'document.querySelector("input").value + "|" + document.querySelector("[type=checkbox]").checked' }, expect: /"filled\|true"/ },
     { tool: 'browser_console', args: {}, expect: /\[error\] e2e-console-mark/ },
     { tool: 'browser_click', args: { ref: ask }, expect: /opened a confirm dialog; answer it with browser_dialog\. Its message:\nUntrusted content[\s\S]*\nProceed\?\n/ },
     { tool: 'browser_snapshot', args: {}, expect: /shows a confirm dialog[\s\S]*browser_dialog/ },

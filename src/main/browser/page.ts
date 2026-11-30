@@ -558,6 +558,12 @@ export class PageDriver {
 
   /** `browser_click` and `browser_hover`. */
   async click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<string> {
+    const { note, result } = await this.#click(ref, options);
+    return [note, await this.#settle(result)].filter(Boolean).join('\n');
+  }
+
+  /** A click or hover without `#settle`: its covered-element note, and `'dialog'` if it opened one. */
+  async #click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<{ note: string; result: unknown }> {
     this.#noDialog();
     const { x, y, covered } = await this.#point(ref);
     const at = { x: x * this.#inputScale, y: y * this.#inputScale };
@@ -583,11 +589,16 @@ export class PageDriver {
       })());
     }
     const note = covered ? `Note: another element covers the center of ${ref}, so it got the ${options.hoverOnly ? 'hover' : 'click'}. The page describes it as:${fromPage(clip(covered, 500))}` : '';
-    return [note, await this.#settle(result)].filter(Boolean).join('\n');
+    return { note, result };
   }
 
   /** `browser_type`. */
   async type(ref: string, text: string, clear: boolean, submit: boolean): Promise<string> {
+    return this.#settle(await this.#type(ref, text, clear, submit));
+  }
+
+  /** Typing without `#settle`: `'dialog'` if it opened one. */
+  async #type(ref: string, text: string, clear: boolean, submit: boolean): Promise<unknown> {
     this.#noDialog();
     const { backendNodeId, objectId } = await this.#object(ref, true);
     await this.#cdp.send('DOM.focus', { backendNodeId }).catch(() => {
@@ -602,12 +613,17 @@ export class PageDriver {
     }
     let result: unknown = text ? await this.#raceDialog(this.#cdp.send('Input.insertText', { text })) : null;
     if (result !== 'dialog' && submit) result = await this.#raceDialog(this.#key('Enter'));
-    return this.#settle(result);
+    return result;
   }
 
-  /** `browser_fill_form`. */
+  /**
+   * `browser_fill_form`. One `#settle` after the last field, not one per field (each idles
+   * `SETTLE_MS` without a load). A dialog stops the loop at once; a field that navigated away makes
+   * the next one fail with "element is gone".
+   */
   async fill(fields: Array<{ ref: string; value: string }>): Promise<string> {
     const notes: string[] = [];
+    let result: unknown = null;
     for (const f of fields) {
       this.#noDialog();
       const { objectId } = await this.#object(f.ref);
@@ -619,15 +635,15 @@ export class PageDriver {
         if (kind === 'radio' && !want) throw new Error(`${f.ref} is a radio button: it cannot be unchecked, set another option of its group to "true"`);
         const now = await this.#call<boolean>(objectId, 'function () { return this.checked; }');
         if (now !== want) {
-          const note = await this.click(f.ref, {});
-          if (note) notes.push(note);
+          const r = await this.#click(f.ref, {});
+          if (r.note) notes.push(r.note);
+          result = r.result;
         }
-      } else {
-        const note = await this.type(f.ref, f.value, true, false);
-        if (note) notes.push(note);
-      }
+      } else result = await this.#type(f.ref, f.value, true, false);
+      if (result === 'dialog') break;
     }
-    return notes.join('\n');
+    notes.push(await this.#settle(result));
+    return notes.filter(Boolean).join('\n');
   }
 
   /** `browser_select`. */
