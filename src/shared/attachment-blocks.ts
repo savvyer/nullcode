@@ -5,11 +5,13 @@
  * `<chat title="..." session="...">` with another session's transcript. Attribute values are
  * escaped with `escapeAttr`, and `<element name="..." url="...">` with an element picked in the built-in
  * browser (src/main/browser/service.ts). Producer: src/main/files.ts; readers: session titles
- * (src/main/sessions/parse.ts) and the transcript chips of the renderer.
+ * (src/main/sessions/parse.ts, src/shared/titles.ts) and the transcript chips of the renderer.
  */
 
 /** Every inline block with its trailing newline; for `String.replace` only (global, stateful). */
 export const INLINE_BLOCKS = /<(file|chat|element)\b[^>]*>[\s\S]*?<\/\1>\n?/g;
+/** The typed text of a user message: inline blocks removed, whitespace collapsed. */
+export const typedText = (text: string): string => text.replace(INLINE_BLOCKS, ' ').replace(/\s+/g, ' ').trim();
 /** Opening tag of a block at the start of a text: tag name and raw attributes. */
 export const BLOCK_START = /^<(file|chat|element)\s([^>]*)>/;
 

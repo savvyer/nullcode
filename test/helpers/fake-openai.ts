@@ -11,6 +11,9 @@
  *   server (`browserStep`), then `BROWSER_OK`, or `BROWSER_FAIL` with what did not match;
  * - anything else: a short text reply.
  * A `script` replaces these scenarios (test/subagents.test.ts).
+ * Title requests of pi-extensions/titles.ts (system prompt `TITLE_SYSTEM_PROMPT`) are answered with
+ * `Title: <the message's first three words>` and recorded in `titles`, not in `requests`, so they
+ * never reach a script or count as a turn's request.
  * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the
  * context grows with the conversation.
  */
@@ -18,6 +21,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { messageText as textOf } from '../../src/shared/pi-types.ts';
+import { TITLE_SYSTEM_PROMPT } from '../../src/shared/titles.ts';
 
 interface ChatMessage { role: string; content?: unknown; tool_calls?: unknown[] }
 
@@ -25,6 +29,8 @@ export interface FakeServer {
   url: string;
   /** Request bodies in arrival order, with the request's `Authorization` header. */
   requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined }>;
+  /** Title requests: the text of their user message, in arrival order. */
+  titles: string[];
   /** Replies waiting for `release()`. */
   readonly held: number;
   /** Lets every held reply continue. */
@@ -137,6 +143,7 @@ export interface ScriptReply {
  */
 export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: ScriptReply) => Promise<void> | void): Promise<FakeServer> {
   const requests: FakeServer['requests'] = [];
+  const titles: string[] = [];
   let holds: Array<() => void> = [];
   const server: Server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/page') {
@@ -157,8 +164,10 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     }
     const raw = await readBody(req);
     const body = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
-    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
+    const title = body.messages.some((m) => (m.role === 'system' || m.role === 'developer') && textOf(m.content) === TITLE_SYSTEM_PROMPT);
     const firstUser = body.messages.find((m) => m.role === 'user');
+    if (title) titles.push(textOf(firstUser?.content));
+    else requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
     const last = lastUser(body.messages);
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
@@ -168,13 +177,17 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
       `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-    if (textOf(firstUser?.content).includes('SCENARIO_HOLD')) await new Promise<void>((resolve) => holds.push(resolve));
+    if (!title && textOf(firstUser?.content).includes('SCENARIO_HOLD')) await new Promise<void>((resolve) => holds.push(resolve));
     let written = 0;
     const write = res.write.bind(res);
     res.write = ((data: string) => { written += data.length; return write(data); }) as typeof res.write;
     const toolCall = (callId: string, name: string, args: unknown) =>
       chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
-    if (script) {
+    if (title) {
+      const opening = textOf(firstUser?.content).replace(/<\/?message>/g, ' ').trim().split(/\s+/).slice(0, 3).join(' ');
+      res.write(chunk({ role: 'assistant', content: `Title: ${opening}.` }));
+      res.write(chunk({}, 'stop'));
+    } else if (script) {
       await script(
         { model: body.model, messages: body.messages, tools: (body.tools ?? []).map((t) => t.function.name), authorization: req.headers.authorization },
         {
@@ -188,8 +201,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const browser = textOf(firstUser?.content).includes('SCENARIO_BROWSER')
       ? browserStep(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, body.messages.filter((m) => m.role === 'tool').map((m) => textOf(m.content)))
       : undefined;
-    if (script) {
-      // Answered by the script above.
+    if (title || script) {
+      // Answered above.
     } else if (last.text.includes('<element ')) {
       // A picked element (src/main/browser/service.ts): say what of it reached the model.
       const { text, images } = last;
@@ -231,6 +244,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
+    titles,
     get held() {
       return holds.length;
     },

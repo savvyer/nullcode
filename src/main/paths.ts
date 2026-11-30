@@ -80,7 +80,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
   return {
     piEntry,
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'browser.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
+    extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'titles.js', 'browser.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }
