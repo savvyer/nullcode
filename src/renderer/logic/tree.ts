@@ -2,7 +2,7 @@
  * Sidebar structure: sessions grouped by project, branches nested under their parent with the
  * indentation capped at two levels (deeper branches stay at level 2 and name their parent in a
  * meta line), collapse state with hidden-branch counts, auto-expansion along the active session's
- * path, and the breadcrumb chain of the title.
+ * path, collapsed groups that keep only the active session, and the breadcrumb chain of the title.
  */
 
 /** What the tree needs from a session summary. */
@@ -36,6 +36,8 @@ export interface TreeGroup {
   /** Project folder, or `chat` for folderless chats. */
   key: string;
   kind: 'project' | 'chat';
+  /** False when the user collapsed the group: `nodes` then holds only the active session, as a leaf. */
+  open: boolean;
   nodes: TreeNode[];
 }
 
@@ -63,9 +65,10 @@ export function chainOf<S extends { id: string; parentId: string | null }>(id: s
  * @param sessions All sessions.
  * @param activeId Current session (its ancestors are expanded even if collapsed).
  * @param collapsed Ids the user collapsed.
+ * @param collapsedGroups Group keys the user collapsed.
  * @returns Groups ordered by their latest activity; roots newest first, branches oldest first.
  */
-export function buildTree(sessions: TreeSession[], activeId: string | null, collapsed: ReadonlySet<string>): TreeGroup[] {
+export function buildTree(sessions: TreeSession[], activeId: string | null, collapsed: ReadonlySet<string>, collapsedGroups: ReadonlySet<string> = new Set()): TreeGroup[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const time = new Map(sessions.map((s) => [s.id, { created: Date.parse(s.createdAt), modified: Date.parse(s.modifiedAt) }]));
   const kids = new Map<string | null, TreeSession[]>();
@@ -78,7 +81,8 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
   for (const [parent, list] of kids) {
     list.sort((a, b) => (parent === null ? time.get(b.id)!.modified - time.get(a.id)!.modified : time.get(a.id)!.created - time.get(b.id)!.created));
   }
-  const activePath = new Set(chainOf(activeId, byId).map((s) => s.id));
+  const activeChain = chainOf(activeId, byId);
+  const activePath = new Set(activeChain.map((s) => s.id));
   // Descendant counts, bottom-up in one walk (a cycle among parents is counted once).
   const descendants = new Map<string, number>();
   const count = (id: string, seen: Set<string>): number => {
@@ -113,15 +117,21 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
     }
     return [self, ...below];
   };
+  const groupKey = (s: TreeSession) => (s.kind === 'chat' ? 'chat' : s.project);
+  const activeRoot = activeChain[0];
   const groups = new Map<string, TreeGroup>();
   for (const root of kids.get(null) ?? []) {
-    const key = root.kind === 'chat' ? 'chat' : root.project;
+    const key = groupKey(root);
     let group = groups.get(key);
     if (!group) {
-      group = { key, kind: root.kind, nodes: [] };
+      const open = !collapsedGroups.has(key);
+      const active = !open && activeId && activeRoot && groupKey(activeRoot) === key
+        ? [{ id: activeId, depth: 0, hasKids: false, open: false, descendants: 0, metaParent: null, children: [] }]
+        : [];
+      group = { key, kind: root.kind, open, nodes: active };
       groups.set(key, group);
     }
-    group.nodes.push(...node(root, 0));
+    if (group.open) group.nodes.push(...node(root, 0));
     latest.set(key, Math.max(latest.get(key) ?? 0, time.get(root.id)!.modified || 0));
   }
   return [...groups.values()].sort((a, b) => (latest.get(b.key) ?? 0) - (latest.get(a.key) ?? 0));
