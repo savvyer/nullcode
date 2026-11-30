@@ -3,7 +3,7 @@
 - Extend pi with extensions (`pi-extensions/`); never reimplement what it does.
 - The reference is pi's own docs in `node_modules/@earendil-works/pi-coding-agent/docs/`. They change with pi's version, so nothing they state is repeated here.
 - Below is what they omit and more than one place in the code depends on, checked on pi 1.6.0 (test/pi*.test.ts). The reason for one place is a comment at that place.
-- On a pi update follow [pi-update.md](pi-update.md).
+- On a pi update re-check the list below and the comments that name a pi version (`grep -rn "pi 1\." src pi-extensions`). A network connection to anything but the model server fails test/pi-host.test.ts.
 
 ## What pi's docs omit
 

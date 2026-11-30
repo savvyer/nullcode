@@ -1,5 +1,6 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { build } from '../../scripts/build.mjs';
 import { parseModelRef, type ModelInfo } from '../../src/shared/api.ts';
 import { Emitter } from '../../src/shared/emitter.ts';
@@ -24,6 +25,8 @@ export interface HarnessOptions {
   /** `resources/bin/<target>` to put on pi's PATH, or null. */
   binDir?: string | null;
   clock?: Clock;
+  /** File that gets every connection and DNS lookup of the pi processes (helpers/net-log.ts). */
+  netLog?: string;
 }
 
 export interface Harness {
@@ -70,7 +73,12 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     resources: { piEntry, extensions, binDir: options.binDir ?? null },
     nodePath: process.execPath,
     // HOME is temporary: pi reads ~/.agents/skills.
-    baseEnv: { PATH: process.env['PATH'] ?? '', HOME: options.root, ...GIT_ENV },
+    baseEnv: {
+      PATH: process.env['PATH'] ?? '',
+      HOME: options.root,
+      ...GIT_ENV,
+      ...(options.netLog ? { NODE_OPTIONS: `--import=${pathToFileURL(path.join(import.meta.dirname, 'net-log.ts')).href}`, NETLOG_FILE: options.netLog } : {}),
+    },
     platform: process.platform,
     ...(options.clock ? { clock: options.clock } : {}),
   });

@@ -5,7 +5,7 @@
 ## Rules
 
 - **Toolchain.** Use the installed Node (`.nvmrc`) and pnpm (`packageManager`); never install another Node or package manager. The Node version is the one inside Electron: an Electron update changes `.nvmrc`, `engines.node` and `node-version` in `build.yml` to it (`scripts/node-version.mjs` checks them).
-- **Dependencies.** Exact versions only, no git or URL sources. Never loosen `minimumReleaseAge` or add exclusions without asking. Add a dependency only when it deletes real code. Update pi and Electron by hand, on every pi update follow src/main/pi/pi-update.md, and on every Electron update re-check the Linux package dependencies (`LINUX_LIBS` in scripts/installers.mjs).
+- **Dependencies.** Exact versions only, no git or URL sources. Never loosen `minimumReleaseAge` or add exclusions without asking. Add a dependency only when it deletes real code. Update pi and Electron by hand, on every pi update re-check src/main/pi/AGENTS.md, and on every Electron update re-check the Linux package dependencies (`LINUX_LIBS` in scripts/installers.mjs).
 - **pi isolation.** Every pi run, including tests and one-off `--help`, gets `PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, `PI_TELEMETRY=0`; tests also get a temp `HOME`. Never touch `~/.pi`.
 - **Keys.** No API key is available to agents; never ask for one. Keys reach pi only as environment variables, never through a file or argv.
 - **Security.** Do not weaken the window's security settings or CSP; new capabilities go through the bridge, which validates every argument.

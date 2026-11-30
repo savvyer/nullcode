@@ -25,6 +25,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const BIN = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`);
 
 const tmp = await tempDir('nullcode-host-');
+const netLog = path.join(tmp, 'net.log');
 let project = '';
 let server: FakeServer;
 let harness: Harness;
@@ -64,6 +65,7 @@ before(async () => {
     fdPath: existsSync(path.join(BIN, 'fd')) ? path.join(BIN, 'fd') : null,
     binDir: existsSync(BIN) ? BIN : null,
     clock,
+    netLog,
   });
   ({ service, host, index, checkpoints, settings } = harness);
   project = path.join(tmp, 'project');
@@ -532,4 +534,13 @@ test('restartAll keeps sessions and shutdown leaves no processes', async () => {
   await service.shutdown();
   assert.equal(host.processes.length, 0);
   for (const pid of current) assert.equal(alive(pid), false, `pid ${pid} gone after shutdown`);
+});
+
+// Last: every pi process of this file has exited, so the log is complete.
+test('with PI_OFFLINE, pi connects only to the model server through every scenario above', async () => {
+  const seen = [...new Set((await readFile(netLog, 'utf8')).split('\n').filter(Boolean))];
+  const { hostname, port } = new URL(server.url);
+  const model = `connect ${hostname}:${port}`;
+  assert.ok(seen.includes(model), 'the hook saw the model requests');
+  assert.deepEqual(seen.filter((line) => line !== model && line !== `lookup ${hostname}`), []);
 });
