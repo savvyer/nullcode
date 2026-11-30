@@ -24,7 +24,7 @@ import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/
 import type { Item } from '../logic/transcript.ts';
 import { markRead, markUnread, pruneUnread } from '../logic/unread.ts';
 import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView, type SubagentsService } from '../types.ts';
-import { BrowserPanel } from '../ui/browser.ts';
+import { BrowserPanel, BrowserSettings } from '../ui/browser.ts';
 import { ChangesPanel } from '../ui/changes.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
@@ -222,8 +222,8 @@ export const browserFeature: FeatureDef = {
   name: T('Встроенный браузер', 'Built-in browser'),
   group: G.ui,
   deps: ['ui-shell'],
-  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Агент).',
-    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser_* tools (Settings → Agent).'),
+  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Браузер). Выключение функции выключает и их.',
+    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser_* tools (Settings → Browser). Switching the feature off turns them off too.'),
   apply(ctx) {
     const states = viewState(() => signal<BrowserState>({ ...EMPTY_BROWSER_STATE }));
     const fetched = viewState(() => ({ done: false }));
@@ -249,6 +249,11 @@ export const browserFeature: FeatureDef = {
       fetched(view).done = true;
       void call('browser.state', { sessionId: view.id }).then((r) => { if (r.ok) states(view).value = r.value; });
     });
+    ctx.register('ui.settings', 'browser', { order: 19, label: T('Браузер', 'Browser'), component: BrowserSettings });
+    // The tools live in the main process, which does not know the renderer's features: without
+    // the panel the agent would drive pages nobody sees. Unload runs only when the user switches
+    // the feature (or a dependency) off, not when the window closes.
+    ctx.effect(() => () => void call('agentSettings.set', { browserTools: false }).then((r) => { if (!r.ok) toast(r.error); }));
     ctx.register('ui.panels', 'browser', { label: T('Браузер', 'Browser'), icon: IC.globe, order: 20, component: BrowserPanel, dot: () => dot.value });
     ctx.register('ui.keys', 'browser-pick', {
       combo: 'mod+s',

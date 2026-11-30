@@ -24,6 +24,7 @@ import { confirmAsk } from './modals.ts';
 import { I, IC } from './icons.ts';
 import { openMenu, type MenuItem } from './menu.ts';
 import { MOD, toast } from './state.ts';
+import { Field, Toggle } from './widgets.ts';
 
 /** App popups that may cover the page area. */
 const COVERS = '.menu, .modal, .pop, .mp-list, [role="dialog"]';
@@ -104,7 +105,7 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
   openMenu(e, L('Устройство', 'Device'), items);
 }
 
-/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Agent). */
+/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Browser). */
 export function askClearBrowserData(): void {
   confirmAsk.value = {
     title: L('Очистить данные браузера?', 'Clear browser data?'),
@@ -115,6 +116,22 @@ export function askClearBrowserData(): void {
       toast(r.ok ? L('Данные браузера удалены', 'Browser data cleared') : r.error);
     },
   };
+}
+
+/** Settings → Browser: the agent's browser tools (Agent setting `browserTools`) and clearing the profile. */
+export function BrowserSettings(): VNode {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setOn(r.value.values.browserTools) : toast(r.error))); }, []);
+  const set = async (v: boolean) => {
+    const r = await call('agentSettings.set', { browserTools: v });
+    if (r.ok) setOn(r.value.values.browserTools);
+    else toast(r.error);
+  };
+  return html`
+    <section class="set-sec">
+      <${Field} id="browser" label=${L('Инструменты агента', 'Agent tools')} hint=${L('Инструменты browser_* в проектах: агент открывает страницы во вкладке «Браузер», кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser_* tools in projects: the agent opens pages in the Browser tab, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Инструменты агента', 'Agent tools')} on=${!!on} disabled=${on === null} onChange=${(v: boolean) => void set(v)} /><//>
+      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><button id="browser-clear" class="btn sm" onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}</button><//>
+    </section>`;
 }
 
 /** The custom viewport size form, in the address bar's place. */
