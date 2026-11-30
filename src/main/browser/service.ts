@@ -559,7 +559,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const url = tab.url();
     this.#picked.set(token, { sessionId, url, info, image });
     while (this.#picked.size > MAX_PICKED) this.#picked.delete(this.#picked.keys().next().value!);
-    this.emit('picked', { sessionId, element: { token, label: info.label, url, components: info.components } });
+    this.emit('picked', { sessionId, element: { token, label: info.label, url } });
   }
 
   discardElement(token: string): void {
@@ -568,10 +568,9 @@ export class BrowserService extends Emitter<BrowserEvents> {
 
   /**
    * The prompt block and picture of a picked element (src/shared/attachment-blocks.ts); the
-   * element is forgotten.
-   * @param comment What the user wrote about it.
+   * element is forgotten. What the user says about it is the message's own text.
    */
-  takeElement(token: string, comment: string): { block: string; image: ImageContent | null } {
+  takeElement(token: string): { block: string; image: ImageContent | null } {
     const p = this.#picked.get(token);
     if (!p) throw new AppFailure('not-found', 'the picked element expired; pick it again');
     this.#picked.delete(token);
@@ -585,8 +584,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     ].filter(Boolean).join('\n')
       // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
       .replace(/<\/element/gi, '<\\/element');
-    const note = comment.trim() ? `The user's note: ${comment.trim()}\n` : '';
-    const body = `${note}An element the user picked in the built-in browser${p.image ? '; its picture is attached' : ''}.\n${wrapUntrusted(page)}`;
+    const body = `An element the user picked in the built-in browser${p.image ? '; its picture is attached' : ''}.\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,

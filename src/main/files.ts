@@ -96,7 +96,7 @@ export interface PromptContext {
   /** Transcript text of another session, or null when unknown. */
   transcript: (sessionId: string) => Promise<{ title: string; text: string } | null>;
   /** The block and picture of an element picked in the built-in browser (throws when it expired). */
-  element?: (token: string, comment: string) => { block: string; image: ImageContent | null };
+  element?: (token: string) => { block: string; image: ImageContent | null };
 }
 
 /** "@" listings, attachment tokens and prompt assembly. */
@@ -278,7 +278,7 @@ export class FileService {
         }
         case 'element': {
           if (!ctx.element) throw new AppFailure('not-found', 'the built-in browser is not available');
-          const { block, image } = ctx.element(a.token, a.comment ?? '');
+          const { block, image } = ctx.element(a.token);
           addText(block);
           if (image) images.push(image);
           break;

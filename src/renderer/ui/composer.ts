@@ -206,7 +206,7 @@ export function Composer({ s }: ViewProps): VNode {
         onMouseDown=${(ev: MouseEvent) => { ev.preventDefault(); choose(x); }} onMouseMove=${() => { if (i !== sel) setSel(i); }}>
         ${x.icon && html`<${I} d=${x.icon} />`}<span class="pop-l">${x.label}</span><span class="pop-d">${x.hint ?? ''}</span></button>`;
     })}</div>`}
-    ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id} title=${a.kind === 'element' ? a.comment : undefined}>
+    ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id} title=${a.kind === 'element' ? a.url : undefined}>
       <${I} d=${a.kind === 'chat' ? IC.chat : a.kind === 'element' ? IC.pointer : a.fileKind === 'image' ? IC.image : IC.file} /><span class="att-n">${a.name}</span>
       ${a.kind === 'upload' && html`<span class="att-s">${fmtSize(a.size, locale.value)}</span>`}
       <button class="att-x" aria-label=${L('Убрать ', 'Remove ') + a.name} onClick=${() => removeAtt(a)}><${I} d=${IC.x} /></button>

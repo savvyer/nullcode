@@ -609,7 +609,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (on) setTimeout(() => {
       // The mock "picks" an element a moment later, as a click in the page would.
       if (!browserOf(sessionId).picking) return;
-      emit('browser.picked', { sessionId, element: { token: crypto.randomUUID(), label: 'button.login-btn', url: browserOf(sessionId).tabs[0]?.url ?? '', components: ['App', 'LoginForm', 'Button'] } });
+      emit('browser.picked', { sessionId, element: { token: crypto.randomUUID(), label: 'button.login-btn', url: browserOf(sessionId).tabs[0]?.url ?? '' } });
     }, 1200);
     return browserUpdate(sessionId, (b) => { b.picking = on && b.tabs.length > 0; });
   },

@@ -10,7 +10,7 @@ import type { CheckpointContent } from '../../shared/api.ts';
 import type { Result } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
-import { EMPTY_BROWSER_STATE, type BrowserState, type PickedElement } from '../../shared/browser.ts';
+import { EMPTY_BROWSER_STATE, type BrowserState } from '../../shared/browser.ts';
 import { TASK_TOOLS, type Task } from '../../shared/tasks.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
 import { call, onEvent } from '../bridge.ts';
@@ -222,15 +222,14 @@ export const browserFeature: FeatureDef = {
   name: T('Встроенный браузер', 'Built-in browser'),
   group: G.ui,
   deps: ['ui-shell'],
-  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента для сообщения агенту (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Агент).',
-    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element for a message to the agent (⇧⌘S). The agent works there too through the browser_* tools (Settings → Agent).'),
+  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Агент).',
+    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser_* tools (Settings → Agent).'),
   apply(ctx) {
     const states = viewState(() => signal<BrowserState>({ ...EMPTY_BROWSER_STATE }));
-    const picked = viewState(() => signal<PickedElement[]>([]));
     const fetched = viewState(() => ({ done: false }));
     /** The agent opened a page while another panel was shown. */
     const dot = signal(false);
-    ctx.provide('browser', { of: states, picked });
+    ctx.provide('browser', { of: states });
     ctx.effect(() => onEvent('browser.state', ({ sessionId, state, agentOpened }) => {
       const sv = ctx.need('sessions');
       states(sv.view(sessionId)).value = state;
@@ -238,9 +237,10 @@ export const browserFeature: FeatureDef = {
       if (!panelOpen.value) openPanel('browser');
       else if (panel.value !== 'browser') dot.value = true;
     }));
+    // A picked element goes straight into the session's composer, as a chip with all its context.
     ctx.effect(() => onEvent('browser.picked', ({ sessionId, element }) => {
-      const list = picked(ctx.need('sessions').view(sessionId));
-      list.value = [...list.value, element];
+      const view = ctx.need('sessions').view(sessionId);
+      view.attachments.value = [...view.attachments.value, { id: attachmentId(), kind: 'element', token: element.token, name: element.label, url: element.url }];
     }));
     ctx.effect(() => { if (panelOpen.value && panel.value === 'browser') dot.value = false; });
     // Tabs that exist from before this view (a reloaded window) come from the main process.

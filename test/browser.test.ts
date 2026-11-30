@@ -200,17 +200,17 @@ test('bridge calls of the browser check their arguments before reaching it', asy
 
 test('a picked element becomes a prompt block, a picture and a transcript chip', async () => {
   const files = new FileService(null);
-  const block = elementBlock('button.login-btn', 'http://localhost:3000/', "The user's note: too low\nAn element the user picked.", true);
+  const block = elementBlock('button.login-btn', 'http://localhost:3000/', 'An element the user picked.', true);
   const taken: string[] = [];
-  const built = await files.buildPrompt('fix it', [{ kind: 'element', token: 't1', comment: 'too low' }], {
+  const built = await files.buildPrompt('fix it', [{ kind: 'element', token: 't1' }], {
     cwd: tmp,
     transcript: async () => null,
-    element: (token, comment) => {
-      taken.push(`${token}:${comment}`);
+    element: (token) => {
+      taken.push(token);
       return { block, image: { type: 'image', mimeType: 'image/png', data: 'AQID' } };
     },
   });
-  assert.deepEqual(taken, ['t1:too low']);
+  assert.deepEqual(taken, ['t1']);
   assert.equal(built.message, `${block}fix it`);
   assert.equal(built.images.length, 1);
   assert.equal(built.message.replace(INLINE_BLOCKS, ''), 'fix it', 'session titles drop the block');

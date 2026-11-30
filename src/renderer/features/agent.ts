@@ -51,7 +51,7 @@ export const agentLoop: FeatureDef = {
           return false;
         }
         const list: PromptAttachment[] = [
-          ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : a.kind === 'element' ? { kind: 'element', token: a.token, ...(a.comment ? { comment: a.comment } : {}) } : { kind: 'chat', sessionId: a.sessionId })),
+          ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : a.kind === 'element' ? { kind: 'element', token: a.token } : { kind: 'chat', sessionId: a.sessionId })),
           ...mentions.map((path): PromptAttachment => ({ kind: 'file', path })),
         ];
         return ctx.waterfall('prompt/send', { view: v, text, attachments: list }, async ({ view: target, text: message, attachments: atts, worktree }) => {

@@ -385,8 +385,6 @@ export interface PickedElement {
   /** `button.login-btn` */
   label: string;
   url: string;
-  /** React components around it, outermost first. */
-  components: string[];
 }
 
 /** Picked elements kept at most (oldest dropped). */

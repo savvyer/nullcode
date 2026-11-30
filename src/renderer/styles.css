@@ -485,8 +485,15 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-tab.on .br-tab-x, .br-tab:hover .br-tab-x, .br-tab-x:focus-visible { visibility: visible; }
 .br-tab-x:hover { background: var(--hover); color: var(--fg); }
 .br-agent { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.br-agent.busy { animation: br-fade 1s ease-in-out infinite; }
 .br-new { width: 28px; height: 28px; margin-bottom: 2px; }
-.br-bar { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+/* One fixed height for the bar and what takes its place (a page dialog, the custom size form). */
+.br-bar { display: flex; align-items: center; gap: 2px; height: 43px; box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; }
+.br-bar.br-alt { gap: 8px; padding: 0 12px; font-size: 12.5px; }
+.br-bar.br-alt > .ic { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.br-bar.br-dialog { background: var(--warn-soft); }
+.br-bar.br-dialog > .ic { color: var(--warn); }
+.br-mocks { width: auto; gap: 3px; padding: 0 6px; color: var(--warn); font-size: 12px; font-variant-numeric: tabular-nums; }
 .br-bar .icon-btn { width: 30px; height: 30px; }
 .br-bar .icon-btn:disabled { opacity: .4; }
 .br-bar .icon-btn.on { background: var(--accent-soft); color: var(--accent-ink); }
@@ -498,22 +505,11 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-device.set { border-color: var(--accent-ink); }
 .br-device:disabled { opacity: .4; }
 .br-device .ic { width: 14px; height: 14px; color: var(--muted); flex: none; }
-.br-strip { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
-.br-strip > .ic { width: 15px; height: 15px; color: var(--muted); flex: none; }
-.br-strip.br-dialog { background: var(--warn-soft); }
-.br-strip.br-dialog > .ic { color: var(--warn); }
-.br-strip.br-busy { background: var(--accent-soft); color: var(--accent-ink); }
-.br-strip.br-hint { background: var(--side); color: var(--muted); }
-.br-msg { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
-.br-note { flex: 1; min-width: 140px; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font-size: 12.5px; }
+.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-input { flex: 1; min-width: 100px; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font-size: 12.5px; }
 .br-num { width: 70px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); }
-.br-el { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
-.br-comp { color: var(--muted); }
-.br-pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: br-fade 1s ease-in-out infinite; }
 @keyframes br-fade { 50% { opacity: .35; } }
-.br-mocks .linkish { color: var(--fg); text-decoration: underline dotted; }
 .br-page { position: relative; flex: 1; min-height: 120px; background: var(--surface); }
-.br.busy .br-page { box-shadow: inset 0 0 0 2px var(--accent); }
 .br-page.device { background: var(--side); }
 .br-frame { position: absolute; border: 1px solid var(--line-strong); border-radius: 3px; pointer-events: none; }
 .br-size { position: absolute; left: 0; right: 0; text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }

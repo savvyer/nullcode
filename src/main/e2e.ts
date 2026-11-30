@@ -21,7 +21,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { WebContents } from 'electron';
+import { webContents as allContents, type WebContents } from 'electron';
 import { PAGE_BG } from '../shared/api.ts';
 
 /** `#rrggbb` as getComputedStyle reports it. */
@@ -111,22 +111,30 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     options.log(`e2e: ✓ ${name}`);
   };
   /** A trusted mouse click at the centre of the element the page expression returns. */
-  const realClick = async (name: string, element: string) => {
-    const rect = await page<{ x: number; y: number } | null>(`${name} (locate)`, `
+  /** The centre of the element a page expression returns, after checking nothing covers it. */
+  const LOCATE = (element: string) => `
       const el = ${element};
       if (!el) return null;
       el.scrollIntoView({ block: 'center' });
-      await sleep(50);
+      await new Promise((r) => setTimeout(r, 50));
       const r = el.getBoundingClientRect();
       const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
       const hit = document.elementFromPoint(x, y);
       if (hit !== el && !el.contains(hit)) throw new Error('the point ' + x + ',' + y + ' hits ' + (hit ? hit.tagName + '.' + hit.getAttribute('class') : 'nothing') + ', not the element');
-      return { x, y };`);
-    if (!rect) throw new StepError(`${name}: element not found`);
-    contents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
-    contents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
-    contents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+      return { x, y };`;
+  /** A trusted mouse click (Electron input, as the user's mouse) at a point of some web contents. */
+  const clickAt = (wc: WebContents, at: { x: number; y: number }) => {
+    wc.sendInputEvent({ type: 'mouseMove', ...at });
+    wc.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 });
   };
+  const realClick = async (name: string, element: string) => {
+    const rect = await page<{ x: number; y: number } | null>(`${name} (locate)`, LOCATE(element));
+    if (!rect) throw new StepError(`${name}: element not found`);
+    clickAt(contents, rect);
+  };
+  /** Page code that finds the browser scenario's session as `own`. */
+  const OWN = `const own = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /SCENARIO_BROWSER/.test(x.title));`;
   const projectName = path.basename(options.project);
 
   await page('the window starts with an empty "Just chat"; the picker lists no folder without sessions', `
@@ -311,9 +319,40 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => $('.br-tab.on .br-agent', panel), "the agent tab, shown");
       await until(() => /iPhone 15/.test(text($('.br-device', panel))), 'the device button showing iPhone 15');
       await until(() => /393 × 852/.test(text($('.br-size', panel))), 'the device size under the page');
-      const own = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /SCENARIO_BROWSER/.test(x.title));
+      ${OWN}
       const state = (await window.nullcode.call('browser.state', { sessionId: own.id })).value;
       if (state.mocks.length !== 1 || state.tabs[0].title !== 'strict page' || state.dialog) throw new Error('browser state ' + JSON.stringify(state).slice(0, 400));
+      return true;`);
+    await page('picking turns on for the shown tab; nothing above the page changes its height', `
+      ${OWN}
+      const pageBox = $('aside.panel .br-page').getBoundingClientRect();
+      const st = (await window.nullcode.call('browser.state', { sessionId: own.id })).value;
+      await window.nullcode.call('browser.emulate', { sessionId: own.id, tabId: st.activeTabId, emulation: { ...st.emulation, device: 'responsive', landscape: false } });
+      const r = await window.nullcode.call('browser.pick', { sessionId: own.id, on: true });
+      if (!r.ok || !r.value.picking) throw new Error('pick ' + JSON.stringify(r));
+      await until(() => $('aside.panel .br-bar .icon-btn.on[aria-pressed="true"]'), 'the picker button on');
+      if (!$('aside.panel .br-bar .br-mocks')) throw new Error('no mocks button in the bar');
+      const after = $('aside.panel .br-page').getBoundingClientRect();
+      if (after.top !== pageBox.top || after.height !== pageBox.height) throw new Error('the page area moved: ' + JSON.stringify([pageBox, after]));
+      return true;`);
+    // A real click inside the page (Electron input, as the user's mouse), in the agent's tab.
+    const guest = allContents.getAllWebContents().find((w) => !w.isDestroyed() && w.getURL().endsWith('/strict'));
+    if (!guest) throw new StepError('the browser tab with the strict page is not found');
+    const at = (await guest.executeJavaScript(`(async () => {${LOCATE(`document.querySelector('p')`)}})()`)) as { x: number; y: number } | null;
+    if (!at) throw new StepError('the paragraph of the strict page is not found');
+    guest.focus();
+    clickAt(guest, at);
+    await page('a click on a page element puts it into the composer at once; the message carries it', `
+      const chip = await until(() => $$('.composer .att').find((a) => text(a).trim() === 'p'), () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
+      if (!/strict$/.test(chip.getAttribute('title') || '')) throw new Error('chip title ' + chip.getAttribute('title'));
+      ${OWN}
+      await window.nullcode.call('browser.pick', { sessionId: own.id, on: false });
+      await send('what is this element');
+      await until(() => {
+        if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
+        return $$('.col .att-row.in-msg .att').some((a) => text(a).trim() === 'p') && idle();
+      }, 'the sent message with the element chip', 30000);
+      if ($$('.composer .att').length) throw new Error('the composer kept the chip');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
       return true;`);
     await page('Rename from the "…" menu of a session renames it', `

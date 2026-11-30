@@ -95,7 +95,7 @@ const attachment = variant('kind', {
   upload: obj({ kind: oneOf(['upload'] as const), token }),
   file: obj({ kind: oneOf(['file'] as const), path: str({ min: 1, max: 4096 }) }),
   chat: obj({ kind: oneOf(['chat'] as const), sessionId }),
-  element: obj({ kind: oneOf(['element'] as const), token, comment: optional(str({ max: 20_000 })) }),
+  element: obj({ kind: oneOf(['element'] as const), token }),
 });
 
 const tabId = str({ max: 16, pattern: /^tab\d{1,9}$/ });

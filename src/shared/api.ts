@@ -340,8 +340,8 @@ export type PromptAttachment =
   | { kind: 'file'; path: string }
   /** Another session's transcript from "@". */
   | { kind: 'chat'; sessionId: string }
-  /** An element picked in the built-in browser, with the user's note about it. */
-  | { kind: 'element'; token: string; comment?: string };
+  /** An element picked in the built-in browser. */
+  | { kind: 'element'; token: string };
 
 /** One "@" completion. */
 export interface FileEntry {

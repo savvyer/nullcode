@@ -61,7 +61,7 @@ export interface SessionServiceDeps {
   worktrees: WorktreeStore;
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
-  elements?: { takeElement(token: string, comment: string): { block: string; image: ImageContent | null } };
+  elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
   nodePath: string;
   baseEnv: NodeJS.ProcessEnv;
@@ -409,7 +409,7 @@ export class SessionService extends Emitter<EventMap> {
         const body = await this.#d.index.transcript(id, FILE_LIMITS.chatChars);
         return s && body !== null ? { title: s.name ?? s.firstMessage ?? '', text: body } : null;
       },
-      ...(this.#d.elements ? { element: (token: string, comment: string) => this.#d.elements!.takeElement(token, comment) } : {}),
+      ...(this.#d.elements ? { element: (token: string) => this.#d.elements!.takeElement(token) } : {}),
     });
     const fields: PiCommandMap['prompt']['req'] = { message };
     if (images.length > 0) fields.images = images;
