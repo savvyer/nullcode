@@ -4,7 +4,7 @@
  * The app file is the source of truth for everything the UI edits, including the Agent section.
  * `piSettingsPatch` renders the pi keys nullcode manages; `writePiSettings` merges them into pi's
  * file, keeping keys pi or the user wrote. pi reads its settings.json only when a runtime is
- * created (startup, new_session, switch_session, fork, clone; src/main/pi/pi-rpc.md §10), so after a
+ * created (startup, new_session, switch_session, fork, clone), so after a
  * change the owner restarts idle pi processes and restarts busy ones once they settle.
  */
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
@@ -12,7 +12,6 @@ import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
 import { AGENT_FIELDS, SETTINGS_FIELDS, validFields } from './validate.ts';
 
-/** What the app file stores. */
 interface StoredSettings extends AppSettings {
   version: 1;
   /** Agent values that differ from `AGENT_DEFAULTS`. */
@@ -22,22 +21,17 @@ interface StoredSettings extends AppSettings {
 /** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart, idle timer). */
 export type SettingsPart = keyof SettingsPatch | 'agent' | 'trust';
 
-/** Loads, validates and saves the app settings file; emits `changed` after a save that changed something. */
 export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[] } }> {
   readonly #file: string;
   #data: StoredSettings;
 
-  /**
-   * @param file `<userData>/settings.json`.
-   * @param language Initial language when the file has none (from the OS locale).
-   */
   constructor(file: string, language: Language) {
     super();
     this.#file = file;
     this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
   }
 
-  /** Reads the file; invalid fields keep their defaults. */
+  /** Invalid fields keep their defaults. */
   async load(): Promise<void> {
     const raw = await readJson(this.#file);
     if (!isRecord(raw)) return;
@@ -51,22 +45,15 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     d.agent = validFields(AGENT_FIELDS, raw['agent']);
   }
 
-  /** Public settings. */
   get(): AppSettings {
     const { language, theme, defaultModel, defaultEffort, trust, idleStopMinutes } = this.#data;
     return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes };
   }
 
-  /** Effective Agent values. */
   agent(): AgentSettings {
     return { ...AGENT_DEFAULTS, ...this.#data.agent };
   }
 
-  /**
-   * Updates language, theme and defaults.
-   * @param patch Validated fields.
-   * @returns The new settings.
-   */
   async update(patch: SettingsPatch): Promise<AppSettings> {
     const parts = (Object.keys(patch) as Array<keyof SettingsPatch>).filter((key) => patch[key] !== undefined && patch[key] !== this.#data[key]);
     Object.assign(this.#data, patch);
@@ -74,11 +61,6 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     return this.get();
   }
 
-  /**
-   * Updates Agent values; values equal to the defaults are stored as absent.
-   * @param patch Validated fields, or null to reset everything.
-   * @returns Effective Agent values.
-   */
   async updateAgent(patch: Partial<AgentSettings> | null): Promise<AgentSettings> {
     const before = JSON.stringify(this.agent());
     const next: Partial<AgentSettings> = patch === null ? {} : { ...this.#data.agent, ...patch };
@@ -88,20 +70,10 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
     return this.agent();
   }
 
-  /**
-   * Trust decision of a project.
-   * @param folder Absolute project path.
-   * @returns The decision or undefined.
-   */
   trustOf(folder: string): 'trusted' | 'denied' | undefined {
     return this.#data.trust[pathKey(folder)];
   }
 
-  /**
-   * Records a trust decision.
-   * @param folder Absolute project path.
-   * @param trusted The user's answer.
-   */
   async setTrust(folder: string, trusted: boolean): Promise<void> {
     const key = pathKey(folder);
     const decision = trusted ? 'trusted' : 'denied';
@@ -117,9 +89,6 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
 }
 
 /**
- * The pi settings keys nullcode manages, as a nested patch.
- * @param app App settings (default model and effort).
- * @param agent Effective Agent values.
  * @param detectedShell Git Bash path on Windows when the user set no shell, else null.
  * @returns Keys to merge into pi's settings.json; `shellPath: undefined` means remove it.
  */
@@ -134,18 +103,13 @@ export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'default
     shellPath: agent.shellPath || detectedShell || undefined,
     enableSkillCommands: agent.skillCommands,
     codemode: { mode: agent.codemode === 'only' ? 'only' : 'on' },
-    // Privacy: no attribution header to OpenCode, no analytics (src/main/pi/pi-rpc.md §1, §10).
+    // Privacy: no attribution header to OpenCode, no analytics.
     enableInstallTelemetry: false,
     enableAnalytics: false,
   };
 }
 
-/**
- * Merges a patch into pi's settings.json: objects merge one level deep, `undefined` removes a key.
- * @param file `<agent dir>/settings.json`.
- * @param patch From `piSettingsPatch`.
- * @returns Whether the file content changed.
- */
+/** Objects merge one level deep, `undefined` removes a key. */
 export async function writePiSettings(file: string, patch: Record<string, unknown>): Promise<boolean> {
   const current = await readJson(file);
   const base: Record<string, unknown> = isRecord(current) ? { ...current } : {};

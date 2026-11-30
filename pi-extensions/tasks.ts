@@ -1,7 +1,6 @@
 /**
- * nullcode tasks: a pi extension with the tools `task_create`, `task_update` and `task_list`, a
- * task list the user sees above the composer. Protocol, file format and list operations:
- * src/shared/tasks.ts.
+ * The tools `task_create`, `task_update` and `task_list`: a task list the user sees above the
+ * composer. Protocol, file format and list operations: src/shared/tasks.ts.
  *
  * - The session's own instance (the default export) names the list after its session; each
  *   subagent loads its own instance (pi-extensions/subagents.ts) on the same list. Every instance
@@ -43,7 +42,6 @@ import {
 
 /** Turns without a task tool after which open tasks are shown to the model again. */
 export const REMIND_AFTER_TURNS = 10;
-/** Custom message type of the reminder (hidden in the chat). */
 const REMINDER_MESSAGE = 'nc-tasks-reminder';
 
 /** Set by the session's instance: reports a changed list of its session. */
@@ -54,7 +52,6 @@ function fileOf(listId: string): string {
   return taskListFile(sessionsDirFromEnv(), listId);
 }
 
-/** The list, or an empty one when there is no file or it is unreadable. */
 function loadList(listId: string): TaskList {
   try {
     return parseTaskList(JSON.parse(readFileSync(fileOf(listId), 'utf8'))) ?? EMPTY_LIST;
@@ -101,18 +98,12 @@ const CREATE_TEXT = 'Add tasks to the task list the user sees, shared with your 
 const CHILD_CREATE_TEXT = 'Add tasks to the task list of the agent that started you, which the user sees. Only when asked to.';
 const UPDATE_TEXT = 'Change one task. Set in_progress when you start it and completed as soon as it is done, both updates in one message. Keep one task of your own in_progress, delete tasks that no longer apply, and leave none in_progress when the work ends.';
 
-/** Options of one instance. */
 interface Options {
-  /** The list this instance works on. */
   listId(ctx: ExtensionContext): string;
   /** The session's own instance: reports changes and reminds the model. */
   top: boolean;
 }
 
-/**
- * Builds the extension.
- * @param options Which list, and whether this is the session's own instance.
- */
 export function createTasksExtension(options: Options): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.registerTool({
@@ -206,5 +197,5 @@ export function createTasksExtension(options: Options): ExtensionFactory {
   };
 }
 
-/** Extension entry point: the session's own instance, on the list named after its session. */
+/** The session's own instance, on the list named after its session. */
 export default createTasksExtension({ listId: (ctx) => ctx.sessionManager.getSessionId(), top: true });

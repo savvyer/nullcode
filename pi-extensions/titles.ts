@@ -1,6 +1,6 @@
 /**
- * nullcode titles: a pi extension that names a session after its first user message, with one short
- * request to the session's own model (prompt and reply cleanup: src/shared/titles.ts).
+ * Names a session after its first user message, with one short request to the session's own model
+ * (prompt and reply cleanup: src/shared/titles.ts).
  *
  * - Runs when a run starts from a user prompt (`before_agent_start`, before pi appends the message)
  *   in a session that has no name and no earlier user message, so a session renamed by the user, a
@@ -19,18 +19,10 @@ import { errorMessage } from '../src/shared/errors.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { cleanTitle, TITLE_SYSTEM_PROMPT, titleInput } from '../src/shared/titles.ts';
 
-/** Longest wait for the title. */
 const TIMEOUT_MS = 60_000;
 /** Output budget: the title is a few tokens, the rest is room for a model that cannot turn reasoning off. */
 const MAX_TOKENS = 2048;
 
-/**
- * Asks the session's model for a title.
- * @param ctx Context of the run's handler.
- * @param text The typed text of the first message.
- * @param signal Cancels the request.
- * @returns The title, or null.
- */
 async function requestTitle(ctx: ExtensionContext, text: string, signal: AbortSignal): Promise<string | null> {
   const model = ctx.model;
   if (!model) return null;
@@ -45,7 +37,6 @@ async function requestTitle(ctx: ExtensionContext, text: string, signal: AbortSi
   return cleanTitle(messageText(reply.content));
 }
 
-/** Extension entry point. */
 export default function titles(pi: ExtensionAPI): void {
   // Decided at the first user prompt this instance sees: later prompts cannot be the session's first.
   let decided = false;

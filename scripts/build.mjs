@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-/**
- * Builds the app into out/ with esbuild's JS API:
- * - out/main/index.js       Electron main (ESM, Node platform, `electron` external)
- * - out/preload/index.cjs   sandboxed preload (CommonJS, only `electron` external)
- * - out/renderer/           renderer bundle (ESM, browser platform) plus index.html and styles.css
- * - out/pi-extensions/      pi extensions loaded with `pi -e` (ESM, Node platform, built-ins only)
- * - out/icon.png            window icon on Linux and Windows, from resources/icon/ (macOS uses the bundle's icns)
- *
- * Usage: node scripts/build.mjs [--out <dir>]. scripts/dev.mjs reuses these options in watch mode.
- */
 import * as esbuild from 'esbuild';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,16 +7,12 @@ import { errorMessage } from '../src/shared/errors.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
-/** Icon sources and the files scripts/icons.mjs renders from them. */
 export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
-/** Renderer files copied verbatim next to the bundle. */
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
-/** pi extensions in pi-extensions/, bundled to out/pi-extensions/<name>.js. */
 export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', 'web', 'titles', 'browser'];
 
 /**
- * Returns the esbuild options of the three bundles.
- * @param {string} outDir Output root.
+ * @param {string} outDir
  * @returns {{ main: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
 export function bundleOptions(outDir) {
@@ -81,18 +67,15 @@ export function bundleOptions(outDir) {
   };
 }
 
-/**
- * Copies index.html and styles.css next to a renderer bundle.
- * @param {string} dir The bundle's directory (`<out>/renderer`, or out-mock/).
- */
+/** @param {string} dir The bundle's directory (`<out>/renderer`, or out-mock/). */
 export async function copyRendererStatic(dir) {
   await mkdir(dir, { recursive: true });
   await Promise.all(RENDERER_STATIC.map((file) => copyFile(path.join(ROOT, 'src', 'renderer', file), path.join(dir, file))));
 }
 
 /**
- * Copies the window icon to `<out>/icon.png`.
- * @param {string} outDir Output root.
+ * The window icon on Linux and Windows; macOS uses the bundle's icns.
+ * @param {string} outDir
  */
 export async function copyIcon(outDir) {
   await mkdir(outDir, { recursive: true });
@@ -100,9 +83,8 @@ export async function copyIcon(outDir) {
 }
 
 /**
- * Cleans outDir and builds all bundles.
  * @param {{ outDir?: string }} [options]
- * @returns {Promise<string>} The output root.
+ * @returns {Promise<string>}
  */
 export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
   await rm(outDir, { recursive: true, force: true });

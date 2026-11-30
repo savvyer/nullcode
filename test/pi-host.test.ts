@@ -1,10 +1,3 @@
-/**
- * The real pi through nullcode's host and session service: startup and get_state, the typed
- * no-key error, crash detection, then (against a local fake OpenAI server, with a dummy key)
- * a turn that writes and edits a file, the checkpoints extension (list, old content, revert,
- * conflict), the session index, the idle policy (fake clock: stop, transparent restart, busy
- * sessions kept), incremental entries, fork/clone, restart and shutdown without orphans.
- */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -32,6 +25,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const BIN = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`);
 
 const tmp = await tempDir('nullcode-host-');
+const netLog = path.join(tmp, 'net.log');
 let project = '';
 let server: FakeServer;
 let harness: Harness;
@@ -42,7 +36,6 @@ let checkpoints: CheckpointService;
 let apiKey: string | null = null;
 let settings: AppSettingsStore;
 
-/** A manual clock for the idle policy: `advance` fires due timers. */
 const clock = {
   t: 1_000_000,
   timers: [] as Array<{ at: number; fn: () => void; cancelled: boolean }>,
@@ -72,6 +65,7 @@ before(async () => {
     fdPath: existsSync(path.join(BIN, 'fd')) ? path.join(BIN, 'fd') : null,
     binDir: existsSync(BIN) ? BIN : null,
     clock,
+    netLog,
   });
   ({ service, host, index, checkpoints, settings } = harness);
   project = path.join(tmp, 'project');
@@ -86,7 +80,6 @@ after(async () => {
   await server?.close();
 });
 
-/** Waits for a pi event of a session. */
 async function waitForEvent(sessionId: string, type: PiEvent['type'], timeoutMs = 30_000): Promise<PiEvent> {
   return (await service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === type, timeoutMs)).event;
 }
@@ -199,7 +192,6 @@ test('tool subprocesses get the bundled tools first on PATH and no ELECTRON_RUN_
   await service.close(opened.sessionId);
 });
 
-/** Runs one SCENARIO_KEYENV turn and returns the bash output and the turn's model requests. */
 async function keyEnvTurn(sessionId: string): Promise<{ output: string; requests: FakeServer['requests'] }> {
   const first = server.requests.length;
   const done = waitForEvent(sessionId, 'tool_execution_end');
@@ -542,4 +534,13 @@ test('restartAll keeps sessions and shutdown leaves no processes', async () => {
   await service.shutdown();
   assert.equal(host.processes.length, 0);
   for (const pid of current) assert.equal(alive(pid), false, `pid ${pid} gone after shutdown`);
+});
+
+// Last: every pi process of this file has exited, so the log is complete.
+test('with PI_OFFLINE, pi connects only to the model server through every scenario above', async () => {
+  const seen = [...new Set((await readFile(netLog, 'utf8')).split('\n').filter(Boolean))];
+  const { hostname, port } = new URL(server.url);
+  const model = `connect ${hostname}:${port}`;
+  assert.ok(seen.includes(model), 'the hook saw the model requests');
+  assert.deepEqual(seen.filter((line) => line !== model && line !== `lookup ${hostname}`), []);
 });

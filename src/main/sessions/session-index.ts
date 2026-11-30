@@ -18,13 +18,11 @@ import { isPathInside, pathKey } from '../fs-util.ts';
 import type { WorktreeStore } from '../worktrees.ts';
 import { parseSessionFile, readSessionText, type ParsedSession, type SessionParseState } from './parse.ts';
 
-/** A summary plus index bookkeeping. */
 export interface IndexedSession extends ParsedSession {
   /** `chat` when the cwd is inside the folderless-chats dir. */
   kind: 'project' | 'chat';
   /** Folder the session is listed under: its project for a worktree session, else the cwd. */
   project: string;
-  /** The worktree the cwd lies in, if any. */
   worktree: SessionWorktree | null;
   /** Parent session id resolved from `parentFile`. */
   parentId: string | null;
@@ -39,7 +37,6 @@ interface CacheEntry {
   state: SessionParseState | null;
 }
 
-/** Limits of the search text cache. */
 export interface SearchLimits {
   /** Characters of text read per session (default 512 Ki). */
   perSession: number;
@@ -47,7 +44,6 @@ export interface SearchLimits {
   total: number;
 }
 
-/** Session file index with change events. */
 export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   readonly #sessionsDir: string;
   /** `pathKey` of the sessions dir, for comparing parents of reported files. */
@@ -66,12 +62,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   #pending: 'all' | Map<string, string> = new Map();
   #refreshing: Promise<boolean> | null = null;
 
-  /**
-   * @param sessionsDir `<userData>/sessions`.
-   * @param chatsDir Parent dir of folderless chat folders.
-   * @param limits Search cache limits.
-   * @param worktrees Finds the worktree of a cwd (src/main/worktrees.ts); none by default.
-   */
   constructor(sessionsDir: string, chatsDir: string, limits: Partial<SearchLimits> = {}, worktrees: Pick<WorktreeStore, 'of'> = { of: () => null }) {
     super();
     this.#worktrees = worktrees;
@@ -87,10 +77,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     return this.#sorted;
   }
 
-  /**
-   * @param id Session id.
-   * @returns The session or undefined.
-   */
   get(id: string): IndexedSession | undefined {
     return this.#byId.get(id);
   }
@@ -140,7 +126,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     }
   }
 
-  /** Stops watching. */
   close(): void {
     this.#watcher?.close();
     this.#watcher = null;
@@ -148,9 +133,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   }
 
   /**
-   * Searches titles, then message text.
    * @param query Case-insensitive substring.
-   * @param limit Maximum hits.
    * @returns Hits, title matches first, then by recency.
    */
   async search(query: string, limit: number): Promise<SearchHit[]> {
@@ -180,12 +163,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     return hits;
   }
 
-  /**
-   * Plain text of a session (user and assistant text) for "@chat" attachments, capped.
-   * @param id Session id.
-   * @param maxChars Cap.
-   * @returns The text, or null when the session is unknown.
-   */
   async transcript(id: string, maxChars: number): Promise<string | null> {
     const s = this.#byId.get(id);
     return s ? readSessionText(s.file, maxChars) : null;
@@ -233,7 +210,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     return true;
   }
 
-  /** Rescans the directory: updates every listed file and forgets vanished ones. */
   async #scan(): Promise<boolean> {
     const seen = new Set<string>();
     let changed = false;
@@ -258,7 +234,6 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     return changed;
   }
 
-  /** Re-stats one file and parses what changed; a missing file is forgotten. */
   async #update(key: string, file: string): Promise<boolean> {
     const cached = this.#files.get(key);
     let info;

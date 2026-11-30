@@ -1,23 +1,13 @@
-/**
- * The app's own HTTP requests (model list, update check): one bounded GET of a JSON document,
- * without credentials, cache or redirects.
- */
-
 /** `fetch`-compatible function (Electron `net.fetch` in the app, a fake in tests). */
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface FetchJsonOptions {
   accept: string;
   headers?: Record<string, string>;
-  /** Limit of the body in bytes, checked on `content-length` before reading and on the read body. */
   maxBytes: number;
   timeoutMs?: number | undefined;
 }
 
-/**
- * GETs a URL and parses its body as JSON.
- * @throws On a network error, a non-2xx status, a body over the limit or invalid JSON.
- */
 export async function fetchJson(fetch: FetchLike, url: string, o: FetchJsonOptions): Promise<unknown> {
   const response = await fetch(url, {
     method: 'GET',

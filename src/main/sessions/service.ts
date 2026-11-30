@@ -1,9 +1,4 @@
 /**
- * Sessions on top of the pi host: which pi process runs which session, how it is launched
- * (project vs folderless chat, model, trust, codemode, keys, PATH), and the session-level
- * operations of the bridge (open, create, fork, prompt, model and effort, restart on settings or
- * key changes). Emits the bridge events of running sessions.
- *
  * One pi process per open session, without a limit on their number. A process that is not busy
  * stops after the idle timeout of the app settings (src/main/sessions/idle.ts) and is "parked": the
  * next call on its session starts pi again from the session file (or, for a session without a
@@ -43,7 +38,6 @@ import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef, type Workt
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
 import type { SessionIndex } from './session-index.ts';
 
-/** Everything the service needs from the app. */
 export interface SessionServiceDeps {
   host: PiHost;
   index: SessionIndex;
@@ -57,7 +51,6 @@ export interface SessionServiceDeps {
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
   paths: { agentDir: string; sessionsDir: string; chatsDir: string };
-  /** Session worktrees in `<userData>/worktrees`. */
   worktrees: WorktreeStore;
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
@@ -70,7 +63,6 @@ export interface SessionServiceDeps {
   clock?: Clock;
 }
 
-/** Time source of the idle policy. */
 export interface Clock {
   now(): number;
   /** Runs `fn` after `ms`; the returned function cancels it. The timer must not keep the process alive. */
@@ -92,9 +84,6 @@ const INTERNAL_COMMAND = /^nc-/;
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
-
-
-/** What the service keeps per running process. */
 interface ProcRecord {
   /** How the process was launched (the base of its restart). */
   spec: LaunchSpec;
@@ -107,14 +96,11 @@ interface ProcRecord {
 /**
  * Throws `busy` while a turn runs or a subagent works: commands that replace the session (which
  * ends its subagents) or touch its files need an idle agent.
- * @param proc The session's process.
- * @param what What needs the idle agent, for the message.
  */
 export function requireIdle(proc: PiProcess, what: string): void {
   if (proc.busy) throw new AppFailure('busy', `stop the agent${proc.streaming ? '' : '\'s subagents'} before ${what}`);
 }
 
-/** Sessions service. */
 export class SessionService extends Emitter<EventMap> {
   readonly #d: SessionServiceDeps;
   readonly #clock: Clock;
@@ -163,7 +149,6 @@ export class SessionService extends Emitter<EventMap> {
     deps.catalog.on('modelsJsonChanged', () => this.#reconfigure());
   }
 
-  /** The running process of a session, if any. */
   processOf(sessionId: string): PiProcess | undefined {
     return this.#d.host.processes.find((p) => p.sessionId === sessionId && p.phase === 'ready');
   }
@@ -175,11 +160,6 @@ export class SessionService extends Emitter<EventMap> {
     return proc;
   }
 
-  /**
-   * Run state of a session.
-   * @param sessionId Session id.
-   * @returns `stopped`, `starting`, `idle` or `streaming`.
-   */
   status(sessionId: string): SessionRunStatus {
     return this.#statusOf(sessionId, this.processOf(sessionId));
   }
@@ -190,10 +170,7 @@ export class SessionService extends Emitter<EventMap> {
     return proc.streaming ? 'streaming' : 'idle';
   }
 
-  /**
-   * Sidebar list: sessions on disk plus running sessions that have no file yet.
-   * @returns Summaries, newest first.
-   */
+  /** Sessions on disk plus running sessions that have no file yet. */
   list(): SessionSummary[] {
     const running = new Map<string, PiProcess>();
     for (const proc of this.#d.host.processes) if (proc.phase === 'ready' && proc.sessionId) running.set(proc.sessionId, proc);
@@ -232,33 +209,19 @@ export class SessionService extends Emitter<EventMap> {
     return out;
   }
 
-  /**
-   * Starts (or reuses) the process of a saved session and returns its transcript.
-   * @param sessionId Session id.
-   * @returns State and entries.
-   */
   async open(sessionId: string): Promise<OpenedSession> {
     const proc = await this.#ensure(sessionId);
     return this.#opened(proc);
   }
 
-  /**
-   * Starts a new session in a project folder.
-   * @param projectPath Absolute folder (must exist).
-   * @param model Optional model (`provider/id`) and effort; defaults from settings.
-   * @returns The new session (not on disk until the first message).
-   */
+  /** The session has no file until its first message. */
   async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
     const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
     return this.#opened(proc);
   }
 
-  /**
-   * Starts a folderless chat in a new empty folder under userData (no tools, skills or context files).
-   * @param model Optional model (`provider/id`) and effort.
-   * @returns The new session.
-   */
+  /** Starts a folderless chat in a new empty folder under userData (no tools, skills or context files). */
   async createChat(model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = path.join(this.#d.paths.chatsDir, randomUUID());
     await mkdir(cwd, { recursive: true });
@@ -266,17 +229,12 @@ export class SessionService extends Emitter<EventMap> {
     return this.#opened(proc);
   }
 
-  /**
-   * Stops a session's process.
-   * @param sessionId Session id.
-   */
   async close(sessionId: string): Promise<void> {
     this.#parked.delete(sessionId);
     const proc = this.processOf(sessionId);
     if (proc) await this.#d.host.stop(proc);
   }
 
-  /** Renames a session (pi `set_session_name`). */
   async rename(sessionId: string, name: string): Promise<void> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_session_name', { name }));
@@ -287,7 +245,6 @@ export class SessionService extends Emitter<EventMap> {
    * Deletes sessions for good: stops their pi processes (a running turn too), removes their
    * transcripts and data folders (src/shared/session-data.ts) and, for folderless chats, their
    * folder under chatsDir. Unknown ids are skipped.
-   * @param sessionIds Session ids.
    */
   async delete(sessionIds: readonly string[]): Promise<void> {
     // A restart in progress would start the sessions again after they were stopped here.
@@ -348,10 +305,7 @@ export class SessionService extends Emitter<EventMap> {
     return { file, chatDir, worktree };
   }
 
-  /**
-   * Entries of a session (all branches) and the active leaf.
-   * @param sessionId Session id.
-   */
+  /** Entries of a session (all branches) and the active leaf. */
   async entries(sessionId: string, since?: string): Promise<{ entries: SessionEntry[]; leafId: string | null }> {
     const proc = await this.#ensure(sessionId);
     return unwrap(await proc.request('get_entries', since ? { since } : {}));
@@ -359,8 +313,6 @@ export class SessionService extends Emitter<EventMap> {
 
   /**
    * "Branch from here" (src/shared/fork.ts). The process switches to the new session.
-   * @param sessionId Session id.
-   * @param entryId Clicked user or assistant message.
    * @returns The new session, the mode used and the composer prefill (fork at a user message).
    */
   async fork(sessionId: string, entryId: string): Promise<OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string }> {
@@ -378,7 +330,7 @@ export class SessionService extends Emitter<EventMap> {
       const result = unwrap(await proc.request('clone', {}));
       if (result.cancelled) throw new AppFailure('cancelled', 'an extension cancelled the clone');
     }
-    // No event announces the switch (src/main/pi/pi-rpc.md §6): read the new session id.
+    // No event announces the switch: read the new session id.
     const next = unwrap(await proc.refreshState());
     this.#forkParents.set(next.sessionId, sessionId);
     if (next.sessionId !== sessionId) {
@@ -417,14 +369,12 @@ export class SessionService extends Emitter<EventMap> {
     return unwrap(await proc.request('prompt', fields));
   }
 
-  /** Aborts the running turn. */
   async abort(sessionId: string): Promise<void> {
     const proc = this.#used(sessionId);
     if (!proc) return;
     unwrap(await proc.request('abort', {}));
   }
 
-  /** Compacts the context now. */
   async compact(sessionId: string, instructions?: string): Promise<void> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('compact', instructions ? { customInstructions: instructions } : {}));
@@ -433,8 +383,6 @@ export class SessionService extends Emitter<EventMap> {
   /**
    * Switches the model. With a key for its provider pi switches live (`set_model`); without one pi
    * refuses (`Model not found`), so the process restarts with the new `--model`, which works keyless.
-   * @param ref `provider/id`.
-   * @returns The new state.
    */
   async setModel(sessionId: string, ref: string): Promise<PiState> {
     const info = this.#d.catalog.find(ref);
@@ -451,41 +399,34 @@ export class SessionService extends Emitter<EventMap> {
     return next.state!;
   }
 
-  /** Sets the effort (pi clamps it to the model). */
+  /** pi clamps the level to the model. */
   async setEffort(sessionId: string, level: ThinkingLevel): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_thinking_level', { level }));
     return unwrap(await proc.refreshState());
   }
 
-  /** `get_state`. */
   async state(sessionId: string): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
     return unwrap(await proc.refreshState());
   }
 
-  /** `get_session_stats` (context meter). */
   async stats(sessionId: string): Promise<PiSessionStats> {
     return unwrap(await (await this.#ensure(sessionId)).request('get_session_stats', {}));
   }
 
-  /** Slash commands without nullcode's internal ones. */
   async commands(sessionId: string): Promise<PiSlashCommand[]> {
     const { commands } = unwrap(await (await this.#ensure(sessionId)).request('get_commands', {}));
     return commands.filter((c) => !INTERNAL_COMMAND.test(c.name));
   }
 
-  /** Answers an extension dialog. */
   respondUi(sessionId: string, response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
     const proc = this.#used(sessionId);
     if (!proc) throw new AppFailure('not-found', `session ${sessionId} is not running`);
     proc.respondUi(response);
   }
 
-  /**
-   * Writes pi's settings.json from the app settings (see src/main/settings.ts).
-   * @returns Whether it changed.
-   */
+  /** True when pi's settings.json changed. */
   async syncPiSettings(): Promise<boolean> {
     const bash = this.#d.platform === 'win32' ? this.#d.gitBash() : { status: 'not-needed' as const };
     const detected = bash.status === 'found' ? bash.path : null;
@@ -508,7 +449,6 @@ export class SessionService extends Emitter<EventMap> {
     );
   }
 
-  /** Stops all processes (app quit). */
   async shutdown(): Promise<void> {
     for (const rec of this.#procs.values()) rec.restartPending = false;
     this.#cancelIdleTimer?.();
@@ -546,16 +486,9 @@ export class SessionService extends Emitter<EventMap> {
     if (wait !== null) this.#cancelIdleTimer = this.#clock.setTimeout(() => void this.sweepIdle(), wait);
   }
 
-  /**
-   * The process of a session, started if needed (used by the checkpoints service).
-   * @param sessionId Session id.
-   * @returns The ready process.
-   */
   async ensure(sessionId: string): Promise<PiProcess> {
     return this.#ensure(sessionId);
   }
-
-  // ---- internals ----
 
   /**
    * Before the first prompt of a project session: moves it into a worktree of its own when
@@ -663,7 +596,6 @@ export class SessionService extends Emitter<EventMap> {
     return proc;
   }
 
-  /** The record of a process this service started. */
   #record(proc: PiProcess): ProcRecord {
     const rec = this.#procs.get(proc);
     if (!rec) throw new AppFailure('pi-exited', 'the pi process of this session has stopped');
@@ -676,7 +608,6 @@ export class SessionService extends Emitter<EventMap> {
     if (rec) rec.lastActive = this.#clock.now();
   }
 
-  /** Running processes as idle-policy candidates. */
   #candidates(): Array<{ proc: PiProcess; lastActive: number; busy: boolean }> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
@@ -793,7 +724,6 @@ export class SessionService extends Emitter<EventMap> {
     return this.#d.index.refresh(file ? [file] : undefined);
   }
 
-  /** Pushes fresh session stats (context meter) to the renderer. */
   async #pushStats(proc: PiProcess): Promise<void> {
     const result = await proc.request('get_session_stats', {});
     if (result.ok && proc.sessionId) this.emit('session.stats', { sessionId: proc.sessionId, stats: result.value });
@@ -829,7 +759,6 @@ export class SessionService extends Emitter<EventMap> {
         void this.#refreshIndex(proc);
         break;
       default:
-        // Other events are only forwarded.
         break;
     }
   }

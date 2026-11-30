@@ -1,4 +1,3 @@
-/** pi-extensions/web.ts against a local fake of Exa's MCP server. */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import assert from 'node:assert/strict';
 import http from 'node:http';

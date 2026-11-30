@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-/**
- * Fails when the Node version is not the same everywhere: `.nvmrc` (the one source), `engines.node`
- * in package.json, `node-version` in .github/workflows/build.yml, the Node running this script
- * and the Node inside Electron, which runs pi in the app: tests and CI must run the same Node as the app.
- */
+/** The Node inside Electron runs pi in the app: tests and CI must run the same Node as the app. */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

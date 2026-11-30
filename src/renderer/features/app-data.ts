@@ -1,8 +1,3 @@
-/**
- * Core feature `app-data`: app settings, key status, the model catalog and system facts, loaded
- * at startup and kept current (`catalog.updated`). Owns the UI locale's source of truth
- * (`settings.language`).
- */
 import { computed, signal } from '@preact/signals';
 import { keyOwner, PROVIDERS, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo } from '../../shared/api.ts';
 import { call, onEvent } from '../bridge.ts';

@@ -1,8 +1,3 @@
-/**
- * Core shell features: `ui-shell` (UI registries, keyboard shortcuts, toasts, the base transcript
- * items and error actions), `settings` (dialog, ⌘,), `i18n` (General section, `lang` attribute),
- * `commands` (registry and the "/" completer), `feature-manager` (Features section).
- */
 import { effect } from '@preact/signals';
 import { L, locale, T, tx } from '../i18n.ts';
 import { createRegistry, type FeatureDef } from '../kernel.ts';
@@ -17,7 +12,6 @@ import { GeneralSettings, FeaturesPanel } from '../ui/settings.ts';
 import { panelMax, settingsOpen, toast } from '../ui/state.ts';
 import { G } from './groups.ts';
 
-/** Whether a key event matches a `KeyBinding.combo`. */
 function matches(combo: string, e: KeyboardEvent): boolean {
   const mod = combo.startsWith('mod+');
   return (!mod || e.metaKey || e.ctrlKey) && e.key.toLowerCase() === (mod ? combo.slice(4) : combo);

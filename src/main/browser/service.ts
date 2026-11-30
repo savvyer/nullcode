@@ -1,8 +1,5 @@
 /**
- * The built-in browser in the main process (src/shared/browser.ts): tabs of every session as
- * `WebContentsView`s in one in-memory Electron session, the view of the shown tab placed over the
- * panel's page area, the agent's tool calls, the panel's calls, and elements the user picked.
- *
+ * Invariants:
  * - A tab not shown in the panel is not in the window; its page keeps working because its viewport
  *   is always set over CDP (src/main/browser/page.ts).
  * - Guest pages get no preload, Node or permissions, open no windows (a popup becomes a tab) and
@@ -33,7 +30,6 @@ const BROWSER_PARTITION = 'nullcode-browser';
 const DEFAULT_FILL = { width: 1280, height: 800 };
 const MAX_TABS_PER_SESSION = 20;
 
-/** Picture work of the page drivers, with Electron's nativeImage. */
 const IMAGES: Images = {
   picture(png, viewportWidth, { region, factor, frame }) {
     let img = nativeImage.createFromBuffer(png);
@@ -87,13 +83,11 @@ interface SessionTabs {
 /** A picked element until its message is sent; `facts` also describe the tab's emulation. */
 type Picked = PickedInfo & { sessionId: string; url: string };
 
-/** Events for the renderer. */
 export interface BrowserEvents {
   state: { sessionId: string; state: BrowserState; agentOpened: boolean };
   picked: { sessionId: string; element: PickedElement };
 }
 
-/** The built-in browser. */
 export class BrowserService extends Emitter<BrowserEvents> {
   readonly #window: () => BrowserWindow | null;
   readonly #sessionsDir: string;
@@ -128,8 +122,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     return ses;
   }
 
-  // ---- tabs ----
-
   #of(sessionId: string): SessionTabs {
     let s = this.#sessions.get(sessionId);
     if (!s) this.#sessions.set(sessionId, (s = { id: sessionId, tabs: [], active: null, agent: null, busy: 0, picking: false }));
@@ -156,7 +148,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
         session: this.#session,
         // A tab the agent works on is often not shown.
         backgroundThrottling: false,
-        // Electron's system dialogs: the page's own are replaced (`dialogScript`).
+        // Electron shows a page's dialogs as system windows even while CDP intercepts them, and one
+        // answered over CDP stays on screen, so they are off and the page's own are replaced (`dialogScript`).
         disableDialogs: true,
       },
     });
@@ -248,7 +241,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     return tab;
   }
 
-  /** The tab a dialog URL names, if any. */
   #dialogTab(url: string): Tab | undefined {
     let path = '';
     try {
@@ -288,8 +280,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     }
     return json(await tab.page.openDialog({ type, origin: origin === 'null' ? '' : origin.slice(0, 300), message: text(b['message']), defaultPrompt: text(b['defaultPrompt']) }));
   }
-
-  // ---- views ----
 
   #detach(tab: Tab): void {
     const host = tab.host;
@@ -345,11 +335,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     }
   }
 
-  /**
-   * The panel's page area for a session, or null when no browser page is shown.
-   * @param sessionId Session of the panel; null hides every view.
-   * @param area Page area in window coordinates; null hides every view.
-   */
+  /** A null session or area hides every view. */
   setView(sessionId: string | null, area: Rect | null): void {
     // The renderer measures CSS pixels; views are placed in window points, which differ by its zoom.
     const win = this.#window();
@@ -359,8 +345,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     if (this.#shown) this.#fill = { width: this.#shown.area.width, height: this.#shown.area.height };
     this.#layout();
   }
-
-  // ---- state ----
 
   state(sessionId: string): BrowserState {
     const s = this.#sessions.get(sessionId);
@@ -385,7 +369,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     };
   }
 
-  /** Sends a session's state once per tick. */
+  /** At most once per tick. */
   #emit(sessionId: string, agentOpened = false): void {
     const pending = this.#pendingEmit.get(sessionId);
     this.#pendingEmit.set(sessionId, (pending ?? false) || agentOpened);
@@ -397,12 +381,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     });
   }
 
-  // ---- agent ----
-
-  /**
-   * Runs a tool call of a session's agent.
-   * @returns The reply; failures become `{ ok: false }`.
-   */
+  /** Failures become `{ ok: false }`. */
   async handle(sessionId: string, request: BrowserRequest): Promise<BrowserReply> {
     const s = this.#of(sessionId);
     s.busy++;
@@ -471,8 +450,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     this.#emit(sessionId);
   }
 
-  // ---- panel ----
-
   /** A tab the user opens; it is shown, not given to the agent. */
   async openTab(sessionId: string, address: string | null): Promise<BrowserState> {
     const url = address ? this.#address(address) : null;
@@ -515,7 +492,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     return this.state(sessionId);
   }
 
-  /** Turns element picking on (for the shown tab) or off. */
+  /** On: for the shown tab only. */
   async pick(sessionId: string, on: boolean): Promise<BrowserState> {
     const s = this.#of(sessionId);
     const active = s.tabs.find((t) => t.id === s.active);
@@ -542,25 +519,20 @@ export class BrowserService extends Emitter<BrowserEvents> {
     return this.state(sessionId);
   }
 
-  /** Opens the tab's page in the system browser. */
   async openExternal(sessionId: string, tabId: string): Promise<void> {
     const url = this.#tab(sessionId, tabId).url();
     if (!isWebUrl(url)) throw new AppFailure('invalid-argument', 'the tab shows no web page');
     await shell.openExternal(url);
   }
 
-  /** Chromium's developer tools for the tab, in their own window. */
   devtools(sessionId: string, tabId: string): void {
     this.#tab(sessionId, tabId).wc.openDevTools({ mode: 'detach' });
   }
 
-  /** Deletes cookies, cache and storage of every tab, and reloads the open pages. */
   async clearData(): Promise<void> {
     await Promise.all([this.#session.clearStorageData(), this.#session.clearCache(), this.#session.clearAuthCache()]);
     for (const s of this.#sessions.values()) for (const tab of s.tabs) if (!tab.wc.isDestroyed() && tab.url() !== 'about:blank') tab.wc.reload();
   }
-
-  // ---- picked elements ----
 
   async #onPick(sessionId: string, tab: Tab, backendNodeId: number): Promise<void> {
     const { info, image, facts } = await tab.page.pickInfo(backendNodeId);
@@ -602,9 +574,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     };
   }
 
-  // ---- sessions ----
-
-  /** Closes the tabs of deleted sessions. */
   closeSessions(sessionIds: readonly string[]): void {
     for (const id of sessionIds) {
       const s = this.#sessions.get(id);
@@ -628,7 +597,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
     this.#emit(sessionId);
   }
 
-  /** Closes every tab (app quit). */
   shutdown(): void {
     this.closeSessions([...this.#sessions.keys()]);
   }

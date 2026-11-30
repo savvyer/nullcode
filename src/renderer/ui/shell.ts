@@ -1,8 +1,3 @@
-/**
- * Shell layout (owns no feature; reads every registry): sidebar with sessions by project and the
- * branch tree, top bar with the branch path and side-panel tabs, transcript, composer, right
- * panel, overlays.
- */
 import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import { Component, type ComponentType, type VNode } from 'preact';
@@ -38,7 +33,6 @@ export function itemView(it: Item): ComponentType<ItemProps> | undefined {
   return (specific ? items?.get(specific) : undefined) ?? items?.get(it.kind);
 }
 
-/** An item through its `ui.items` component, or the fallback view when none is registered. */
 export function ItemBody({ it, s }: ItemProps): VNode {
   const C = itemView(it);
   return C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
@@ -133,7 +127,6 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
 }
 
-/** Sidebar: new session (opens the empty draft), links, the session tree. */
 function Sidebar(): VNode {
   const sessions = svc('sessions');
   const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value, collapsedGroups.value) : []));
@@ -227,7 +220,6 @@ function Sidebar(): VNode {
   </aside>`;
 }
 
-/** Title: the session name, or the clickable branch path (middle collapsed beyond 4). */
 function Crumbs({ s }: ViewProps): VNode {
   const sessions = svc('sessions');
   const [full, setFull] = useState(false);
@@ -274,7 +266,6 @@ function Panel({ s }: ViewProps): VNode | null {
   </aside>`;
 }
 
-/** The whole window. */
 export function App(): VNode {
   const sessions = svc('sessions');
   if (!sessions || !reg('ui.items')) return html`<div class="p-empty">${L('Ядро не загрузилось.', 'The kernel failed to load.')}</div>`;

@@ -1,7 +1,3 @@
-/**
- * Overlays: the settings dialog (⌘,), session search (⌘K), the project trust question, the
- * confirmation of destructive actions and toasts.
- */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { ComponentChildren, VNode } from 'preact';
@@ -53,12 +49,6 @@ export function SettingsModal(): VNode | null {
   </div>`;
 }
 
-/**
- * Highlights every case-insensitive occurrence of the query.
- * @param text Text to show.
- * @param q Query.
- * @returns Text and `<mark>` nodes.
- */
 export function mark(text: string, q: string): ComponentChildren {
   const needle = q.trim().toLowerCase();
   if (!needle) return text;
@@ -151,7 +141,6 @@ export function SearchModal(): VNode | null {
   </div>`;
 }
 
-/** A project waiting for the trust decision. */
 export const trustAsk = signal<ProjectInfo | null>(null);
 
 export function TrustModal(): VNode | null {
@@ -181,7 +170,6 @@ export function TrustModal(): VNode | null {
   </div>`;
 }
 
-/** A destructive action waiting for confirmation. */
 export const confirmAsk = signal<{ title: string; text: string; ok: string; run: () => Promise<unknown> } | null>(null);
 
 export function ConfirmModal(): VNode | null {

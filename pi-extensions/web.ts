@@ -1,6 +1,6 @@
 /**
- * nullcode web: a pi extension with the tools `web_search` and `web_fetch`, both answered by Exa's
- * public MCP server (`web_search_exa`, `web_fetch_exa`; no key, Exa's free rate limit).
+ * The tools `web_search` and `web_fetch`, both answered by Exa's public MCP server
+ * (`web_search_exa`, `web_fetch_exa`; no key, Exa's free rate limit).
  *
  * - Registers nothing unless the app set `NULLCODE_WEB=1` (Agent setting `webTools`), so
  *   subagents, which always load it, follow the setting too.
@@ -22,7 +22,6 @@ import { WEB_ENV, wrapUntrusted } from '../src/shared/web.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
 const TIMEOUT_MS = 30_000;
-/** Largest response body read; the request is cancelled past it. */
 export const MAX_BODY_BYTES = 2_000_000;
 /** Largest text handed to the model per call. */
 export const MAX_OUTPUT_CHARS = 100_000;
@@ -79,10 +78,6 @@ function isLocalIPv6(host: string): boolean {
   return host.startsWith('::') || /^(f[cd]|fe[89ab]|ff|64:ff9b:|2002:)/.test(host);
 }
 
-/**
- * Checks a URL the model wants read.
- * @returns The normalized URL.
- */
 export function checkUrl(raw: string): string {
   let url: URL;
   try {
@@ -96,7 +91,6 @@ export function checkUrl(raw: string): string {
   return url.href;
 }
 
-/** Reads a body up to `MAX_BODY_BYTES`. */
 async function readCapped(res: Response): Promise<string> {
   if (!res.body) return '';
   const reader = res.body.getReader();
@@ -115,7 +109,6 @@ async function readCapped(res: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** The JSON-RPC message of an SSE or JSON body. */
 function parseRpcBody(body: string, contentType: string): unknown {
   let json = body;
   if (contentType.includes('text/event-stream')) {
@@ -143,10 +136,8 @@ function resultText(message: unknown): string {
 }
 
 /**
- * Calls one of Exa's MCP tools.
  * @param endpoint `EXA_ENDPOINT` (tests pass a local server).
  * @param timeoutMs Per request, on top of the turn's abort signal.
- * @param signal The turn's abort signal.
  */
 async function callExa(endpoint: string, timeoutMs: number, tool: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -177,10 +168,6 @@ function result(text: string): AgentToolResult<undefined> {
 // Arguments of calls from codemode scripts may not have passed pi's schema check.
 const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
 
-/**
- * The extension.
- * @param options `endpoint`: Exa's URL; `enabled`: whether to register the tools; `timeoutMs`: per request (default 30 s).
- */
 export function createWeb(options: { endpoint: string; enabled: boolean; timeoutMs?: number }) {
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   return function web(pi: ExtensionAPI): void {
@@ -216,5 +203,4 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
   };
 }
 
-/** Extension entry point. */
 export default createWeb({ endpoint: EXA_ENDPOINT, enabled: process.env[WEB_ENV] === '1' });

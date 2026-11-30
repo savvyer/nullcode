@@ -1,5 +1,3 @@
-/** Web tools of pi-extensions/web.ts: names for the launcher, and the wrapper format for the extension and the renderer. */
-
 /** Environment variable that turns the web tools on (`1`); set by the app from the Agent setting `webTools`. */
 export const WEB_ENV = 'NULLCODE_WEB';
 export const WEB_TOOLS = ['web_search', 'web_fetch'] as const;

@@ -1,10 +1,8 @@
 /**
- * Bridge call handlers. Each handler pairs a `Check` for its untrusted argument with the code that
- * runs on the validated value; `dispatch` always validates before running, and turns `AppFailure`
- * into a typed `Result` (unexpected exceptions become `internal`). Handlers only validate and call
- * the services: what a settings, key or trust change needs (pi restarts, settings sync) follows
- * from the stores' change events in `SessionService`. Electron-only actions (dialogs, revealing a
- * folder) are injected, so this module has no `electron` import.
+ * `dispatch` always validates the untrusted argument before a handler runs. Handlers only validate
+ * and call the services: what a settings, key or trust change needs (pi restarts, settings sync)
+ * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
+ * revealing a folder) are injected, so this module has no `electron` import.
  */
 import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
@@ -24,11 +22,9 @@ import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
 import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
-/** Services and host actions the handlers use. */
 export interface ApiDeps {
   sessions: SessionService;
   index: SessionIndex;
-  /** Session worktrees (maps their sessions to projects). */
   worktrees: WorktreeStore;
   settings: AppSettingsStore;
   secrets: SecretStore;
@@ -39,22 +35,18 @@ export interface ApiDeps {
   /** `<userData>/sessions` (src/shared/session-data.ts). */
   sessionsDir: string;
   systemInfo: () => SystemInfo;
-  /** src/main/updates.ts `checkForUpdate` with this app's version and platform. */
   checkForUpdate: () => Promise<UpdateCheck>;
-  /** System folder dialog; null when cancelled. */
+  /** null when cancelled. */
   pickFolder: () => Promise<string | null>;
-  /** System file dialog; [] when cancelled. */
+  /** [] when cancelled. */
   pickFiles: () => Promise<string[]>;
   revealDataFolder: () => Promise<void>;
-  /** Opens a URL in the default browser (called only with an `EXTERNAL_URLS` entry). */
+  /** Called only with an `EXTERNAL_URLS` entry. */
   openExternal: (url: string) => Promise<void>;
-  /** Writes the system clipboard. */
   writeClipboard: (text: string) => Promise<void>;
-  /** The built-in browser (src/main/browser/service.ts). */
   browser: BrowserApi;
 }
 
-/** What the bridge calls of the built-in browser. */
 export interface BrowserApi {
   state(sessionId: string): BrowserState;
   openTab(sessionId: string, url: string | null): Promise<BrowserState>;
@@ -74,13 +66,11 @@ export interface BrowserApi {
   closeSessions(sessionIds: readonly string[]): void;
 }
 
-/** One bridge call: the argument check and the code that runs on the checked value. */
 export interface Handler<R> {
   check: Check<unknown>;
   run(arg: never): Promise<R>;
 }
 
-/** Every handler, by call name. */
 export type Handlers = { [K in CallName]: Handler<CallResult<K>> };
 
 /** Pairs a check with its handler, typing `run`'s argument from the check. */
@@ -115,11 +105,6 @@ const tab = obj({ sessionId, tabId });
 const modelChoice = { model: optional(modelRef), effort: optional(thinkingLevel) };
 const agentPatch = patchOf(AGENT_FIELDS);
 
-/**
- * Creates every handler.
- * @param d Dependencies.
- * @returns Handlers by call name.
- */
 export function createHandlers(d: ApiDeps): Handlers {
   const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
   /** A project folder the user picked or that has sessions. */
@@ -294,11 +279,6 @@ export function createHandlers(d: ApiDeps): Handlers {
   };
 }
 
-/**
- * Runs code and converts failures to a `Result`.
- * @param run The work.
- * @returns `ok(value)` or a typed failure (`internal` for unexpected exceptions, which are logged).
- */
 export async function toResult<T>(run: () => Promise<T>): Promise<Result<T>> {
   try {
     return ok(await run());
@@ -309,12 +289,6 @@ export async function toResult<T>(run: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-/**
- * Validates a raw IPC argument and runs a handler on it.
- * @param handler One of `createHandlers`.
- * @param arg The raw IPC argument.
- * @returns `ok(value)` or a typed failure.
- */
 export function dispatch<T>(handler: Handler<T>, arg: unknown): Promise<Result<T>> {
   return toResult(() => handler.run(handler.check(arg, 'arg') as never));
 }

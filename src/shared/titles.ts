@@ -1,9 +1,3 @@
-/**
- * Session titles of pi-extensions/titles.ts: the request the extension sends to the session's model
- * after the first user message, and how its reply becomes a title. Like other harnesses (OpenCode's
- * `title` agent, Claude Code's session titles), the title names the task in a few words, in the
- * language of the message.
- */
 import { typedText } from './attachment-blocks.ts';
 
 /** System prompt of the title request; the test model server recognises the request by it. */
@@ -17,25 +11,12 @@ export const TITLE_SYSTEM_PROMPT = [
 
 /** Longest part of the first message the request carries: the opening names the task. */
 export const TITLE_INPUT_MAX = 1500;
-/** Longest generated title kept; longer replies are cut at a word. */
 export const GENERATED_TITLE_MAX = 60;
 
-/**
- * The user's typed text of a prompt (`typedText`), cut to `TITLE_INPUT_MAX`.
- * @param prompt The prompt as pi received it.
- * @returns The text; empty when the message is only attachments.
- */
 export function titleInput(prompt: string): string {
   return typedText(prompt).slice(0, TITLE_INPUT_MAX);
 }
 
-/**
- * The title in a model reply: the first non-empty line, without thinking (closed or cut off), a
- * `Title:` label, emphasis or code ticks and quotes around the whole title, or a final period;
- * whitespace collapsed, cut at a word.
- * @param reply The reply text.
- * @returns The title, or null when nothing usable is left.
- */
 export function cleanTitle(reply: string): string | null {
   const line = reply.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim().split('\n')[0] ?? '';
   let title = line

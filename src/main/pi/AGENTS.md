@@ -1,4 +1,22 @@
 # pi integration
 
-- Read [pi-rpc.md](pi-rpc.md) before changing how nullcode drives pi, and keep it current.
-- pi is the engine: never reimplement what pi does; extend it with pi extensions (`pi-extensions/`).
+- Extend pi with extensions (`pi-extensions/`); never reimplement what it does.
+- The reference is pi's own docs in `node_modules/@earendil-works/pi-coding-agent/docs/`. They change with pi's version, so nothing they state is repeated here.
+- Below is what they omit and more than one place in the code depends on, checked on pi 1.6.0 (test/pi*.test.ts). The reason for one place is a comment at that place.
+- On a pi update re-check the list below and the comments that name a pi version (`grep -rn "pi 1\." src pi-extensions`). A network connection to anything but the model server fails test/pi-host.test.ts.
+
+## What pi's docs omit
+
+- There is no cwd flag. A new session takes the process cwd; a resumed one runs in the cwd of its file header, which cannot change once the file exists. The file is written only after the first user or assistant message; until then `get_state.sessionFile` names the future path.
+- pi reports realpaths (its cwd is `process.cwd()`: `/private/var/…` for `/var/…` on macOS) in `get_state`, session headers and tool paths: keep userData, project folders and worktrees as realpaths.
+- RPC has no trust prompt: without `--approve` a project's `.pi/` resources are silently ignored.
+- Tool subprocesses inherit pi's environment at spawn, so keys leave `process.env` once pi runs (pi-extensions/runtime-env.ts).
+- pi re-imports extensions for every runtime it builds (`new_session`, `switch_session`, `fork`, `clone`): state that must live as long as the process goes on `globalThis`.
+- No event announces that those four commands replaced the session: call `get_state` after each.
+- settings.json and models.json are read only when a runtime is created (startup and those four commands). `set_steering_mode`, `set_follow_up_mode`, `set_auto_compaction` and `set_auto_retry` write the global settings.json themselves, merging keys.
+- `message_update` carries deltas only, and a block's `*_end` may arrive after later blocks started: key blocks by `contentIndex`.
+- A `prompt` answered `success: false` emits no events. Without a key that answer starts with `No API key found for`; a key added later needs a new process.
+- An unknown `/command` sent with `prompt` is not an error: the model gets it as text. Extension commands therefore register unconditionally; only tools depend on settings.
+- Extension commands run while a turn streams, and a handler's `ctx.ui.notify` line is written before the `handled` response line. nullcode's request/reply channel to its extensions rests on this (src/shared/extension-rpc.ts).
+- `fork` and `clone` copy the session name.
+- Built-in models cannot be removed through models.json: filter in the UI.

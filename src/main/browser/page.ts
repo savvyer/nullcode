@@ -30,12 +30,10 @@ import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.
 /** Picture work the driver leaves to its owner (Electron's nativeImage in the app). */
 export interface Images {
   /**
-   * Makes a picture from a viewport capture in one decode and one encode; returns the capture
-   * itself when there is nothing to do.
-   * @param png The whole viewport at device resolution.
-   * @param viewportWidth The viewport's width in CSS pixels (the capture's scale follows from it).
-   * @param options `region`: the part to keep (viewport CSS pixels; default all); `factor`: image
-   *   pixels per CSS pixel of the result; `frame`: a frame to draw (`drawFrame`, picture.ts; image pixels of the result).
+   * One decode and one encode; returns the capture itself when there is nothing to do. `png` is
+   * the whole viewport at device resolution (its scale follows from `viewportWidth`, CSS pixels),
+   * `region` is in viewport CSS pixels, `factor` is image pixels per CSS pixel of the result, and
+   * `frame` (`drawFrame`, picture.ts) is in image pixels of the result.
    */
   picture(png: Buffer, viewportWidth: number, options: { region?: Rect; factor: number; frame?: Rect }): Buffer;
 }
@@ -46,7 +44,6 @@ interface LayoutMetrics {
   cssContentSize: { width: number; height: number };
 }
 
-/** Sends CDP commands. */
 export interface Cdp {
   send<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
 }
@@ -65,10 +62,8 @@ const SETTLE_MS = 300;
 const MAX_SHOT_HEIGHT = 10_000;
 const STATIC_TYPES = new Set(['Image', 'Font', 'Stylesheet', 'Script', 'Media', 'Manifest', 'TextTrack']);
 
-/** A console message or page error. */
 interface ConsoleEntry { level: 'log' | 'info' | 'warning' | 'error' | 'debug'; text: string }
 
-/** A request of the page. */
 interface RequestEntry {
   id: string;
   requestId: string;
@@ -88,7 +83,6 @@ interface RequestEntry {
 interface RemoteObject { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string }
 interface ExceptionDetails { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number }
 
-/** Data of a picked element (`pickInfo`). */
 export interface ElementInfo {
   label: string;
   selector: string;
@@ -102,7 +96,6 @@ export interface ElementInfo {
   source: string | null;
 }
 
-/** A picked element: what the page says about it, its picture and where it sits. */
 export interface PickedInfo {
   info: ElementInfo;
   /** PNG of the whole viewport with the element framed, or null when it could not be taken. */
@@ -173,7 +166,6 @@ function headers(value: unknown): Record<string, string> {
   return out;
 }
 
-/** A page driven over CDP. */
 export class PageDriver {
   readonly #cdp: Cdp;
   /** Input coordinates are CSS pixels times this (the emulation scale). */
@@ -255,9 +247,6 @@ export class PageDriver {
     this.#mainFrameId = tree.frameTree.frame.id;
   }
 
-  // ---- events ----
-
-  /** Feeds one CDP event. */
   onEvent(method: string, params: Record<string, unknown>): void {
     switch (method) {
       case 'Page.loadEventFired':
@@ -377,10 +366,7 @@ export class PageDriver {
     return { promise, cancel: () => { clearTimeout(timer); this.#loadWaiters.delete(wake); } };
   }
 
-  // ---- navigation ----
-
   /**
-   * Navigates and waits for the load.
    * @param target A URL (checked by the caller), or `back`, `forward`, `reload`.
    * @returns A note when the page did not finish loading in time.
    */
@@ -405,16 +391,12 @@ export class PageDriver {
     return (await load.promise) ? '' : `The page is still loading after ${LOAD_TIMEOUT_MS / 1000} s.`;
   }
 
-  /** The HTTP status of the main document, when known. */
   documentStatus(): number | null {
     let status: number | null = null;
     for (const r of this.#requests.values()) if (r.type === 'Document' && r.frameId === this.#mainFrameId) status = r.status;
     return status;
   }
 
-  // ---- reading ----
-
-  /** `browser_snapshot`. */
   async snapshot(): Promise<string> {
     // A page that waits for a dialog cannot answer.
     this.#noDialog();
@@ -460,7 +442,6 @@ export class PageDriver {
     return lines.join('\n');
   }
 
-  /** `browser_evaluate`. */
   async evaluate(expression: string): Promise<string> {
     this.#noDialog();
     const r = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: LOAD_TIMEOUT_MS }));
@@ -471,9 +452,6 @@ export class PageDriver {
     return clip(text, MAX_EVAL_CHARS);
   }
 
-  // ---- actions ----
-
-  /** Throws while a dialog blocks the page. */
   #noDialog(): void {
     if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog; answer it with browser_dialog first. Its message:${fromPage(this.#dialog.message)}`);
   }
@@ -506,7 +484,6 @@ export class PageDriver {
     return '';
   }
 
-  /** Resolves a ref to a remote object id. */
   async #object(ref: string, scroll = false): Promise<{ backendNodeId: number; objectId: string }> {
     const backendNodeId = parseRef(ref);
     let objectId: string | undefined;
@@ -520,7 +497,7 @@ export class PageDriver {
     return { backendNodeId, objectId };
   }
 
-  /** Calls a function on an element (`this`) and returns its value. */
+  /** `this` in `fn` is the element. */
   async #call<T>(objectId: string, fn: string, args: unknown[] = []): Promise<T> {
     const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
     if (r.exceptionDetails) throw new Error(`the page reported:${fromPage(clip(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error', MAX_ENTRY_CHARS))}`);
@@ -592,7 +569,6 @@ export class PageDriver {
     return { note, result };
   }
 
-  /** `browser_type`. */
   async type(ref: string, text: string, clear: boolean, submit: boolean): Promise<string> {
     return this.#settle(await this.#type(ref, text, clear, submit));
   }
@@ -646,7 +622,6 @@ export class PageDriver {
     return notes.filter(Boolean).join('\n');
   }
 
-  /** `browser_select`. */
   async select(ref: string, values: string[]): Promise<string> {
     this.#noDialog();
     const { objectId } = await this.#object(ref);
@@ -671,7 +646,6 @@ export class PageDriver {
     await this.#cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 
-  /** `browser_press`. */
   async press(combo: string): Promise<string> {
     this.#noDialog();
     return this.#settle(await this.#raceDialog(this.#key(combo)));
@@ -708,7 +682,6 @@ export class PageDriver {
     this.#answer = null;
   }
 
-  /** `browser_wait`. */
   async wait(options: { text?: string; gone?: string; timeoutMs: number }): Promise<string> {
     const until = Date.now() + options.timeoutMs;
     const goneRef = options.gone && isRef(options.gone) ? options.gone : null;
@@ -731,7 +704,6 @@ export class PageDriver {
     }
   }
 
-  /** `browser_screenshot`: the image and its type. */
   async screenshot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
     this.#noDialog();
     if (options.fullPage && !options.ref) {
@@ -746,7 +718,6 @@ export class PageDriver {
     // Taken with the metrics, so it shows the page as they describe it.
     const [metrics, box, png] = await Promise.all([this.#metrics(), target ? this.#box(target.backendNodeId) : null, this.#capture()]);
     const vv = metrics.cssVisualViewport;
-    // CSS pixels: device pixels would make phone pictures three times as large.
     const crop: { region?: Rect; factor: number } = { factor: 1 };
     let note = '';
     if (target) {
@@ -758,11 +729,7 @@ export class PageDriver {
     return { data: this.#images.picture(png, vv.clientWidth, crop), mimeType: 'image/png', note };
   }
 
-  // ---- emulation ----
-
   /**
-   * Applies an emulation.
-   * @param e The emulation.
    * @param fill The view size for `responsive` (the panel, or a default while not shown).
    * @param scale How much the view shrinks an emulated viewport (`fitDevice`).
    */
@@ -784,9 +751,6 @@ export class PageDriver {
     ]);
   }
 
-  // ---- mocks ----
-
-  /** Replaces the mock rules and turns request interception on or off. */
   async setMocks(rules: MockRule[]): Promise<void> {
     this.#mocks = rules;
     this.#mockPatterns = rules.map((r) => urlPattern(r.pattern));
@@ -808,9 +772,6 @@ export class PageDriver {
     await this.#cdp.send('Fetch.fulfillRequest', { requestId, responseCode: rule.status, responseHeaders, body: Buffer.from(rule.body).toString('base64') });
   }
 
-  // ---- picking ----
-
-  /** Turns element picking on or off (Chromium's inspector highlight). */
   async setPicking(on: boolean): Promise<void> {
     if (on === this.#picking) return;
     this.#picking = on;
@@ -837,7 +798,6 @@ export class PageDriver {
       this.#metrics(),
       this.#dpr(),
       this.#box(backendNodeId),
-      // Taken with the rest, so it shows the page as the metrics describe it.
       this.#capture().catch(() => null),
     ]);
     const vv = metrics.cssVisualViewport;

@@ -1,4 +1,3 @@
-/** "@" listing with the bundled fd, attachments and prompt assembly, argument validation. */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';

@@ -1,19 +1,11 @@
 /**
  * End-to-end mode (`NULLCODE_E2E=<scenario>`, run by scripts/e2e.ts): drives the real window the
- * way a user does (typing into the composer, clicking buttons; the copy button gets a real mouse
- * click through `sendInputEvent`), with the real backend and real pi processes, and checks what
- * the UI shows and what happened on disk and in the clipboard. Prints one `e2e: ok` or
+ * way a user does, with the real backend and real pi processes. Prints one `e2e: ok` or
  * `e2e: FAIL` line; index.ts exits 0 or 1.
  *
- * Scenarios:
- * Both start with an empty "Just chat" and put the draft in the project through "Another folder…".
- * - `keyless`: no key. New session opens an empty "Just chat", a prompt shows the
- *   first-run key card, settings (keys, the idle setting, theme and language switches), the changes panel,
- *   search, the title shows only the breadcrumb.
+ * - `keyless`: no key.
  * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
- *   catalog cache). A real pi turn with write and edit tool calls, tool cards, the file on disk,
- *   the unread dot, the context meter, copy, the changes panel and revert from the checkpoint, branching (clone and
- *   fork with prefill), search, the group + button, rename and delete from the menus.
+ *   catalog cache).
  * - `real`: the user's `OPENCODE_API_KEY` and the default model; one short real turn.
  *
  * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; the folder dialog
@@ -27,19 +19,15 @@ import { PAGE_BG } from '../shared/api.ts';
 /** `#rrggbb` as getComputedStyle reports it. */
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
-/** Scenarios of the e2e mode. */
 export type E2eScenario = 'keyless' | 'turn' | 'real';
 
 /** Whole-run limit of the e2e mode. */
 export const E2E_TIMEOUT_MS = 180_000;
 
-/** What the run needs besides the window. */
 export interface E2eOptions {
   scenario: E2eScenario;
-  /** Project folder (absolute). */
   project: string;
   clipboard: { read(): Promise<string>; write(text: string): Promise<void> };
-  /** Progress output. */
   log(line: string): void;
 }
 
@@ -83,15 +71,8 @@ async function send(value) {
 }
 `;
 
-/** A failed check with the step it belongs to. */
 class StepError extends Error {}
 
-/**
- * Runs a scenario against the live window.
- * @param contents The main window's web contents (after the renderer ready signal).
- * @param options Scenario, project and clipboard.
- * @returns A one-line summary; rejects with the failed step.
- */
 export async function runE2e(contents: WebContents, options: E2eOptions): Promise<string> {
   const done: string[] = [];
   const page = async <T>(name: string, body: string): Promise<T> => {
@@ -110,7 +91,6 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     done.push(name);
     options.log(`e2e: ✓ ${name}`);
   };
-  /** A trusted mouse click at the centre of the element the page expression returns. */
   /** The centre of the element a page expression returns, after checking nothing covers it. */
   const LOCATE = (element: string) => `
       const el = ${element};

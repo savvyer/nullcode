@@ -1,14 +1,3 @@
-/**
- * The kernel, the only renderer code that is not a feature.
- *
- * - `createRegistry`: a keyed signal map; `register` returns its own undo.
- * - `Context`: services (a registry), events, and waterfall hooks. Their names and payloads are
- *   typed by `ServiceMap`, `KernelEventMap` and `HookMap`, which src/renderer/types.ts extends
- *   through declaration merging.
- * - `createHost`: loads feature definitions in order through a scoped context that records every
- *   registration, and unloads a feature (in reverse order) when it or one of its dependencies is
- *   switched off. Toggles persist in localStorage.
- */
 import { batch, signal, type Signal } from '@preact/signals';
 import { Emitter } from '../shared/emitter.ts';
 import { errorMessage } from '../shared/errors.ts';
@@ -22,33 +11,20 @@ export interface KernelEventMap {}
 /** Waterfall hooks by name: the value passed down the chain and the result (declaration-merged). */
 export interface HookMap {}
 
-/** A service name. */
 export type ServiceName = keyof ServiceMap & string;
-/** Names of the services that are registries. */
 export type RegistryName = { [K in ServiceName]: ServiceMap[K] extends Registry<unknown> ? K : never }[ServiceName];
-/** Entry type of a registry service. */
 export type RegistryValue<R extends RegistryName> = ServiceMap[R] extends Registry<infer V> ? V : never;
 type HookValue<K extends keyof HookMap> = HookMap[K] extends { value: infer V } ? V : never;
 type HookResult<K extends keyof HookMap> = HookMap[K] extends { result: infer R } ? R : never;
 
-/** A keyed signal map whose entries are added and removed by features. */
 export interface Registry<V> {
   entries: Signal<Map<string, V>>;
-  /**
-   * Adds an entry.
-   * @param key Unique key.
-   * @param value Entry.
-   * @returns Undo: removes this entry (no-op if it was replaced).
-   */
+  /** Returns its undo: removes this entry (no-op if it was replaced). */
   register(key: string, value: V): () => void;
   get(key: string): V | undefined;
   list(): Array<[string, V]>;
 }
 
-/**
- * Creates a registry.
- * @returns An empty registry.
- */
 export function createRegistry<V>(): Registry<V> {
   const map = signal(new Map<string, V>());
   return {
@@ -72,13 +48,11 @@ export function createRegistry<V>(): Registry<V> {
 
 type HookFn = (value: never, next: (value: never) => unknown) => unknown;
 
-/** Services, events and waterfall hooks shared by all features. */
 export class Context {
   readonly services = createRegistry<unknown>();
   readonly #events = new Emitter<KernelEventMap>();
   readonly #hooks = new Map<string, Array<{ fn: HookFn; order: number }>>();
 
-  /** Registers a service; returns its undo. */
   provide<K extends ServiceName>(name: K, impl: ServiceMap[K]): () => void {
     return this.services.register(name, impl);
   }
@@ -87,14 +61,12 @@ export class Context {
     return this.services.get(name) as ServiceMap[K] | undefined;
   }
 
-  /** A service that must exist; throws otherwise. */
   need<K extends ServiceName>(name: K): ServiceMap[K] {
     const s = this.get(name);
     if (s === undefined) throw new Error(L(`нет сервиса «${name}»`, `missing service "${name}"`));
     return s;
   }
 
-  /** Subscribes to an event; returns the unsubscribe. */
   on<K extends keyof KernelEventMap>(event: K, fn: (payload: KernelEventMap[K]) => void): () => void {
     return this.#events.on(event, fn);
   }
@@ -106,7 +78,6 @@ export class Context {
   /**
    * Adds a waterfall hook: `fn(value, next)` must call `next(value)` to delegate; returning
    * without it short-circuits the chain.
-   * @returns Undo.
    */
   hook<K extends keyof HookMap & string>(name: K, fn: (value: HookValue<K>, next: (value: HookValue<K>) => HookResult<K>) => HookResult<K>, order = 0): () => void {
     const entry = { fn: fn as unknown as HookFn, order };
@@ -141,7 +112,6 @@ export interface FeatureContext {
   waterfall: Context['waterfall'];
 }
 
-/** A feature definition. */
 export interface FeatureDef {
   id: string;
   name: Tx;
@@ -156,7 +126,6 @@ export interface FeatureDef {
   apply(ctx: FeatureContext): void;
 }
 
-/** Load state of one feature. */
 export type FeatureState =
   | { status: 'on'; regs: RegLabel[] }
   | { status: 'off' }
@@ -180,7 +149,6 @@ function scoped(root: Context, record: (label: RegLabel | null, dispose: () => v
   };
 }
 
-/** The running feature host. */
 export interface Host {
   defs: FeatureDef[];
   state: Signal<Record<string, FeatureState>>;
@@ -191,13 +159,7 @@ export interface Host {
   name(id: string): string;
 }
 
-/**
- * Creates the feature host.
- * @param root Shared context.
- * @param defs Features in load order (dependencies first).
- * @param storeKey localStorage key of the toggles.
- * @returns The host; call `start()` to load.
- */
+/** `defs` in load order (dependencies first); call `start()` on the result to load them. */
 export function createHost(root: Context, defs: FeatureDef[], storeKey: string): Host {
   const byId = new Map<string, FeatureDef>();
   for (const d of defs) {

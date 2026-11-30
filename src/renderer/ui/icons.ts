@@ -1,13 +1,9 @@
-/**
- * Stroke icons (24×24 paths) and the `I` component that draws them.
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 
 const circ = (cx: number, cy: number, r: number) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const rect = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}z`;
 
-/** Icon paths by name. */
 export const IC = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   plus: 'M12 5v14M5 12h14',
@@ -51,11 +47,6 @@ export const IC = {
   puzzle: 'M10 4h4v3a2 2 0 1 0 4 0V6h2v5h-3a2 2 0 1 0 0 4h3v5h-5v-3a2 2 0 1 0-4 0v3H6v-5h3a2 2 0 1 0 0-4H6V6h4z',
 } as const;
 
-/**
- * An icon.
- * @param props `d`: path data; `cls`: extra classes.
- * @returns The SVG node.
- */
 export function I({ d, cls = '' }: { d: string; cls?: string }): VNode {
   return html`<svg class=${'ic ' + cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
 }

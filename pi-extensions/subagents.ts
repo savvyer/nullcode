@@ -1,6 +1,5 @@
 /**
- * nullcode subagents: a pi extension with the tools `subagent`, `subagent_send` and
- * `subagent_stop`. A subagent is a pi `AgentSession` created in this pi process (pi's SDK
+ * The tools `subagent`, `subagent_send` and `subagent_stop`. A subagent is a pi `AgentSession` created in this pi process (pi's SDK
  * `createAgentSession`) with a fresh context: it sees only the prompt it was given, and only its
  * final reply goes back. Protocol with the main process: src/shared/subagents.ts.
  *
@@ -72,7 +71,6 @@ const SNAPSHOT_INTERVAL_MS = 150;
 /** Custom entry in a subagent's session file with its call options. */
 const CONFIG_ENTRY = 'nc-subagent';
 
-/** pi's `AgentSession`, as far as this extension uses it. */
 type ChildSession = Awaited<ReturnType<typeof createAgentSession>>['session'];
 
 /** What a subagent was started with; stored in its file, so it can be continued later. */
@@ -110,7 +108,6 @@ interface Child {
   session: ChildSession | null;
   /** Its file, already read while finding it, for the next session to start from. */
   loaded: SessionManager | null;
-  /** Opening the session, while that is in progress. */
   opening: Promise<ChildSession> | null;
   unsubscribe: (() => void) | null;
   /** Assistant turns of the current run (for `maxTurns`). */
@@ -142,11 +139,6 @@ function running(): number {
   return n;
 }
 
-
-/**
- * What a subagent gets from its caller.
- * @param rootId The caller's top-level session (`rootOf`).
- */
 function envOf(ctx: ExtensionContext, rootId: string): ChildEnv {
   return { cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registry: ctx.modelRegistry, rootId };
 }
@@ -162,7 +154,6 @@ function publish(child: Child, now = false): void {
   publishNotify?.(eventMessage(SUBAGENT_CHANNEL, child.snapshot));
 }
 
-/** Text of the last assistant message, clipped to what the caller gets. */
 function lastAssistantText(messages: readonly unknown[]): string {
   const last = messages.findLast((m) => (m as { role: string }).role === 'assistant') as { content?: unknown } | undefined;
   const text = messageText(last?.content);
@@ -183,7 +174,6 @@ function resultText(child: Child): string {
   return `${head}\n${body}${where}\n</subagent_result>`;
 }
 
-/** Adds an assistant message's usage to a snapshot. */
 function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
   if (!usage) return;
   s.usage.input += usage.input;
@@ -193,7 +183,6 @@ function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
   s.usage.cost += usage.cost.total;
 }
 
-/** A subagent record; its snapshot follows from its options. */
 function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<SubagentSnapshot, 'file' | 'status' | 'background' | 'startedAt'>): Child {
   const snapshot: SubagentSnapshot = {
     id,
@@ -214,7 +203,6 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
   return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, runTurns: 0, lastText: '', timer: null };
 }
 
-/** Folds a session event into the snapshot. */
 function onChildEvent(child: Child, event: { type: string; [key: string]: unknown }): void {
   const s = child.snapshot;
   switch (event.type) {
@@ -246,7 +234,6 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
 }
 
 /**
- * Creates the pi session of a subagent from its options.
  * @param id The subagent's id (nested subagents name it as their parent).
  * @param sessionManager A new session in the subagents folder, or its file opened again.
  */
@@ -267,6 +254,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   ];
   if (config.tools.includes('codemode')) factories.push(createCodemodeExtension());
   const cwd = config.worktree ?? env.cwd;
+  // `projectTrusted` defaults to true: without it a child loads `.pi/` resources of a project the user declined.
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: env.trusted });
   const branch = branchOf(config);
   const prompts = [CHILD_PROMPT, branch && `You work in your own git worktree, on the branch ${branch}. Commit your work there before your final reply; your caller merges it.`, config.systemPrompt].filter((p): p is string => !!p);
@@ -301,7 +289,6 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   return session;
 }
 
-/** Connects a live session to its subagent record; `release` undoes it. */
 function attach(child: Child, session: ChildSession): ChildSession {
   child.session = session;
   child.unsubscribe = session.subscribe((event) => onChildEvent(child, event as unknown as { type: string }));
@@ -316,7 +303,6 @@ function release(child: Child): void {
   child.session = null;
 }
 
-/** Makes sure a subagent has a live pi session, opening its file again after an earlier run. */
 function ensureSession(child: Child): Promise<ChildSession> {
   if (child.session) return Promise.resolve(child.session);
   if (child.opening) return child.opening;
@@ -399,7 +385,6 @@ async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   if (wake && parent.snapshot.status !== 'stopped') continueRun(parent, resultText(child));
 }
 
-/** Marks a subagent's run stopped and reports it at once. */
 function markStopped(child: Child): void {
   const s = child.snapshot;
   s.status = 'stopped';
@@ -418,12 +403,6 @@ async function stopChild(child: Child): Promise<void> {
   if (child.snapshot.background) void notifyOwner(child, false);
 }
 
-/**
- * Reads a subagent from its session file into memory.
- * @param dir Subagents folder of the session tree it belongs to.
- * @param file Where it is, when known; otherwise it is found by id in `dir`.
- * @returns The subagent, or null when there is no readable file with its options.
- */
 function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
   const found = file ?? SessionManager.findById(env.cwd, id, dir);
   if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
@@ -471,12 +450,7 @@ function fileOf(id: string, ctx: ExtensionContext): string | undefined {
   return undefined;
 }
 
-/**
- * Writes to a subagent: into its running turn, or as a new run of a finished or stopped one.
- * @param dir Subagents folder of the caller's session tree.
- * @param rootId The caller's top-level session.
- * @returns How the message was delivered, or an error.
- */
+/** Writes to a subagent: into its running turn, or as a new run of a finished or stopped one. */
 async function sendTo(id: string, message: string, ctx: ExtensionContext, dir: string, rootId: string): Promise<{ ok: true; how: 'steered' | 'resumed'; child: Child } | SubagentErrorReply> {
   const child = findChild(id, ctx, dir, rootId);
   if (!child) return { ok: false, code: 'not-found', message: `no subagent ${id}` };
@@ -520,17 +494,13 @@ const SPAWN_GUIDELINES = [
 let worktreeStore: WorktreeStore | null = null;
 const worktrees = () => (worktreeStore ??= new WorktreeStore(worktreesDirFromEnv()));
 
-/** The branch of a subagent's worktree, from its record. */
 function branchOf(config: ChildConfig): string | null {
   return config.worktree ? (worktrees().of(config.worktree)?.branch ?? null) : null;
 }
 
 /**
  * Makes a subagent's worktree from the caller's checkout (its HEAD, so uncommitted changes are not in it).
- * @param cwd The caller's working folder.
- * @param label Names the worktree.
  * @param owner The top-level session, with which it is removed.
- * @returns Where the subagent works.
  */
 async function makeWorktree(cwd: string, label: string, owner: string): Promise<string> {
   const git = await gitInfo(cwd);
@@ -604,10 +574,6 @@ interface Level {
   rootId: string | null;
 }
 
-/**
- * Builds the extension for one level of the tree.
- * @param level Depth, the subagent this instance belongs to, and where files go.
- */
 export function createSubagents(level: Level): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     // The session's own instance always loads, so the main process's commands exist (an unknown
@@ -788,7 +754,7 @@ export function createSubagents(level: Level): ExtensionFactory {
   };
 }
 
-/** Extension entry point: the session's own level. */
+/** The session's own level. */
 export default function subagents(pi: ExtensionAPI): void | Promise<void> {
   maxDepth = depthFromEnv(process.env[SUBAGENT_DEPTH_ENV]);
   return createSubagents({ depth: 0, parentId: null, dir: null, rootId: null })(pi);

@@ -1,4 +1,3 @@
-/** Secrets, app settings and the pi settings writer. */
 import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';

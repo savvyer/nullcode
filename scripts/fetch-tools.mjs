@@ -1,17 +1,10 @@
 #!/usr/bin/env node
 /**
- * Downloads the fd and ripgrep release archives pinned below, checks their SHA256, and extracts
- * the binaries (plus license files) into resources/bin/<platform>-<arch>/ (gitignored).
- *
- * Usage: node scripts/fetch-tools.mjs [--target <platform-arch>]... [--all] [--force]
- * Without --target or --all it fetches the target of the running machine.
- *
  * Checksums were computed once from the downloaded archives (2026-11-28). ripgrep publishes a
  * `.sha256` file per asset and every ripgrep value below matches it; fd publishes no checksums,
  * so its values are pinned on first download (trust on first use).
  *
  * Extraction is pure Node (zlib + small tar and zip readers), so any host can fetch any target.
- * A target dir is skipped when its stamp file records the same pinned archives (use --force to refetch).
  */
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -32,7 +25,6 @@ const STAMP_FILE = '.tools.json';
  * @typedef {{ target: string, assets: Asset[] }} TargetSpec
  */
 
-/** Release target triple per app target, as used in the fd and ripgrep asset names. */
 const TRIPLES = {
   'darwin-arm64': { triple: 'aarch64-apple-darwin', ext: 'tar.gz', exe: '' },
   'linux-x64': { triple: 'x86_64-unknown-linux-musl', ext: 'tar.gz', exe: '' },
@@ -40,7 +32,6 @@ const TRIPLES = {
   'win32-x64': { triple: 'x86_64-pc-windows-msvc', ext: 'zip', exe: '.exe' },
 };
 
-/** SHA256 of every pinned archive, keyed by asset file name. */
 const SHA256 = {
   'fd-v10.5.2-aarch64-apple-darwin.tar.gz': '81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162',
   'fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz': '7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694',
@@ -52,17 +43,15 @@ const SHA256 = {
   'ripgrep-15.2.0-x86_64-pc-windows-msvc.zip': '71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5',
 };
 
-/** Files kept besides the binary (under licenses/<tool>/). */
 const LICENSE_FILES = new Set(['LICENSE-MIT', 'LICENSE-APACHE', 'UNLICENSE', 'COPYING']);
 
-/** @returns {string[]} The supported app targets. */
+/** @returns {string[]} */
 export function targets() {
   return Object.keys(TRIPLES);
 }
 
 /**
- * Describes the two archives of one app target.
- * @param {string} target `<platform>-<arch>`, one of `targets()`.
+ * @param {string} target
  * @returns {TargetSpec}
  */
 export function targetSpec(target) {
@@ -88,7 +77,7 @@ export function targetSpec(target) {
 /**
  * Reads the regular files of a (decompressed) ustar/pax/GNU tar archive.
  * @param {Buffer} tar
- * @returns {Map<string, { data: Buffer, mode: number }>} Entry path → content and mode.
+ * @returns {Map<string, { data: Buffer, mode: number }>}
  */
 export function readTar(tar) {
   /** @type {Map<string, { data: Buffer, mode: number }>} */
@@ -127,7 +116,6 @@ export function readTar(tar) {
 }
 
 /**
- * Reads the regular files of a zip archive (stored or deflated entries).
  * @param {Buffer} zip
  * @returns {Map<string, { data: Buffer, mode: number }>}
  */
@@ -162,20 +150,18 @@ export function readZip(zip) {
 }
 
 /**
- * SHA256 of some bytes.
  * @param {Uint8Array} data
- * @returns {string} Lowercase hex.
+ * @returns {string}
  */
 export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
 /**
- * Downloads one URL into memory and checks its SHA256.
  * @param {string} url
- * @param {string} sha256 Expected lowercase hex digest.
+ * @param {string} sha256
  * @param {number} [timeoutMs]
- * @returns {Promise<Buffer>} The verified content; throws on HTTP errors and mismatches.
+ * @returns {Promise<Buffer>}
  */
 export async function downloadVerified(url, sha256, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
@@ -187,7 +173,6 @@ export async function downloadVerified(url, sha256, timeoutMs = DOWNLOAD_TIMEOUT
 }
 
 /**
- * Fetches, verifies and extracts one target.
  * @param {string} target
  * @param {{ force?: boolean, binRoot?: string }} [options]
  * @returns {Promise<'fetched' | 'up-to-date'>}
@@ -233,7 +218,7 @@ export async function fetchTarget(target, { force = false, binRoot = BIN_ROOT } 
   return 'fetched';
 }
 
-/** @returns {string} The app target of this machine. */
+/** @returns {string} */
 export function currentTarget() {
   return `${process.platform}-${process.arch}`;
 }

@@ -15,16 +15,12 @@ const VERSION = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/;
 
 export interface UpdateCheckOptions {
   fetch: FetchLike;
-  /** package.json `version` of the running app. */
   currentVersion: string;
   platform: string;
   arch: string;
 }
 
-/**
- * Compares two `major.minor.patch` versions.
- * @returns Negative, 0 or positive like a sort comparator; null when either is not plain semver.
- */
+/** @returns Negative, 0 or positive like a sort comparator; null when either is not plain `major.minor.patch`. */
 export function compareVersions(a: string, b: string): number | null {
   const pa = VERSION.exec(a);
   const pb = VERSION.exec(b);
@@ -36,10 +32,6 @@ export function compareVersions(a: string, b: string): number | null {
   return 0;
 }
 
-/**
- * Asks GitHub for the latest release and compares it with the running version.
- * @throws AppFailure `network` when the request fails or the answer is not a release of nullcode.
- */
 export async function checkForUpdate(o: UpdateCheckOptions): Promise<UpdateCheck> {
   let body: unknown;
   try {

@@ -1,7 +1,3 @@
-/**
- * Task list UI (feature `tasks`): the list above the composer and one line per task tool call in
- * the chat. The list of a view comes from the `tasks` service.
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
@@ -13,7 +9,6 @@ import type { ComposerSlotProps, ItemProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { Status } from './widgets.ts';
 
-/** Status names as the chat line shows them. */
 const STATUS = {
   pending: () => L('ждёт', 'pending'),
   in_progress: () => L('в работе', 'in progress'),
@@ -21,7 +16,6 @@ const STATUS = {
   deleted: () => L('удалена', 'deleted'),
 };
 
-/** Above the composer while the session has unfinished tasks (`ui.composer`, place `above`). */
 export function TaskListSlot({ s }: ComposerSlotProps): VNode | null {
   const tasks = svc('tasks')?.of(s).value ?? [];
   // Keyed by session: the composer keeps this component when the user switches sessions.

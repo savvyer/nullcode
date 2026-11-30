@@ -11,7 +11,6 @@
  */
 import { isRecord } from './guards.ts';
 
-/** Event channel of list updates. */
 export const TASKS_CHANNEL = 'tasks';
 
 export const TASK_CREATE_TOOL = 'task_create';
@@ -34,15 +33,12 @@ export interface Task {
   owner?: string;
 }
 
-/** Content of a list file. */
 export interface TaskList {
   v: 1;
-  /** Id of the next task. */
   next: number;
   tasks: Task[];
 }
 
-/** Arguments of `task_update`. */
 export interface TaskUpdate {
   id: number;
   status?: TaskStatus | 'deleted';
@@ -60,17 +56,11 @@ export function isTask(v: unknown): v is Task {
     && (v['owner'] === undefined || typeof v['owner'] === 'string');
 }
 
-/**
- * Reads a list file's content.
- * @param v Parsed JSON.
- * @returns The list, or null when it is not one.
- */
 export function parseTaskList(v: unknown): TaskList | null {
   if (!isRecord(v) || v['v'] !== 1 || !positive(v['next']) || !Array.isArray(v['tasks']) || !v['tasks'].every(isTask)) return null;
   return { v: 1, next: v['next'], tasks: v['tasks'] };
 }
 
-/** Number of completed tasks. */
 export function doneCount(tasks: readonly Task[]): number {
   return tasks.filter((t) => t.status === 'completed').length;
 }
@@ -83,11 +73,8 @@ export function allDone(tasks: readonly Task[]): boolean {
 const cleanSubject = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, MAX_SUBJECT);
 
 /**
- * Adds tasks. A list whose tasks are all completed is replaced: a new piece of work starts a new
- * list. Ids go on counting, so an old id in the transcript never names a new task.
- * @param list Current list.
- * @param subjects Task subjects, in order.
- * @returns The new list, or an error the model reads.
+ * A list whose tasks are all completed is replaced: a new piece of work starts a new list. Ids go
+ * on counting, so an old id in the transcript never names a new task.
  */
 export function addTasks(list: TaskList, subjects: readonly string[]): { ok: true; list: TaskList; created: Task[] } | { ok: false; error: string } {
   const clean = subjects.map(cleanSubject).filter(Boolean);
@@ -98,12 +85,6 @@ export function addTasks(list: TaskList, subjects: readonly string[]): { ok: tru
   return { ok: true, list: { v: 1, next: base.next + created.length, tasks: [...base.tasks, ...created] }, created };
 }
 
-/**
- * Changes or deletes one task.
- * @param list Current list.
- * @param update Validated arguments.
- * @returns The new list, or an error the model reads.
- */
 export function updateTask(list: TaskList, update: TaskUpdate): { ok: true; list: TaskList } | { ok: false; error: string } {
   const task = list.tasks.find((t) => t.id === update.id);
   if (!task) {
@@ -124,11 +105,6 @@ export function updateTask(list: TaskList, update: TaskUpdate): { ok: true; list
   return { ok: true, list: { ...list, tasks: list.tasks.map((t) => (t === task ? next : t)) } };
 }
 
-/**
- * The list as the model reads it: one line per task.
- * @param tasks Tasks in order.
- * @returns `#1 [completed] Subject (owner)` lines, or a note for an empty list.
- */
 export function formatTasks(tasks: readonly Task[]): string {
   if (tasks.length === 0) return 'The task list is empty.';
   return tasks.map((t) => `#${t.id} [${t.status}] ${t.subject}${t.owner ? ` (${t.owner})` : ''}`).join('\n');

@@ -16,7 +16,6 @@ import { isRecord } from './guards.ts';
 
 /** Environment variable that turns the browser tools on (`1`); set by the app from the Agent setting `browserTools`. */
 export const BROWSER_ENV = 'NULLCODE_BROWSER';
-/** Event channel of tool requests. */
 export const BROWSER_CHANNEL = 'browser';
 /**
  * Scheme of the page dialogs: a page's `alert`, `confirm` and `prompt` are replaced
@@ -27,7 +26,6 @@ export const BROWSER_CHANNEL = 'browser';
  * (`nullcode-dialog://tab/<token>/dismissed` reports them).
  */
 export const DIALOG_SCHEME = 'nullcode-dialog';
-/** Longest dialog message kept. */
 export const MAX_DIALOG_MESSAGE = 10_000;
 
 /**
@@ -61,7 +59,6 @@ export function dialogScript(token: string): string {
 })();`;
 }
 
-/** Extension command that carries a reply to a request. */
 export const BROWSER_REPLY_COMMAND = 'nc-browser-reply';
 
 export const BROWSER_TOOLS = [
@@ -84,10 +81,8 @@ export const BROWSER_TOOLS = [
   'browser_mock',
   'browser_cookies',
 ] as const;
-/** A browser tool name. */
 export type BrowserTool = (typeof BROWSER_TOOLS)[number];
 
-/** A tool call sent to the main process. */
 export interface BrowserRequest {
   /** Matches the reply (`NONCE` of src/shared/extension-rpc.ts). */
   id: string;
@@ -102,14 +97,12 @@ export type BrowserReply =
   | { ok: true; text: string; page?: string; image?: { file: string; mimeType: string } }
   | { ok: false; message: string };
 
-/** Validates a request from the extension. */
 export function isBrowserRequest(value: unknown): value is BrowserRequest {
   return isRecord(value) && typeof value['id'] === 'string' && NONCE.test(value['id'])
     && typeof value['tool'] === 'string' && (BROWSER_TOOLS as readonly string[]).includes(value['tool'])
     && isRecord(value['args']) && typeof value['images'] === 'boolean';
 }
 
-/** Validates a reply from the main process. */
 export function isBrowserReply(value: unknown): value is BrowserReply {
   if (!isRecord(value)) return false;
   if (value['ok'] === false) return typeof value['message'] === 'string';
@@ -118,8 +111,6 @@ export function isBrowserReply(value: unknown): value is BrowserReply {
   const image = value['image'];
   return image === undefined || (isRecord(image) && typeof image['file'] === 'string' && typeof image['mimeType'] === 'string');
 }
-
-// ---- emulation ----
 
 /** A device of the device menu. Sizes are CSS pixels in portrait. */
 export interface DeviceDef {
@@ -139,7 +130,6 @@ const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1
 const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 const GALAXY_UA = 'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 
-/** The device menu, in order. */
 export const DEVICES: readonly DeviceDef[] = [
   { id: 'iphone-se', name: 'iPhone SE', group: 'phone', width: 375, height: 667, dpr: 2, mobile: true, userAgent: IOS_UA },
   { id: 'iphone-15', name: 'iPhone 15', group: 'phone', width: 393, height: 852, dpr: 3, mobile: true, userAgent: IOS_UA },
@@ -157,7 +147,6 @@ export const DEVICES: readonly DeviceDef[] = [
 export const COLOR_SCHEMES = ['system', 'light', 'dark'] as const;
 export const NETWORKS = ['online', 'fast4g', 'slow3g', 'offline'] as const;
 export const CPU_RATES = [1, 4, 6] as const;
-/** Largest custom viewport side. */
 export const MAX_VIEWPORT = 4000;
 export const MIN_VIEWPORT = 200;
 
@@ -169,7 +158,6 @@ export const NETWORK_CONDITIONS: Record<(typeof NETWORKS)[number], { offline: bo
   offline: { offline: true, latency: 0, download: -1, upload: -1 },
 };
 
-/** What the page is emulated as: viewport, color scheme, network, CPU. */
 export interface Emulation {
   /** `responsive`: the page fills the panel; a `DEVICES` id; or `custom` with `width`/`height`. */
   device: string;
@@ -183,7 +171,6 @@ export interface Emulation {
 
 export const DEFAULT_EMULATION: Readonly<Emulation> = Object.freeze({ device: 'responsive', width: 1280, height: 800, landscape: false, colorScheme: 'system', network: 'online', cpu: 1 });
 
-/** The viewport an emulation asks for, or null for `responsive` (the page fills the view). */
 export function emulatedViewport(e: Emulation): { width: number; height: number; dpr: number; mobile: boolean; userAgent: string | null } | null {
   if (e.device === 'responsive') return null;
   const def = DEVICES.find((d) => d.id === e.device);
@@ -196,12 +183,6 @@ export function emulatedViewport(e: Emulation): { width: number; height: number;
 const DEVICE_PAD = 16;
 const DEVICE_LABEL = 24;
 
-/**
- * Where an emulated page goes inside the panel's page area: centered, shrunk to fit, never enlarged.
- * @param area The page area (window coordinates).
- * @param size The emulated viewport.
- * @returns The view rectangle and the scale of the page in it.
- */
 export function fitDevice(area: Rect, size: { width: number; height: number }): Rect & { scale: number } {
   const scale = Math.min(1, Math.max(0.05, Math.min((area.width - 2 * DEVICE_PAD) / size.width, (area.height - DEVICE_PAD - DEVICE_LABEL) / size.height)));
   const width = Math.max(1, Math.round(size.width * scale));
@@ -212,13 +193,7 @@ export function fitDevice(area: Rect, size: { width: number; height: number }): 
 /** A rectangle in window coordinates (CSS pixels of the app window). */
 export interface Rect { x: number; y: number; width: number; height: number }
 
-// ---- addresses ----
-
-/**
- * Turns what the user typed in the address bar into a URL: a scheme is added (`http:` for local
- * hosts and bare ports, else `https:`); only http and https are opened, and `about:blank`.
- * @returns The URL, or null for text that is no address (nullcode has no search engine).
- */
+/** @returns The URL, or null for text that is no address (nullcode has no search engine). */
 export function normalizeAddress(input: string): string | null {
   const text = input.trim();
   if (!text || /\s/.test(text)) return null;
@@ -234,14 +209,11 @@ export function normalizeAddress(input: string): string | null {
   return isOpenableUrl(candidate) ? new URL(candidate).href : null;
 }
 
-/** Navigation targets that are history moves rather than URLs. */
 export type HistoryTarget = 'back' | 'forward' | 'reload';
 export const isHistoryTarget = (target: string): target is HistoryTarget => target === 'back' || target === 'forward' || target === 'reload';
 
-/** Whether a URL is a web page: openable and not `about:blank`. */
 export const isWebUrl = (raw: string): boolean => raw !== 'about:blank' && isOpenableUrl(raw);
 
-/** Whether the browser may open a URL: http and https without credentials, and `about:blank`. */
 export function isOpenableUrl(raw: string): boolean {
   if (raw === 'about:blank') return true;
   let url: URL;
@@ -254,15 +226,13 @@ export function isOpenableUrl(raw: string): boolean {
 }
 
 /**
- * A URL pattern of `browser_mock` as a regular expression: `*` matches any run of characters,
- * `?` one character; everything else is literal; the whole URL must match.
+ * The same glob CDP's Fetch.enable gets as urlPattern (`*` any run, `?` one character, whole URL):
+ * CDP pauses by the pattern, `#onPaused` picks the rule by this.
  */
 export function urlPattern(glob: string): RegExp {
   const body = [...glob].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[\\^$.+()[\]{}|/-]/g, '\\$&'))).join('');
   return new RegExp(`^${body}$`);
 }
-
-// ---- keys ----
 
 /** A key press for CDP `Input.dispatchKeyEvent`. */
 export interface KeyPress {
@@ -299,10 +269,7 @@ const PUNCTUATION: Record<string, { code: string; keyCode: number }> = {
   '/': { code: 'Slash', keyCode: 191 }, '\\': { code: 'Backslash', keyCode: 220 }, '`': { code: 'Backquote', keyCode: 192 },
 };
 
-/**
- * Parses a key or combination: `Enter`, `a`, `Shift+Tab`, `Control+A`, `Meta+ArrowLeft`, `F5`.
- * @returns The key press; throws for an unknown key.
- */
+/** Parses a key or combination: `Enter`, `a`, `Shift+Tab`, `Control+A`, `Meta+ArrowLeft`, `F5`. */
 export function parseKey(combo: string): KeyPress {
   const parts = combo.split('+');
   // `Control++` presses "+".
@@ -331,9 +298,6 @@ export function parseKey(combo: string): KeyPress {
   return { key: name, code: p?.code ?? '', keyCode: p?.keyCode ?? 0, text: plain ? name : '', modifiers };
 }
 
-// ---- state for the renderer ----
-
-/** One tab for the tab strip. */
 export interface BrowserTabState {
   id: string;
   url: string;
@@ -343,7 +307,6 @@ export interface BrowserTabState {
   canGoForward: boolean;
 }
 
-/** A JavaScript dialog the page opened (`dialogScript`). */
 export interface PageDialog {
   type: 'alert' | 'confirm' | 'prompt';
   /** Origin of the frame that asks (an iframe's may differ from the page's); '' when unknown. */
@@ -352,7 +315,6 @@ export interface PageDialog {
   defaultPrompt: string;
 }
 
-/** A `browser_mock` rule. */
 export interface MockRule {
   pattern: string;
   status: number;
@@ -363,26 +325,22 @@ export interface MockRule {
   abort: boolean;
 }
 
-/** A session's browser for the panel. */
 export interface BrowserState {
   tabs: BrowserTabState[];
   /** Tab shown in the panel. */
   activeTabId: string | null;
   /** Tab the agent works on. */
   agentTabId: string | null;
-  /** A tool call is running. */
   agentBusy: boolean;
   /** Of the active tab. */
   emulation: Emulation;
   mocks: MockRule[];
   dialog: PageDialog | null;
-  /** Element picking is on. */
   picking: boolean;
 }
 
 export const EMPTY_BROWSER_STATE: Readonly<BrowserState> = Object.freeze({ tabs: [], activeTabId: null, agentTabId: null, agentBusy: false, emulation: DEFAULT_EMULATION, mocks: [], dialog: null, picking: false });
 
-/** An element the user picked, until it is sent or discarded. */
 export interface PickedElement {
   /** Handle for the `element` prompt attachment. */
   token: string;

@@ -1,5 +1,4 @@
 /**
- * Sandboxed preload: exposes the typed `window.nullcode` bridge and nothing else.
  * Bundled to CommonJS; its only runtime import is `electron` (contextBridge, ipcRenderer).
  * It only forwards: names are checked against the declared lists, arguments are validated in main.
  */

@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-/**
- * Dev loop: esbuild watch for main, preload and renderer, then Electron.
- * - renderer rebuild (or index.html/styles.css edit): copy static files, reload the window
- *   (writes `reload` to Electron's stdin, handled in src/main/index.ts when NULLCODE_DEV=1).
- * - main, preload or pi extension rebuild: restart Electron (which restarts pi).
- * Quitting the app (Cmd+Q; closing the last window on Linux and Windows) ends the dev loop.
- * userData lives in <repo>/.userdata (gitignored).
- */
+/** The window is reloaded by writing `reload` to Electron's stdin, handled in src/main/index.ts when NULLCODE_DEV=1. */
 import { spawn } from 'node:child_process';
 import { watch } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -15,7 +8,7 @@ import * as esbuild from 'esbuild';
 import { bundleOptions, copyIcon, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
 import { devElectron } from './dev-app.mjs';
 
-/** The Electron binary (on macOS a copy named nullcode, see scripts/dev-app.mjs), prepared while the first build runs. */
+/** Prepared while the first build runs. */
 const electronReady = devElectron();
 // Handled where it is awaited; this only keeps an early rejection from aborting the process.
 electronReady.catch(() => {});
@@ -46,7 +39,7 @@ function startElectron() {
   });
 }
 
-/** Restarts Electron after main/preload rebuilds; coalesces bursts. */
+/** Coalesces bursts of rebuilds. */
 function scheduleRestart() {
   clearTimeout(restartTimer);
   restartTimer = setTimeout(() => {
@@ -68,10 +61,9 @@ function reloadWindow() {
 }
 
 /**
- * esbuild plugin that resolves `initial` after the first build and calls onRebuild after later ones.
  * @param {string} name
  * @param {() => void | Promise<void>} onRebuild
- * @returns {{ plugin: esbuild.Plugin, initial: Promise<boolean> }} `initial` is false when the first build failed.
+ * @returns {{ plugin: esbuild.Plugin, initial: Promise<boolean> }}
  */
 function notify(name, onRebuild) {
   /** @type {(ok: boolean) => void} */

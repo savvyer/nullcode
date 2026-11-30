@@ -1,8 +1,3 @@
-/**
- * Optional features (each can be switched off in Settings → Features): keys, agent settings,
- * compaction, checkpoints, tool cards, the changes panel, search, branches, copy, context files,
- * project trust, extension dialogs, subagents, the task list, worktrees, unread replies.
- */
 import { effect, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';

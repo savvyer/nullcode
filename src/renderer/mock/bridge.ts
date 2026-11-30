@@ -1,8 +1,5 @@
 /**
- * Mock `window.nullcode` for viewing the renderer in a normal browser (`pnpm mock`). Sessions,
- * projects, keys and settings live in memory; a prompt replays the recorded pi turn
- * (recorded-session.json, made by scripts/record-mock-session.ts) with streaming delays, so the
- * transcript, tool cards, changes panel and branches behave as with the real backend.
+ * A prompt replays the recorded pi turn (recorded-session.json, made by scripts/record-mock-session.ts).
  *
  * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`, `?theme=light|dark`,
  * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
@@ -86,7 +83,6 @@ let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru
 const applyTheme = () => { document.documentElement.style.colorScheme = settings.theme === 'system' ? '' : settings.theme; };
 applyTheme();
 let agent: AgentSettings = { ...AGENT_DEFAULTS };
-/** Saved keys by provider (`?nokey`: none; otherwise OpenCode Go and OpenRouter). */
 const keys = new Map<string, { last4: string; savedAt: string }>(params.has('nokey') ? [] : [[OPENCODE_GO, { last4: 'a1b2', savedAt: iso(60 * 24 * 3) }], ['openrouter', { last4: 'or77', savedAt: iso(60 * 5) }]]);
 const COMMANDS: PiSlashCommand[] = [
   { name: 'review', description: 'Review staged changes', source: 'prompt' },
@@ -137,7 +133,6 @@ const subSnap = (id: string, toolCallId: string, description: string, status: Su
   activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
 const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, 'bash')];
-/** Task list of the subagent demo, shared with its subagents. */
 const SUB_TASKS: Task[] = [
   { id: 1, subject: 'Ревью изменений в src/', status: 'completed', owner: 'sa-review1' },
   { id: 2, subject: 'Прогнать тесты и найти падения', status: 'in_progress', owner: 'sa-tests02' },
@@ -254,7 +249,6 @@ function statsOf(s: MockSession): PiSessionStats {
 const pushState = (s: MockSession) => emit('session.state', { sessionId: s.summary.id, state: piState(s) });
 const pushStats = (s: MockSession) => emit('session.stats', { sessionId: s.summary.id, stats: statsOf(s) });
 
-/** Replays the recorded turn into a session, with the user's text and fresh ids and times. */
 async function replay(s: MockSession, text: string): Promise<void> {
   const n = ++s.turns;
   const firstUserTs = (REC.events.find((e) => e.type === 'message_start' && (e as { message: AgentMessage }).message.role === 'user') as { message: { timestamp: number } }).message.timestamp;
@@ -642,7 +636,6 @@ function secretsStatus(): SecretsStatus {
   };
 }
 
-/** Installs the mock as `window.nullcode`. */
 export function installMockBridge(): void {
   const bridge: NullcodeBridge = {
     ready: (payload) => { console.log(`[mock] ready in ${Math.round(payload.elapsedMs)} ms`); },

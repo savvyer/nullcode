@@ -1,9 +1,3 @@
-/**
- * The bridge API between renderer and main process: every call with its argument and result, and
- * every event the main process pushes. Calls go through `window.nullcode.call(name, arg)` and
- * resolve to `Result<T>` (src/shared/errors.ts); events arrive through `window.nullcode.on(name, fn)`.
- * Channel names live in src/shared/ipc.ts.
- */
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
@@ -15,7 +9,6 @@ import type { GitInfo, SessionWorktree } from './worktrees.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
-/** Page of the latest release, where the user downloads a new version by hand. */
 export const LATEST_RELEASE_PAGE = `${REPO_URL}/releases/latest`;
 /** The only URLs `system.openExternal` opens. */
 export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL, LATEST_RELEASE_PAGE] as const;
@@ -23,7 +16,6 @@ export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL, LATEST_RELEASE_PAGE] as const
 /** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';
 
-/** A provider nullcode offers. */
 export interface ProviderDef {
   id: string;
   name: string;
@@ -47,7 +39,6 @@ export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
 ];
 
-/** The `PROVIDERS` entry of an id, if nullcode offers that provider. */
 export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
 }
@@ -64,17 +55,14 @@ export function keyOwner(id: string): string {
 /** Providers that own a key (Settings → Providers rows and secrets.json entries). */
 export const KEY_OWNERS: ReadonlyArray<ProviderDef> = PROVIDERS.filter((p) => keyOwner(p.id) === p.id);
 
-/** Whether an id owns a key (a known provider that is its own `keyOwner`). */
 export function ownsKey(id: string): boolean {
   return KEY_OWNERS.some((p) => p.id === id);
 }
 
-/** Name of a key row: every provider the key serves ("OpenCode Go · OpenCode Zen"). */
 export function keyName(ownerId: string): string {
   return PROVIDERS.filter((p) => keyOwner(p.id) === ownerId).map((p) => p.name).join(' · ');
 }
 
-/** Display name of a provider id. */
 export function providerName(id: string): string {
   return providerById(id)?.name ?? id;
 }
@@ -86,56 +74,40 @@ export function providerName(id: string): string {
  */
 export const MODEL_REF = /^[a-z0-9][a-z0-9-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
 
-/** Builds a model reference. */
 export function modelRef(provider: string, id: string): string {
   return `${provider}/${id}`;
 }
 
-/**
- * Splits a model reference at its first `/`.
- * @param ref `provider/id`; without a `/` the provider is `''` (no provider offers it).
- * @returns Provider and id.
- */
 export function parseModelRef(ref: string): { provider: string; id: string } {
   const slash = ref.indexOf('/');
   return slash < 0 ? { provider: '', id: ref } : { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
 }
 
-/** Default model of new sessions: OpenCode Go's default. */
 export const DEFAULT_MODEL = modelRef(OPENCODE_GO, PROVIDERS[0]!.defaultModel);
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
 
-/** UI languages. */
 export const LANGUAGES = ['ru', 'en'] as const;
-/** One UI language. */
 export type Language = (typeof LANGUAGES)[number];
 
-/** Color themes; `system` follows the OS. */
 export const THEMES = ['system', 'light', 'dark'] as const;
-/** One color theme. */
 export type Theme = (typeof THEMES)[number];
 /** `--bg` of each theme (styles.css): the window's color before the page paints, and what e2e expects. */
 export const PAGE_BG = { light: '#f8f7f2', dark: '#1a1a17' } as const;
 
 /** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
 export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
-/** Default idle-stop timeout in minutes. */
 export const DEFAULT_IDLE_STOP_MINUTES = 15;
 
-/** Values of the Agent setting `codemode`. */
 export const CODEMODES = ['on', 'only', 'off'] as const;
 
-/** Longest text `clipboard.writeText` accepts (characters). */
 export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
 
-/** Git Bash on Windows; other platforms need none. */
 export type GitBashStatus =
   | { status: 'not-needed' }
   | { status: 'found'; path: string }
   | { status: 'missing'; installUrl: string; searched: string[] };
 
-/** Facts about the running app (Settings, About, error states). */
 export interface SystemInfo {
   platform: string;
   arch: string;
@@ -145,36 +117,28 @@ export interface SystemInfo {
   /** userData: every file the app writes lives here. */
   dataDir: string;
   gitBash: GitBashStatus;
-  /** Whether the bundled fd and rg were found (`scripts/fetch-tools.mjs`). */
   tools: { fd: boolean; rg: boolean };
 }
 
-/** Result of `updates.check`. */
 export interface UpdateCheck {
-  /** Version of the latest published release. */
   latest: string;
-  /** Whether `latest` is newer than the running app's version. */
   newer: boolean;
   publishedAt: string | null;
   /** This platform's files in that release (src/shared/release.ts), the one to suggest first; [] when it has none. */
   assets: string[];
 }
 
-/** Run state of a session's pi process. */
 export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming';
 
-/** One session for the sidebar, search and "@" chats. */
 export interface SessionSummary {
   id: string;
   /** Session name, else the first user message (trimmed), else "". */
   title: string;
   name: string | null;
   firstMessage: string | null;
-  /** Working directory from the session header. */
   cwd: string;
   /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
   project: string;
-  /** The session works in its own git worktree of `project`. */
   worktree: SessionWorktree | null;
   /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/justchats). */
   kind: 'project' | 'chat';
@@ -193,10 +157,8 @@ export interface SessionSummary {
   status: SessionRunStatus;
 }
 
-/** A project folder. */
 export interface ProjectInfo {
   path: string;
-  /** Folder name for display. */
   name: string;
   exists: boolean;
   /** The folder has `.pi/` (project prompts, skills, extensions, settings) and needs a trust decision. */
@@ -205,7 +167,6 @@ export interface ProjectInfo {
   trust: 'trusted' | 'denied' | 'unset' | 'not-needed';
 }
 
-/** One model for the pickers. */
 export interface ModelInfo {
   /** `provider/id` (`modelRef`): how settings and calls name the model. */
   ref: string;
@@ -227,7 +188,6 @@ export interface ModelInfo {
   free: boolean;
 }
 
-/** The model list and where it came from. */
 export interface CatalogState {
   models: ModelInfo[];
   /** `live`: fetched now; `cache`: last successful fetch; `builtin`: pi's bundled list (never fetched). */
@@ -244,14 +204,12 @@ export type SecretBackend = 'keychain' | 'dpapi' | 'libsecret' | 'kwallet' | 'ba
 export interface ProviderKeyStatus {
   id: string;
   name: string;
-  /** Environment variable pi reads. */
   env: string;
   configured: boolean;
   last4: string | null;
   savedAt: string | null;
 }
 
-/** Secret store status for Settings → Providers. */
 export interface SecretsStatus {
   backend: SecretBackend;
   encryptionAvailable: boolean;
@@ -269,13 +227,11 @@ export interface AppSettings {
   /** `provider/id` (`modelRef`). */
   defaultModel: string;
   defaultEffort: ThinkingLevel;
-  /** Trust decisions for projects with `.pi/`. */
   trust: Record<string, 'trusted' | 'denied'>;
   /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */
   idleStopMinutes: number;
 }
 
-/** The app settings `settings.set` changes. */
 export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes'>>;
 
 /** pi settings of the Agent section (written to `<agent dir>/settings.json`). */
@@ -332,25 +288,19 @@ export interface AttachmentInfo {
   mimeType: string;
 }
 
-/** Context attached to a prompt. */
 export type PromptAttachment =
-  /** A file from the "+" dialog. */
   | { kind: 'upload'; token: string }
   /** A project file or folder from "@" (path relative to the session cwd, `/` separators). */
   | { kind: 'file'; path: string }
-  /** Another session's transcript from "@". */
   | { kind: 'chat'; sessionId: string }
-  /** An element picked in the built-in browser. */
   | { kind: 'element'; token: string };
 
-/** One "@" completion. */
 export interface FileEntry {
   /** Relative to the project folder, `/` separators; directories end with `/`. */
   path: string;
   dir: boolean;
 }
 
-/** One ⌘K search result. */
 export interface SearchHit {
   sessionId: string;
   title: string;
@@ -359,7 +309,6 @@ export interface SearchHit {
   field: 'title' | 'text';
 }
 
-/** What `sessions.open` and `sessions.create*` return. */
 export interface OpenedSession {
   sessionId: string;
   state: PiState;
@@ -368,7 +317,6 @@ export interface OpenedSession {
   leafId: string | null;
 }
 
-/** Result of a revert. */
 export interface RevertResult {
   checkpoint: CheckpointInfo;
   restored: 'written' | 'deleted';
@@ -383,7 +331,6 @@ export interface CheckpointContent {
   existed: boolean;
 }
 
-/** Every bridge call: argument and result types. `undefined` means no argument. */
 export interface CallMap {
   'system.info': { arg: undefined; result: SystemInfo };
   'system.revealDataFolder': { arg: undefined; result: null };
@@ -440,7 +387,6 @@ export interface CallMap {
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
-  /** The project's git repository (the composer's Worktree checkbox). */
   'projects.git': { arg: { path: string }; result: GitInfo };
 
   /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
@@ -456,7 +402,6 @@ export interface CallMap {
 
   /** Subagents of the session's running process (src/shared/subagents.ts); [] when it is not running. */
   'subagents.list': { arg: { sessionId: string }; result: SubagentSnapshot[] };
-  /** Stops a subagent's current run. */
   'subagents.stop': { arg: { sessionId: string; id: string }; result: SubagentSnapshot };
   /** Writes to a subagent from its card: into its running turn, or continues it from its file (starting the session's pi if needed). */
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
@@ -466,7 +411,6 @@ export interface CallMap {
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */
   'tasks.list': { arg: { sessionId: string }; result: Task[] };
 
-  /** The session's built-in browser (src/shared/browser.ts). */
   'browser.state': { arg: { sessionId: string }; result: BrowserState };
   /** Opens a tab the user sees (not the agent's), with an address typed in the panel. */
   'browser.openTab': { arg: { sessionId: string; url?: string }; result: BrowserState };
@@ -479,30 +423,21 @@ export interface CallMap {
   'browser.emulate': { arg: { sessionId: string; tabId: string; emulation: Emulation }; result: BrowserState };
   /** Element picking on the active tab: picked elements arrive as `browser.picked`. */
   'browser.pick': { arg: { sessionId: string; on: boolean }; result: BrowserState };
-  /** Answers the page's alert, confirm or prompt. */
   'browser.dialog': { arg: { sessionId: string; tabId: string; accept: boolean; text?: string }; result: BrowserState };
   /** Removes the agent's mocks of a tab: one pattern or all. */
   'browser.removeMocks': { arg: { sessionId: string; tabId: string; pattern?: string }; result: BrowserState };
-  /** Opens the tab's page in the system browser. */
   'browser.openExternal': { arg: { sessionId: string; tabId: string }; result: null };
-  /** Chromium's developer tools for the tab. */
   'browser.devtools': { arg: { sessionId: string; tabId: string }; result: null };
   /** Deletes cookies, cache and storage of the built-in browser (every session's tabs). */
   'browser.clearData': { arg: undefined; result: null };
-  /** Forgets a picked element that will not be sent. */
   'browser.discardElement': { arg: { token: string }; result: null };
 }
 
-/** A call name. */
 export type CallName = keyof CallMap;
-/** Argument type of a call. */
 export type CallArg<K extends CallName> = CallMap[K]['arg'];
-/** Result type of a call. */
 export type CallResult<K extends CallName> = CallMap[K]['result'];
 
-/** Every event the main process pushes. */
 export interface EventMap {
-  /** A pi record of a running session (streaming deltas, tool calls, compaction, extension dialogs). */
   'pi.event': { sessionId: string; event: PiEvent };
   'session.status': { sessionId: string; status: SessionRunStatus };
   /** pi's state of a running session changed (start, settle, model, effort, name, fork). */
@@ -518,27 +453,12 @@ export interface EventMap {
   'catalog.updated': CatalogState;
   /** A session's browser changed; `agentOpened`: the agent opened a tab (the panel may open itself). */
   'browser.state': { sessionId: string; state: BrowserState; agentOpened: boolean };
-  /** The user picked an element in the browser panel. */
   'browser.picked': { sessionId: string; element: PickedElement };
 }
 
-/** An event name. */
 export type EventName = keyof EventMap;
 
-/** Calls and events of `window.nullcode` (`ready` is declared in src/shared/ipc.ts). */
 export interface BridgeCalls {
-  /**
-   * Calls the main process.
-   * @param name Call name.
-   * @param arg Its argument (`undefined` for calls without one).
-   * @returns The typed result; never rejects for expected failures.
-   */
   call<K extends CallName>(name: K, ...arg: CallArg<K> extends undefined ? [] | [undefined] : [CallArg<K>]): Promise<Result<CallResult<K>>>;
-  /**
-   * Subscribes to a main-process event.
-   * @param name Event name.
-   * @param listener Receives the payload.
-   * @returns Unsubscribe function.
-   */
   on<K extends EventName>(name: K, listener: (payload: EventMap[K]) => void): () => void;
 }

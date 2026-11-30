@@ -1,4 +1,3 @@
-/** Idle policy of pi processes with a fake clock, and the idle timeout setting. */
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';

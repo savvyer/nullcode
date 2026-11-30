@@ -1,12 +1,8 @@
-/**
- * Locations of everything nullcode reads and writes. All data lives under Electron's userData
- * (not user-configurable); pi's agent dir is `<userData>/pi`.
- */
+/** All data lives under Electron's userData (not user-configurable); pi's agent dir is `<userData>/pi`. */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Paths derived from userData. */
 export interface DataPaths {
   userData: string;
   /** pi agent dir (`PI_CODING_AGENT_DIR`): settings.json, models.json; no sessions. */
@@ -17,21 +13,12 @@ export interface DataPaths {
   chatsDir: string;
   /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
   worktreesDir: string;
-  /** App settings (language, defaults, projects, trust). */
   appSettingsFile: string;
-  /** Encrypted API keys. */
   secretsFile: string;
-  /** Cached OpenCode model list. */
   catalogCacheFile: string;
-  /** Window size, position and maximized flag of the last launch. */
   windowStateFile: string;
 }
 
-/**
- * Derives every data path from userData.
- * @param userData `app.getPath('userData')`.
- * @returns The layout.
- */
 export function dataPaths(userData: string): DataPaths {
   const agentDir = path.join(userData, 'pi');
   return {
@@ -47,7 +34,6 @@ export function dataPaths(userData: string): DataPaths {
   };
 }
 
-/** Paths of code and resources shipped with the app. */
 export interface AppResources {
   /** pi's `dist/bundle/rpc-entry.js`. */
   piEntry: string;
@@ -61,18 +47,15 @@ export interface AppResources {
 
 /**
  * Resolves pi's RPC entry. The package exports `./rpc-entry` with an `import` condition only, so
- * `require.resolve` fails (src/main/pi/pi-rpc.md §1).
- * @returns Absolute path of `rpc-entry.js`.
+ * `require.resolve` fails.
  */
 export function resolvePiEntry(): string {
   return fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent/rpc-entry'));
 }
 
 /**
- * Locates shipped resources.
  * @param options `outDir`: the build output root (out/); `resourcesDir`: where `bin/` lives
  *   (repo `resources/` in development, `process.resourcesPath` when packaged).
- * @returns The resources.
  */
 export function appResources(options: { outDir: string; resourcesDir: string; platform?: NodeJS.Platform; arch?: string }): AppResources {
   const piEntry = resolvePiEntry();
@@ -88,10 +71,6 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
 /**
  * Finds a file of another package the way Node resolves dependencies: walk up from `fromDir`
  * looking in `node_modules/<pkg>`. Used for pi-ai's bundled model data, which its `exports` hide.
- * @param fromDir Directory to start in (a package that depends on `pkg`).
- * @param pkg Package name.
- * @param file Path inside the package.
- * @returns The absolute path, or null.
  */
 export function findPackageFile(fromDir: string, pkg: string, file: string): string | null {
   let dir = path.resolve(fromDir);

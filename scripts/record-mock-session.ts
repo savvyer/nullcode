@@ -1,13 +1,7 @@
 #!/usr/bin/env node
 /**
- * Records the fixture of the renderer mock mode (src/renderer/mock/recorded-session.json):
- * runs the real pi through nullcode's session service against the local fake OpenAI server
- * (test/helpers/fake-openai.ts, `SCENARIO_DEMO`: thinking, bash, read, write, edit, Markdown
- * answer), and saves every forwarded pi event of the turn, the session entries, state, stats,
- * commands and checkpoints. Temporary paths are replaced by `/home/demo/notes` and the scenario
- * marker is removed, so the fixture reads like a real session.
- *
- * Usage: node scripts/record-mock-session.ts (no network, no key; builds into a temp dir).
+ * Temporary paths are replaced by `/home/demo/notes` and the scenario marker is removed, so the
+ * fixture reads like a real session.
  */
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';

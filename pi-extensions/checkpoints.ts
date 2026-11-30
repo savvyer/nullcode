@@ -1,8 +1,7 @@
 /**
- * nullcode checkpoints: a pi extension that snapshots files before the `write` and `edit` tools
- * change them and reverts the last change of a file on request. Protocol and record fields:
- * src/shared/checkpoints.ts. Bundled by scripts/build.mjs to out/pi-extensions/checkpoints.js and
- * loaded with `-e`; pi provides `pi`, Node built-ins are the only runtime imports.
+ * Snapshots files before the `write` and `edit` tools change them and reverts the last change of a
+ * file on request. Protocol and record fields: src/shared/checkpoints.ts. pi's `write` results
+ * carry no diff and no previous content, which is why the old content is recorded here.
  *
  * Not covered: changes made by `bash` (no snapshot), and parallel sibling calls on the same file
  * (each snapshot is taken before either runs, so both record the same old content).
@@ -52,9 +51,6 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
  * Resolves a tool path argument the way pi's tools do (`resolveToCwd` in pi 1.6.0
  * core/tools/path-utils.js): Unicode spaces become spaces, a leading `@` is dropped, `~` expands,
  * `file://` URLs convert, and on Windows `/c/...` shell paths become `C:\...`.
- * @param input The model's `path` argument.
- * @param cwd The session working directory.
- * @returns An absolute path.
  */
 export function resolveToolPath(input: string, cwd: string): string {
   let value = input.replace(UNICODE_SPACES, ' ');
@@ -73,7 +69,6 @@ function sha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-/** Reads a file's content, or reports why there is none. */
 async function readState(file: string): Promise<{ kind: 'missing' } | { kind: 'file'; data: Buffer } | { kind: 'skipped'; reason: NonNullable<CheckpointRecord['skipped']>; size: number }> {
   let info;
   try {
@@ -100,7 +95,6 @@ async function currentHash(file: string): Promise<string | null | undefined> {
   return undefined;
 }
 
-/** Writes a blob once, atomically. */
 async function storeBlob(root: string, store: string, data: Buffer): Promise<string> {
   const hash = sha256(data);
   const target = blobFile(root, store, hash);
@@ -120,7 +114,7 @@ function relPath(file: string, cwd: string): string {
   return rel.split(path.sep).join('/');
 }
 
-/** Lists checkpoints of the active branch, oldest first. */
+/** Oldest first. */
 export function listCheckpoints(entries: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, cwd: string): CheckpointInfo[] {
   const records: CheckpointRecord[] = [];
   const reverted = new Set<string>();
@@ -147,10 +141,7 @@ function failure(code: ErrorReply['code'], message: string): ErrorReply {
   return { ok: false, code, message };
 }
 
-/**
- * Reverts the newest unreverted checkpoint of a file.
- * @returns The reply to send.
- */
+/** Only the newest unreverted checkpoint of a file can be reverted. */
 async function revert(root: string, ctx: ExtensionContext, request: { path: string; force: boolean }, append: (data: RevertRecord) => void): Promise<RevertReply> {
   const list = listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd);
   // Records hold the path as pi resolved it (from pi's real cwd); accept the caller's spelling
@@ -193,7 +184,6 @@ async function revert(root: string, ctx: ExtensionContext, request: { path: stri
 }
 
 /**
- * Builds the extension.
  * @param storeOf The session whose data folder keeps the blobs: its own, or for a subagent the
  *   top-level session's, so deleting that session removes them.
  */
@@ -299,5 +289,5 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
   });
 }
 
-/** Extension entry point: the session's own blobs. */
+/** The session's own instance keeps the blobs in its own data folder. */
 export default createCheckpoints((ctx) => ctx.sessionManager.getSessionId());

@@ -1,16 +1,4 @@
 /**
- * A local OpenAI chat-completions server for driving the real pi in tests (no network, no key).
- * Answers every POST /v1/chat/completions with a streamed reply chosen from the conversation:
- * - a user message containing `SCENARIO_EDIT`: a `write` call, then an `edit` call, then text;
- * - a user message containing `SCENARIO_ENV`: a `bash` call printing the tool environment, then text;
- * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
- * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
- * - a last user message with an `<element>` block: `ELEMENT_SEEN` when its text, siblings, facts
- *   and picture all arrived, else `ELEMENT_MISSING` with what did not;
- * - a user message containing `SCENARIO_BROWSER`: `browser_*` calls against `GET /page` of this
- *   server (`browserStep`), then `BROWSER_OK`, or `BROWSER_FAIL` with what did not match;
- * - anything else: a short text reply.
- * A `script` replaces these scenarios (test/subagents.test.ts).
  * Title requests of pi-extensions/titles.ts (system prompt `TITLE_SYSTEM_PROMPT`) are answered with
  * `Title: <the message's first three words>` and recorded in `titles`, not in `requests`, so they
  * never reach a script or count as a turn's request.
@@ -27,33 +15,28 @@ interface ChatMessage { role: string; content?: unknown; tool_calls?: unknown[] 
 
 export interface FakeServer {
   url: string;
-  /** Request bodies in arrival order, with the request's `Authorization` header. */
   requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined }>;
   /** Title requests: the text of their user message, in arrival order. */
   titles: string[];
   /** Replies waiting for `release()`. */
   readonly held: number;
-  /** Lets every held reply continue. */
   release(): void;
   close(): Promise<void>;
 }
 
-/** The last user message: its text and how many images it carries. */
 function lastUser(messages: ChatMessage[]): { text: string; images: number } {
   const m = [...messages].reverse().find((x) => x.role === 'user');
   const images = Array.isArray(m?.content) ? m.content.filter((c) => (c as { type?: string }).type === 'image_url').length : 0;
   return { text: textOf(m?.content), images };
 }
 
-/** Splits text into word-sized stream deltas. */
 function words(text: string): string[] {
   return text.match(/\S+\s*|\s+/g) ?? [];
 }
 
 /**
- * Steps of the `SCENARIO_DEMO` turn (scripts/record-mock-session.ts records it for the renderer
- * mock): thinking, a bash call, a read, a write, an edit, then a Markdown answer. Step n answers
- * the request that already carries n tool results.
+ * The `SCENARIO_DEMO` turn, which scripts/record-mock-session.ts records for the renderer mock.
+ * Step n answers the request that already carries n tool results.
  */
 const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: string; args: Record<string, unknown> } }> = [
   {
@@ -72,7 +55,6 @@ const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: strin
   },
 ];
 
-/** The test page of `SCENARIO_BROWSER`, and the API it calls. */
 const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta name="viewport" content="width=device-width"></head><body>
 <h1>Browser check</h1>
 <button onclick="document.title = 'clicked'; console.error('e2e-console-mark')">Press me</button>
@@ -82,12 +64,6 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <script>fetch('/api/data')</script>
 </body></html>`;
 
-/**
- * The next step of `SCENARIO_BROWSER` from the tool results so far: a call, or the final text with
- * every expectation checked.
- * @param origin This server's origin.
- * @param results Text of the tool results in order.
- */
 export function browserStep(origin: string, results: string[]): { tool: string; args: Record<string, unknown> } | { text: string } {
   const snap = results[1] ?? '';
   const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
@@ -124,7 +100,6 @@ export function browserStep(origin: string, results: string[]): { tool: string; 
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
-/** A request as a script sees it. */
 export interface ScriptRequest {
   model: string;
   messages: ChatMessage[];
@@ -141,10 +116,7 @@ export interface ScriptReply {
   hold(): Promise<void>;
 }
 
-/**
- * Starts the server on 127.0.0.1 with a random port.
- * @param script Answers every request instead of the built-in scenarios.
- */
+/** @param script Answers every request instead of the built-in scenarios. */
 export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: ScriptReply) => Promise<void> | void): Promise<FakeServer> {
   const requests: FakeServer['requests'] = [];
   const titles: string[] = [];
@@ -206,7 +178,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       ? browserStep(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, body.messages.filter((m) => m.role === 'tool').map((m) => textOf(m.content)))
       : undefined;
     if (title || script) {
-      // Answered above.
+      // `title` and `script` already wrote the reply.
     } else if (last.text.includes('<element ')) {
       // A picked element (src/main/browser/service.ts): say what of it reached the model.
       const { text, images } = last;
@@ -266,8 +238,6 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
 }
 
 /**
- * models.json content that adds one fake model to the opencode-go provider.
- * @param baseUrl The fake server's URL.
  * @param model Id and name (default `nc-test`); `reasoning` makes the server's `reasoning_content`
  *   thinking blocks (with low/high/max effort levels) and accepts images.
  */

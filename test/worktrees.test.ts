@@ -1,4 +1,3 @@
-/** Session worktrees: names, the decision rule, the agent's prompt, and the store with real git (add, map, remove in any state). */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';

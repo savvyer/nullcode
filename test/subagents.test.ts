@@ -1,9 +1,4 @@
 /**
- * Subagents through the real pi, nullcode's host and session service, against a scripted local
- * OpenAI server: background run and result message, the parent passing a new user message to a
- * running subagent, the card's stop and write calls, a pending restart that waits for running
- * subagents, nesting up to the depth setting, depth 0, and where subagent session files go.
- *
  * The server tells the agents apart by the first user message of a request: `SA_*` is the session,
  * `CHILD*` a subagent, `GRAND` a subagent's subagent.
  */
@@ -41,7 +36,6 @@ let harness: Harness;
 let subagents: SubagentService;
 let project = '';
 
-/** The scripted model. */
 async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const first = users[0] ?? '';
@@ -93,8 +87,6 @@ before(async () => {
   await mkdir(project);
 });
 
-
-/** Next snapshot of a session that matches. */
 function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
   return harness.service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'subagent' && match(p.event.snapshot), 30_000)
     .then((p) => (p.event as { snapshot: SubagentSnapshot }).snapshot);
@@ -102,10 +94,8 @@ function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): P
 
 type Msg = { role: string; content: unknown };
 const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
-/** Whether a subagent request after `since` ended with `text`. */
 const childGot = (text: string, since: number) => requests.slice(since).some((r) => r.who === 'child' && r.users.at(-1) === text);
 
-/** Kills a session's pi and waits for the crash report. */
 async function killPi(sessionId: string): Promise<void> {
   const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
   harness.service.processOf(sessionId)!.child.kill('SIGKILL');
@@ -113,7 +103,6 @@ async function killPi(sessionId: string): Promise<void> {
 }
 
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
-/** The text of the session's tool results. */
 const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
@@ -152,7 +141,6 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.ok(!child.tools.some((t) => t.startsWith('subagent')), `depth 1: no subagent tools, got ${child.tools.join(',')}`);
   const session = requests.find((r) => r.who === 'session')!;
   assert.ok(session.tools.includes('subagent'));
-  // The system prompt lists the tools and adds the delegation rules; the subagent gets its own preamble.
   assert.match(session.system, /- subagent: Delegate a self-contained task/);
   assert.match(session.system, /- subagent_send: Pass new information/);
   assert.match(session.system, /pass it with subagent_send instead of starting a new subagent/);

@@ -1,8 +1,4 @@
 /**
- * pi process host: spawns `rpc-entry.js` children, tracks their lifecycle and state, detects
- * crashes, and stops them on request or app quit. It knows nothing about sessions beyond what pi
- * reports; src/main/sessions/service.ts decides what to run.
- *
  * Lifecycle of a `PiProcess`: `starting` (spawned, waiting for the first `get_state`) → `ready`
  * → `exited`. A process that exits without `stop()` emits `crashed`. Children get their stdin as a
  * pipe, so they also exit when the main process dies without cleanup (pi exits on stdin EOF).
@@ -21,19 +17,16 @@ import { Emitter } from '../../shared/emitter.ts';
 import { LineDecoder } from './jsonl.ts';
 import { isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc-client.ts';
 
-/** How to start one child. */
 export interface StartOptions {
   /** Node runtime: Electron with ELECTRON_RUN_AS_NODE=1 (`piRuntime`), or node in tests. */
   nodePath: string;
   /** Absolute path of pi's `dist/bundle/rpc-entry.js`. */
   entry: string;
-  /** pi arguments (`buildPiArgs`). */
   args: string[];
   env: Record<string, string>;
   cwd: string;
 }
 
-/** Events of the host. */
 export interface HostEvents {
   /** A pi record other than a response or a nullcode reply. `agent_end.messages` is replaced by `messageCount`. */
   event: { process: PiProcess; event: PiEvent };
@@ -47,18 +40,15 @@ export interface HostEvents {
   crashed: { process: PiProcess; code: number | null; signal: string | null; stderr: string };
 }
 
-/** Timings of stop. */
 export interface HostOptions {
   /** After closing stdin, wait this long before SIGTERM (default 3 s), then as long again before SIGKILL. */
   stopGraceMs?: number;
 }
 
 const STDERR_TAIL = 16 * 1024;
-/** How long a new process may take to answer its first `get_state`. */
 const START_TIMEOUT_MS = 30_000;
 let nextHandle = 1;
 
-/** One running pi child. */
 export class PiProcess {
   /** Stable id of this child (sessions change on fork/clone; the process does not). */
   readonly handle: string;
@@ -67,23 +57,16 @@ export class PiProcess {
   readonly child: ChildProcessWithoutNullStreams;
   /** True between `agent_start` and `agent_settled`. */
   streaming = false;
-  /** Last reported status of each subagent of this process (src/shared/subagents.ts). */
   readonly subagents = new Map<string, SubagentStatus>();
   phase: 'starting' | 'ready' | 'exited' = 'starting';
   /** Set by `stop()`: the exit is expected. */
   stopping = false;
   stderr = '';
-  /** Resolves when the child has exited. */
   readonly exited: Promise<{ code: number | null; signal: string | null }>;
   #replyWaiters = new Map<string, (text: string) => void>();
   #state: PiState | null = null;
   readonly #onState: (proc: PiProcess) => void;
 
-  /**
-   * @param options What was started.
-   * @param child The spawned child.
-   * @param onState Called after `state` changed.
-   */
   constructor(options: StartOptions, child: ChildProcessWithoutNullStreams, onState: (proc: PiProcess) => void) {
     this.handle = `pi${nextHandle++}`;
     this.options = options;
@@ -93,7 +76,7 @@ export class PiProcess {
     this.exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
   }
 
-  /** Latest `get_state`; refreshed after start, settle and session replacement, patched on effort and name events. */
+  /** The latest `get_state` answer, patched on the effort and name events pi announces. */
   get state(): PiState | null {
     return this.#state;
   }
@@ -105,7 +88,7 @@ export class PiProcess {
     this.#onState(this);
   }
 
-  /** Subagents of this process that are working; they outlive the turn that started them. */
+  /** Subagents outlive the turn that started them. */
   get subagentsRunning(): number {
     let n = 0;
     for (const status of this.subagents.values()) if (status === 'running') n++;
@@ -122,18 +105,10 @@ export class PiProcess {
     return this.#state?.sessionId ?? null;
   }
 
-  /**
-   * Sends a command (see `RpcClient.request`).
-   * @returns The typed result.
-   */
   request<K extends PiCommand>(type: K, fields: PiCommandMap[K]['req'], timeoutMs?: number): Promise<Result<PiCommandMap[K]['res']>> {
     return this.client.request(type, fields, timeoutMs);
   }
 
-  /**
-   * Re-reads `get_state` into `state`.
-   * @returns The new state or the failure.
-   */
   async refreshState(): Promise<Result<PiState>> {
     const result = await this.client.request('get_state', {});
     if (result.ok) this.state = result.value;
@@ -143,7 +118,6 @@ export class PiProcess {
   /**
    * Runs a nullcode extension command and returns its notify reply (src/shared/extension-rpc.ts).
    * @param command Command line without the nonce, e.g. `/nc-checkpoints`.
-   * @param args Arguments after the nonce.
    * @returns The reply JSON text, or a failure when pi answered without a reply.
    */
   async callExtension(command: string, args: string[] = []): Promise<Result<string>> {
@@ -170,16 +144,11 @@ export class PiProcess {
     return true;
   }
 
-  /**
-   * Answers an extension dialog (`select`, `confirm`, `input`, `editor`).
-   * @param response `{ id, value? , confirmed?, cancelled? }`.
-   */
   respondUi(response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
     this.client.send({ type: 'extension_ui_response', ...response });
   }
 }
 
-/** Spawns and supervises pi children. */
 export class PiHost extends Emitter<HostEvents> {
   #processes = new Set<PiProcess>();
   readonly #stopGraceMs: number;
@@ -189,16 +158,11 @@ export class PiHost extends Emitter<HostEvents> {
     this.#stopGraceMs = options.stopGraceMs ?? 3_000;
   }
 
-  /** Live processes (not yet exited). */
   get processes(): PiProcess[] {
     return [...this.#processes];
   }
 
-  /**
-   * Spawns pi and waits until it answers `get_state`.
-   * @param options What to run.
-   * @returns The ready process, or `pi-start-failed` with pi's stderr when it exits or stalls first.
-   */
+  /** @returns The process once it answered `get_state`, or `pi-start-failed` with pi's stderr when it exits or stalls first. */
   async start(options: StartOptions): Promise<Result<PiProcess>> {
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -235,11 +199,7 @@ export class PiHost extends Emitter<HostEvents> {
     return { ok: true, value: proc };
   }
 
-  /**
-   * Stops a child: close stdin (pi shuts down cleanly), then SIGTERM, then SIGKILL.
-   * @param proc The process.
-   * @returns Resolves after exit.
-   */
+  /** Closes stdin (pi shuts down cleanly), then SIGTERM, then SIGKILL. */
   async stop(proc: PiProcess): Promise<void> {
     if (proc.phase === 'exited') return;
     proc.stopping = true;
@@ -258,7 +218,6 @@ export class PiHost extends Emitter<HostEvents> {
     await proc.exited;
   }
 
-  /** Stops every child (app quit). */
   async stopAll(): Promise<void> {
     await Promise.all(this.processes.map((proc) => this.stop(proc)));
   }
@@ -270,7 +229,6 @@ export class PiHost extends Emitter<HostEvents> {
       try {
         proc.child.kill('SIGKILL');
       } catch {
-        // Already gone.
       }
     }
   }
@@ -345,7 +303,6 @@ export class PiHost extends Emitter<HostEvents> {
         if (proc.state) proc.state = event.name ? { ...proc.state, sessionName: event.name } : withoutName(proc.state);
         break;
       default:
-        // Other events need no host bookkeeping.
         break;
     }
     this.emit('event', { process: proc, event: forwarded });

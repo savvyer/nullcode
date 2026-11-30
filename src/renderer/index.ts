@@ -1,7 +1,4 @@
-/**
- * Renderer entry: loads the features into the kernel, renders the shell, loads app data and the
- * session list, then signals `ready` (smoke mode checks the rendered UI after it).
- */
+/** Signals `ready` only after app data and the session list load (smoke mode checks the rendered UI after it). */
 import { html } from 'htm/preact';
 import { render } from 'preact';
 import { CTX } from './ctx.ts';

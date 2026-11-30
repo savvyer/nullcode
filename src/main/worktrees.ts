@@ -1,10 +1,8 @@
 /**
- * Git worktrees of sessions (rules in src/shared/worktrees.ts). A session that gets one works in
- * `<userData>/worktrees/<name>` on a new branch `nullcode/<name>`, made from the repository's
- * default branch (else the current HEAD). Like sessions and settings, worktrees live in the app's
- * data folder: nothing is added to the user's repository besides git's own worktree record and the
- * branch. `<userData>/worktrees/<name>.json` names the checkout the worktree was made from, so its
- * sessions are listed under that project (the session file only knows the worktree as its cwd).
+ * Session worktrees live in `<userData>/worktrees/<name>`: nothing is added to the user's repository
+ * besides git's own worktree record and the branch. `<name>.json` names the checkout the worktree
+ * was made from, so its sessions are listed under that project (the session file only knows the
+ * worktree as its cwd).
  *
  * Only local git commands run here (no fetch): no network.
  */
@@ -22,7 +20,6 @@ import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
 /** A worktree name nullcode makes (`worktreeName`). */
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** A session worktree found in a cwd. */
 export interface WorktreeRef extends SessionWorktree {
   /** The project folder: the cwd's counterpart in the checkout the worktree was made from. */
   project: string;
@@ -40,24 +37,17 @@ function parseRecord(value: unknown): WorktreeRecord | null {
   return { repo: value['repo'], branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
 }
 
-/** A fresh worktree name from a label (`worktreeName` with a random suffix). */
 export function newWorktreeName(label: string): string {
   return worktreeName(label, randomBytes(3).toString('hex'));
 }
 
-/**
- * Worktrees no session holds. A session holds the worktree its cwd lies in, and the subagent
- * worktrees it owns.
- * @param refs Candidates.
- * @param sessions The sessions that remain.
- */
+/** A session holds the worktree its cwd lies in, and the subagent worktrees it owns. */
 export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: ReadonlyArray<Pick<SessionSummary, 'id' | 'worktree'>>): WorktreeRef[] {
   const ids = new Set(sessions.map((s) => s.id));
   const roots = new Set(sessions.flatMap((s) => (s.worktree ? [pathKey(s.worktree.root)] : [])));
   return refs.filter((ref) => !roots.has(pathKey(ref.root)) && (ref.owner === null || !ids.has(ref.owner)));
 }
 
-/** The worktrees folder of the app's data. */
 export class WorktreeStore {
   readonly #dir: string;
   /** Records by name; null for a name without a readable record. Read once, then kept by `add` and `remove`. */
@@ -68,16 +58,13 @@ export class WorktreeStore {
     this.#dir = dir;
   }
 
-  /** `<userData>/worktrees`. */
   get dir(): string {
     return this.#dir;
   }
 
   /**
-   * The worktree a cwd lies in. A project in a repository's subfolder keeps that subfolder inside
-   * the worktree: `<worktrees>/<name>/sub` belongs to `<repo>/sub`.
-   * @param cwd Absolute session cwd.
-   * @returns The worktree, or null outside the worktrees folder or without a record.
+   * A project in a repository's subfolder keeps that subfolder inside the worktree:
+   * `<worktrees>/<name>/sub` belongs to `<repo>/sub`.
    */
   of(cwd: string): WorktreeRef | null {
     if (!isPathInside(this.#dir, cwd) || samePath(cwd, this.#dir)) return null;
@@ -96,17 +83,13 @@ export class WorktreeStore {
     return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner };
   }
 
-  /** The folder a cwd's sessions are listed under: its project for a worktree, else the cwd. */
   projectOf(cwd: string): string {
     return this.of(cwd)?.project ?? cwd;
   }
 
   /**
-   * Creates a session worktree for a project folder.
    * @param cwd The project folder (realpath), the checkout's top level or a folder inside it.
    * @param repo The checkout's top level (`GitInfo.root`).
-   * @param name From `worktreeName`.
-   * @param base Branch to start from (the default branch), else the checkout's current HEAD.
    * @param owner For a subagent's worktree: the top-level session it belongs to.
    * @returns The new cwd: the project folder's counterpart inside the worktree.
    */
@@ -136,7 +119,7 @@ export class WorktreeStore {
     return next;
   }
 
-  /** Every worktree with a record. Synchronous, so a caller can choose from them before anything else runs. */
+  /** Synchronous, so a caller can choose from them before anything else runs. */
   all(): WorktreeRef[] {
     let files: string[];
     try {
@@ -159,7 +142,6 @@ export class WorktreeStore {
    * git runs on the repository found from the worktree itself, not in `repo`: that checkout may be
    * another worktree (a subagent's, made from its caller's) that is already gone, so the order of
    * removals does not matter. Only a folder removed by hand falls back to `repo`.
-   * @param ref The worktree.
    */
   async remove(ref: WorktreeRef): Promise<void> {
     const common = existsSync(ref.root) ? await this.#commonDir(ref.root) : null;
@@ -192,7 +174,6 @@ export class WorktreeStore {
   }
 }
 
-/** Runs git; rejects with git's stderr. */
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) => {
@@ -204,12 +185,6 @@ function git(cwd: string, args: string[]): Promise<string> {
 
 const gitOrNull = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
 
-/**
- * The repository of a folder: its top level, current and default branch. One round of git calls
- * (a second only when `origin/HEAD` names a branch other than main or master).
- * @param dir Absolute folder.
- * @returns `root: null` outside a repository or without git.
- */
 export async function gitInfo(dir: string): Promise<GitInfo> {
   const [root, head, branch, remoteHead, local] = await Promise.all([
     gitOrNull(dir, ['rev-parse', '--show-toplevel']),

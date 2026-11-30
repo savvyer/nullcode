@@ -1,7 +1,6 @@
 /**
- * Renders the Markdown tree of src/renderer/logic/markdown.ts as Preact nodes. Every piece of
- * model text becomes a text node; no HTML string is ever parsed. Links are shown with their URL
- * as a tooltip and do not navigate (the window never leaves the app origin).
+ * Every piece of model text becomes a text node; no HTML string is ever parsed. Links are shown
+ * with their URL as a tooltip and do not navigate (the window never leaves the app origin).
  */
 import { h, type ComponentChild } from 'preact';
 import { useRef } from 'preact/hooks';
@@ -43,12 +42,7 @@ function block(b: Block, key: number): ComponentChild {
   }
 }
 
-/**
- * Markdown as nodes. The parse is kept per text; while a reply streams, only the text after its
- * last complete block is parsed again.
- * @param props `text`: Markdown source.
- * @returns A `.md` container.
- */
+/** The parse is kept per text; while a reply streams, only the text after its last complete block is parsed again. */
 export function Markdown({ text }: { text: string }): ComponentChild {
   const memo = useRef<{ text: string; blocks: Block[]; prefix: MarkdownPrefix | null }>({ text: '', blocks: [], prefix: null });
   const m = memo.current;

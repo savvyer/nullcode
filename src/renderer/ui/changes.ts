@@ -1,8 +1,3 @@
-/**
- * The changes panel: files the agent changed in this session (from checkpoints, or from edit and
- * write tool calls when the checkpoints feature is off), the diff of the selected file's last
- * change, and revert through checkpoints with a forced retry on conflict.
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
@@ -44,7 +39,6 @@ function stats(lines: DiffLine[]): { add: number; del: number } {
   return st;
 }
 
-/** One changed file of the session. */
 interface Change {
   path: string;
   rel: string;

@@ -1,14 +1,8 @@
-/**
- * Localized texts for every typed bridge failure (`AppErrorCode`, src/shared/errors.ts): a short
- * title, an optional hint, and the action the UI offers next to it.
- */
 import type { AppError, AppErrorCode } from '../../shared/errors.ts';
 import { T, type Tx } from '../i18n.ts';
 
-/** What the UI can offer next to an error. */
 export type ErrorAction = 'open-keys' | 'restart' | 'install-git-bash' | 'retry-models' | null;
 
-/** Text and action of one error code. */
 export interface ErrorText { title: Tx; hint: Tx | null; action: ErrorAction }
 
 /** Every code has Russian and English text (test/renderer-logic.test.ts checks both). */
@@ -55,20 +49,11 @@ export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
   internal: { title: T('Внутренняя ошибка', 'Internal error'), hint: null, action: null },
 };
 
-/**
- * Text for a failure.
- * @param error A typed failure.
- * @returns Its title, hint and action; unknown codes fall back to `internal`.
- */
 export function errorText(error: AppError): ErrorText {
   return ERROR_TEXT[error.code] ?? ERROR_TEXT.internal;
 }
 
-/**
- * Whether the raw English message adds information beyond the localized title (shown small).
- * @param error A typed failure.
- * @returns False for codes whose title says everything.
- */
+/** Whether the raw English message adds information beyond the localized title (shown small). */
 export function showsDetail(error: AppError): boolean {
   return !['no-api-key', 'git-bash-missing', 'busy', 'cancelled', 'encryption-unavailable'].includes(error.code) && error.message.trim().length > 0;
 }

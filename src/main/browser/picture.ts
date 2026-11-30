@@ -13,10 +13,7 @@ const FRAME_WIDTH = 2;
 /** Magenta: rare in interfaces, so the frame is not mistaken for the page's own border. */
 const FRAME_COLOR = { r: 255, g: 0, b: 170 };
 
-/**
- * The bounding box of `DOM.getContentQuads` quads (viewport CSS pixels).
- * @returns The box, or null for no quads (an element without a box).
- */
+/** The bounding box of `DOM.getContentQuads` quads (viewport CSS pixels); null for an element without a box. */
 export function quadsBox(quads: readonly number[][]): Rect | null {
   const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
   const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
@@ -25,7 +22,6 @@ export function quadsBox(quads: readonly number[][]): Rect | null {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-/** The picture of a picked element. */
 export interface PicturePlan {
   /** The element's visible part, in viewport CSS pixels. */
   visible: Rect;
@@ -40,9 +36,7 @@ export interface PicturePlan {
 }
 
 /**
- * Plans the picture of an element.
  * @param element The element's box in viewport CSS pixels (may reach past the viewport).
- * @param viewport The viewport size in CSS pixels.
  * @returns The plan, or null when no part of the element is visible.
  */
 export function planPicture(element: Rect, viewport: { width: number; height: number }): PicturePlan | null {
@@ -69,8 +63,6 @@ export function planPicture(element: Rect, viewport: { width: number; height: nu
 /**
  * Draws the frame around the element into a BGRA bitmap (as `nativeImage.toBitmap()` gives it),
  * just outside the element where there is room, so the element itself stays as the page drew it.
- * @param bitmap Pixels, changed in place.
- * @param size The bitmap's size.
  * @param frame The element on the picture (image pixels).
  */
 export function drawFrame(bitmap: Buffer, size: { width: number; height: number }, frame: Rect): void {
