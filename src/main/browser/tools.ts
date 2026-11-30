@@ -121,6 +121,23 @@ export function describeMock(r: MockRule): string {
   return `${r.pattern} → ${what}${r.delayMs ? ` after ${r.delayMs} ms` : ''}`;
 }
 
+/** A tab in a line, for the model; the title comes from the page. */
+const tabLine = (t: ReturnType<ToolHost['tabs']>[number]): string => `${t.id}${t.agent ? ' (agent)' : ''}${t.shown ? ' (shown to the user)' : ''}: ${JSON.stringify(t.title())} ${t.url()}`;
+
+/**
+ * The agent's tab. The user's tabs are never taken without a `browser_tabs select`, so the error
+ * names them: the model can select one when the user asked it to work there.
+ */
+async function ownTab(host: ToolHost): Promise<ToolTab> {
+  const tabs = host.tabs();
+  if (!tabs.some((t) => t.agent)) {
+    throw new Error(tabs.length
+      ? `you have no tab; the user's tabs:\n${tabs.map(tabLine).join('\n')}\nIf the user asked you to work in one, call browser_tabs select; otherwise browser_navigate opens your own.`
+      : 'no page is open; call browser_navigate first');
+  }
+  return host.agentTab(false);
+}
+
 const ok = (text: string, page?: string): BrowserReply => (page ? { ok: true, text, page } : { ok: true, text });
 
 /** Appends the snapshot an action asked for. */
@@ -158,61 +175,63 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       }
       const tabs = host.tabs();
       if (!tabs.length) return ok('No tabs are open.');
-      return ok(`${tabs.length} tab${tabs.length > 1 ? 's' : ''}:`, tabs.map((t) => `${t.id}${t.agent ? ' (agent)' : ''}${t.shown ? ' (shown to the user)' : ''}: ${JSON.stringify(t.title())} ${t.url()}`).join('\n'));
+      return ok(`${tabs.length} tab${tabs.length > 1 ? 's' : ''}:`, tabs.map(tabLine).join('\n'));
     }
     case 'browser_navigate': {
       const raw = str(args, 'url', { required: true, max: 4096 })!.trim();
       const target = isHistoryTarget(raw) ? raw : agentUrl(raw);
-      const tab = await host.agentTab(!isHistoryTarget(target));
+      const others = host.tabs().some((t) => t.agent) ? [] : host.tabs();
+      const tab = isHistoryTarget(target) ? await ownTab(host) : await host.agentTab(true);
       const note = await tab.page.navigate(target);
       const status = tab.page.documentStatus();
-      return ok([`Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
+      const opened = others.length ? `Opened your own tab ${tab.id}. The user's tabs: ${others.map(tabLine).join('; ')}.` : '';
+      return ok([opened, `Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
     }
     case 'browser_snapshot': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       return ok(`Snapshot of ${tab.url()}:`, await tab.page.snapshot());
     }
     case 'browser_click':
     case 'browser_hover': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const ref = str(args, 'ref', { required: true, max: 32 })!;
       const button = oneOf(args, 'button', ['left', 'right', 'middle'] as const);
       const note = await tab.page.click(ref, { double: bool(args, 'double'), ...(button ? { button } : {}), hoverOnly: tool === 'browser_hover' });
       return withSnapshot(tab, args, note, tool === 'browser_hover' ? `Hovered ${ref}.` : `Clicked ${ref}.`);
     }
     case 'browser_type': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const ref = str(args, 'ref', { required: true, max: 32 })!;
       const text = str(args, 'text', { required: true, max: 100_000 })!;
       const note = await tab.page.type(ref, text, bool(args, 'clear'), bool(args, 'submit'));
       return withSnapshot(tab, args, note, `Typed ${text.length} characters into ${ref}.`);
     }
     case 'browser_fill_form': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const list = arg(args, 'fields', arrayOf(obj({ ref: refCheck, value: strCheck({ max: 100_000 }) }), 50)) ?? [];
       if (!list.length) throw new Error('fields must list at least one {ref, value}');
       const note = await tab.page.fill(list);
       return withSnapshot(tab, args, note, `Filled ${list.length} field${list.length > 1 ? 's' : ''}.`);
     }
     case 'browser_select': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const values = arg(args, 'values', arrayOf(strCheck({ max: 1000 }), 50)) ?? [];
       if (!values.length) throw new Error('values must list at least one option');
       const note = await tab.page.select(str(args, 'ref', { required: true, max: 32 })!, values);
       return withSnapshot(tab, args, '', note);
     }
     case 'browser_press': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const key = str(args, 'key', { required: true, max: 40 })!;
       const note = await tab.page.press(key);
       return withSnapshot(tab, args, note, `Pressed ${key}.`);
     }
     case 'browser_dialog': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       return ok(await tab.page.answerDialog(bool(args, 'accept'), str(args, 'text', { max: 10_000 })));
     }
     case 'browser_wait': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
       if (!text && !gone) throw new Error('give text or gone');
@@ -220,7 +239,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round(seconds * 1000) }));
     }
     case 'browser_screenshot': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       if (!images) return ok('The current model does not accept images; use browser_snapshot to read the page.');
       const ref = str(args, 'ref', { max: 32 });
       const shot = await tab.page.screenshot({ ...(ref ? { ref } : {}), fullPage: bool(args, 'fullPage') });
@@ -228,20 +247,20 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       return { ok: true, text: [`Screenshot of ${ref ?? (bool(args, 'fullPage') ? 'the whole page' : 'the viewport')} at ${tab.url()}.`, shot.note].filter(Boolean).join(' '), image: { file, mimeType: shot.mimeType } };
     }
     case 'browser_console': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const all = bool(args, 'all');
       const text = tab.page.console(all, oneOf(args, 'level', ['all', 'error', 'warning'] as const) ?? 'all');
       return text ? ok(`Console of ${tab.url()}${all ? '' : ' since the last call'}:`, text) : ok(`No console messages${all ? '' : ' since the last call'}.`);
     }
     case 'browser_network': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const id = str(args, 'id', { max: 64 });
       if (id) return ok(`Request ${id}:`, await tab.page.request(id));
       const text = tab.page.network(str(args, 'filter', { max: 500 }) ?? '', bool(args, 'failed'), bool(args, 'all'));
       return text ? ok(`Requests of ${tab.url()} since it loaded (details with id):`, text) : ok('No matching requests since the page loaded.');
     }
     case 'browser_evaluate': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const result = await tab.page.evaluate(str(args, 'expression', { required: true, max: 100_000 })!);
       // A dialog the expression opened: the driver's note, not page text.
       return tab.page.dialog ? ok(result) : ok('Result:', result);
@@ -253,7 +272,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       return ok(describeEmulation(next));
     }
     case 'browser_mock': {
-      const tab = await host.agentTab(false);
+      const tab = await ownTab(host);
       const action = oneOf(args, 'action', ['add', 'remove', 'list'] as const) ?? 'list';
       let rules = tab.page.mocks;
       if (action === 'add') {
@@ -280,7 +299,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
         if (!list.length) return ok('No cookies.');
         return ok(`${list.length} cookie${list.length > 1 ? 's' : ''}:`, list.map((c) => `${c.name}=${c.value.length > 200 ? `${c.value.slice(0, 200)}…` : c.value}; domain=${c.domain ?? ''}; path=${c.path ?? '/'}${c.httpOnly ? '; httpOnly' : ''}${c.secure ? '; secure' : ''}${c.session || !c.expirationDate ? '; session' : `; expires=${new Date(c.expirationDate * 1000).toISOString()}`}`).join('\n'));
       }
-      const url = rawUrl ? agentUrl(rawUrl) : (await host.agentTab(false).then((t) => t.url(), () => '')) || '';
+      const url = rawUrl ? agentUrl(rawUrl) : (await ownTab(host).then((t) => t.url(), () => '')) || '';
       if (!isOpenableUrl(url) || url === 'about:blank') throw new Error('give the url the cookie belongs to');
       const name = str(args, 'name', { required: true, max: 4096 })!;
       if (action === 'delete') {

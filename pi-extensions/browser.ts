@@ -33,14 +33,14 @@ export const TOOL_DEFS: ReadonlyArray<{ name: BrowserTool; label: string; descri
   {
     name: 'browser_tabs',
     label: 'Browser tabs',
-    description: 'Tabs of the built-in browser, which the user sees in the app. The other tools act on your tab, marked "agent"; a tab you open or select becomes yours. The user may be viewing another one.',
+    description: 'Tabs of the built-in browser, which the user sees in the app. The other tools act on your tab, marked "agent"; a tab you open or select becomes yours. The list also shows the tabs the user opened; select one when the user asks you to work in it.',
     snippet: 'Manage browser tabs',
     parameters: obj({ action: { type: 'string', enum: ['list', 'new', 'select', 'close'] }, url: { type: 'string', maxLength: 4096, description: 'For new.' }, tab: { type: 'string', maxLength: 32, description: 'Tab id, for select and close.' } }, ['action']),
   },
   {
     name: 'browser_navigate',
     label: 'Browser navigate',
-    description: 'Open an http(s) URL (local dev servers too) in your tab of the built-in browser, or go back, forward, reload. Opens a tab if you have none. Waits for the load (at most 30 s); returns the final URL, HTTP status and title.',
+    description: 'Open an http(s) URL (local dev servers too) in your tab of the built-in browser, or go back, forward, reload. Opens a new tab if you have none, never one the user opened (browser_tabs select takes those). Waits for the load (at most 30 s); returns the final URL, HTTP status and title.',
     snippet: 'Open a web page in the built-in browser',
     parameters: obj({ url: { type: 'string', minLength: 1, maxLength: 4096, description: 'URL, or back, forward, reload.' } }, ['url']),
   },

@@ -16,7 +16,7 @@ import { FileService } from '../src/main/files.ts';
 import { PageDriver, type Images } from '../src/main/browser/page.ts';
 import { drawFrame, MAX_PICTURE_SIDE, planPicture, quadsBox } from '../src/main/browser/picture.ts';
 import { formatSnapshot, parseRef, type AxNode } from '../src/main/browser/snapshot.ts';
-import { agentUrl, describeMock, emulationPatch, mockRule } from '../src/main/browser/tools.ts';
+import { agentUrl, describeMock, emulationPatch, mockRule, runTool, type ToolHost, type ToolTab } from '../src/main/browser/tools.ts';
 import { parseUserText } from '../src/renderer/logic/transcript.ts';
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'nullcode-browser-'));
@@ -116,6 +116,46 @@ test('tool arguments: emulation patches, mock rules', () => {
   assert.equal(describeMock(mockRule({ pattern: '*/x', abort: true })), '*/x → fail');
   assert.throws(() => mockRule({ pattern: '*/x' }), /give status/);
   assert.throws(() => mockRule({ pattern: '*/x', status: 200, headers: { 'bad name': 'v' } }), /header/);
+});
+
+test("the user's tabs are the agent's only after browser_tabs select; without a tab the agent is told about them", async () => {
+  const fakeTab = (id: string, url: string): ToolTab => ({
+    id, url: () => url, title: () => `page ${id}`, emulation: { ...DEFAULT_EMULATION },
+    page: { navigate: async () => '', documentStatus: () => 200, snapshot: async () => `snapshot of ${id}` } as unknown as PageDriver,
+  });
+  const tabs = [fakeTab('tab1', 'http://localhost:5173/')];
+  let agent: string | null = null;
+  const host = {
+    agentTab: async (create: boolean) => {
+      const own = tabs.find((t) => t.id === agent);
+      if (own) return own;
+      if (!create) throw new Error('no page is open; call browser_navigate first');
+      const tab = fakeTab(`tab${tabs.length + 1}`, 'about:blank');
+      tabs.push(tab);
+      agent = tab.id;
+      return tab;
+    },
+    tabs: () => tabs.map((t) => ({ ...t, agent: t.id === agent, shown: t.id === 'tab1' })),
+    selectTab: (id: string) => {
+      agent = id;
+      return tabs.find((t) => t.id === id)!;
+    },
+  } as unknown as ToolHost;
+  const run = async (tool: Parameters<typeof runTool>[1], args: Record<string, unknown>) => {
+    const reply = await runTool(host, tool, args, false);
+    if (!reply.ok) throw new Error(reply.message);
+    return reply;
+  };
+  const failed = await run('browser_snapshot', {}).catch((e: Error) => e.message);
+  assert.match(String(failed), /you have no tab; the user's tabs:\ntab1 \(shown to the user\): "page tab1" http:\/\/localhost:5173\/\nIf the user asked you to work in one, call browser_tabs select/);
+  assert.equal(agent, null);
+  assert.match((await run('browser_tabs', { action: 'select', tab: 'tab1' })).text, /Tab tab1 is your tab now/);
+  assert.equal((await run('browser_snapshot', {})).page, 'snapshot of tab1');
+  agent = null;
+  const nav = await run('browser_navigate', { url: 'http://localhost:3000/' });
+  assert.match(nav.text, /^Opened your own tab tab2\. The user's tabs: tab1 \(shown to the user\)/);
+  assert.equal(agent, 'tab2');
+  assert.doesNotMatch((await run('browser_navigate', { url: 'http://localhost:3000/' })).text, /Opened/);
 });
 
 test('requests and replies are checked on both sides', () => {
