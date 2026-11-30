@@ -26,6 +26,7 @@ import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
+import { until } from './helpers/until.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BIN = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`);
@@ -300,6 +301,15 @@ test('the index lists the saved session with its title and finds its text', asyn
   assert.equal(service.list().find((s) => s.id === editId)?.persisted, true);
   const hits = await index.search('edited', 5);
   assert.equal(hits[0]?.sessionId, editId);
+});
+
+test('the first message names the session with a title from the model', async () => {
+  // The fake answers `Title: <first three words>.`; the title request runs beside the turn.
+  await until(() => service.list().find((s) => s.id === editId)?.name === 'SCENARIO_EDIT create and', 'the generated title');
+  const listed = service.list().find((s) => s.id === editId)!;
+  assert.equal(listed.title, 'SCENARIO_EDIT create and');
+  assert.equal(listed.firstMessage, 'SCENARIO_EDIT create and edit hello.txt');
+  assert.deepEqual(server.titles.filter((t) => t.includes('SCENARIO_EDIT')), ['<message>\nSCENARIO_EDIT create and edit hello.txt\n</message>'], 'one title request, with the typed text only');
 });
 
 test('an idle pi stops after the timeout and restarts transparently from its file; entries can be fetched incrementally', async () => {

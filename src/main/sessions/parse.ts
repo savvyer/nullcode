@@ -7,7 +7,7 @@
  */
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { INLINE_BLOCKS } from '../../shared/attachment-blocks.ts';
+import { typedText } from '../../shared/attachment-blocks.ts';
 import { isThinkingLevel, messageText, type ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** What one session file says about itself. */
@@ -50,7 +50,7 @@ const MAX_LINE_BYTES = 256 * 1024 * 1024;
  * @returns The title, possibly empty.
  */
 export function titleFromMessage(text: string): string {
-  const clean = text.replace(INLINE_BLOCKS, ' ').replace(/\s+/g, ' ').trim();
+  const clean = typedText(text);
   return clean.length > TITLE_MAX ? `${clean.slice(0, TITLE_MAX - 1)}…` : clean;
 }
 
