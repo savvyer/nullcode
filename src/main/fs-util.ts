@@ -1,4 +1,4 @@
-/** No `electron` import. */
+/** No `electron` import, so tests can load this module. */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';

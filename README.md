@@ -71,7 +71,7 @@ The built-in browser is different: its pages load from your machine like in any 
 ## Docs
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
-- [src/main/pi/AGENTS.md](src/main/pi/AGENTS.md): how pi behaves where its own docs do not say, and its network calls.
+- [src/main/pi/AGENTS.md](src/main/pi/AGENTS.md): how pi behaves where its own docs do not say; [pi-update.md](src/main/pi/pi-update.md): what to re-check on a pi update, its network calls included.
 - [todo.md](todo.md): features deferred past the first version (MCP, sandbox, subscriptions, project memory).
 
 ## License

@@ -45,6 +45,9 @@ export function worktreePrompt(worktree: { branch: string; project: string }, cw
 }
 
 export function buildPiArgs(spec: LaunchSpec): string[] {
+  // Always --model: OPENCODE_API_KEY also authorizes OpenCode Zen, and pi otherwise picks a Zen
+  // model. Always --session-dir: pi reads `sessionDir` from the project's .pi/settings.json before
+  // trust is decided, and --no-approve does not stop that.
   const args = ['--model', `${spec.model.provider}/${spec.model.id}:${spec.model.level}`, '--session-dir', spec.sessionDir];
   if (spec.session && 'file' in spec.session) args.push('--session', spec.session.file);
   else if (spec.session) args.push('--session-id', spec.session.id);
@@ -144,6 +147,8 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
     const delimiter = input.platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+    // pi puts <agent-dir>/bin ahead of this for bash commands and looks there first for fd/rg;
+    // offline pi never fills it, so the bundled tools win.
     env[pathKey] = [input.binDir, env[pathKey]].filter(Boolean).join(delimiter);
   }
   return env;

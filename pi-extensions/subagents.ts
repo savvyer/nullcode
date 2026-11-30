@@ -403,12 +403,6 @@ async function stopChild(child: Child): Promise<void> {
   if (child.snapshot.background) void notifyOwner(child, false);
 }
 
-/**
- * Reads a subagent from its session file into memory.
- * @param dir Subagents folder of the session tree it belongs to.
- * @param file Where it is, when known; otherwise it is found by id in `dir`.
- * @returns The subagent, or null when there is no readable file with its options.
- */
 function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
   const found = file ?? SessionManager.findById(env.cwd, id, dir);
   if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;

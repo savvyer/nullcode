@@ -57,7 +57,6 @@ export class ProjectRegistry {
     return match;
   }
 
-
   async info(folder: string): Promise<ProjectInfo> {
     const [dir, piDir] = await Promise.all([stat(folder).catch(() => null), stat(path.join(folder, '.pi')).catch(() => null)]);
     const exists = dir?.isDirectory() === true;

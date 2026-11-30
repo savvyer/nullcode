@@ -178,7 +178,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       ? browserStep(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, body.messages.filter((m) => m.role === 'tool').map((m) => textOf(m.content)))
       : undefined;
     if (title || script) {
-      // Answered above.
+      // `title` and `script` already wrote the reply.
     } else if (last.text.includes('<element ')) {
       // A picked element (src/main/browser/service.ts): say what of it reached the model.
       const { text, images } = last;

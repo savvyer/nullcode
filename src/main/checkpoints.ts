@@ -38,7 +38,7 @@ export class CheckpointService {
     this.#processOf = processOf;
   }
 
-  /** Checkpoints of the session's active branch, oldest first. */
+  /** Active branch only, oldest first. */
   async list(sessionId: string): Promise<CheckpointInfo[]> {
     const proc = await this.#processOf(sessionId);
     const { checkpoints } = parseReply<Extract<ListReply, { ok: true }>>(unwrap(await proc.callExtension(`/${LIST_COMMAND}`)));

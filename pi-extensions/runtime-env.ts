@@ -11,6 +11,10 @@
  *   and dependency lifecycle scripts the agent runs never see it. Nothing is written to auth.json
  *   or any other file.
  *
+ * pi's own short startup subprocesses run before extensions load and still see both.
+ * Rejected: `--api-key` (visible in `ps`), auth.json (a file), stripping per command with the bash
+ * tool's `spawnHook` (misses the RPC `bash` command, codemode and pi's other spawners).
+ *
  * pi re-imports extensions for every runtime it builds, after the variables are gone, so the keys
  * are kept on `globalThis` under a registered symbol for the life of the pi process.
  */

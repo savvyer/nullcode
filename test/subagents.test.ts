@@ -87,7 +87,6 @@ before(async () => {
   await mkdir(project);
 });
 
-
 function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
   return harness.service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'subagent' && match(p.event.snapshot), 30_000)
     .then((p) => (p.event as { snapshot: SubagentSnapshot }).snapshot);

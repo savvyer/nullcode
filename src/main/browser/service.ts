@@ -1,4 +1,5 @@
 /**
+ * Invariants:
  * - A tab not shown in the panel is not in the window; its page keeps working because its viewport
  *   is always set over CDP (src/main/browser/page.ts).
  * - Guest pages get no preload, Node or permissions, open no windows (a popup becomes a tab) and
@@ -368,7 +369,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     };
   }
 
-  /** Sends a session's state once per tick. */
+  /** At most once per tick. */
   #emit(sessionId: string, agentOpened = false): void {
     const pending = this.#pendingEmit.get(sessionId);
     this.#pendingEmit.set(sessionId, (pending ?? false) || agentOpened);
@@ -380,7 +381,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     });
   }
 
-  /** @returns The reply; failures become `{ ok: false }`. */
+  /** Failures become `{ ok: false }`. */
   async handle(sessionId: string, request: BrowserRequest): Promise<BrowserReply> {
     const s = this.#of(sessionId);
     s.busy++;
@@ -491,7 +492,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     return this.state(sessionId);
   }
 
-  /** Turns element picking on (for the shown tab) or off. */
+  /** On: for the shown tab only. */
   async pick(sessionId: string, on: boolean): Promise<BrowserState> {
     const s = this.#of(sessionId);
     const active = s.tabs.find((t) => t.id === s.active);

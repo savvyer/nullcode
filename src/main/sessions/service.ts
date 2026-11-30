@@ -84,8 +84,6 @@ const INTERNAL_COMMAND = /^nc-/;
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
-
-
 interface ProcRecord {
   /** How the process was launched (the base of its restart). */
   spec: LaunchSpec;
@@ -216,7 +214,7 @@ export class SessionService extends Emitter<EventMap> {
     return this.#opened(proc);
   }
 
-  /** @returns The new session (not on disk until the first message). */
+  /** The session has no file until its first message. */
   async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
     const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
@@ -401,7 +399,7 @@ export class SessionService extends Emitter<EventMap> {
     return next.state!;
   }
 
-  /** Sets the effort (pi clamps it to the model). */
+  /** pi clamps the level to the model. */
   async setEffort(sessionId: string, level: ThinkingLevel): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_thinking_level', { level }));
@@ -422,14 +420,13 @@ export class SessionService extends Emitter<EventMap> {
     return commands.filter((c) => !INTERNAL_COMMAND.test(c.name));
   }
 
-  /** Answers an extension dialog. */
   respondUi(sessionId: string, response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
     const proc = this.#used(sessionId);
     if (!proc) throw new AppFailure('not-found', `session ${sessionId} is not running`);
     proc.respondUi(response);
   }
 
-  /** @returns Whether pi's settings.json changed. */
+  /** True when pi's settings.json changed. */
   async syncPiSettings(): Promise<boolean> {
     const bash = this.#d.platform === 'win32' ? this.#d.gitBash() : { status: 'not-needed' as const };
     const detected = bash.status === 'found' ? bash.path : null;
@@ -762,7 +759,6 @@ export class SessionService extends Emitter<EventMap> {
         void this.#refreshIndex(proc);
         break;
       default:
-        // Other events are only forwarded.
         break;
     }
   }

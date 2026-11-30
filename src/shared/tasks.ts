@@ -35,7 +35,6 @@ export interface Task {
 
 export interface TaskList {
   v: 1;
-  /** Id of the next task. */
   next: number;
   tasks: Task[];
 }

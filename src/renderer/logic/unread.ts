@@ -1,4 +1,4 @@
-/** Each function returns the same set when nothing changes, so a signal holding it skips the update. */
+/** Unread: a turn settled while the session was not shown. Each function returns the same set when nothing changes, so a signal holding it skips the update. */
 
 export function markUnread(unread: ReadonlySet<string>, id: string): ReadonlySet<string> {
   return unread.has(id) ? unread : new Set(unread).add(id);

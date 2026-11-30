@@ -1,4 +1,3 @@
-/** Every feature in load order (dependencies first). */
 import type { FeatureDef } from '../kernel.ts';
 import { agentLoop } from './agent.ts';
 import { appData } from './app-data.ts';
@@ -6,6 +5,7 @@ import { attachments, browserFeature, checkpoints, compaction, credentials, diff
 import { sessionLog } from './sessions.ts';
 import { commandsFeature, i18nFeature, featureManager, settingsFeature, uiShell } from './shell.ts';
 
+/** Load order: dependencies first. */
 export const FEATURES: FeatureDef[] = [
   appData,
   sessionLog,

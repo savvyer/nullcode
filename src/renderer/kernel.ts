@@ -1,4 +1,3 @@
-/** The kernel, the only renderer code that is not a feature. */
 import { batch, signal, type Signal } from '@preact/signals';
 import { Emitter } from '../shared/emitter.ts';
 import { errorMessage } from '../shared/errors.ts';

@@ -1,9 +1,9 @@
 /**
- * Reads pi session files into sidebar summaries and search text,
- * mirroring pi's `SessionManager` listing (`buildSessionInfo`). pi only appends to a session file
- * (it rewrites one in place only to migrate its format), so a summary is parsed incrementally: the
- * returned `SessionParseState` remembers where the last complete line ended, and the next parse
- * reads only the bytes after it. Malformed lines are skipped like pi does.
+ * pi has no RPC command that lists sessions, so this reads the files, mirroring pi's
+ * `SessionManager` listing (`buildSessionInfo`). pi only appends to a session file (it rewrites one
+ * in place only to migrate its format), so a summary is parsed incrementally: the returned
+ * `SessionParseState` remembers where the last complete line ended, and the next parse reads only
+ * the bytes after it. Malformed lines are skipped like pi does.
  */
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -154,7 +154,6 @@ function applyLine(state: SessionParseState, file: string, line: string, mtime: 
       break;
     }
     default:
-      // Other entry types do not affect the summary.
       break;
   }
   return true;

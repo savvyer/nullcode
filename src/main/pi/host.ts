@@ -144,7 +144,6 @@ export class PiProcess {
     return true;
   }
 
-  /** Answers an extension dialog (`select`, `confirm`, `input`, `editor`). */
   respondUi(response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
     this.client.send({ type: 'extension_ui_response', ...response });
   }

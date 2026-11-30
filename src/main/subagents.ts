@@ -52,7 +52,7 @@ export class SubagentService {
     return (await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot;
   }
 
-  /** Every subagent of the session's process, all depths. */
+  /** All depths. */
   async list(sessionId: string): Promise<SubagentSnapshot[]> {
     const proc = this.#processOf(sessionId);
     return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents : [];

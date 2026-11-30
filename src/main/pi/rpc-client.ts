@@ -137,7 +137,6 @@ export class RpcClient {
     for (const listener of this.#listeners) listener(event);
   }
 
-  /** Fails every pending request and rejects future ones. */
   close(reason: AppError): void {
     if (this.#closed) return;
     this.#closed = reason;

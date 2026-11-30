@@ -104,6 +104,7 @@ async function buildDmg(dir, out) {
   });
 }
 
+/** Inno Setup 6 is preinstalled on GitHub's Windows runners, so build.yml installs nothing. */
 function isccPath() {
   if (process.platform !== 'win32') return null;
   if (hasTool('iscc')) return 'iscc';
@@ -349,8 +350,10 @@ export async function buildReleaseFiles(input, { strict }) {
     return tree;
   };
 
-  /** Per file type: why this host cannot build it (null when it can), and the builder. */
-  /** @type {Record<string, { unavailable: () => string | null, build: (file: string, stage: string) => Promise<void> }>} */
+  /**
+   * Per file type: why this host cannot build it (null when it can), and the builder.
+   * @type {Record<string, { unavailable: () => string | null, build: (file: string, stage: string) => Promise<void> }>}
+   */
   const builders = {
     dmg: {
       unavailable: () => (process.platform === 'darwin' ? null : 'macOS images are made on macOS only (hdiutil)'),

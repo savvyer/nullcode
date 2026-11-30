@@ -225,6 +225,10 @@ export function isOpenableUrl(raw: string): boolean {
   return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && url.hostname !== '';
 }
 
+/**
+ * The same glob CDP's Fetch.enable gets as urlPattern (`*` any run, `?` one character, whole URL):
+ * CDP pauses by the pattern, `#onPaused` picks the rule by this.
+ */
 export function urlPattern(glob: string): RegExp {
   const body = [...glob].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[\\^$.+()[\]{}|/-]/g, '\\$&'))).join('');
   return new RegExp(`^${body}$`);

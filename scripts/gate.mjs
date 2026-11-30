@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** On Linux without a display, run it under `xvfb-run -a`. */
+/** The check before a push (CI runs it too). On Linux without a display, run it under `xvfb-run -a`. */
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';

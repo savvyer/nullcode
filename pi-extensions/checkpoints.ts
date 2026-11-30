@@ -1,6 +1,7 @@
 /**
  * Snapshots files before the `write` and `edit` tools change them and reverts the last change of a
- * file on request. Protocol and record fields: src/shared/checkpoints.ts.
+ * file on request. Protocol and record fields: src/shared/checkpoints.ts. pi's `write` results
+ * carry no diff and no previous content, which is why the old content is recorded here.
  *
  * Not covered: changes made by `bash` (no snapshot), and parallel sibling calls on the same file
  * (each snapshot is taken before either runs, so both record the same old content).
@@ -113,7 +114,7 @@ function relPath(file: string, cwd: string): string {
   return rel.split(path.sep).join('/');
 }
 
-/** Lists checkpoints of the active branch, oldest first. */
+/** Oldest first. */
 export function listCheckpoints(entries: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, cwd: string): CheckpointInfo[] {
   const records: CheckpointRecord[] = [];
   const reverted = new Set<string>();
@@ -140,7 +141,7 @@ function failure(code: ErrorReply['code'], message: string): ErrorReply {
   return { ok: false, code, message };
 }
 
-/** Reverts the newest unreverted checkpoint of a file. */
+/** Only the newest unreverted checkpoint of a file can be reverted. */
 async function revert(root: string, ctx: ExtensionContext, request: { path: string; force: boolean }, append: (data: RevertRecord) => void): Promise<RevertReply> {
   const list = listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd);
   // Records hold the path as pi resolved it (from pi's real cwd); accept the caller's spelling

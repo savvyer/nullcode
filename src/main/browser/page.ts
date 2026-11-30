@@ -30,12 +30,10 @@ import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.
 /** Picture work the driver leaves to its owner (Electron's nativeImage in the app). */
 export interface Images {
   /**
-   * Makes a picture from a viewport capture in one decode and one encode; returns the capture
-   * itself when there is nothing to do.
-   * @param png The whole viewport at device resolution.
-   * @param viewportWidth The viewport's width in CSS pixels (the capture's scale follows from it).
-   * @param options `region`: the part to keep (viewport CSS pixels; default all); `factor`: image
-   *   pixels per CSS pixel of the result; `frame`: a frame to draw (`drawFrame`, picture.ts; image pixels of the result).
+   * One decode and one encode; returns the capture itself when there is nothing to do. `png` is
+   * the whole viewport at device resolution (its scale follows from `viewportWidth`, CSS pixels),
+   * `region` is in viewport CSS pixels, `factor` is image pixels per CSS pixel of the result, and
+   * `frame` (`drawFrame`, picture.ts) is in image pixels of the result.
    */
   picture(png: Buffer, viewportWidth: number, options: { region?: Rect; factor: number; frame?: Rect }): Buffer;
 }
@@ -499,7 +497,7 @@ export class PageDriver {
     return { backendNodeId, objectId };
   }
 
-  /** Calls a function on an element (`this`) and returns its value. */
+  /** `this` in `fn` is the element. */
   async #call<T>(objectId: string, fn: string, args: unknown[] = []): Promise<T> {
     const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
     if (r.exceptionDetails) throw new Error(`the page reported:${fromPage(clip(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error', MAX_ENTRY_CHARS))}`);
@@ -720,7 +718,6 @@ export class PageDriver {
     // Taken with the metrics, so it shows the page as they describe it.
     const [metrics, box, png] = await Promise.all([this.#metrics(), target ? this.#box(target.backendNodeId) : null, this.#capture()]);
     const vv = metrics.cssVisualViewport;
-    // CSS pixels: device pixels would make phone pictures three times as large.
     const crop: { region?: Rect; factor: number } = { factor: 1 };
     let note = '';
     if (target) {
@@ -775,7 +772,6 @@ export class PageDriver {
     await this.#cdp.send('Fetch.fulfillRequest', { requestId, responseCode: rule.status, responseHeaders, body: Buffer.from(rule.body).toString('base64') });
   }
 
-  /** Turns element picking on or off (Chromium's inspector highlight). */
   async setPicking(on: boolean): Promise<void> {
     if (on === this.#picking) return;
     this.#picking = on;
@@ -802,7 +798,6 @@ export class PageDriver {
       this.#metrics(),
       this.#dpr(),
       this.#box(backendNodeId),
-      // Taken with the rest, so it shows the page as the metrics describe it.
       this.#capture().catch(() => null),
     ]);
     const vv = metrics.cssVisualViewport;

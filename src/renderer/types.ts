@@ -64,7 +64,6 @@ export interface AppService {
   setSettings(patch: SettingsPatch): Promise<void>;
   refreshSecrets(): Promise<void>;
   refreshModels(): Promise<AppError | null>;
-  /** A catalog model by `provider/id`. */
   model(ref: string | undefined): ModelInfo | undefined;
   keyFor(provider: string): boolean;
 }
@@ -83,7 +82,7 @@ export interface SessionsService {
   listed: ReadonlySignal<boolean>;
   projects: Signal<ProjectInfo[]>;
   byId: ReadonlySignal<Map<string, SessionSummary>>;
-  /** Active session id, or null for the draft. */
+  /** null: the draft. */
   activeId: Signal<string | null>;
   /** The draft (no session yet); its `project` is where the first message starts one. */
   draft: SessionView;
@@ -95,11 +94,9 @@ export interface SessionsService {
   refresh(): Promise<void>;
   /** Loads app data and the session list (startup). */
   init(): Promise<void>;
-  /** Asks for a folder and starts a session there. */
   newSession(): Promise<void>;
   /** Opens the empty draft in a project folder, or as a folderless chat for null. */
   newDraft(project: string | null): void;
-  /** Renames a session; failures show as a toast. */
   rename(id: string, name: string): Promise<void>;
   /** Deletes sessions and their files for good (the caller asks first); failures show as a toast. */
   remove(ids: readonly string[]): Promise<void>;
@@ -107,12 +104,10 @@ export interface SessionsService {
   startIn(project: string | null): Promise<LiveView | null>;
   /** Fills the view of an opened session (open, start, fork): entries, state, status, commands and stats. */
   adopt(opened: OpenedSession, options: AdoptOptions): LiveView;
-  /** Re-opens a session (restart after a crash, load errors). */
   reopen(view: LiveView): Promise<void>;
   /** Reloads the transcript from the session's entries (only the entries appended since the last load). */
   rebuild(view: LiveView): Promise<void>;
   refreshStats(view: LiveView): Promise<void>;
-  /** Reports a failure in the view's transcript. */
   fail(view: SessionView, error: AppError): void;
   project(path: string | null): ProjectInfo | undefined;
 }
@@ -143,7 +138,7 @@ export interface AgentService {
 }
 
 export interface CheckpointsService {
-  /** Checkpoints of a view; null until loaded. */
+  /** null until loaded. */
   list(view: SessionView): Signal<CheckpointInfo[] | null>;
   refresh(view: LiveView): Promise<void>;
   revert(view: LiveView, path: string, force: boolean): Promise<Result<RevertResult>>;

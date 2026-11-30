@@ -99,7 +99,6 @@ export function parseUserText(text: string): { chips: Chip[]; text: string } {
   return { chips, text: rest };
 }
 
-
 /** Text of a tool result or partial result (`{content: [...]}`, a string, or anything else). */
 export function resultText(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -563,7 +562,6 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     default:
-      // Other events (turn and queue updates, entry appends, records of an unknown type) change no item.
       return;
   }
 }

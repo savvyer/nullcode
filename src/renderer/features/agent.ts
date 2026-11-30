@@ -1,4 +1,3 @@
-/** A prompt sent while the agent works is queued: the main process queues it as a follow-up while pi streams. */
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import { T } from '../i18n.ts';
