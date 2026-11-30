@@ -1,6 +1,6 @@
 /**
  * Shell state shared by the shell features and components: right panel, sidebar, widths,
- * collapsed branches (each persisted to localStorage by one effect), dialogs and toasts.
+ * collapsed branches and groups (each persisted to localStorage by one effect), dialogs and toasts.
  * Components and features read and write these signals directly.
  */
 import { effect, signal, type Signal } from '@preact/signals';
@@ -37,6 +37,8 @@ export const settingsOpen = signal<string | null>(null);
 export const searchOpen = signal(false);
 /** Session ids whose branches the user collapsed. */
 export const collapsed = signal<Set<string>>(new Set(store.get<string[]>('nc.collapsed', [])));
+/** Sidebar group keys (project folder or `chat`) whose sessions the user hid. */
+export const collapsedGroups = signal<Set<string>>(new Set(store.get<string[]>('nc.collapsedGroups', [])));
 /** Short messages at the bottom of the window. */
 export const toasts = signal<Array<{ id: number; text: string | AppError }>>([]);
 
@@ -45,6 +47,7 @@ persist(panelOpen, 'nc.panelOpen');
 persist(sideW, 'nc.sideW');
 persist(panelW, 'nc.panelW');
 persist(collapsed, 'nc.collapsed', (set) => [...set]);
+persist(collapsedGroups, 'nc.collapsedGroups', (set) => [...set]);
 
 /**
  * Opens a right panel.

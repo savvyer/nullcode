@@ -18,7 +18,7 @@ import { I, IC } from './icons.ts';
 import { ErrorCard, FallbackItemView } from './items.ts';
 import { openMenu } from './menu.ts';
 import { confirmAsk } from './modals.ts';
-import { closePanel, collapsed, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
+import { closePanel, collapsed, collapsedGroups, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
 import { Resizer } from './widgets.ts';
 
 /** The actions under a message; hidden while the agent works (re-renders alone when that flips). */
@@ -136,7 +136,7 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
 /** Sidebar: new session (opens the empty draft), links, the session tree. */
 function Sidebar(): VNode {
   const sessions = svc('sessions');
-  const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value) : []));
+  const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value, collapsedGroups.value) : []));
   const [renaming, setRenaming] = useState<string | null>(null);
   if (!sessions) return html`<aside class="side"></aside>`;
   const byId = sessions.byId.value;
@@ -144,11 +144,11 @@ function Sidebar(): VNode {
   const unread = svc('unread');
   const groups = tree.value;
   const now = Date.now();
-  const toggle = (id: string) => {
-    const n = new Set(collapsed.value);
+  const toggle = (sig: typeof collapsed, id: string) => {
+    const n = new Set(sig.value);
     if (n.has(id)) n.delete(id);
     else n.add(id);
-    collapsed.value = n;
+    sig.value = n;
   };
   const removeSessions = (ids: string[], title: string, text: string) => {
     confirmAsk.value = { title, text, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
@@ -171,7 +171,7 @@ function Sidebar(): VNode {
     const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
-        ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
+        ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(collapsed, n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
         : html`<span class="sess-tog"></span>`}
       ${edit
         ? html`<div class=${'sess' + (on ? ' on' : '')}>${dotView}<${RenameField} id=${n.id} title=${x.name ?? title} done=${() => setRenaming(null)} /></div>`
@@ -201,9 +201,11 @@ function Sidebar(): VNode {
       { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },
       { label: T('Удалить все сессии', 'Delete all sessions'), icon: IC.trash, danger: true, run: removeAll },
     ]);
-    return html`<div class="grp" key=${g.key}>
+    return html`<div class=${'grp' + (g.open ? '' : ' shut')} key=${g.key}>
       <div class="grp-h" title=${project ?? ''} onContextMenu=${groupMenu}>
-        <span class="grp-n">${name}</span>
+        <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
+          <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
+        </button>
         <button class="mini-btn grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
         <button class="mini-btn grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
       </div>

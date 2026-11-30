@@ -224,6 +224,15 @@ test('collapsed branches show a hidden count; the active path stays expanded', (
   assert.deepEqual(flat(orphan[0]!.nodes), ['k@0']);
 });
 
+test('a collapsed group keeps only the active session, as a leaf', () => {
+  const sessions = [session('a', null, 60), session('b', 'a', 50), session('c', 'b', 40), session('x', null, 5, '/p/other')];
+  const shut = new Set(['/p/app', '/p/other']);
+  const groups = buildTree(sessions, 'c', new Set(), shut);
+  assert.deepEqual(groups.map((g) => [g.key, g.open, flat(g.nodes)]), [['/p/other', false, []], ['/p/app', false, ['c@0']]]);
+  assert.deepEqual(flat(buildTree(sessions, 'a', new Set(), shut)[1]!.nodes), ['a@0'], 'a root with branches shows no toggle or count');
+  assert.equal(buildTree(sessions, 'c', new Set(), new Set(['/p/other']))[1]!.open, true);
+});
+
 test('breadcrumbs collapse the middle beyond four entries', () => {
   const byId = new Map(['a', 'b', 'c', 'd', 'e'].map((id, i, all) => [id, { id, parentId: i ? all[i - 1]! : null }]));
   const chain = chainOf('e', byId).map((s) => s.id);
