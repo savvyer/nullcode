@@ -387,7 +387,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     s.busy++;
     this.#emit(sessionId);
     try {
-      return await runTool(this.#host(sessionId), request.tool, request.args, request.images);
+      return await runTool(this.#host(sessionId), request.action, request.args, request.images);
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
     } finally {

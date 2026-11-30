@@ -1,11 +1,11 @@
 /**
  * The pages and tabs come from a `ToolHost` (src/main/browser/service.ts in the app), so this
- * module has no `electron` import. Arguments come from the model and are checked here again: calls
- * from codemode scripts may not have passed pi's schema check.
+ * module has no `electron` import. Arguments come from the model and are checked only here: the
+ * `browser` tool's schema leaves `args` open (pi-extensions/browser.ts).
  */
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserAction, type Emulation, type MockRule } from '../../shared/browser.ts';
 import type { PageDriver } from './page.ts';
 
 export interface ToolTab {
@@ -124,7 +124,7 @@ const tabLine = (t: ReturnType<ToolHost['tabs']>[number]): string => `${t.id}${t
 const tabIds = (tabs: ReturnType<ToolHost['tabs']>): string => tabs.map((t) => `${t.id}${t.shown ? ' (shown to the user)' : ''}`).join(', ');
 
 /**
- * The agent's tab. The user's tabs are never taken without a `browser_tabs select`, so the error
+ * The agent's tab. The user's tabs are never taken without a `tabs` select, so the error
  * names them: the model can select one when the user asked it to work there.
  */
 async function ownTab(host: ToolHost): Promise<ToolTab> {
@@ -132,8 +132,8 @@ async function ownTab(host: ToolHost): Promise<ToolTab> {
   if (own) return own;
   const tabs = host.tabs();
   throw new Error(tabs.length
-    ? `you have no tab; the user's tabs: ${tabIds(tabs)} (browser_tabs list shows their pages). If the user asked you to work in one, call browser_tabs select; otherwise browser_navigate opens your own.`
-    : 'no page is open; call browser_navigate first');
+    ? `you have no tab; the user's tabs: ${tabIds(tabs)} (the tabs action lists their pages). If the user asked you to work in one, select it with the tabs action; otherwise navigate opens your own.`
+    : 'no page is open; navigate first');
 }
 
 /** The agent's tab, or a new one; a new one's note names the user's tabs, as `ownTab` does. */
@@ -142,7 +142,7 @@ async function ownOrNewTab(host: ToolHost): Promise<{ tab: ToolTab; note: string
   if (own) return { tab: own, note: '' };
   const tabs = host.tabs();
   const tab = await host.openAgentTab();
-  return { tab, note: tabs.length ? `Opened your own tab ${tab.id}. The user's tabs: ${tabIds(tabs)} (browser_tabs list shows their pages).` : '' };
+  return { tab, note: tabs.length ? `Opened your own tab ${tab.id}. The user's tabs: ${tabIds(tabs)} (the tabs action lists their pages).` : '' };
 }
 
 const ok = (text: string, page?: string): BrowserReply => (page ? { ok: true, text, page } : { ok: true, text });
@@ -157,20 +157,20 @@ async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string
  * @param images The model accepts images.
  * @returns The reply; failures are thrown.
  */
-export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, images: boolean): Promise<BrowserReply> {
-  switch (tool) {
-    case 'browser_tabs': {
-      const action = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const) ?? 'list';
-      if (action === 'new') {
+export async function runTool(host: ToolHost, action: BrowserAction, args: Args, images: boolean): Promise<BrowserReply> {
+  switch (action) {
+    case 'tabs': {
+      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const) ?? 'list';
+      if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
         const tab = await host.newTab(raw ? agentUrl(raw) : null);
         return ok(`Opened tab ${tab.id}; it is your tab now.`, `title: ${tab.title()}\nurl: ${tab.url()}`);
       }
-      if (action === 'select') {
+      if (op === 'select') {
         const tab = host.selectTab(str(args, 'tab', { required: true, max: 32 })!);
         return ok(`Tab ${tab.id} is your tab now.`, `title: ${tab.title()}\nurl: ${tab.url()}`);
       }
-      if (action === 'close') {
+      if (op === 'close') {
         const id = str(args, 'tab', { required: true, max: 32 })!;
         host.closeTab(id);
         return ok(`Closed tab ${id}.`);
@@ -179,7 +179,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       if (!tabs.length) return ok('No tabs are open.');
       return ok(`${tabs.length} tab${tabs.length > 1 ? 's' : ''}:`, tabs.map(tabLine).join('\n'));
     }
-    case 'browser_navigate': {
+    case 'navigate': {
       const raw = str(args, 'url', { required: true, max: 4096 })!.trim();
       const target = isHistoryTarget(raw) ? raw : agentUrl(raw);
       const { tab, note: opened } = isHistoryTarget(target) ? { tab: await ownTab(host), note: '' } : await ownOrNewTab(host);
@@ -187,50 +187,51 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       const status = tab.page.documentStatus();
       return ok([opened, `Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
     }
-    case 'browser_snapshot': {
+    case 'snapshot': {
       const tab = await ownTab(host);
       return ok(`Snapshot of ${tab.url()}:`, await tab.page.snapshot());
     }
-    case 'browser_click':
-    case 'browser_hover': {
+    case 'click':
+    case 'hover': {
       const tab = await ownTab(host);
       const ref = refArg(args);
       const button = oneOf(args, 'button', ['left', 'right', 'middle'] as const);
-      const note = await tab.page.click(ref, { double: bool(args, 'double'), ...(button ? { button } : {}), hoverOnly: tool === 'browser_hover' });
-      return withSnapshot(tab, args, note, tool === 'browser_hover' ? `Hovered ${ref}.` : `Clicked ${ref}.`);
+      const note = await tab.page.click(ref, { double: bool(args, 'double'), ...(button ? { button } : {}), hoverOnly: action === 'hover' });
+      return withSnapshot(tab, args, note, action === 'hover' ? `Hovered ${ref}.` : `Clicked ${ref}.`);
     }
-    case 'browser_type': {
+    case 'type': {
       const tab = await ownTab(host);
       const ref = refArg(args);
       const text = str(args, 'text', { required: true, max: 100_000 })!;
       const note = await tab.page.type(ref, text, bool(args, 'clear'), bool(args, 'submit'));
       return withSnapshot(tab, args, note, `Typed ${text.length} characters into ${ref}.`);
     }
-    case 'browser_fill_form': {
+    case 'fill_form': {
       const tab = await ownTab(host);
       const list = arg(args, 'fields', arrayOf(obj({ ref: refCheck, value: strCheck({ max: 100_000 }) }), 50)) ?? [];
       if (!list.length) throw new Error('fields must list at least one {ref, value}');
       const note = await tab.page.fill(list);
       return withSnapshot(tab, args, note, `Filled ${list.length} field${list.length > 1 ? 's' : ''}.`);
     }
-    case 'browser_select': {
+    case 'select': {
       const tab = await ownTab(host);
       const values = arg(args, 'values', arrayOf(strCheck({ max: 1000 }), 50)) ?? [];
       if (!values.length) throw new Error('values must list at least one option');
       const note = await tab.page.select(refArg(args), values);
       return withSnapshot(tab, args, '', note);
     }
-    case 'browser_press': {
+    case 'press': {
       const tab = await ownTab(host);
       const key = str(args, 'key', { required: true, max: 40 })!;
       const note = await tab.page.press(key);
       return withSnapshot(tab, args, note, `Pressed ${key}.`);
     }
-    case 'browser_dialog': {
+    case 'dialog': {
       const tab = await ownTab(host);
+      if (arg(args, 'accept', boolCheck) === undefined) throw new Error('accept is required');
       return ok(await tab.page.answerDialog(bool(args, 'accept'), str(args, 'text', { max: 10_000 })));
     }
-    case 'browser_wait': {
+    case 'wait': {
       const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
@@ -238,63 +239,63 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       const seconds = num(args, 'timeout', 0.1, 30) ?? 10;
       return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round(seconds * 1000) }));
     }
-    case 'browser_screenshot': {
+    case 'screenshot': {
       const tab = await ownTab(host);
-      if (!images) return ok('The current model does not accept images; use browser_snapshot to read the page.');
+      if (!images) return ok('The current model does not accept images; use the snapshot action to read the page.');
       const ref = str(args, 'ref', { max: 32 });
       const shot = await tab.page.screenshot({ ...(ref ? { ref } : {}), fullPage: bool(args, 'fullPage') });
       const file = await host.writeImage(shot.data, shot.mimeType);
       return { ok: true, text: [`Screenshot of ${ref ?? (bool(args, 'fullPage') ? 'the whole page' : 'the viewport')} at ${tab.url()}.`, shot.note].filter(Boolean).join(' '), image: { file, mimeType: shot.mimeType } };
     }
-    case 'browser_console': {
+    case 'console': {
       const tab = await ownTab(host);
       const all = bool(args, 'all');
       const text = tab.page.console(all, oneOf(args, 'level', ['all', 'error', 'warning'] as const) ?? 'all');
       return text ? ok(`Console of ${tab.url()}${all ? '' : ' since the last call'}:`, text) : ok(`No console messages${all ? '' : ' since the last call'}.`);
     }
-    case 'browser_network': {
+    case 'network': {
       const tab = await ownTab(host);
       const id = str(args, 'id', { max: 64 });
       if (id) return ok(`Request ${id}:`, await tab.page.request(id));
       const text = tab.page.network(str(args, 'filter', { max: 500 }) ?? '', bool(args, 'failed'), bool(args, 'all'));
       return text ? ok(`Requests of ${tab.url()} since it loaded (details with id):`, text) : ok('No matching requests since the page loaded.');
     }
-    case 'browser_evaluate': {
+    case 'evaluate': {
       const tab = await ownTab(host);
       const result = await tab.page.evaluate(str(args, 'expression', { required: true, max: 100_000 })!);
       // A dialog the expression opened: the driver's note, not page text.
       return tab.page.dialog ? ok(result) : ok('Result:', result);
     }
-    case 'browser_emulate': {
+    case 'emulate': {
       const { tab, note } = await ownOrNewTab(host);
       const next = emulationPatch(tab.emulation, args);
       await host.emulate(tab, next);
       return ok([note, describeEmulation(next)].filter(Boolean).join(' '));
     }
-    case 'browser_mock': {
+    case 'mock': {
       const tab = await ownTab(host);
-      const action = oneOf(args, 'action', ['add', 'remove', 'list'] as const) ?? 'list';
+      const op = oneOf(args, 'action', ['add', 'remove', 'list'] as const) ?? 'list';
       let rules = tab.page.mocks;
-      if (action === 'add') {
+      if (op === 'add') {
         const rule = mockRule(args);
         rules = [...rules.filter((r) => r.pattern !== rule.pattern), rule];
         await tab.page.setMocks(rules);
-      } else if (action === 'remove') {
+      } else if (op === 'remove') {
         const pattern = str(args, 'pattern', { max: 2000 });
         rules = pattern ? rules.filter((r) => r.pattern !== pattern) : [];
         await tab.page.setMocks(rules);
       }
       return ok(rules.length ? `Active mocks of tab ${tab.id}:\n${rules.map(describeMock).join('\n')}` : `No mocks are active on tab ${tab.id}.`);
     }
-    case 'browser_cookies': {
-      const action = oneOf(args, 'action', ['list', 'set', 'delete', 'clear'] as const) ?? 'list';
-      if (action === 'clear') {
+    case 'cookies': {
+      const op = oneOf(args, 'action', ['list', 'set', 'delete', 'clear'] as const) ?? 'list';
+      if (op === 'clear') {
         await host.cookies.clear();
         return ok('Deleted every cookie of the built-in browser.');
       }
       const rawUrl = str(args, 'url', { max: 4096 });
       const domain = str(args, 'domain', { max: 255 });
-      if (action === 'list') {
+      if (op === 'list') {
         const list = await host.cookies.list({ ...(rawUrl ? { url: agentUrl(rawUrl) } : {}), ...(domain ? { domain } : {}) });
         if (!list.length) return ok('No cookies.');
         return ok(`${list.length} cookie${list.length > 1 ? 's' : ''}:`, list.map((c) => `${c.name}=${c.value.length > 200 ? `${c.value.slice(0, 200)}…` : c.value}; domain=${c.domain ?? ''}; path=${c.path ?? '/'}${c.httpOnly ? '; httpOnly' : ''}${c.secure ? '; secure' : ''}${c.session || !c.expirationDate ? '; session' : `; expires=${new Date(c.expirationDate * 1000).toISOString()}`}`).join('\n'));
@@ -302,7 +303,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       const url = rawUrl ? agentUrl(rawUrl) : (await ownTab(host).then((t) => t.url(), () => '')) || '';
       if (!isWebUrl(url)) throw new Error('give the url the cookie belongs to');
       const name = str(args, 'name', { required: true, max: 4096 })!;
-      if (action === 'delete') {
+      if (op === 'delete') {
         await host.cookies.remove(url, name);
         return ok(`Deleted cookie ${name} of ${url}.`);
       }
@@ -313,7 +314,7 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       return ok(`Set cookie ${name} for ${url}.`);
     }
     default:
-      tool satisfies never;
-      throw new Error(`unknown tool ${String(tool)}`);
+      action satisfies never;
+      throw new Error(`unknown action ${String(action)}`);
   }
 }

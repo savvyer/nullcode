@@ -217,8 +217,8 @@ export const browserFeature: FeatureDef = {
   name: T('Встроенный браузер', 'Built-in browser'),
   group: G.ui,
   deps: ['ui-shell'],
-  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Браузер). Выключение функции выключает и их.',
-    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser_* tools (Settings → Browser). Switching the feature off turns them off too.'),
+  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструмент browser (Настройки → Браузер). Выключение функции выключает и его.',
+    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser tool (Settings → Browser). Switching the feature off turns it off too.'),
   apply(ctx) {
     const states = viewState(() => signal<BrowserState>({ ...EMPTY_BROWSER_STATE }));
     const fetched = viewState(() => ({ done: false }));

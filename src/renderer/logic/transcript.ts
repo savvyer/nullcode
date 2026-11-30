@@ -30,6 +30,17 @@ export interface ToolItem {
   durationMs: number | null;
   startedAt: number | null;
 }
+/**
+ * A call of the built-in browser. Sessions on disk from before the single `browser` tool have a
+ * tool per action (`browser_click` with the action's arguments at the top level).
+ */
+export function browserCall(name: string, args: Record<string, unknown>): { action: string; args: Record<string, unknown> } | null {
+  if (name.startsWith('browser_')) return { action: name.slice('browser_'.length), args };
+  if (name !== 'browser') return null;
+  const inner = args['args'];
+  return { action: typeof args['action'] === 'string' ? args['action'] : '', args: typeof inner === 'object' && inner !== null && !Array.isArray(inner) ? inner as Record<string, unknown> : {} };
+}
+
 export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string; live: boolean }
 /** Service lines; the UI maps `code` to localized text. */
 export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued';
