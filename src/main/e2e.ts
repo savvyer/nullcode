@@ -344,8 +344,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     await guest.executeJavaScript(`window.__resizes = 0; addEventListener('resize', () => { window.__resizes++; }); true`);
     guest.focus();
     clickAt(guest, at);
+    const CHIP = `$$('.composer .att').find((a) => text(a).trim() === 'p')`;
+    if (process.platform === 'win32' && !(await page<boolean>('the picked element chip (Electron input)', `try { return !!(await until(() => ${CHIP}, 'the chip', 5000)); } catch { return false; }`))) {
+      // Seen in CI (windows-latest, minimized window): Electron input to the guest view picked
+      // nothing there. The click then goes in as CDP input, as the agent's clicks do.
+      options.log('e2e: Electron input to the browser tab picked nothing on win32; clicking with CDP input');
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'] as const) {
+        await guest.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...at, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
+      }
+    }
     await page('a click on a page element puts it into the composer at once; the message carries it', `
-      const chip = await until(() => $$('.composer .att').find((a) => text(a).trim() === 'p'), () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
+      const chip = await until(() => ${CHIP}, () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
       if (!/strict$/.test(chip.getAttribute('title') || '')) throw new Error('chip title ' + chip.getAttribute('title'));
       return true;`);
     const resizes = (await guest.executeJavaScript('window.__resizes')) as number;
