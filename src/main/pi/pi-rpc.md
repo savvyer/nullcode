@@ -446,13 +446,22 @@ pi has no task list; nullcode's extension adds `task_create`, `task_update` and 
 - **Events.** After a change, the session's own instance sends the list as an `nc-ev:tasks:` notify (a subagent's change goes through a function the session's instance keeps on `globalThis`); the host turns it into a `tasks` event. A session that is not running is read from its file (`tasks.list`).
 - **Reminder.** `pi.on('turn_end')` may return `entries` with a `custom_message` (`display: false`); it is stored and reaches the next request as a user message. The session's instance adds one with the open tasks after `REMIND_AFTER_TURNS` turns without a task tool (seen in `tool_call`, which also fires for calls from codemode scripts), and after `session_compact` (in the next `turn_end`, or in `before_agent_start` after a manual `/compact`).
 
+### Session titles (pi-extensions/titles.ts)
+
+pi names a session only by `--name`, `set_session_name` or an extension's `pi.setSessionName`; otherwise its picker shows the first message. nullcode's extension names a session after its first user message, as OpenCode and Claude Code do. Prompt and reply cleanup: src/shared/titles.ts. Verified with pi 1.6.0 (test/pi-host.test.ts):
+
+- **When.** `before_agent_start` with `messageType: "user"` fires before pi appends the user message (`core/agent-session.js _prepareRun`), so a session with no name and no earlier user message entry is at its first prompt. Branches (fork and clone copy `session_info`), sessions the user renamed and old sessions are left alone; the name is checked again when the reply arrives.
+- **Request.** `ctx.modelRegistry.streamSimple(ctx.model, …)` with the session's model and key, no `reasoning` (off where the model allows it), `cacheRetention: "none"` and a fresh `sessionId`, like pi's own summaries. Inline attachment blocks are removed from the text first. It runs beside the turn; `session_shutdown` and a 60 s timeout cancel it.
+- **Result.** `pi.setSessionName` appends a `session_info` entry and emits `session_info_changed`, which refreshes the index as a rename does. A failure leaves the session unnamed.
+- Subagents do not load it.
+
 ## 12. Network and filesystem with PI_OFFLINE=1
 
 Hosts in source and their gates:
 
 | Host | Code | RPC + PI_OFFLINE |
 |---|---|---|
-| Model provider (`opencode.ai/inference/go/...`, or a models.json `baseUrl`) | pi-ai APIs | Contacted on prompts and compaction only. |
+| Model provider (`opencode.ai/inference/go/...`, or a models.json `baseUrl`) | pi-ai APIs | Contacted on prompts, compaction and the title request of a session's first prompt (pi-extensions/titles.ts) only. |
 | `pi.dev/api/models/providers/*` (catalog, every 4 h) | `core/remote-catalog-provider.js`, `main.js:841` | Off: `modelNetworkEnabled = PI_OFFLINE === undefined`; the RPC startup refresh is skipped when offline. |
 | `openrouter.ai/api/v1/models/user` (the key's allowed models) | pi-ai `providers/openrouter.js personalizeOpenRouterCatalog` | Off: runs only through a model refresh with network allowed (`core/model-runtime.js`, `modelNetworkEnabled`); offline pi keeps the bundled list. |
 | `pi.dev/api/latest-version` | `utils/version-check.js` | Off (`PI_OFFLINE`, `PI_SKIP_VERSION_CHECK`); only used by interactive mode and `pi update`. |

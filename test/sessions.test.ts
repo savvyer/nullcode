@@ -6,6 +6,7 @@ import { subagentsDir } from '../src/main/session-paths.ts';
 import { before, test } from 'node:test';
 import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
+import { cleanTitle, TITLE_INPUT_MAX, TITLE_MAX, titleInput } from '../src/shared/titles.ts';
 import { SessionIndex } from '../src/main/sessions/session-index.ts';
 import type { SessionEntry } from '../src/shared/pi-types.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -50,6 +51,20 @@ before(async () => {
   ].join(''));
   await writeFile(path.join(chatDir, 'not-a-session.jsonl'), line({ type: 'other' }));
   await writeFile(path.join(chatDir, 'ignored.txt'), 'x');
+});
+
+test('generated titles: the typed text goes in, one clean line comes out', () => {
+  assert.equal(titleInput('<file name="/p/a.ts">\nconst a = 1;\n</file>\n  Fix the parser\n'), 'Fix the parser');
+  assert.equal(titleInput('<file name="/p/shot.png"></file>\n'), '');
+  assert.equal(titleInput('x'.repeat(TITLE_INPUT_MAX + 10)).length, TITLE_INPUT_MAX);
+  assert.equal(cleanTitle('Fix login redirect loop'), 'Fix login redirect loop');
+  assert.equal(cleanTitle('<think>the user wants…</think>\n\n  "Исправить   цикл редиректа."  \nextra'), 'Исправить цикл редиректа');
+  assert.equal(cleanTitle('Title: **Dark theme for the site**'), 'Dark theme for the site');
+  assert.equal(cleanTitle('Название: «Тёмная тема»'), 'Тёмная тема');
+  assert.equal(cleanTitle('# Parser fix'), 'Parser fix');
+  assert.equal(cleanTitle('  \n<think>x</think>'), null);
+  const long = cleanTitle('word '.repeat(30))!;
+  assert.ok(long.length <= TITLE_MAX && long.endsWith('…') && !long.includes(' …'), long);
 });
 
 test('titles drop inline attachments and collapse whitespace', () => {
