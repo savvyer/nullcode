@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
+import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../shared/subagents.ts';
@@ -162,6 +162,7 @@ export const shellPath: Check<string> = (value, name) => {
 /** The app settings `settings.set` changes. */
 export const SETTINGS_FIELDS: FieldChecks<SettingsPatch> = {
   language: oneOf(LANGUAGES),
+  theme: oneOf(THEMES),
   defaultModel: modelRef,
   defaultEffort: thinkingLevel,
   idleStopMinutes: intOf(IDLE_STOP_CHOICES),

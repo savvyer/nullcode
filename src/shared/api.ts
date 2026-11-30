@@ -110,6 +110,13 @@ export const LANGUAGES = ['ru', 'en'] as const;
 /** One UI language. */
 export type Language = (typeof LANGUAGES)[number];
 
+/** Color themes; `system` follows the OS. */
+export const THEMES = ['system', 'light', 'dark'] as const;
+/** One color theme. */
+export type Theme = (typeof THEMES)[number];
+/** `--bg` of each theme (styles.css): the window's color before the page paints, and what e2e expects. */
+export const PAGE_BG = { light: '#f8f7f2', dark: '#1a1a17' } as const;
+
 /** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
 export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
 /** Default idle-stop timeout in minutes. */
@@ -257,6 +264,7 @@ export interface SecretsStatus {
 /** App settings (userData/settings.json). Panel widths are renderer-local and not stored here. */
 export interface AppSettings {
   language: Language;
+  theme: Theme;
   /** `provider/id` (`modelRef`). */
   defaultModel: string;
   defaultEffort: ThinkingLevel;
@@ -267,7 +275,7 @@ export interface AppSettings {
 }
 
 /** The app settings `settings.set` changes. */
-export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes'>>;
+export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes'>>;
 
 /** pi settings of the Agent section (written to `<agent dir>/settings.json`). */
 export interface AgentSettings {

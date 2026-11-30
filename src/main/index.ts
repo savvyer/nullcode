@@ -18,7 +18,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { KEY_OWNERS } from '../shared/api.ts';
+import { KEY_OWNERS, PAGE_BG } from '../shared/api.ts';
 import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
@@ -261,6 +261,8 @@ function guardWebContents(): void {
   });
 }
 
+const windowBackground = () => PAGE_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+
 function createWindow(): void {
   const stateFile = dataPaths(app.getPath('userData')).windowStateFile;
   const restored = restoreState(loadWindowState(stateFile), screen.getAllDisplays().map((d) => d.workArea));
@@ -271,7 +273,7 @@ function createWindow(): void {
     show: false,
     title: 'nullcode',
     icon: ICON_FILE,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1a18' : '#f6f5f2',
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: PRELOAD_FILE,
       contextIsolation: true,
@@ -289,6 +291,9 @@ function createWindow(): void {
     },
   });
   mainWindow = win;
+  const onTheme = () => { if (!win.isDestroyed()) win.setBackgroundColor(windowBackground()); };
+  nativeTheme.on('updated', onTheme);
+  win.once('closed', () => nativeTheme.off('updated', onTheme));
   win.once('ready-to-show', () => {
     // Smoke and e2e runs open minimized so they never take focus from whoever runs them.
     if (MODE.check) return win.minimize();

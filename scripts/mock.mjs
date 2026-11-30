@@ -5,7 +5,7 @@
  * http://localhost:8766 with the app's Content Security Policy. Reload the page after edits.
  *
  * Usage: node scripts/mock.mjs [--port 8766]. URL switches are listed in src/renderer/mock/bridge.ts
- * (`?nokey`, `?empty`, `?lang=en`, `?nobash`, `?offline`, `?conflict`, `?speed=2`).
+ * (`?nokey`, `?empty`, `?lang=en`, `?theme=light|dark`, `?nobash`, `?offline`, `?conflict`, `?speed=2`).
  */
 import * as esbuild from 'esbuild';
 import { readFile } from 'node:fs/promises';

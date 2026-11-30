@@ -1,5 +1,5 @@
 /**
- * Small shared components: pickers, switches, number fields, settings rows, status icons, diff
+ * Small shared components: pickers, segmented choices, switches, number fields, settings rows, status icons, diff
  * lines, the panel resizer, and clipboard copy.
  */
 import type { Signal } from '@preact/signals';
@@ -31,6 +31,13 @@ export function Pick({ id, label, value, text, icon, options, onChange, title }:
 /** A switch button. */
 export function Toggle({ id, on, onChange, label, disabled }: { id: string; on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }): VNode {
   return html`<button id=${id} class="switch" role="switch" aria-label=${label} aria-checked=${!!on} disabled=${!!disabled} onClick=${() => onChange(!on)}></button>`;
+}
+
+/** A segmented single choice (radiogroup). */
+export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (v: T) => void }): VNode {
+  return html`<div class="seg" role="radiogroup" aria-label=${label}>
+    ${options.map(([v, text]) => html`<button role="radio" aria-checked=${value === v} class=${'no' + (value === v ? ' on' : '')} onClick=${() => onChange(v)}>${text}</button>`)}
+  </div>`;
 }
 
 /** A non-negative integer field that commits on change. */
