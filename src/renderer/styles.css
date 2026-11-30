@@ -1,15 +1,15 @@
 /* Layout: sessions sidebar | transcript + composer | right panel. */
 /*
- * Colors: OKLCH-derived, every pair `light-dark(light, dark)` (resolved by `color-scheme`, which
- * follows `data-theme` or, without it, the system). Neutrals keep the logo's hue (light 99°,
- * dark 107°) at near-zero chroma; the accent is the logo's lime (h 126°); unread is its triad
- * (246°), err sits near the other triad point (26°), warn is analogous (70–75°). Text pairs meet
- * WCAG AA (4.5:1; --faint 3:1). Lime fails as text on light backgrounds (1.4:1), so --accent is a
+ * Colors: OKLCH-derived, every pair `light-dark(light, dark)`, resolved by `color-scheme` from
+ * prefers-color-scheme (main sets it from Settings → Theme through nativeTheme.themeSource; the
+ * mock sets `color-scheme` itself). Neutrals keep the logo's hue (light 99°, dark 107°) at
+ * near-zero chroma; the accent is the logo's lime (h 126°); unread is its triad (246°), err sits
+ * near the other triad point (26°), warn is analogous (70–75°). Text pairs meet WCAG AA (4.5:1; --faint 3:1). Lime fails as text on light backgrounds (1.4:1), so --accent is a
  * fill under --accent-fg, and text, rings and thin marks use --accent-ink.
  */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f8f7f2, #1a1a17); --side: light-dark(#f0efe9, #141412); --surface: light-dark(#ffffff, #222220); --raised: light-dark(#fbfbf8, #282826);
+  --bg: light-dark(#f8f7f2, #1a1a17); /* = PAGE_BG (src/shared/api.ts) */ --side: light-dark(#f0efe9, #141412); --surface: light-dark(#ffffff, #222220); --raised: light-dark(#fbfbf8, #282826);
   --fg: light-dark(#1e1d17, #e8e8e5); --muted: light-dark(#65635d, #a5a5a2); --faint: light-dark(#86857f, #757572);
   --line: light-dark(#e3e2db, #30302e); --line-strong: light-dark(#d4d3cc, #40403d);
   --accent: #b8f041; --accent-fg: light-dark(#172104, #171b11); --accent-ink: light-dark(#516f03, #b2e648); --accent-soft: light-dark(#e4f6cb, #273215);
@@ -24,14 +24,10 @@
   --shadow: 0 10px 30px light-dark(rgba(30, 29, 23, .12), rgba(0, 0, 0, .45));
   /* Background of a borderless button under the pointer (sidebar actions, top-bar tabs). */
   --hover: color-mix(in srgb, var(--surface) 70%, transparent);
-  /* Chevron of native selects (.sel), in --muted; an image, so light-dark() cannot pick it. */
-  --sel-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2365635d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  --sel-chev-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a5a5a2' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  /* Chevron of native selects (.sel): an image, which light-dark() cannot switch, so one gray
+     (light --faint) that keeps 3:1 on both themes' --bg. */
+  --sel-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2386857f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
-/* Settings → General → Theme sets `data-theme` (light | dark); without it the system decides. */
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; --sel-chev: var(--sel-chev-dark); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --sel-chev: var(--sel-chev-dark); } }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.55 var(--font); overflow: hidden; }
 #app { height: 100%; }
@@ -53,7 +49,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .side { position: relative; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 12px 16px; min-height: 0; }
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); font-weight: 500; }
 .btn:hover:not(:disabled) { border-color: var(--faint); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary, .btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .side-act { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; border: 0; background: none; color: var(--fg); text-align: left; cursor: pointer; }
 .side-act:hover, .side-act:focus-within, .tab:hover { background: var(--hover); }
 .side-act input { border: 0; background: none; outline: none; flex: 1; min-width: 0; height: 100%; padding: 0; color: var(--fg); cursor: text; }

@@ -19,7 +19,7 @@ import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
-import { Field, NumIn, Toggle } from './widgets.ts';
+import { Field, NumIn, Seg, Toggle } from './widgets.ts';
 
 /** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
 function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
@@ -63,22 +63,17 @@ const THEME_NAMES: Record<Theme, Tx> = { system: T('Системная', 'System
 export function GeneralSettings(): VNode {
   const app = svc('app');
   const sys = app?.system.value;
-  const theme = app?.settings.value?.theme ?? 'system';
   const setLang = (v: Language) => {
     locale.value = v;
     void app?.setSettings({ language: v });
   };
   return html`
     <section class="set-sec"><h4 class="set-h">${L('Язык интерфейса', 'Interface language')}</h4>
-      <div class="seg" role="radiogroup" aria-label=${L('Язык интерфейса', 'Interface language')}>
-        ${LANGUAGES.map((v) => html`<button role="radio" aria-checked=${locale.value === v} class=${'no' + (locale.value === v ? ' on' : '')} onClick=${() => setLang(v)}>${LANGUAGE_NAMES[v]}</button>`)}
-      </div>
+      <${Seg} label=${L('Язык интерфейса', 'Interface language')} value=${locale.value} options=${LANGUAGES.map((v) => [v, LANGUAGE_NAMES[v]] as const)} onChange=${setLang} />
       <div class="p-note">${L('Интерфейс переключается сразу. История чатов остаётся на том языке, на котором написана.', 'The interface switches at once. Chat history stays in the language it was written in.')}</div>
     </section>
     <section class="set-sec"><h4 class="set-h">${L('Тема', 'Theme')}</h4>
-      <div class="seg" role="radiogroup" aria-label=${L('Тема', 'Theme')}>
-        ${THEMES.map((v) => html`<button role="radio" aria-checked=${theme === v} class=${'no' + (theme === v ? ' on' : '')} onClick=${() => void app?.setSettings({ theme: v })}>${tx(THEME_NAMES[v])}</button>`)}
-      </div>
+      <${Seg} label=${L('Тема', 'Theme')} value=${app?.settings.value?.theme ?? 'system'} options=${THEMES.map((v) => [v, tx(THEME_NAMES[v])] as const)} onChange=${(v: Theme) => void app?.setSettings({ theme: v })} />
       <div class="p-note">${L('Системная следует за оформлением ОС и меняется вместе с ним.', 'System follows the OS appearance and changes with it.')}</div>
     </section>
     <section class="set-sec"><h4 class="set-h">${L('Процессы pi', 'pi processes')}</h4>

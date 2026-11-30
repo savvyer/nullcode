@@ -126,10 +126,10 @@ async function startServices(options: BackendOptions): Promise<Services> {
   });
   const worktrees = new WorktreeStore(paths.worktreesDir);
   const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
-  await Promise.all([settings.load(), secrets.load(), catalog.init(), index.refresh()]);
-  // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme follow it.
+  // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme
+  // follow it; applied as soon as the settings load, so the open window switches early.
   const applyTheme = () => { nativeTheme.themeSource = settings.get().theme; };
-  applyTheme();
+  await Promise.all([settings.load().then(applyTheme), secrets.load(), catalog.init(), index.refresh()]);
   settings.on('changed', ({ parts }) => { if (parts.includes('theme')) applyTheme(); });
   await index.watch();
 

@@ -1,13 +1,12 @@
 /**
  * Core shell features: `ui-shell` (UI registries, keyboard shortcuts, toasts, the base transcript
  * items and error actions), `settings` (dialog, ⌘,), `i18n` (General section, `lang` attribute),
- * `theme` (`data-theme` attribute from the app settings),
  * `commands` (registry and the "/" completer), `feature-manager` (Features section).
  */
 import { effect } from '@preact/signals';
 import { L, locale, T, tx } from '../i18n.ts';
 import { createRegistry, type FeatureDef } from '../kernel.ts';
-import { sorted, svc } from '../ctx.ts';
+import { sorted } from '../ctx.ts';
 import type { CommandDef, Completer, KeyBinding } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
@@ -112,27 +111,6 @@ export const i18nFeature: FeatureDef = {
   apply(ctx) {
     ctx.effect(() => effect(() => { document.documentElement.lang = locale.value; }));
     ctx.register('ui.settings', 'general', { order: 10, label: T('Общие', 'General'), component: GeneralSettings });
-  },
-};
-
-export const themeFeature: FeatureDef = {
-  id: 'theme',
-  name: T('Тема', 'Theme'),
-  group: G.core,
-  required: true,
-  deps: ['i18n'],
-  desc: T('Системная, светлая или тёмная. Раздел «Общие»; переключение сразу меняет цвета и сохраняется в настройках приложения.', 'System, light or dark. The General section; switching updates the colors at once and is saved in the app settings.'),
-  apply(ctx) {
-    // Without the attribute styles.css follows prefers-color-scheme (system, or nativeTheme.themeSource in Electron).
-    const root = document.documentElement;
-    ctx.effect(() => {
-      const stop = effect(() => {
-        const theme = svc('app')?.settings.value?.theme ?? 'system';
-        if (theme === 'system') delete root.dataset['theme'];
-        else root.dataset['theme'] = theme;
-      });
-      return () => { stop(); delete root.dataset['theme']; };
-    });
   },
 };
 

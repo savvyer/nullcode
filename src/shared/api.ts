@@ -114,6 +114,8 @@ export type Language = (typeof LANGUAGES)[number];
 export const THEMES = ['system', 'light', 'dark'] as const;
 /** One color theme. */
 export type Theme = (typeof THEMES)[number];
+/** `--bg` of each theme (styles.css): the window's color before the page paints, and what e2e expects. */
+export const PAGE_BG = { light: '#f8f7f2', dark: '#1a1a17' } as const;
 
 /** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
 export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;

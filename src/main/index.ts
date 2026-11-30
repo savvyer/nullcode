@@ -18,7 +18,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { KEY_OWNERS } from '../shared/api.ts';
+import { KEY_OWNERS, PAGE_BG } from '../shared/api.ts';
 import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
@@ -261,8 +261,7 @@ function guardWebContents(): void {
   });
 }
 
-/** `--bg` of the current theme (styles.css), shown before the page paints. */
-const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1a1a17' : '#f8f7f2');
+const windowBackground = () => PAGE_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
 
 function createWindow(): void {
   const stateFile = dataPaths(app.getPath('userData')).windowStateFile;

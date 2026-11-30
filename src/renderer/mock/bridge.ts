@@ -81,6 +81,9 @@ const catalog: CatalogState = params.has('offline')
   : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
 
 let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
+/** Stands in for main's nativeTheme.themeSource, which the browser lacks. */
+const applyTheme = () => { document.documentElement.style.colorScheme = settings.theme === 'system' ? '' : settings.theme; };
+applyTheme();
 let agent: AgentSettings = { ...AGENT_DEFAULTS };
 /** Saved keys by provider (`?nokey`: none; otherwise OpenCode Go and OpenRouter). */
 const keys = new Map<string, { last4: string; savedAt: string }>(params.has('nokey') ? [] : [[OPENCODE_GO, { last4: 'a1b2', savedAt: iso(60 * 24 * 3) }], ['openrouter', { last4: 'or77', savedAt: iso(60 * 5) }]]);
@@ -495,6 +498,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'settings.get': () => ok(settings),
   'settings.set': (patch) => {
     settings = { ...settings, ...patch } as AppSettings;
+    applyTheme();
     return ok(settings);
   },
   'agentSettings.get': () => ok({ values: agent, defaults: AGENT_DEFAULTS }),

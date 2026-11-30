@@ -22,6 +22,10 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WebContents } from 'electron';
+import { PAGE_BG } from '../shared/api.ts';
+
+/** `#rrggbb` as getComputedStyle reports it. */
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
 /** Scenarios of the e2e mode. */
 export type E2eScenario = 'keyless' | 'turn' | 'real';
@@ -174,12 +178,12 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     await page('switching the theme recolors the UI at once and is saved', `
       const bg = () => getComputedStyle(document.body).backgroundColor;
       click(byText('.seg button', /Тёмная|Dark/), 'Dark');
-      await until(() => document.documentElement.dataset.theme === 'dark' && bg() === 'rgb(26, 26, 23)', 'the dark colors');
+      await until(() => bg() === '${rgb(PAGE_BG.dark)}', 'the dark colors');
       click(byText('.seg button', /Светлая|Light/), 'Light');
-      await until(() => document.documentElement.dataset.theme === 'light' && bg() === 'rgb(248, 247, 242)', 'the light colors');
+      await until(() => bg() === '${rgb(PAGE_BG.light)}', 'the light colors');
       await until(async () => { const r = await window.nullcode.call('settings.get'); return r.ok && r.value.theme === 'light'; }, 'the saved theme');
       click(byText('.seg button', /Системная|System/), 'System');
-      await until(() => !('theme' in document.documentElement.dataset), 'no theme attribute');
+      await until(() => bg() === (matchMedia('(prefers-color-scheme: dark)').matches ? '${rgb(PAGE_BG.dark)}' : '${rgb(PAGE_BG.light)}'), 'the system colors');
       return true;`);
     await page('switching the language changes the UI at once', `
       click(byText('.seg button', /English/), 'English');
