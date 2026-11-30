@@ -1,5 +1,5 @@
 /**
- * App settings (`<userData>/settings.json`: language, defaults, trust, idle timeout of pi processes) and the pi settings writer (`<agent dir>/settings.json`).
+ * App settings (`<userData>/settings.json`: language, theme, defaults, trust, idle timeout of pi processes) and the pi settings writer (`<agent dir>/settings.json`).
  *
  * The app file is the source of truth for everything the UI edits, including the Agent section.
  * `piSettingsPatch` renders the pi keys nullcode manages; `writePiSettings` merges them into pi's
@@ -34,7 +34,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   constructor(file: string, language: Language) {
     super();
     this.#file = file;
-    this.#data = { version: 1, language, defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
+    this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
   }
 
   /** Reads the file; invalid fields keep their defaults. */
@@ -53,8 +53,8 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
 
   /** Public settings. */
   get(): AppSettings {
-    const { language, defaultModel, defaultEffort, trust, idleStopMinutes } = this.#data;
-    return { language, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes };
+    const { language, theme, defaultModel, defaultEffort, trust, idleStopMinutes } = this.#data;
+    return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes };
   }
 
   /** Effective Agent values. */
@@ -63,7 +63,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   }
 
   /**
-   * Updates language and defaults.
+   * Updates language, theme and defaults.
    * @param patch Validated fields.
    * @returns The new settings.
    */

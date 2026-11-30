@@ -261,6 +261,9 @@ function guardWebContents(): void {
   });
 }
 
+/** `--bg` of the current theme (styles.css), shown before the page paints. */
+const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1a1a17' : '#f8f7f2');
+
 function createWindow(): void {
   const stateFile = dataPaths(app.getPath('userData')).windowStateFile;
   const restored = restoreState(loadWindowState(stateFile), screen.getAllDisplays().map((d) => d.workArea));
@@ -271,7 +274,7 @@ function createWindow(): void {
     show: false,
     title: 'nullcode',
     icon: ICON_FILE,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1a18' : '#f6f5f2',
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: PRELOAD_FILE,
       contextIsolation: true,
@@ -289,6 +292,9 @@ function createWindow(): void {
     },
   });
   mainWindow = win;
+  const onTheme = () => { if (!win.isDestroyed()) win.setBackgroundColor(windowBackground()); };
+  nativeTheme.on('updated', onTheme);
+  win.once('closed', () => nativeTheme.off('updated', onTheme));
   win.once('ready-to-show', () => {
     // Smoke and e2e runs open minimized so they never take focus from whoever runs them.
     if (MODE.check) return win.minimize();

@@ -4,7 +4,7 @@
  * The IPC handlers are registered at once and wait for the services, so the window can open while
  * the stores load (independent loads run concurrently).
  */
-import { app, clipboard, dialog, ipcMain, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, dialog, ipcMain, nativeTheme, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -127,6 +127,10 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const worktrees = new WorktreeStore(paths.worktreesDir);
   const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
   await Promise.all([settings.load(), secrets.load(), catalog.init(), index.refresh()]);
+  // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme follow it.
+  const applyTheme = () => { nativeTheme.themeSource = settings.get().theme; };
+  applyTheme();
+  settings.on('changed', ({ parts }) => { if (parts.includes('theme')) applyTheme(); });
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });

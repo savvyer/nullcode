@@ -4,13 +4,13 @@
  * (recorded-session.json, made by scripts/record-mock-session.ts) with streaming delays, so the
  * transcript, tool cards, changes panel and branches behave as with the real backend.
  *
- * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`,
+ * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`, `?theme=light|dark`,
  * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
 import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
@@ -80,7 +80,7 @@ const catalog: CatalogState = params.has('offline')
   ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
   : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
 
-let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
+let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
 let agent: AgentSettings = { ...AGENT_DEFAULTS };
 /** Saved keys by provider (`?nokey`: none; otherwise OpenCode Go and OpenRouter). */
 const keys = new Map<string, { last4: string; savedAt: string }>(params.has('nokey') ? [] : [[OPENCODE_GO, { last4: 'a1b2', savedAt: iso(60 * 24 * 3) }], ['openrouter', { last4: 'or77', savedAt: iso(60 * 5) }]]);

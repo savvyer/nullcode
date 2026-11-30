@@ -111,11 +111,12 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
 
 test('app settings: defaults, sanitizing a hand-edited file, trust; an old projects list is dropped', async () => {
   const file = path.join(tmp, 'settings.json');
-  await writeFile(file, JSON.stringify({ language: 'de', defaultModel: '../x', defaultEffort: 'max', projects: ['rel', '/a'], trust: { '/a': 'trusted', '/b': 'maybe' }, agent: { maxRetries: -1, keepRecentTokens: 5000, codemode: 'off' } }));
+  await writeFile(file, JSON.stringify({ language: 'de', theme: 'blue', defaultModel: '../x', defaultEffort: 'max', projects: ['rel', '/a'], trust: { '/a': 'trusted', '/b': 'maybe' }, agent: { maxRetries: -1, keepRecentTokens: 5000, codemode: 'off' } }));
   const store = new AppSettingsStore(file, 'ru');
   await store.load();
   const s = store.get();
   assert.equal(s.language, 'ru');
+  assert.equal(s.theme, 'system', 'an unknown theme falls back to the default');
   assert.equal(s.defaultModel, 'opencode-go/kimi-k3.1-pro');
   assert.equal(s.defaultEffort, 'max');
   assert.equal('projects' in s, false, 'the old projects list is not read');
@@ -131,6 +132,13 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
   assert.equal(saved.projects, undefined, 'a save drops the old projects list');
   await store.updateAgent(null);
   assert.deepEqual(store.agent(), AGENT_DEFAULTS);
+  const changes: string[][] = [];
+  store.on('changed', ({ parts }) => changes.push(parts));
+  await store.update({ theme: 'dark' });
+  await store.update({ theme: 'dark' });
+  assert.equal(store.get().theme, 'dark');
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).theme, 'dark');
+  assert.deepEqual(changes, [['theme']], 'the backend reapplies nativeTheme only on a real change');
 
   await writeFile(file, JSON.stringify({ defaultModel: 'glm-5.3' }));
   await store.load();

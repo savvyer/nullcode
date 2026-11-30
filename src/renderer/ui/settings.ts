@@ -1,11 +1,11 @@
 /**
- * Settings sections: General (language, about, data folder, update check), Providers, Agent (pi
+ * Settings sections: General (language, theme, about, data folder, update check), Providers, Agent (pi
  * settings and model defaults), Features (the feature manager).
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, type AgentSettings, type Language, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
 import type { AppError, Result } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
@@ -58,9 +58,12 @@ function UpdateCheckRow({ current }: { current: string }): VNode {
   </div>`;
 }
 
+const THEME_NAMES: Record<Theme, Tx> = { system: T('Системная', 'System'), light: T('Светлая', 'Light'), dark: T('Тёмная', 'Dark') };
+
 export function GeneralSettings(): VNode {
   const app = svc('app');
   const sys = app?.system.value;
+  const theme = app?.settings.value?.theme ?? 'system';
   const setLang = (v: Language) => {
     locale.value = v;
     void app?.setSettings({ language: v });
@@ -71,6 +74,12 @@ export function GeneralSettings(): VNode {
         ${LANGUAGES.map((v) => html`<button role="radio" aria-checked=${locale.value === v} class=${'no' + (locale.value === v ? ' on' : '')} onClick=${() => setLang(v)}>${LANGUAGE_NAMES[v]}</button>`)}
       </div>
       <div class="p-note">${L('Интерфейс переключается сразу. История чатов остаётся на том языке, на котором написана.', 'The interface switches at once. Chat history stays in the language it was written in.')}</div>
+    </section>
+    <section class="set-sec"><h4 class="set-h">${L('Тема', 'Theme')}</h4>
+      <div class="seg" role="radiogroup" aria-label=${L('Тема', 'Theme')}>
+        ${THEMES.map((v) => html`<button role="radio" aria-checked=${theme === v} class=${'no' + (theme === v ? ' on' : '')} onClick=${() => void app?.setSettings({ theme: v })}>${tx(THEME_NAMES[v])}</button>`)}
+      </div>
+      <div class="p-note">${L('Системная следует за оформлением ОС и меняется вместе с ним.', 'System follows the OS appearance and changes with it.')}</div>
     </section>
     <section class="set-sec"><h4 class="set-h">${L('Процессы pi', 'pi processes')}</h4>
       <${Field} id="idle-stop" label=${L('Останавливать простаивающий pi через', 'Stop idle pi after')}
