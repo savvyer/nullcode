@@ -36,13 +36,13 @@ const MAX_TABS_PER_SESSION = 20;
 const IMAGES: Images = {
   picture(png, viewportWidth, { region, factor, frame }) {
     let img = nativeImage.createFromBuffer(png);
-    const ratio = img.getSize().width / viewportWidth;
-    const css = region ?? { x: 0, y: 0, width: viewportWidth, height: img.getSize().height / ratio };
-    const size = { width: Math.max(1, Math.round(css.width * factor)), height: Math.max(1, Math.round(css.height * factor)) };
+    const full = img.getSize();
+    const ratio = full.width / viewportWidth;
     if (!region && !frame && Math.abs(ratio - factor) < 1e-6) return png;
+    const css = region ?? { x: 0, y: 0, width: viewportWidth, height: full.height / ratio };
+    const size = { width: Math.max(1, Math.round(css.width * factor)), height: Math.max(1, Math.round(css.height * factor)) };
     if (region) {
       // Edges rounded separately, then kept inside the capture.
-      const full = img.getSize();
       const x = Math.min(full.width - 1, Math.max(0, Math.round(css.x * ratio))), y = Math.min(full.height - 1, Math.max(0, Math.round(css.y * ratio)));
       const right = Math.min(full.width, Math.round((css.x + css.width) * ratio)), bottom = Math.min(full.height, Math.round((css.y + css.height) * ratio));
       img = img.crop({ x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) });
@@ -50,8 +50,9 @@ const IMAGES: Images = {
     if (img.getSize().width !== size.width) img = img.resize({ ...size, quality: 'best' });
     if (!frame) return img.toPNG();
     const bitmap = img.toBitmap();
-    drawFrame(bitmap, img.getSize(), frame);
-    return nativeImage.createFromBitmap(bitmap, img.getSize()).toPNG();
+    const out = img.getSize();
+    drawFrame(bitmap, out, frame);
+    return nativeImage.createFromBitmap(bitmap, out).toPNG();
   },
 };
 
@@ -432,13 +433,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
   #host(sessionId: string): ToolHost {
     const s = this.#of(sessionId);
     return {
-      agentTab: async (create) => {
+      agentTab: async () => {
         const own = s.tabs.find((t) => t.id === s.agent);
-        if (own) {
-          await own.ready;
-          return own;
-        }
-        if (!create) throw new Error('no page is open; call browser_navigate first');
+        if (own) await own.ready;
+        return own ?? null;
+      },
+      openAgentTab: async () => {
         const tab = await this.#newTab(sessionId, null);
         s.agent = tab.id;
         // The panel follows the agent unless the user looks at another tab of this session.

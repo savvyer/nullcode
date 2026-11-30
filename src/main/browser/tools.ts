@@ -20,8 +20,10 @@ export interface ToolTab {
 
 /** What the tools need from the browser service, for one session. */
 export interface ToolHost {
-  /** The agent's tab; with `create`, a new one when it has none. */
-  agentTab(create: boolean): Promise<ToolTab>;
+  /** The agent's tab, if it has one. */
+  agentTab(): Promise<ToolTab | null>;
+  /** A new tab for the agent, which has none; the panel shows it unless the user looks at another. */
+  openAgentTab(): Promise<ToolTab>;
   tabs(): Array<ToolTab & { agent: boolean; shown: boolean }>;
   newTab(url: string | null): Promise<ToolTab>;
   selectTab(id: string): ToolTab;
@@ -121,21 +123,32 @@ export function describeMock(r: MockRule): string {
   return `${r.pattern} → ${what}${r.delayMs ? ` after ${r.delayMs} ms` : ''}`;
 }
 
-/** A tab in a line, for the model; the title comes from the page. */
+/** A tab in a line, for the model; title and URL come from the page, so only in a reply's `page`. */
 const tabLine = (t: ReturnType<ToolHost['tabs']>[number]): string => `${t.id}${t.agent ? ' (agent)' : ''}${t.shown ? ' (shown to the user)' : ''}: ${JSON.stringify(t.title())} ${t.url()}`;
+
+/** The user's tabs by id, without page text (this goes into reply text and errors, which are not wrapped as untrusted). */
+const tabIds = (tabs: ReturnType<ToolHost['tabs']>): string => tabs.map((t) => `${t.id}${t.shown ? ' (shown to the user)' : ''}`).join(', ');
 
 /**
  * The agent's tab. The user's tabs are never taken without a `browser_tabs select`, so the error
  * names them: the model can select one when the user asked it to work there.
  */
 async function ownTab(host: ToolHost): Promise<ToolTab> {
+  const own = await host.agentTab();
+  if (own) return own;
   const tabs = host.tabs();
-  if (!tabs.some((t) => t.agent)) {
-    throw new Error(tabs.length
-      ? `you have no tab; the user's tabs:\n${tabs.map(tabLine).join('\n')}\nIf the user asked you to work in one, call browser_tabs select; otherwise browser_navigate opens your own.`
-      : 'no page is open; call browser_navigate first');
-  }
-  return host.agentTab(false);
+  throw new Error(tabs.length
+    ? `you have no tab; the user's tabs: ${tabIds(tabs)} (browser_tabs list shows their pages). If the user asked you to work in one, call browser_tabs select; otherwise browser_navigate opens your own.`
+    : 'no page is open; call browser_navigate first');
+}
+
+/** The agent's tab, or a new one; a new one's note names the user's tabs, as `ownTab` does. */
+async function ownOrNewTab(host: ToolHost): Promise<{ tab: ToolTab; note: string }> {
+  const own = await host.agentTab();
+  if (own) return { tab: own, note: '' };
+  const tabs = host.tabs();
+  const tab = await host.openAgentTab();
+  return { tab, note: tabs.length ? `Opened your own tab ${tab.id}. The user's tabs: ${tabIds(tabs)} (browser_tabs list shows their pages).` : '' };
 }
 
 const ok = (text: string, page?: string): BrowserReply => (page ? { ok: true, text, page } : { ok: true, text });
@@ -180,11 +193,9 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
     case 'browser_navigate': {
       const raw = str(args, 'url', { required: true, max: 4096 })!.trim();
       const target = isHistoryTarget(raw) ? raw : agentUrl(raw);
-      const others = host.tabs().some((t) => t.agent) ? [] : host.tabs();
-      const tab = isHistoryTarget(target) ? await ownTab(host) : await host.agentTab(true);
+      const { tab, note: opened } = isHistoryTarget(target) ? { tab: await ownTab(host), note: '' } : await ownOrNewTab(host);
       const note = await tab.page.navigate(target);
       const status = tab.page.documentStatus();
-      const opened = others.length ? `Opened your own tab ${tab.id}. The user's tabs: ${others.map(tabLine).join('; ')}.` : '';
       return ok([opened, `Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
     }
     case 'browser_snapshot': {
@@ -266,10 +277,10 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
       return tab.page.dialog ? ok(result) : ok('Result:', result);
     }
     case 'browser_emulate': {
-      const tab = await host.agentTab(true);
+      const { tab, note } = await ownOrNewTab(host);
       const next = emulationPatch(tab.emulation, args);
       await host.emulate(tab, next);
-      return ok(describeEmulation(next));
+      return ok([note, describeEmulation(next)].filter(Boolean).join(' '));
     }
     case 'browser_mock': {
       const tab = await ownTab(host);

@@ -35,6 +35,8 @@ export interface PicturePlan {
   frame: Rect;
   /** How far the element reaches past each edge of the viewport (CSS pixels); all 0 when it is wholly visible. */
   beyond: { top: number; right: number; bottom: number; left: number };
+  /** Some of `beyond` is not 0. */
+  clipped: boolean;
 }
 
 /**
@@ -48,16 +50,19 @@ export function planPicture(element: Rect, viewport: { width: number; height: nu
   const right = Math.min(viewport.width, element.x + element.width), bottom = Math.min(viewport.height, element.y + element.height);
   if (right - left < 1 || bottom - top < 1) return null;
   const factor = Math.min(1, MAX_PICTURE_SIDE / viewport.width, MAX_PICTURE_SIDE / viewport.height);
+  const visible = { x: left, y: top, width: right - left, height: bottom - top };
+  const beyond = {
+    top: Math.max(0, Math.round(-element.y)),
+    left: Math.max(0, Math.round(-element.x)),
+    bottom: Math.max(0, Math.round(element.y + element.height - viewport.height)),
+    right: Math.max(0, Math.round(element.x + element.width - viewport.width)),
+  };
   return {
-    visible: { x: left, y: top, width: right - left, height: bottom - top },
+    visible,
     factor,
-    frame: { x: Math.round(left * factor), y: Math.round(top * factor), width: Math.round((right - left) * factor), height: Math.round((bottom - top) * factor) },
-    beyond: {
-      top: Math.max(0, Math.round(-element.y)),
-      left: Math.max(0, Math.round(-element.x)),
-      bottom: Math.max(0, Math.round(element.y + element.height - viewport.height)),
-      right: Math.max(0, Math.round(element.x + element.width - viewport.width)),
-    },
+    frame: { x: Math.round(visible.x * factor), y: Math.round(visible.y * factor), width: Math.round(visible.width * factor), height: Math.round(visible.height * factor) },
+    beyond,
+    clipped: Object.values(beyond).some((n) => n > 0),
   };
 }
 

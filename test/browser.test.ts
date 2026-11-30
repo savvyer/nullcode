@@ -126,16 +126,15 @@ test("the user's tabs are the agent's only after browser_tabs select; without a 
   const tabs = [fakeTab('tab1', 'http://localhost:5173/')];
   let agent: string | null = null;
   const host = {
-    agentTab: async (create: boolean) => {
-      const own = tabs.find((t) => t.id === agent);
-      if (own) return own;
-      if (!create) throw new Error('no page is open; call browser_navigate first');
+    agentTab: async () => tabs.find((t) => t.id === agent) ?? null,
+    openAgentTab: async () => {
       const tab = fakeTab(`tab${tabs.length + 1}`, 'about:blank');
       tabs.push(tab);
       agent = tab.id;
       return tab;
     },
     tabs: () => tabs.map((t) => ({ ...t, agent: t.id === agent, shown: t.id === 'tab1' })),
+    emulate: async () => {},
     selectTab: (id: string) => {
       agent = id;
       return tabs.find((t) => t.id === id)!;
@@ -147,7 +146,8 @@ test("the user's tabs are the agent's only after browser_tabs select; without a 
     return reply;
   };
   const failed = await run('browser_snapshot', {}).catch((e: Error) => e.message);
-  assert.match(String(failed), /you have no tab; the user's tabs:\ntab1 \(shown to the user\): "page tab1" http:\/\/localhost:5173\/\nIf the user asked you to work in one, call browser_tabs select/);
+  assert.match(String(failed), /^you have no tab; the user's tabs: tab1 \(shown to the user\) \(browser_tabs list shows their pages\)\. If the user asked you to work in one, call browser_tabs select/);
+  assert.doesNotMatch(String(failed), /page tab1|localhost/, 'page text stays out of unwrapped errors');
   assert.equal(agent, null);
   assert.match((await run('browser_tabs', { action: 'select', tab: 'tab1' })).text, /Tab tab1 is your tab now/);
   assert.equal((await run('browser_snapshot', {})).page, 'snapshot of tab1');
@@ -156,6 +156,8 @@ test("the user's tabs are the agent's only after browser_tabs select; without a 
   assert.match(nav.text, /^Opened your own tab tab2\. The user's tabs: tab1 \(shown to the user\)/);
   assert.equal(agent, 'tab2');
   assert.doesNotMatch((await run('browser_navigate', { url: 'http://localhost:3000/' })).text, /Opened/);
+  agent = null;
+  assert.match((await run('browser_emulate', { colorScheme: 'dark' })).text, /^Opened your own tab tab3\. The user's tabs: tab1 \(shown to the user\), tab2 .*Emulating/);
 });
 
 test('requests and replies are checked on both sides', () => {
@@ -266,12 +268,12 @@ test('a picked element is pictured as the whole viewport with the element framed
   const plan = planPicture({ x: 100, y: 300, width: 600, height: 34 }, viewport)!;
   assert.equal(plan.factor, 1, 'CSS pixels while the viewport fits');
   assert.deepEqual(plan.frame, { x: 100, y: 300, width: 600, height: 34 });
-  assert.deepEqual(plan.beyond, { top: 0, right: 0, bottom: 0, left: 0 });
+  assert.deepEqual([plan.beyond, plan.clipped], [{ top: 0, right: 0, bottom: 0, left: 0 }, false]);
   const wide = planPicture({ x: 960, y: 540, width: 96, height: 48 }, { width: 1920, height: 1080 })!;
   assert.equal(wide.factor, MAX_PICTURE_SIDE / 1920, 'a wide viewport is scaled down to the longest side');
   assert.deepEqual(wide.frame, { x: 600, y: 338, width: 60, height: 30 });
   const tall = planPicture({ x: 0, y: -100, width: 1000, height: 3000 }, viewport)!;
-  assert.deepEqual(tall.beyond, { top: 100, right: 0, bottom: 2100, left: 0 });
+  assert.deepEqual([tall.beyond, tall.clipped], [{ top: 100, right: 0, bottom: 2100, left: 0 }, true]);
   assert.deepEqual(tall.frame, { x: 0, y: 0, width: 1000, height: 800 }, 'only the visible part is framed');
   assert.equal(planPicture({ x: 0, y: 900, width: 100, height: 100 }, viewport), null, 'nothing visible');
   const size = { width: 10, height: 10 };

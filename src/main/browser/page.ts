@@ -716,18 +716,19 @@ export class PageDriver {
     }
     // Scrolled first: the metrics then describe the view the element is in.
     const target = options.ref ? await this.#object(options.ref, true) : null;
-    const [metrics, box] = await Promise.all([this.#metrics(), target ? this.#box(target.backendNodeId) : null]);
+    // Taken with the metrics, so it shows the page as they describe it.
+    const [metrics, box, png] = await Promise.all([this.#metrics(), target ? this.#box(target.backendNodeId) : null, this.#capture()]);
     const vv = metrics.cssVisualViewport;
-    let region: Rect | undefined;
+    // CSS pixels: device pixels would make phone pictures three times as large.
+    const crop: { region?: Rect; factor: number } = { factor: 1 };
     let note = '';
     if (target) {
       const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }) : null;
       if (!plan) throw new Error(`element ${options.ref} is not visible`);
-      region = plan.visible;
-      if (Object.values(plan.beyond).some((n) => n > 0)) note = 'The element is larger than the viewport; the picture shows its visible part.';
+      crop.region = plan.visible;
+      if (plan.clipped) note = 'The element is larger than the viewport; the picture shows its visible part.';
     }
-    // CSS pixels: device pixels would make phone pictures three times as large.
-    return { data: this.#images.picture(await this.#capture(), vv.clientWidth, { ...(region ? { region } : {}), factor: 1 }), mimeType: 'image/png', note };
+    return { data: this.#images.picture(png, vv.clientWidth, crop), mimeType: 'image/png', note };
   }
 
   // ---- emulation ----
@@ -818,7 +819,7 @@ export class PageDriver {
       `viewport ${r(vv.clientWidth)}×${r(vv.clientHeight)} CSS px, device pixel ratio ${dpr}, scrolled to ${r(vv.pageX)},${r(vv.pageY)}`,
       box ? `element box in the page: ${r(box.x + vv.pageX)},${r(box.y + vv.pageY)}, ${r(box.width)}×${r(box.height)}` : 'element has no box (not rendered)',
       plan && whole ? `the picture is the whole viewport${plan.factor === 1 ? ', 1 image px per CSS px' : `, ${Math.round(plan.factor * 100) / 100} image px per CSS px`}; the element is in the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px` : '',
-      plan && Object.values(plan.beyond).some((n) => n > 0) ? `the element reaches past the viewport (top ${plan.beyond.top}, right ${plan.beyond.right}, bottom ${plan.beyond.bottom}, left ${plan.beyond.left} CSS px): the picture shows its visible part` : '',
+      plan?.clipped && whole ? `the element reaches past the viewport (top ${plan.beyond.top}, right ${plan.beyond.right}, bottom ${plan.beyond.bottom}, left ${plan.beyond.left} CSS px): the picture shows its visible part` : '',
     ].filter(Boolean).join('\n');
     const image = plan && whole ? this.#images.picture(whole, vv.clientWidth, { factor: plan.factor, frame: plan.frame }) : null;
     return { info, image, facts };
