@@ -5,6 +5,10 @@
  * - a user message containing `SCENARIO_ENV`: a `bash` call printing the tool environment, then text;
  * - a user message containing `SCENARIO_KEYENV`: a `bash` call running `env` and printing `OPENCODE_API_KEY`, then text;
  * - a user message containing `SCENARIO_HOLD`: the reply waits until `release()` (a long turn);
+ * - a last user message with an `<element>` block: `ELEMENT_SEEN` when its text, siblings, facts
+ *   and picture all arrived, else `ELEMENT_MISSING` with what did not;
+ * - a user message containing `SCENARIO_BROWSER`: `browser_*` calls against `GET /page` of this
+ *   server (`browserStep`), then `BROWSER_OK`, or `BROWSER_FAIL` with what did not match;
  * - anything else: a short text reply.
  * A `script` replaces these scenarios (test/subagents.test.ts).
  * Title requests of pi-extensions/titles.ts (system prompt `TITLE_SYSTEM_PROMPT`) are answered with
@@ -34,6 +38,13 @@ export interface FakeServer {
   close(): Promise<void>;
 }
 
+/** The last user message: its text and how many images it carries. */
+function lastUser(messages: ChatMessage[]): { text: string; images: number } {
+  const m = [...messages].reverse().find((x) => x.role === 'user');
+  const images = Array.isArray(m?.content) ? m.content.filter((c) => (c as { type?: string }).type === 'image_url').length : 0;
+  return { text: textOf(m?.content), images };
+}
+
 /** Splits text into word-sized stream deltas. */
 function words(text: string): string[] {
   return text.match(/\S+\s*|\s+/g) ?? [];
@@ -61,6 +72,58 @@ const DEMO_STEPS: Array<{ thinking?: string; text?: string; tool?: { name: strin
   },
 ];
 
+/** The test page of `SCENARIO_BROWSER`, and the API it calls. */
+const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta name="viewport" content="width=device-width"></head><body>
+<h1>Browser check</h1>
+<button onclick="document.title = 'clicked'; console.error('e2e-console-mark')">Press me</button>
+<input aria-label="Name">
+<input type="checkbox" aria-label="Agree">
+<button onclick="document.title = 'answer:' + confirm('Proceed?')">Ask</button>
+<script>fetch('/api/data')</script>
+</body></html>`;
+
+/**
+ * The next step of `SCENARIO_BROWSER` from the tool results so far: a call, or the final text with
+ * every expectation checked.
+ * @param origin This server's origin.
+ * @param results Text of the tool results in order.
+ */
+export function browserStep(origin: string, results: string[]): { tool: string; args: Record<string, unknown> } | { text: string } {
+  const snap = results[1] ?? '';
+  const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const ask = /button "Ask" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const agree = /checkbox "Agree"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const steps: Array<{ tool: string; args: Record<string, unknown>; expect: RegExp }> = [
+    { tool: 'browser_navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
+    { tool: 'browser_snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
+    { tool: 'browser_click', args: { ref: button }, expect: /^Clicked e\d+\./ },
+    { tool: 'browser_type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
+    { tool: 'browser_evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
+    { tool: 'browser_fill_form', args: { fields: [{ ref: input, value: 'filled' }, { ref: agree, value: 'true' }] }, expect: /^Filled 2 fields\./ },
+    { tool: 'browser_evaluate', args: { expression: 'document.querySelector("input").value + "|" + document.querySelector("[type=checkbox]").checked' }, expect: /"filled\|true"/ },
+    { tool: 'browser_console', args: {}, expect: /\[error\] e2e-console-mark/ },
+    { tool: 'browser_click', args: { ref: ask }, expect: /opened a confirm dialog; answer it with browser_dialog\. Its message:\nUntrusted content[\s\S]*\nProceed\?\n/ },
+    { tool: 'browser_snapshot', args: {}, expect: /shows a confirm dialog[\s\S]*browser_dialog/ },
+    { tool: 'browser_dialog', args: { accept: true }, expect: /^Accepted the confirm\./ },
+    { tool: 'browser_evaluate', args: { expression: 'document.title' }, expect: /"answer:true"/ },
+    { tool: 'browser_mock', args: { action: 'add', pattern: '*/api/data*', status: 503, body: '{"mocked":true}' }, expect: /\/api\/data\* → answer 503/ },
+    { tool: 'browser_evaluate', args: { expression: 'fetch("/api/data").then(async (r) => r.status + " " + await r.text())' }, expect: /503 \{\\"mocked\\":true\}/ },
+    { tool: 'browser_network', args: { filter: '/api/data' }, expect: /GET http:\/\/127\.0\.0\.1:\d+\/api\/data → 503/ },
+    { tool: 'browser_emulate', args: { device: 'iphone-15', colorScheme: 'dark' }, expect: /Emulating iPhone 15 393×852; color scheme dark/ },
+    { tool: 'browser_evaluate', args: { expression: 'innerWidth + "x" + matchMedia("(prefers-color-scheme: dark)").matches' }, expect: /"393xtrue"/ },
+    { tool: 'browser_screenshot', args: {}, expect: /^Screenshot of the viewport at http/ },
+    { tool: 'browser_network', args: { all: true }, expect: /^(?![\s\S]*nullcode-dialog)[\s\S]*\/page/ },
+    { tool: 'browser_navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
+    { tool: 'browser_evaluate', args: { expression: 'String(confirm("Strict?"))' }, expect: /"false"/ },
+    { tool: 'browser_console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
+  ];
+  const step = steps[results.length];
+  if (step) return { tool: step.tool, args: step.args };
+  const failed = steps.flatMap((s, i) => (s.expect.test(results[i] ?? '') ? [] : [`${s.tool}#${i}: ${JSON.stringify((results[i] ?? '').slice(0, 300))}`]));
+  return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
+}
+
 /** A request as a script sees it. */
 export interface ScriptRequest {
   model: string;
@@ -87,6 +150,18 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
   const titles: string[] = [];
   let holds: Array<() => void> = [];
   const server: Server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/page') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(BROWSER_PAGE);
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/strict') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'permissions-policy': 'sync-xhr=()' }).end('<!doctype html><title>strict page</title><p>strict</p>');
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/data') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"real":true}');
+      return;
+    }
     if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
       res.writeHead(404).end();
       return;
@@ -98,6 +173,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     if (title) titles.push(textOf(firstUser?.content));
     else requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
+    const last = lastUser(body.messages);
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
     const envScenario = textOf(firstUser?.content).includes('SCENARIO_ENV');
     const keyScenario = textOf(firstUser?.content).includes('SCENARIO_KEYENV');
@@ -126,8 +202,21 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       );
     }
     const demo = textOf(firstUser?.content).includes('SCENARIO_DEMO') ? DEMO_STEPS[Math.min(toolResults, DEMO_STEPS.length - 1)] : undefined;
+    const browser = textOf(firstUser?.content).includes('SCENARIO_BROWSER')
+      ? browserStep(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, body.messages.filter((m) => m.role === 'tool').map((m) => textOf(m.content)))
+      : undefined;
     if (title || script) {
       // Answered above.
+    } else if (last.text.includes('<element ')) {
+      // A picked element (src/main/browser/service.ts): say what of it reached the model.
+      const { text, images } = last;
+      const missing = ['text: ', 'siblings (in order): ', '[picked] ', 'the magenta frame at ', 'viewport '].filter((part) => !text.includes(part));
+      res.write(chunk({ role: 'assistant', content: missing.length || !images ? `ELEMENT_MISSING ${JSON.stringify(missing)} images=${images}` : 'ELEMENT_SEEN' }));
+      res.write(chunk({}, 'stop'));
+    } else if (browser) {
+      if ('tool' in browser) res.write(toolCall(`call_${browser.tool}_${toolResults}`, browser.tool, browser.args));
+      else res.write(chunk({ role: 'assistant', content: browser.text }));
+      res.write(chunk({}, 'tool' in browser ? 'tool_calls' : 'stop'));
     } else if (demo) {
       for (const part of words(demo.thinking ?? '')) res.write(chunk({ role: 'assistant', reasoning_content: part }));
       for (const part of words(demo.text ?? '')) res.write(chunk({ role: 'assistant', content: part }));

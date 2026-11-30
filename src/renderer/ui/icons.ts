@@ -39,6 +39,15 @@ export const IC = {
   more: circ(5, 12, 1) + circ(12, 12, 1) + circ(19, 12, 1),
   pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  globe: circ(12, 12, 9) + 'M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
+  /** An arrow cursor: the element picker. */
+  pointer: 'M5 3l14 7-6.2 1.8L10 18z',
+  phone: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',
+  monitor: rect(3, 4, 18, 12) + 'M9 20h6M12 16v4',
+  back: 'M19 12H5M11 6l-6 6 6 6',
+  forward: 'M5 12h14M13 6l6 6-6 6',
+  rotate: 'M4 12a8 8 0 0 1 13.7-5.7L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.7L4 15.5M4 20v-4.5h4.5',
+  swap: 'M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4',
   puzzle: 'M10 4h4v3a2 2 0 1 0 4 0V6h2v5h-3a2 2 0 1 0 0 4h3v5h-5v-3a2 2 0 1 0-4 0v3H6v-5h3a2 2 0 1 0 0-4H6V6h4z',
 } as const;
 

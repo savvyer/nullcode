@@ -471,3 +471,60 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .mp-free { font-size: 11px; color: var(--ok); flex: none; }
 .mp-empty { padding: 10px; color: var(--muted); font-size: 13px; }
 .mp-i:hover { background: var(--raised); }
+
+/* Browser panel (ui/browser.ts). The page is a native view the main process puts over .br-page. */
+.p-body:has(> .br) { padding: 0; gap: 0; overflow: hidden; }
+.br { display: flex; flex-direction: column; flex: 1; min-height: 0; container-type: inline-size; }
+/* A narrow panel keeps the address readable: the device button shows its icon only. */
+@container (max-width: 520px) { .br-device > span { display: none; } }
+.br-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); background: var(--side); overflow-x: auto; scrollbar-width: none; }
+.br-tab { display: flex; align-items: center; min-width: 0; max-width: 180px; height: 30px; border-radius: 8px 8px 0 0; color: var(--muted); flex: 0 1 auto; }
+.br-tab.on { background: var(--surface); color: var(--fg); box-shadow: 0 -1px 0 var(--line) inset; }
+.br-tab:hover:not(.on) { background: var(--hover); }
+.br-tab-b { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 4px 0 10px; height: 100%; color: inherit; font-size: 12.5px; }
+.br-tab-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-tab.loading .br-tab-t { animation: br-fade 1.2s ease-in-out infinite; }
+.br-tab-x { display: inline-flex; width: 20px; height: 20px; margin-right: 4px; border-radius: 5px; align-items: center; justify-content: center; color: var(--muted); visibility: hidden; flex: none; }
+.br-tab-x .ic { width: 12px; height: 12px; }
+.br-tab.on .br-tab-x, .br-tab:hover .br-tab-x, .br-tab-x:focus-visible { visibility: visible; }
+.br-tab-x:hover { background: var(--hover); color: var(--fg); }
+.br-agent { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.br-agent.busy { animation: br-fade 1s ease-in-out infinite; }
+.br-new { width: 28px; height: 28px; margin-bottom: 2px; }
+/* One fixed height for the bar and what takes its place (a page dialog, the custom size form). */
+.br-bar { display: flex; align-items: center; gap: 2px; height: 43px; box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; }
+.br-bar.br-alt { gap: 8px; padding: 0 12px; font-size: 12.5px; }
+.br-bar.br-alt > .ic { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.br-bar.br-dialog { background: var(--warn-soft); }
+.br-bar.br-dialog > .ic { color: var(--warn); }
+.br-mocks { width: auto; gap: 3px; padding: 0 6px; color: var(--warn); font-size: 12px; font-variant-numeric: tabular-nums; }
+.br-bar .icon-btn { width: 30px; height: 30px; }
+.br-bar .icon-btn:disabled { opacity: .4; }
+.br-bar .icon-btn.on { background: var(--accent-soft); color: var(--accent-ink); }
+.br-addr { flex: 1; min-width: 80px; margin: 0 4px; }
+.br-addr input { width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--side); color: var(--fg); font-size: 13px; }
+.br-addr input:focus { outline: none; border-color: var(--faint); background: var(--surface); }
+.br-device { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 8px; border-radius: 8px; border: 1px solid var(--line); color: var(--fg); font-size: 12.5px; white-space: nowrap; max-width: 150px; }
+.br-device span { overflow: hidden; text-overflow: ellipsis; }
+.br-device.set { border-color: var(--accent-ink); }
+.br-device:disabled { opacity: .4; }
+.br-device .ic { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-input { flex: 1; min-width: 100px; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font-size: 12.5px; }
+.br-num { width: 70px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); }
+@keyframes br-fade { 50% { opacity: .35; } }
+.br-page { position: relative; flex: 1; min-height: 120px; background: var(--surface); }
+.br-page.device { background: var(--side); }
+.br-frame { position: absolute; border: 1px solid var(--line-strong); border-radius: 3px; pointer-events: none; }
+.br-size { position: absolute; left: 0; right: 0; text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.br-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; text-align: center; color: var(--fg); }
+.br-empty .ic { width: 28px; height: 28px; color: var(--faint); }
+.br-empty p { margin: 0; max-width: 320px; }
+.menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.menu-h { padding: 8px 10px 2px; font-size: 11.5px; color: var(--faint); }
+.menu-l { flex: 1; white-space: nowrap; }
+.menu-hint, .menu-h { white-space: nowrap; }
+.menu-hint { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; margin-left: 16px; }
+.menu button .ic.off { visibility: hidden; }
+.tab { position: relative; }
+.tab-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); }

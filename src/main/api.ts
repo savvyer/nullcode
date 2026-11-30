@@ -8,6 +8,7 @@
  */
 import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, EXTERNAL_URLS, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
+import { COLOR_SCHEMES, CPU_RATES, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
@@ -21,7 +22,7 @@ import type { SecretStore } from './secrets.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
-import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, modelRef, none, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
+import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 /** Services and host actions the handlers use. */
 export interface ApiDeps {
@@ -49,6 +50,28 @@ export interface ApiDeps {
   openExternal: (url: string) => Promise<void>;
   /** Writes the system clipboard. */
   writeClipboard: (text: string) => Promise<void>;
+  /** The built-in browser (src/main/browser/service.ts). */
+  browser: BrowserApi;
+}
+
+/** What the bridge calls of the built-in browser. */
+export interface BrowserApi {
+  state(sessionId: string): BrowserState;
+  openTab(sessionId: string, url: string | null): Promise<BrowserState>;
+  closeTab(sessionId: string, tabId: string): BrowserState;
+  selectTab(sessionId: string, tabId: string): BrowserState;
+  navigate(sessionId: string, tabId: string, target: string): BrowserState;
+  setView(sessionId: string | null, area: Rect | null): void;
+  emulate(sessionId: string, tabId: string, e: Emulation): Promise<BrowserState>;
+  pick(sessionId: string, on: boolean): Promise<BrowserState>;
+  answerDialog(sessionId: string, tabId: string, accept: boolean, text?: string): Promise<BrowserState>;
+  removeMocks(sessionId: string, tabId: string, pattern?: string): Promise<BrowserState>;
+  openExternal(sessionId: string, tabId: string): Promise<void>;
+  devtools(sessionId: string, tabId: string): void;
+  clearData(): Promise<void>;
+  discardElement(token: string): void;
+  /** Closes the tabs of deleted sessions. */
+  closeSessions(sessionIds: readonly string[]): void;
 }
 
 /** One bridge call: the argument check and the code that runs on the checked value. */
@@ -67,11 +90,27 @@ function on<A, R>(check: Check<A>, run: (arg: A) => Promise<R>): Handler<R> {
 
 const subagentId = str({ min: 4, max: 40, pattern: SUBAGENT_ID });
 
+const token = str({ max: 64, pattern: /^[0-9a-f-]{36}$/ });
 const attachment = variant('kind', {
-  upload: obj({ kind: oneOf(['upload'] as const), token: str({ max: 64, pattern: /^[0-9a-f-]{36}$/ }) }),
+  upload: obj({ kind: oneOf(['upload'] as const), token }),
   file: obj({ kind: oneOf(['file'] as const), path: str({ min: 1, max: 4096 }) }),
   chat: obj({ kind: oneOf(['chat'] as const), sessionId }),
+  element: obj({ kind: oneOf(['element'] as const), token }),
 });
+
+const tabId = str({ max: 16, pattern: /^tab\d{1,9}$/ });
+const coord = int(-100_000, 100_000);
+const area: Check<Rect> = obj({ x: coord, y: coord, width: int(0, 100_000), height: int(0, 100_000) });
+const emulation: Check<Emulation> = obj({
+  device: str({ min: 1, max: 40, pattern: /^[a-z0-9-]+$/ }),
+  width: int(MIN_VIEWPORT, MAX_VIEWPORT),
+  height: int(MIN_VIEWPORT, MAX_VIEWPORT),
+  landscape: bool,
+  colorScheme: oneOf(COLOR_SCHEMES),
+  network: oneOf(NETWORKS),
+  cpu: intOf(CPU_RATES) as Check<Emulation['cpu']>,
+});
+const tab = obj({ sessionId, tabId });
 
 const modelChoice = { model: optional(modelRef), effort: optional(thinkingLevel) };
 const agentPatch = patchOf(AGENT_FIELDS);
@@ -125,6 +164,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     }),
     'sessions.delete': on(obj({ sessionIds: arrayOf(sessionId, 10_000) }), async (a) => {
       await d.sessions.delete(a.sessionIds);
+      d.browser.closeSessions(a.sessionIds);
       return null;
     }),
     'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
@@ -221,6 +261,36 @@ export function createHandlers(d: ApiDeps): Handlers {
 
     // Read from the file, so a session without a running process shows its list too.
     'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.sessionsDir, a.sessionId)))?.tasks ?? []),
+
+    'browser.state': on(session, async (a) => d.browser.state(a.sessionId)),
+    'browser.openTab': on(obj({ sessionId, url: optional(str({ min: 1, max: 4096, trim: true })) }), (a) => d.browser.openTab(a.sessionId, a.url ?? null)),
+    'browser.closeTab': on(tab, async (a) => d.browser.closeTab(a.sessionId, a.tabId)),
+    'browser.selectTab': on(tab, async (a) => d.browser.selectTab(a.sessionId, a.tabId)),
+    'browser.navigate': on(obj({ sessionId, tabId, target: str({ min: 1, max: 4096, trim: true }) }), async (a) => d.browser.navigate(a.sessionId, a.tabId, a.target)),
+    'browser.setView': on(obj({ sessionId: nullable(sessionId), area: nullable(area) }), async (a) => {
+      d.browser.setView(a.sessionId, a.area);
+      return null;
+    }),
+    'browser.emulate': on(obj({ sessionId, tabId, emulation }), (a) => d.browser.emulate(a.sessionId, a.tabId, a.emulation)),
+    'browser.pick': on(obj({ sessionId, on: bool }), (a) => d.browser.pick(a.sessionId, a.on)),
+    'browser.dialog': on(obj({ sessionId, tabId, accept: bool, text: optional(str({ max: 10_000 })) }), (a) => d.browser.answerDialog(a.sessionId, a.tabId, a.accept, a.text)),
+    'browser.removeMocks': on(obj({ sessionId, tabId, pattern: optional(str({ max: 2000 })) }), (a) => d.browser.removeMocks(a.sessionId, a.tabId, a.pattern)),
+    'browser.openExternal': on(tab, async (a) => {
+      await d.browser.openExternal(a.sessionId, a.tabId);
+      return null;
+    }),
+    'browser.devtools': on(tab, async (a) => {
+      d.browser.devtools(a.sessionId, a.tabId);
+      return null;
+    }),
+    'browser.clearData': on(none, async () => {
+      await d.browser.clearData();
+      return null;
+    }),
+    'browser.discardElement': on(obj({ token }), async (a) => {
+      d.browser.discardElement(a.token);
+      return null;
+    }),
   };
 }
 

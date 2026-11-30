@@ -12,6 +12,7 @@
 import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
 import { addTasks, EMPTY_LIST, formatTasks, type Task } from '../../shared/tasks.ts';
@@ -330,6 +331,26 @@ function create(cwd: string, kind: 'project' | 'chat'): MockSession {
 
 type Handler<K extends CallName> = (arg: CallArg<K>) => Result<CallResult<K>> | Promise<Result<CallResult<K>>>;
 const need = (id: string) => sessions.get(id);
+/** Browser tabs by session: no pages in a plain browser, only the panel's state. */
+const browsers = new Map<string, BrowserState>();
+let mockTabSeq = 0;
+function browserOf(sessionId: string): BrowserState {
+  let b = browsers.get(sessionId);
+  if (!b) browsers.set(sessionId, (b = { ...structuredClone(EMPTY_BROWSER_STATE), emulation: { ...DEFAULT_EMULATION } }));
+  return b;
+}
+function mockTab(url: string): BrowserTabState {
+  const host = url === 'about:blank' ? '' : new URL(url).host;
+  return { id: `tab${++mockTabSeq}`, url, title: host ? `${host} — demo` : '', loading: false, canGoBack: false, canGoForward: false };
+}
+function browserUpdate(sessionId: string, change: (b: BrowserState) => void): Result<BrowserState> {
+  const b = browserOf(sessionId);
+  change(b);
+  const copy = structuredClone(b);
+  emit('browser.state', { sessionId, state: copy, agentOpened: false });
+  return ok(copy);
+}
+
 const handlers: { [K in CallName]: Handler<K> } = {
   'system.info': () => ok({
     platform: 'darwin', arch: 'arm64', appVersion: '0.0.0 (mock)', piVersion: '1.6.0', versions: { electron: '45.5.0', chrome: '—', node: '—' }, dataDir: '/home/demo/.nullcode',
@@ -555,7 +576,61 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'subagents.send': () => fail('not-found', 'the mock does not run subagents'),
   'tasks.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_TASKS : []),
   'subagents.entries': ({ file, from }) => (file === SUB_FILE ? ok({ entries: from ? [] : SUB_CHILD, next: 1 }) : fail('not-found', 'no subagent')),
+
+  'browser.state': ({ sessionId }) => ok(structuredClone(browserOf(sessionId))),
+  'browser.openTab': ({ sessionId, url }) => {
+    const target = url ? normalizeAddress(url) : 'about:blank';
+    if (!target) return fail('invalid-argument', 'not a web address');
+    return browserUpdate(sessionId, (b) => {
+      const tab = mockTab(target);
+      b.tabs.push(tab);
+      b.activeTabId = tab.id;
+    });
+  },
+  'browser.closeTab': ({ sessionId, tabId }) => browserUpdate(sessionId, (b) => {
+    const at = b.tabs.findIndex((t) => t.id === tabId);
+    b.tabs = b.tabs.filter((t) => t.id !== tabId);
+    if (b.agentTabId === tabId) b.agentTabId = null;
+    if (b.activeTabId === tabId) b.activeTabId = b.tabs[Math.min(at, b.tabs.length - 1)]?.id ?? null;
+  }),
+  'browser.selectTab': ({ sessionId, tabId }) => browserUpdate(sessionId, (b) => { b.activeTabId = tabId; }),
+  'browser.navigate': ({ sessionId, tabId, target }) => {
+    if (isHistoryTarget(target) || target === 'stop') return ok(structuredClone(browserOf(sessionId)));
+    const url = normalizeAddress(target);
+    if (!url) return fail('invalid-argument', 'not a web address');
+    return browserUpdate(sessionId, (b) => {
+      const tab = b.tabs.find((t) => t.id === tabId);
+      if (tab) Object.assign(tab, mockTab(url), { id: tab.id, canGoBack: true });
+    });
+  },
+  'browser.setView': () => ok(null),
+  'browser.emulate': ({ sessionId, emulation }) => browserUpdate(sessionId, (b) => { b.emulation = emulation; }),
+  'browser.pick': ({ sessionId, on }) => {
+    if (on) setTimeout(() => {
+      // The mock "picks" an element a moment later, as a click in the page would.
+      if (!browserOf(sessionId).picking) return;
+      emit('browser.picked', { sessionId, element: { token: crypto.randomUUID(), label: 'button.login-btn', url: browserOf(sessionId).tabs[0]?.url ?? '' } });
+    }, 1200);
+    return browserUpdate(sessionId, (b) => { b.picking = on && b.tabs.length > 0; });
+  },
+  'browser.dialog': ({ sessionId }) => browserUpdate(sessionId, (b) => { b.dialog = null; }),
+  'browser.removeMocks': ({ sessionId, pattern }) => browserUpdate(sessionId, (b) => { b.mocks = pattern ? b.mocks.filter((m) => m.pattern !== pattern) : []; }),
+  'browser.openExternal': () => ok(null),
+  'browser.devtools': () => ok(null),
+  'browser.clearData': () => ok(null),
+  'browser.discardElement': () => ok(null),
 };
+
+// The demo session with subagents also has an agent's tab with a mock and a dialog.
+{
+  const b = browserOf(SUB_SESSION);
+  const tab = mockTab('http://localhost:5173/login');
+  b.tabs.push(tab, mockTab('https://vite.dev/guide/'));
+  b.activeTabId = tab.id;
+  b.agentTabId = tab.id;
+  b.mocks = [{ pattern: '*/api/orders*', status: 500, body: '{"error":"boom"}', contentType: 'application/json', headers: {}, delayMs: 0, abort: false }];
+  b.dialog = { type: 'confirm', origin: 'http://localhost:5173', message: 'Delete this order?', defaultPrompt: '' };
+}
 
 function secretsStatus(): SecretsStatus {
   return {

@@ -23,10 +23,13 @@ import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
 import { startBackend, type Backend } from './backend.ts';
+import { isBrowserContents } from './browser/service.ts';
+import { DIALOG_SCHEME, isOpenableUrl } from '../shared/browser.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
 import { dataPaths } from './paths.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
 import { loadWindowState, MIN_SIZE, restoreState, saveWindowState } from './window-state.ts';
+import { HARDENED_PREFERENCES, lockDownSession } from './web-security.ts';
 
 /** Build output layout: out/main/index.js, out/preload/index.cjs, out/renderer/, out/icon.png. */
 const OUT_DIR = path.resolve(import.meta.dirname, '..');
@@ -138,6 +141,8 @@ if (MODE.mockKeychain) app.commandLine.appendSwitch('use-mock-keychain');
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // Page dialogs of the built-in browser (src/shared/browser.ts); answered only in its session.
+  { scheme: DIALOG_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -238,23 +243,19 @@ function registerAppProtocol(): void {
   });
 }
 
-/** Denies every permission request and check (camera, notifications, clipboard-read, ...). */
-function lockDownSession(): void {
-  const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
-  ses.setDevicePermissionHandler(() => false);
-  ses.on('will-download', (event) => event.preventDefault());
-}
-
-/** Navigation policy for every web contents: stay on the app origin, no popups, no webviews. */
+/**
+ * Navigation policy for every web contents: stay on the app origin, no popups, no webviews. Pages
+ * of the built-in browser (src/main/browser/service.ts) may go to http and https instead; their
+ * popups become tabs there.
+ */
 function guardWebContents(): void {
   app.on('web-contents-created', (_event, contents) => {
+    const allowed = isBrowserContents(contents) ? isOpenableUrl : isAppUrl;
     contents.on('will-navigate', (event, url) => {
-      if (!isAppUrl(url)) event.preventDefault();
+      if (!allowed(url)) event.preventDefault();
     });
     contents.on('will-redirect', (event, url) => {
-      if (!isAppUrl(url)) event.preventDefault();
+      if (!allowed(url)) event.preventDefault();
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -275,17 +276,8 @@ function createWindow(): void {
     icon: ICON_FILE,
     backgroundColor: windowBackground(),
     webPreferences: {
+      ...HARDENED_PREFERENCES,
       preload: PRELOAD_FILE,
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      nodeIntegrationInWorker: false,
-      nodeIntegrationInSubFrames: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      webviewTag: false,
-      navigateOnDragDrop: false,
-      spellcheck: false,
       // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
       backgroundThrottling: !MODE.check,
     },
@@ -356,7 +348,7 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
   });
   deferQuitUntilShutdown();
   void app.whenReady().then(() => {
-    lockDownSession();
+    lockDownSession(session.defaultSession);
     registerAppProtocol();
     // The About panel reads the bundle's Info.plist, which in checkout runs is Electron's own
     // (version 45.x); package.json's version is the app's.

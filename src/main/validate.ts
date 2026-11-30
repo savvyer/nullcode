@@ -37,6 +37,11 @@ export function int(min: number, max: number): Check<number> {
   return (value, name) => (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : bad(name, `an integer in ${min}..${max}`));
 }
 
+/** A finite number within bounds. */
+export function num(min: number, max: number): Check<number> {
+  return (value, name) => (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : bad(name, `a number in ${min}..${max}`));
+}
+
 /** One of a fixed set of strings. */
 export function oneOf<const T extends readonly string[]>(values: T): Check<T[number]> {
   return (value, name) => (typeof value === 'string' && (values as readonly string[]).includes(value) ? (value as T[number]) : bad(name, `one of ${values.join(', ')}`));
@@ -53,6 +58,11 @@ export function arrayOf<T>(item: Check<T>, maxLength: number): Check<T[]> {
     if (!Array.isArray(value) || value.length > maxLength) bad(name, `an array of at most ${maxLength} items`);
     return value.map((v, i) => item(v, `${name}[${i}]`));
   };
+}
+
+/** A value or null. */
+export function nullable<T>(check: Check<T>): Check<T | null> {
+  return (value, name) => (value === null ? null : check(value, name));
 }
 
 /** Optional field: undefined passes through. */
@@ -181,4 +191,5 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   codemode: oneOf(CODEMODES),
   subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
   webTools: bool,
+  browserTools: bool,
 };

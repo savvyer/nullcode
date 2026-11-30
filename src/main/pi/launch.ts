@@ -7,6 +7,7 @@ import { PROVIDERS } from '../../shared/api.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
 import { WEB_ENV, WEB_TOOLS } from '../../shared/web.ts';
+import { BROWSER_ENV } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 /** A pi model and effort. */
@@ -97,6 +98,8 @@ export interface EnvInput {
   subagentDepth: number;
   /** Web tools on (`NULLCODE_WEB`, src/shared/web.ts). */
   web: boolean;
+  /** Browser tools on (`NULLCODE_BROWSER`, src/shared/browser.ts); project sessions only. */
+  browser?: boolean;
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
@@ -164,6 +167,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env[WORKTREES_DIR_ENV] = input.worktreesDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env[WEB_ENV] = input.web ? '1' : '0';
+  env[BROWSER_ENV] = input.browser ? '1' : '0';
   env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").

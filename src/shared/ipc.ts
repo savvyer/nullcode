@@ -72,6 +72,20 @@ export const CALL_NAMES = [
   'subagents.send',
   'subagents.entries',
   'tasks.list',
+  'browser.state',
+  'browser.openTab',
+  'browser.closeTab',
+  'browser.selectTab',
+  'browser.navigate',
+  'browser.setView',
+  'browser.emulate',
+  'browser.pick',
+  'browser.dialog',
+  'browser.removeMocks',
+  'browser.openExternal',
+  'browser.devtools',
+  'browser.clearData',
+  'browser.discardElement',
 ] as const satisfies readonly CallName[];
 
 /** Compile-time check that `CALL_NAMES` lists every `CallMap` key. */
@@ -79,7 +93,7 @@ type MissingCalls = Exclude<CallName, (typeof CALL_NAMES)[number]>;
 export const CALL_NAMES_COMPLETE: [MissingCalls] extends [never] ? true : MissingCalls = true;
 
 /** Every event name, for the preload's subscription filter. */
-export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated'] as const satisfies readonly EventName[];
+export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated', 'browser.state', 'browser.picked'] as const satisfies readonly EventName[];
 type MissingEvents = Exclude<EventName, (typeof EVENT_NAMES)[number]>;
 export const EVENT_NAMES_COMPLETE: [MissingEvents] extends [never] ? true : MissingEvents = true;
 

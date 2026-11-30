@@ -10,6 +10,7 @@ import type { CheckpointContent } from '../../shared/api.ts';
 import type { Result } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../shared/checkpoints.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
+import { EMPTY_BROWSER_STATE, type BrowserState } from '../../shared/browser.ts';
 import { TASK_TOOLS, type Task } from '../../shared/tasks.ts';
 import { splitQuery } from '../../shared/fuzzy.ts';
 import { call, onEvent } from '../bridge.ts';
@@ -23,6 +24,7 @@ import { favoriteModels, loadUsage, recordUse, type ModelUsage } from '../logic/
 import type { Item } from '../logic/transcript.ts';
 import { markRead, markUnread, pruneUnread } from '../logic/unread.ts';
 import { isLive, type CheckpointsService, type Completer, type Completion, type ItemProps, type LiveView, type SessionView, type SubagentsService } from '../types.ts';
+import { BrowserPanel, BrowserSettings } from '../ui/browser.ts';
 import { ChangesPanel } from '../ui/changes.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/icons.ts';
@@ -32,7 +34,7 @@ import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from 
 import { TaskCallView, TaskListSlot } from '../ui/tasks.ts';
 import { WORKTREE_PREF_KEY, worktreePref, WorktreeToggle } from '../ui/worktree.ts';
 import { AgentSettingsSection, FirstRunCard, KeysSettings, SystemCards } from '../ui/settings.ts';
-import { MOD, persist, searchOpen, toast } from '../ui/state.ts';
+import { MOD, openPanel, panel, panelOpen, persist, searchOpen, toast } from '../ui/state.ts';
 import { store } from '../store.ts';
 import { CopyButton } from '../ui/widgets.ts';
 import { G } from './groups.ts';
@@ -212,6 +214,58 @@ export const subagentsFeature: FeatureDef = {
     ctx.register('ui.items', 'tool:subagent', SubagentCard);
     ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, SubagentResultView);
     ctx.register('ui.panels', SUBAGENT_PANEL, { label: T('Субагент', 'Subagent'), icon: IC.term, tab: false, component: SubagentPanel });
+  },
+};
+
+export const browserFeature: FeatureDef = {
+  id: 'browser',
+  name: T('Встроенный браузер', 'Built-in browser'),
+  group: G.ui,
+  deps: ['ui-shell'],
+  desc: T('Вкладка «Браузер»: страницы во вкладках сессии с отдельным профилем в памяти, эмуляция устройств, выбор элемента кликом прямо в поле ввода (⇧⌘S). Агент работает там же через инструменты browser_* (Настройки → Браузер). Выключение функции выключает и их.',
+    'The Browser tab: pages in the session\'s tabs with a separate in-memory profile, device emulation, picking an element by click straight into the composer (⇧⌘S). The agent works there too through the browser_* tools (Settings → Browser). Switching the feature off turns them off too.'),
+  apply(ctx) {
+    const states = viewState(() => signal<BrowserState>({ ...EMPTY_BROWSER_STATE }));
+    const fetched = viewState(() => ({ done: false }));
+    /** The agent opened a page while another panel was shown. */
+    const dot = signal(false);
+    ctx.provide('browser', { of: states });
+    ctx.effect(() => onEvent('browser.state', ({ sessionId, state, agentOpened }) => {
+      const sv = ctx.need('sessions');
+      states(sv.view(sessionId)).value = state;
+      if (!agentOpened || sv.activeId.value !== sessionId) return;
+      if (!panelOpen.value) openPanel('browser');
+      else if (panel.value !== 'browser') dot.value = true;
+    }));
+    // A picked element goes straight into the session's composer, as a chip with all its context.
+    ctx.effect(() => onEvent('browser.picked', ({ sessionId, element }) => {
+      const view = ctx.need('sessions').view(sessionId);
+      view.attachments.value = [...view.attachments.value, { id: attachmentId(), kind: 'element', token: element.token, name: element.label, url: element.url }];
+    }));
+    ctx.effect(() => { if (panelOpen.value && panel.value === 'browser') dot.value = false; });
+    // Tabs that exist from before this view (a reloaded window) come from the main process.
+    ctx.on('session/activated', ({ view }) => {
+      if (!isLive(view) || fetched(view).done) return;
+      fetched(view).done = true;
+      void call('browser.state', { sessionId: view.id }).then((r) => { if (r.ok) states(view).value = r.value; });
+    });
+    ctx.register('ui.settings', 'browser', { order: 19, label: T('Браузер', 'Browser'), component: BrowserSettings });
+    // The tools live in the main process, which does not know the renderer's features: without
+    // the panel the agent would drive pages nobody sees. Unload runs only when the user switches
+    // the feature (or a dependency) off, not when the window closes.
+    ctx.effect(() => () => void call('agentSettings.set', { browserTools: false }).then((r) => { if (!r.ok) toast(r.error); }));
+    ctx.register('ui.panels', 'browser', { label: T('Браузер', 'Browser'), icon: IC.globe, order: 20, component: BrowserPanel, dot: () => dot.value });
+    ctx.register('ui.keys', 'browser-pick', {
+      combo: 'mod+s',
+      run: (e) => {
+        const view = ctx.need('sessions').active.value;
+        if (!e.shiftKey || !isLive(view)) return false;
+        e.preventDefault();
+        openPanel('browser');
+        void call('browser.pick', { sessionId: view.id, on: !states(view).value.picking }).then((r) => { if (r.ok) states(view).value = r.value; else toast(r.error); });
+        return true;
+      },
+    });
   },
 };
 
