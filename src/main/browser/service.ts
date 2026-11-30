@@ -22,7 +22,7 @@ import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import type { ImageContent } from '../../shared/pi-types.ts';
 import { wrapUntrusted } from '../../shared/web.ts';
 import { sessionDataDir } from '../session-paths.ts';
-import { PageDriver, type ElementInfo } from './page.ts';
+import { PageDriver, type ElementInfo, type Images } from './page.ts';
 import { drawFrame } from './picture.ts';
 import { describeEmulation, runTool, type ToolHost, type ToolTab } from './tools.ts';
 
@@ -32,14 +32,24 @@ export const BROWSER_PARTITION = 'nullcode-browser';
 const DEFAULT_FILL = { width: 1280, height: 800 };
 const MAX_TABS_PER_SESSION = 20;
 
-/** A picture with the element's frame drawn in. */
-function framed(png: Buffer, frame: Rect): Buffer {
-  const img = nativeImage.createFromBuffer(png);
-  const size = img.getSize();
-  const bitmap = img.toBitmap();
-  drawFrame(bitmap, size, frame);
-  return nativeImage.createFromBitmap(bitmap, size).toPNG();
-}
+/** Picture work of the page drivers, with Electron's nativeImage. */
+const IMAGES: Images = {
+  cut(png, viewportWidth, rect, factor) {
+    const img = nativeImage.createFromBuffer(png);
+    const ratio = img.getSize().width / viewportWidth;
+    const part = img.crop({ x: Math.round(rect.x * ratio), y: Math.round(rect.y * ratio), width: Math.max(1, Math.round(rect.width * ratio)), height: Math.max(1, Math.round(rect.height * ratio)) });
+    const size = { width: Math.max(1, Math.round(rect.width * factor)), height: Math.max(1, Math.round(rect.height * factor)) };
+    const sized = size.width === part.getSize().width ? part : part.resize({ ...size, quality: 'best' });
+    return sized.toPNG();
+  },
+  frame(png, frame) {
+    const img = nativeImage.createFromBuffer(png);
+    const size = img.getSize();
+    const bitmap = img.toBitmap();
+    drawFrame(bitmap, size, frame);
+    return nativeImage.createFromBitmap(bitmap, size).toPNG();
+  },
+};
 
 /** Whether web contents belong to the built-in browser (index.ts applies their navigation policy). */
 export function isBrowserContents(contents: WebContents): boolean {
@@ -162,7 +172,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     });
     const wc = view.webContents;
     const id = `tab${++this.#tabSeq}`;
-    const page = new PageDriver({ send: (method, params) => wc.debugger.sendCommand(method, params) as Promise<never> });
+    const page = new PageDriver({ send: (method, params) => wc.debugger.sendCommand(method, params) as Promise<never> }, IMAGES);
     const tab: Tab = {
       id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', emulation: { ...DEFAULT_EMULATION },
       url: () => (wc.isDestroyed() ? '' : wc.getURL()),
@@ -567,10 +577,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
   // ---- picked elements ----
 
   async #onPick(sessionId: string, tab: Tab, backendNodeId: number): Promise<void> {
-    const { info, image, frame, facts } = await tab.page.pickInfo(backendNodeId);
+    const { info, image, facts } = await tab.page.pickInfo(backendNodeId);
     const token = randomUUID();
     const url = tab.url();
-    this.#picked.set(token, { sessionId, url, info, image: image && frame ? framed(image, frame) : image, facts: `${describeEmulation(tab.emulation)}\n${facts}` });
+    this.#picked.set(token, { sessionId, url, info, image, facts: `${describeEmulation(tab.emulation)}\n${facts}` });
     while (this.#picked.size > MAX_PICKED) this.#picked.delete(this.#picked.keys().next().value!);
     this.emit('picked', { sessionId, element: { token, label: info.label, url } });
   }
@@ -599,7 +609,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     ].filter(Boolean).join('\n')
       // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
       .replace(/<\/element/gi, '<\\/element');
-    const body = `An element the user picked in the built-in browser${p.image ? '; its picture (the element framed in magenta, with what is around it) is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
+    const body = `An element the user picked in the built-in browser${p.image ? '; a picture of the whole viewport with the element framed in magenta is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,

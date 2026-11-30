@@ -220,19 +220,19 @@ test('a picked element becomes a prompt block, a picture and a transcript chip',
   await assert.rejects(files.buildPrompt('x', [{ kind: 'element', token: 't2' }], { cwd: tmp, transcript: async () => null }), /not available/);
 });
 
-test('a picked element is pictured with space around it, sharp when small, and framed', () => {
+test('a picked element is pictured as the whole viewport with the element framed', () => {
   const viewport = { width: 1000, height: 800 };
-  const small = planPicture({ x: 100, y: 300, width: 600, height: 34 }, viewport, 2)!;
-  assert.deepEqual(small.clip, { x: 0, y: 252, width: 850, height: 130 }, 'a quarter of the size, at least 48 px, clamped to the viewport');
-  assert.equal(small.factor, 1, 'wider than 200 px: CSS pixels');
-  assert.deepEqual(small.frame, { x: 100, y: 48, width: 600, height: 34 });
-  const icon = planPicture({ x: 500, y: 400, width: 16, height: 16 }, viewport, 2)!;
-  assert.equal(icon.factor, 2, 'a small element at device resolution');
-  assert.deepEqual(icon.frame, { x: 96, y: 96, width: 32, height: 32 });
-  const tall = planPicture({ x: 0, y: -100, width: 1000, height: 3000 }, viewport, 1)!;
+  const plan = planPicture({ x: 100, y: 300, width: 600, height: 34 }, viewport)!;
+  assert.equal(plan.factor, 1, 'CSS pixels while the viewport fits');
+  assert.deepEqual(plan.frame, { x: 100, y: 300, width: 600, height: 34 });
+  assert.deepEqual(plan.beyond, { top: 0, right: 0, bottom: 0, left: 0 });
+  const wide = planPicture({ x: 960, y: 540, width: 96, height: 48 }, { width: 1920, height: 1080 })!;
+  assert.equal(wide.factor, MAX_PICTURE_SIDE / 1920, 'a wide viewport is scaled down to the longest side');
+  assert.deepEqual(wide.frame, { x: 600, y: 338, width: 60, height: 30 });
+  const tall = planPicture({ x: 0, y: -100, width: 1000, height: 3000 }, viewport)!;
   assert.deepEqual(tall.beyond, { top: 100, right: 0, bottom: 2100, left: 0 });
-  assert.ok(tall.clip.width * tall.factor <= MAX_PICTURE_SIDE && tall.clip.height * tall.factor <= MAX_PICTURE_SIDE);
-  assert.equal(planPicture({ x: 0, y: 900, width: 100, height: 100 }, viewport, 1), null, 'nothing visible');
+  assert.deepEqual(tall.frame, { x: 0, y: 0, width: 1000, height: 800 }, 'only the visible part is framed');
+  assert.equal(planPicture({ x: 0, y: 900, width: 100, height: 100 }, viewport), null, 'nothing visible');
   const size = { width: 10, height: 10 };
   const bitmap = Buffer.alloc(size.width * size.height * 4);
   drawFrame(bitmap, size, { x: 3, y: 3, width: 4, height: 4 });

@@ -1,27 +1,21 @@
 /**
- * The picture of a picked element, pure: what part of the page to take, at what resolution, and
- * the frame that marks the element on it. The inspector's highlight does not reach CDP screenshots
- * (Electron 45), so the frame is drawn into the bitmap.
+ * The picture of a picked element, pure: the whole viewport as the user sees it, at what
+ * resolution, and the frame that marks the element on it. The whole viewport rather than a crop,
+ * because front-end problems are mostly about where an element is and what is next to it; its exact
+ * sizes and styles reach the agent as text. The inspector's highlight does not reach CDP
+ * screenshots (Electron 45), so the frame is drawn into the bitmap.
  */
 import type { Rect } from '../../shared/browser.ts';
 
-/** Space around the element: a quarter of its size, at least this many CSS pixels. */
-const MIN_MARGIN = 48;
 /** Longest picture side (image pixels); models scale larger pictures down anyway. */
 export const MAX_PICTURE_SIDE = 1200;
-/** Elements smaller than this (CSS pixels, longest side) are taken at device resolution, so small text stays legible. */
-const SMALL_ELEMENT = 200;
-/** Device resolution is capped at this many image pixels per CSS pixel. */
-const MAX_DETAIL = 2;
 const FRAME_WIDTH = 2;
 /** Magenta: rare in interfaces, so the frame is not mistaken for the page's own border. */
 const FRAME_COLOR = { r: 255, g: 0, b: 170 };
 
-/** What to take for an element. */
+/** The picture of a picked element. */
 export interface PicturePlan {
-  /** The part of the page to take, in viewport CSS pixels. */
-  clip: Rect;
-  /** Image pixels per CSS pixel. */
+  /** Image pixels per CSS pixel: 1, or less for a viewport wider or taller than `MAX_PICTURE_SIDE`. */
   factor: number;
   /** The element on the picture, in image pixels (its visible part). */
   frame: Rect;
@@ -33,22 +27,16 @@ export interface PicturePlan {
  * Plans the picture of an element.
  * @param element The element's box in viewport CSS pixels (may reach past the viewport).
  * @param viewport The viewport size in CSS pixels.
- * @param dpr The page's device pixel ratio.
  * @returns The plan, or null when no part of the element is visible.
  */
-export function planPicture(element: Rect, viewport: { width: number; height: number }, dpr: number): PicturePlan | null {
+export function planPicture(element: Rect, viewport: { width: number; height: number }): PicturePlan | null {
   const left = Math.max(0, element.x), top = Math.max(0, element.y);
   const right = Math.min(viewport.width, element.x + element.width), bottom = Math.min(viewport.height, element.y + element.height);
   if (right - left < 1 || bottom - top < 1) return null;
-  const marginX = Math.max(MIN_MARGIN, element.width / 4), marginY = Math.max(MIN_MARGIN, element.height / 4);
-  const cx = Math.max(0, left - marginX), cy = Math.max(0, top - marginY);
-  const clip = { x: cx, y: cy, width: Math.min(viewport.width, right + marginX) - cx, height: Math.min(viewport.height, bottom + marginY) - cy };
-  const detail = Math.max(element.width, element.height) < SMALL_ELEMENT ? Math.min(Math.max(dpr, 1), MAX_DETAIL) : 1;
-  const factor = Math.min(detail, MAX_PICTURE_SIDE / clip.width, MAX_PICTURE_SIDE / clip.height);
+  const factor = Math.min(1, MAX_PICTURE_SIDE / viewport.width, MAX_PICTURE_SIDE / viewport.height);
   return {
-    clip,
     factor,
-    frame: { x: Math.round((left - cx) * factor), y: Math.round((top - cy) * factor), width: Math.round((right - left) * factor), height: Math.round((bottom - top) * factor) },
+    frame: { x: Math.round(left * factor), y: Math.round(top * factor), width: Math.round((right - left) * factor), height: Math.round((bottom - top) * factor) },
     beyond: {
       top: Math.max(0, Math.round(-element.y)),
       left: Math.max(0, Math.round(-element.x)),

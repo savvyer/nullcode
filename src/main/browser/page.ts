@@ -13,9 +13,11 @@
  *   `openDialog` while the page waits. An input event or evaluation that opens one does not
  *   complete until it is answered, so actions race it.
  * - DevTools of a tab and this driver work side by side (both are CDP clients).
- * - `Page.captureScreenshot` with `captureBeyondViewport` lays the page out again at the size of
- *   the picture (the page gets a `resize` and the shown tab visibly redraws), so only a full-page
- *   picture uses it; an element is scrolled into view and taken from the viewport.
+ * - `Page.captureScreenshot` with a `clip` has Chromium rebuild the view's surface for the picture
+ *   (the shown tab flickers: it draws only the clipped part for a moment), and with
+ *   `captureBeyondViewport` it also lays the page out again. So pictures of the viewport and of
+ *   elements are the whole viewport as it is, cut and scaled by the owner (`Images`); only a
+ *   full-page picture uses a clip.
  */
 import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog, type Rect } from '../../shared/browser.ts';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,6 +25,20 @@ import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { planPicture } from './picture.ts';
 import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.ts';
+
+/** Picture work the driver leaves to its owner (Electron's nativeImage in the app). */
+export interface Images {
+  /**
+   * Cuts part of a viewport picture.
+   * @param png The whole viewport at device resolution.
+   * @param viewportWidth The viewport's width in CSS pixels (the picture's scale follows from it).
+   * @param rect The part to keep, in viewport CSS pixels.
+   * @param factor Image pixels per CSS pixel of the result.
+   */
+  cut(png: Buffer, viewportWidth: number, rect: Rect, factor: number): Buffer;
+  /** Draws a frame (`drawFrame`, src/main/browser/picture.ts) into a picture. */
+  frame(png: Buffer, frame: Rect): Buffer;
+}
 
 /** Sends CDP commands. */
 export interface Cdp {
@@ -83,10 +99,8 @@ export interface ElementInfo {
 /** A picked element: what the page says about it, its picture and where it sits. */
 export interface PickedInfo {
   info: ElementInfo;
-  /** PNG of the element with space around it, or null when it could not be taken. */
+  /** PNG of the whole viewport with the element framed, or null when it could not be taken. */
   image: Buffer | null;
-  /** The element on the picture (image pixels): where to draw its frame. */
-  frame: Rect | null;
   /** Facts for the agent: viewport, scroll, the element's box, what lies past the viewport. */
   facts: string;
 }
@@ -173,8 +187,17 @@ export class PageDriver {
   /** Called with the backend node id of an element the user picked. */
   onPick: (backendNodeId: number) => void = () => {};
 
-  constructor(cdp: Cdp) {
+  readonly #images: Images;
+
+  constructor(cdp: Cdp, images: Images) {
     this.#cdp = cdp;
+    this.#images = images;
+  }
+
+  /** The whole viewport as shown, at device resolution: no clip, so the shown tab does not redraw. */
+  async #viewportPicture(): Promise<Buffer> {
+    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    return Buffer.from(shot.data, 'base64');
   }
 
   get dialog(): PageDialog | null {
@@ -665,8 +688,21 @@ export class PageDriver {
       this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1),
     ]);
     const vv = metrics.cssVisualViewport;
-    let clipRect = { x: vv.pageX, y: vv.pageY, width: vv.clientWidth, height: vv.clientHeight };
+    let region = { x: 0, y: 0, width: vv.clientWidth, height: vv.clientHeight };
     let note = '';
+    if (options.fullPage && !options.ref) {
+      // A whole page must be laid out beyond the viewport: the shown tab redraws while it is taken.
+      const height = Math.min(metrics.cssContentSize.height, MAX_SHOT_HEIGHT);
+      if (metrics.cssContentSize.height > MAX_SHOT_HEIGHT) note = `The page is ${Math.round(metrics.cssContentSize.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.`;
+      const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 80,
+        captureBeyondViewport: true,
+        // Device pixels would make phone pictures three times as large: CSS pixels are enough.
+        clip: { x: 0, y: 0, width: Math.max(1, metrics.cssContentSize.width), height: Math.max(1, height), scale: 1 / dpr },
+      });
+      return { data: Buffer.from(shot.data, 'base64'), mimeType: 'image/jpeg', note };
+    }
     if (options.ref && target) {
       const { backendNodeId } = target;
       const { quads } = await this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).catch(() => ({ quads: [] as number[][] }));
@@ -677,21 +713,10 @@ export class PageDriver {
       const right = Math.min(vv.clientWidth, Math.max(...xs)), bottom = Math.min(vv.clientHeight, Math.max(...ys));
       if (!quads.length || right - left < 1 || bottom - top < 1) throw new Error(`element ${options.ref} is not visible`);
       if (Math.min(...xs) < 0 || Math.min(...ys) < 0 || Math.max(...xs) > vv.clientWidth || Math.max(...ys) > vv.clientHeight) note = `The element is larger than the viewport; the picture shows its visible part.`;
-      clipRect = { x: left + vv.pageX, y: top + vv.pageY, width: right - left, height: bottom - top };
-    } else if (options.fullPage) {
-      const height = Math.min(metrics.cssContentSize.height, MAX_SHOT_HEIGHT);
-      if (metrics.cssContentSize.height > MAX_SHOT_HEIGHT) note = `The page is ${Math.round(metrics.cssContentSize.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.`;
-      clipRect = { x: 0, y: 0, width: metrics.cssContentSize.width, height };
+      region = { x: left, y: top, width: right - left, height: bottom - top };
     }
-    const format = options.fullPage && !options.ref ? 'jpeg' : 'png';
-    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
-      format,
-      ...(format === 'jpeg' ? { quality: 80 } : {}),
-      captureBeyondViewport: !!options.fullPage && !options.ref,
-      // Device pixels would make phone pictures three times as large: CSS pixels are enough.
-      clip: { x: clipRect.x, y: clipRect.y, width: Math.max(1, clipRect.width), height: Math.max(1, clipRect.height), scale: 1 / dpr },
-    });
-    return { data: Buffer.from(shot.data, 'base64'), mimeType: `image/${format}`, note };
+    // CSS pixels: device pixels would make phone pictures three times as large.
+    return { data: this.#images.cut(await this.#viewportPicture(), vv.clientWidth, region, 1), mimeType: 'image/png', note };
   }
 
   // ---- emulation ----
@@ -761,8 +786,8 @@ export class PageDriver {
   }
 
   /**
-   * What the agent gets about a picked element: its data, and a picture of it in context, taken
-   * from the viewport as it is (the user just clicked it there; nothing is scrolled or laid out).
+   * What the agent gets about a picked element: its data, and a picture of the whole viewport as the
+   * user sees it with the element framed (nothing is scrolled or laid out).
    */
   async pickInfo(backendNodeId: number): Promise<PickedInfo> {
     const ref = refOf(backendNodeId);
@@ -777,21 +802,17 @@ export class PageDriver {
     const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
     const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
     const box = xs.length ? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : null;
-    const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }, dpr) : null;
+    const plan = box ? planPicture(box, { width: vv.clientWidth, height: vv.clientHeight }) : null;
     const r = (n: number) => Math.round(n);
     const facts = [
       `viewport ${r(vv.clientWidth)}×${r(vv.clientHeight)} CSS px, device pixel ratio ${dpr}, scrolled to ${r(vv.pageX)},${r(vv.pageY)}`,
       box ? `element box in the page: ${r(box.x + vv.pageX)},${r(box.y + vv.pageY)}, ${r(box.width)}×${r(box.height)}` : 'element has no box (not rendered)',
-      plan ? `on the picture: the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px (${plan.factor === 1 ? '1 image px per CSS px' : `${Math.round(plan.factor * 100) / 100} image px per CSS px`})` : '',
+      plan ? `the picture is the whole viewport${plan.factor === 1 ? ', 1 image px per CSS px' : `, ${Math.round(plan.factor * 100) / 100} image px per CSS px`}; the element is in the magenta frame at ${plan.frame.x},${plan.frame.y}, ${plan.frame.width}×${plan.frame.height} px` : '',
       plan && Object.values(plan.beyond).some((n) => n > 0) ? `the element reaches past the viewport (top ${plan.beyond.top}, right ${plan.beyond.right}, bottom ${plan.beyond.bottom}, left ${plan.beyond.left} CSS px): the picture shows its visible part` : '',
     ].filter(Boolean).join('\n');
-    if (!plan) return { info, image: null, frame: null, facts };
-    const shot = await this.#cdp.send<{ data: string }>('Page.captureScreenshot', {
-      format: 'png',
-      // Never beyond the viewport: that lays the page out again and the shown tab flickers.
-      captureBeyondViewport: false,
-      clip: { x: plan.clip.x + vv.pageX, y: plan.clip.y + vv.pageY, width: plan.clip.width, height: plan.clip.height, scale: plan.factor / dpr },
-    }).catch(() => null);
-    return { info, image: shot ? Buffer.from(shot.data, 'base64') : null, frame: shot ? plan.frame : null, facts };
+    if (!plan) return { info, image: null, facts };
+    const whole = await this.#viewportPicture().catch(() => null);
+    const image = whole ? this.#images.frame(this.#images.cut(whole, vv.clientWidth, { x: 0, y: 0, width: vv.clientWidth, height: vv.clientHeight }, plan.factor), plan.frame) : null;
+    return { info, image, facts };
   }
 }
