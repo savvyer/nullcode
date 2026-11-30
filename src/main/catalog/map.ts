@@ -1,6 +1,6 @@
 /**
  * Maps the OpenCode Go model list (`https://opencode.ai/inference/go/v1/models`, public, no key) to
- * pi's models.json and to the pickers' `ModelInfo` (src/main/pi/pi-rpc.md §8). Pure: tests run it on a
+ * pi's models.json and to the pickers' `ModelInfo`. Pure: tests run it on a
  * saved copy of the live list (test/fixtures/opencode-go-models.json).
  *
  * Rules:
@@ -89,11 +89,6 @@ function writeRate(value: CacheRates['write'], fallback: number): number {
   return fallback;
 }
 
-/**
- * Converts OpenCode prices to pi's cost record.
- * @param cost The entry's `cost`.
- * @returns pi cost with tiers from `overrides` (`when.context.gt`).
- */
 export function mapCost(cost: OpenCodeModel['cost']): PiCost {
   const input = cost?.text?.input;
   const output = cost?.text?.output;
@@ -128,7 +123,6 @@ export function mapCost(cost: OpenCodeModel['cost']): PiCost {
  * pi treats a missing `xhigh`/`max` as unsupported and a missing lower level as supported, so
  * every level is set explicitly. `off` maps to `none` when listed; with `toggle` (thinking can be
  * switched off) it stays default; otherwise it is unsupported.
- * @param reasoning The entry's `capabilities.reasoning`.
  * @returns The map, or undefined when the list names no effort values (pi defaults apply).
  */
 export function mapThinkingLevels(reasoning: NonNullable<OpenCodeModel['capabilities']>['reasoning']): PiModelEntry['thinkingLevelMap'] {
@@ -144,11 +138,7 @@ export function mapThinkingLevels(reasoning: NonNullable<OpenCodeModel['capabili
   return map;
 }
 
-/**
- * Effort levels pi accepts for a model (same rule as pi-ai `getSupportedThinkingLevels`).
- * @param model `reasoning` and `thinkingLevelMap` of the effective model.
- * @returns Levels, lowest first.
- */
+/** Effort levels pi accepts for a model, lowest first (same rule as pi-ai `getSupportedThinkingLevels`). */
 export function supportedLevels(model: Pick<PiModelEntry, 'reasoning' | 'thinkingLevelMap'>): ThinkingLevel[] {
   if (!model.reasoning) return ['off'];
   return THINKING_LEVELS.filter((level) => {
@@ -159,12 +149,6 @@ export function supportedLevels(model: Pick<PiModelEntry, 'reasoning' | 'thinkin
   });
 }
 
-/**
- * Converts one OpenCode entry to a pi model.
- * @param entry List entry.
- * @param options See `MapOptions`.
- * @returns The model, or null when it is not a chat model, its API is unknown or its base URL is not allowed.
- */
 export function mapModel(entry: OpenCodeModel, options: MapOptions = {}): PiModelEntry | null {
   if (entry.type !== 'chat' || typeof entry.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(entry.id)) return null;
   const mapping = entry.recommended_api ? API_MAP[entry.recommended_api] : undefined;
@@ -199,7 +183,6 @@ function defaultEffort(entry: OpenCodeModel): ThinkingLevel | null {
   return isThinkingLevel(value.value) ? value.value : null;
 }
 
-/** Mapping options. */
 export interface MapOptions {
   /**
    * Also accept `http://127.0.0.1:<port>/` base URLs (only the e2e mode sets it, to point a
@@ -208,12 +191,6 @@ export interface MapOptions {
   allowLoopbackHttp?: boolean;
 }
 
-/**
- * Builds models.json and the picker list from the OpenCode list.
- * @param list The `data` array of the OpenCode response.
- * @param builtins pi's bundled opencode-go models by id.
- * @returns `modelsJson` to write and `models` for the UI (in list order).
- */
 export function buildCatalog(list: OpenCodeModel[], builtins: ReadonlyMap<string, PiModelEntry>, options: MapOptions = {}): { modelsJson: ModelsJson; models: ModelInfo[] } {
   const overrides: Record<string, PiModelOverride> = {};
   const added: PiModelEntry[] = [];
@@ -237,13 +214,6 @@ export function buildCatalog(list: OpenCodeModel[], builtins: ReadonlyMap<string
   return { modelsJson: { providers: { [OPENCODE_GO]: { modelOverrides: overrides, models: added } } }, models };
 }
 
-/**
- * Picker entry for a pi model.
- * @param model Effective pi model.
- * @param catalogDefault Default effort from the catalog.
- * @param provider pi provider id.
- * @returns The `ModelInfo`.
- */
 export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel | null, provider: string): ModelInfo {
   const effortLevels = supportedLevels(model);
   return {
@@ -267,8 +237,6 @@ export function toModelInfo(model: PiModelEntry, catalogDefault: ThinkingLevel |
 /**
  * Reads one provider's bundled pi-ai model data (`{ [api]: { "chat:<id>": model } }`); image and
  * classifier models are dropped.
- * @param data Parsed `providers/data/<provider>.json`.
- * @returns Models by id.
  */
 export function parseBuiltins(data: unknown): Map<string, PiModelEntry> {
   const out = new Map<string, PiModelEntry>();

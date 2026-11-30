@@ -1,16 +1,7 @@
 /**
- * Release files made from an unpacked app (scripts/package.mjs), with the host's own tools and no
- * packaging dependency. Which files a platform gets is `RELEASE_EXTS` (src/shared/release.ts):
- * - macOS `.dmg` (`hdiutil`): the app and a link to /Applications.
- * - Windows `.exe` (Inno Setup 6's `ISCC`, preinstalled on GitHub's Windows runners): a per-user
- *   installer into `%LOCALAPPDATA%\Programs\nullcode`, no administrator rights, Start menu shortcut,
- *   uninstaller; installing over an older version updates it.
- * - Linux `.deb` (`dpkg-deb`) and `.rpm` (`rpmbuild`): the app in /opt/nullcode, `nullcode` on PATH,
- *   a menu entry and icon, and `chrome-sandbox` setuid root, which Chromium's sandbox needs where
- *   unprivileged user namespaces are restricted (Ubuntu 24.04); `.tar.gz` for other distributions.
- * A file whose tool is missing on this host is skipped with a warning, or fails the run in strict
- * mode (CI). Only Node built-ins and src/shared/release.ts are imported, so a Linux container with
- * Node can run this file on an unpacked app.
+ * Only Node built-ins and src/shared/release.ts are imported, so a Linux container with Node can
+ * run this file on an unpacked app. The Linux packages make `chrome-sandbox` setuid root, which
+ * Chromium's sandbox needs where unprivileged user namespaces are restricted (Ubuntu 24.04).
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -25,7 +16,6 @@ const WINDOWS_APP_ID = 'AE1DCCF0-D519-4B72-83D0-B9A66F0CACDD';
 /** @typedef {{ version: string, description: string, author: string, license: string }} Manifest */
 
 /**
- * Runs a host tool.
  * @param {string} command
  * @param {string[]} args
  * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
@@ -35,7 +25,6 @@ export function run(command, args, options = {}) {
 }
 
 /**
- * Size of a file or folder in bytes (symlinks not followed).
  * @param {string} p
  * @returns {Promise<number>}
  */
@@ -57,7 +46,6 @@ export function numericVersion(version) {
 }
 
 /**
- * Runs work in a fresh temporary folder under `parent`, removed afterwards.
  * @template T
  * @param {string} parent
  * @param {(dir: string) => Promise<T>} work
@@ -73,10 +61,7 @@ async function inTempDir(parent, work) {
   }
 }
 
-/**
- * Whether a command is on PATH.
- * @param {string} command
- */
+/** @param {string} command */
 function hasTool(command) {
   try {
     execFileSync(process.platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' });
@@ -98,9 +83,8 @@ function checkManifest(manifest) {
 }
 
 /**
- * Builds the macOS disk image.
  * @param {string} dir The unpacked package (holds nullcode.app).
- * @param {string} out The .dmg path.
+ * @param {string} out
  */
 async function buildDmg(dir, out) {
   await inTempDir(os.tmpdir(), async (stage) => {
@@ -120,7 +104,6 @@ async function buildDmg(dir, out) {
   });
 }
 
-/** Inno Setup's compiler: on PATH, else its default install folder; null when absent. */
 function isccPath() {
   if (process.platform !== 'win32') return null;
   if (hasTool('iscc')) return 'iscc';
@@ -129,10 +112,9 @@ function isccPath() {
 }
 
 /**
- * Builds the Windows installer.
  * @param {string} iscc
  * @param {string} dir The unpacked package (holds nullcode.exe).
- * @param {string} out The .exe path.
+ * @param {string} out
  * @param {Manifest} manifest
  * @param {string} icon icon.ico.
  */
@@ -261,9 +243,8 @@ StartupWMClass=${NAME}
 }
 
 /**
- * Builds the .deb from the tree (adds and removes its DEBIAN folder).
- * @param {string} root The tree.
- * @param {string} out The .deb path.
+ * @param {string} root The tree of linuxTree.
+ * @param {string} out
  * @param {'amd64' | 'arm64'} arch
  * @param {Manifest} manifest
  */
@@ -289,8 +270,8 @@ Description: ${manifest.description}
 /**
  * Builds the .rpm from the tree, which it moves into its build root (buildReleaseFiles lays out a
  * new tree for any builder after it).
- * @param {string} root The tree.
- * @param {string} out The .rpm path.
+ * @param {string} root
+ * @param {string} out
  * @param {'x86_64' | 'aarch64'} arch
  * @param {Manifest} manifest
  * @param {string} work Scratch folder for rpmbuild.
@@ -345,10 +326,9 @@ mv "${root}/opt" "${root}/usr" %{buildroot}/
  */
 
 /**
- * Builds every release file of a platform (`RELEASE_EXTS`) that this host can build.
  * @param {ReleaseInput} input
- * @param {{ strict: boolean }} options strict: a file this host cannot build fails the run.
- * @returns {Promise<string[]>} The files built.
+ * @param {{ strict: boolean }} options
+ * @returns {Promise<string[]>}
  */
 export async function buildReleaseFiles(input, { strict }) {
   const { dir, distDir, platform, arch, manifest, iconDir } = input;

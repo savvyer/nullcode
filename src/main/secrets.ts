@@ -1,9 +1,7 @@
 /**
- * API keys encrypted with Electron safeStorage (Keychain, DPAPI, libsecret/KWallet) and stored as
- * base64 blobs in `<userData>/secrets.json`. Keys are decrypted only in the main process, only to
- * build a pi child's environment; the renderer sees `configured` and the last 4 characters. The
- * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
- * secret store once. The crypto backend is injected so tests run without Electron.
+ * Keys are decrypted only in the main process, only to build a pi child's environment; the renderer
+ * sees `configured` and the last 4 characters. The decrypted keys are kept in memory until a key
+ * changes, so starting pi processes asks the OS secret store once.
  */
 import { KEY_OWNERS, keyName, keyOwner, ownsKey, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
@@ -16,7 +14,6 @@ export interface SecretCrypto {
   encryptString(plain: string): Promise<Buffer>;
   /** `shouldReEncrypt`: the key was rotated; encrypt the result again and store it. */
   decryptString(encrypted: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
-  /** Storage backend name (`safeStorage.getSelectedStorageBackend()` on Linux). */
   backend(): SecretBackend;
 }
 
@@ -29,12 +26,6 @@ interface StoredKey {
 /** A key: printable ASCII without spaces (it becomes an environment variable). */
 const KEY_PATTERN = /^[\x21-\x7e]{8,512}$/;
 
-/**
- * Maps Electron's backend names to `SecretBackend`.
- * @param platform `process.platform`.
- * @param linuxBackend `safeStorage.getSelectedStorageBackend()` on Linux.
- * @returns The backend.
- */
 export function backendName(platform: NodeJS.Platform, linuxBackend?: string): SecretBackend {
   if (platform === 'darwin') return 'keychain';
   if (platform === 'win32') return 'dpapi';
@@ -44,7 +35,6 @@ export function backendName(platform: NodeJS.Platform, linuxBackend?: string): S
   return 'unknown';
 }
 
-/** Encrypted key file; emits `changed` after a key was saved or removed. */
 export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   readonly #file: string;
   readonly #crypto: SecretCrypto;
@@ -54,8 +44,6 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   #envKeys: Promise<Record<string, string>> | null = null;
 
   /**
-   * @param file `<userData>/secrets.json`.
-   * @param crypto safeStorage (or a test double).
    * @param fixed Keys by variable that e2e runs hand in (they cannot write the OS secret store);
    *   empty in the app, which takes keys from the store only, never from its environment.
    */
@@ -79,10 +67,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     }
   }
 
-  /**
-   * Status for the UI; never includes key material beyond the last 4 characters.
-   * @returns Backend and per-provider state.
-   */
+  /** Never includes key material beyond the last 4 characters. */
   async status(): Promise<SecretsStatus> {
     const backend = this.#crypto.backend();
     const providers: ProviderKeyStatus[] = KEY_OWNERS.map((p) => {
@@ -100,11 +85,6 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: KEY_OWNERS.some((p) => this.hasKey(p.id)), providers };
   }
 
-  /**
-   * Encrypts and saves a key.
-   * @param provider A `KEY_OWNERS` id.
-   * @param key The key text (trimmed by the caller's validator).
-   */
   async set(provider: string, key: string): Promise<void> {
     if (!ownsKey(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
@@ -114,10 +94,6 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     await this.#changed();
   }
 
-  /**
-   * Deletes a saved key.
-   * @param provider A `KEY_OWNERS` id.
-   */
   async remove(provider: string): Promise<void> {
     if (!ownsKey(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     this.#keys.delete(provider);
@@ -131,7 +107,6 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   /**
-   * Decrypts the saved keys for a pi child's environment.
    * A key that fails to decrypt (secret store reset, other user) is skipped and reported.
    * @returns `{ ENV_NAME: key }` (a fresh copy; decrypted once until the keys change).
    */

@@ -1,14 +1,8 @@
 /**
- * Core feature `session-log`: the session list (projects, branches), the active session, and one
- * view model per opened session. Bridge events feed the views: pi events are folded into the
- * transcript once per animation frame; when a turn settles the transcript is rebuilt from the
- * session's entries (which carry the entry ids that branching needs). pi's state and stats arrive
- * as `session.state` / `session.stats`; the list reloads on `sessions.changed` and after the
- * user's own actions. Only the most recently selected views keep their entries and transcript;
- * older idle ones are reloaded from the session file when selected again.
- *
- * Kernel events emitted: `pi/event` `{ view, event }`, `session/activated` `{ view }`,
- * `session/started` `{ view }`, `turn/settled` `{ view }`, `session/crashed` `{ view }`.
+ * pi events are folded into the transcript once per animation frame; when a turn settles the
+ * transcript is rebuilt from the session's entries (which carry the entry ids that branching
+ * needs). Only the most recently selected views keep their entries and transcript; older idle
+ * ones are reloaded from the session file when selected again.
  */
 import { batch, computed, signal } from '@preact/signals';
 import type { OpenedSession, ProjectInfo, SessionRunStatus, SessionSummary } from '../../shared/api.ts';
@@ -27,12 +21,6 @@ const KEEP_LOADED = 8;
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-/**
- * Creates an empty view model.
- * @param id Session id, or null for the draft.
- * @param project Project folder, or null for a folderless chat.
- * @returns The view.
- */
 export function makeView(id: string | null, project: string | null): SessionView {
   const t = signal(emptyTranscript());
   const status = signal<SessionRunStatus>(id ? 'stopped' : 'idle');
@@ -144,7 +132,6 @@ export const sessionLog: FeatureDef = {
       return full.ok ? full.value : null;
     }
 
-    /** Forgets the views of sessions that no longer exist and drops them from the list. */
     function forget(ids: readonly string[]) {
       const gone = new Set(ids);
       batch(() => {

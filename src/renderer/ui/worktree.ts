@@ -1,8 +1,4 @@
-/**
- * The Worktree control under the composer (feature `worktrees`): a checkbox while a project session
- * in a git repository has no message yet, and the session's branch once it works in a worktree.
- * The main process decides (src/shared/worktrees.ts); the checkbox is only the user's request.
- */
+/** The main process decides (src/shared/worktrees.ts); the checkbox is only the user's request. */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
@@ -21,7 +17,6 @@ export const WORKTREE_PREF_KEY = 'nc.worktree';
 /** The checkbox, kept across sessions and launches as Claude Code keeps it. */
 export const worktreePref = signal<boolean>(store.get(WORKTREE_PREF_KEY, false));
 
-/** Repositories of project folders, fetched when the control shows a folder. */
 const gitInfos = signal<ReadonlyMap<string, GitInfo>>(new Map());
 const loading = new Set<string>();
 

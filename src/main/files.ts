@@ -1,7 +1,6 @@
 /**
- * Project files for the composer: the "@" list (bundled fd, honoring .gitignore), attachments
- * picked with the "+" dialog (held by opaque token; the renderer never supplies a path to read),
- * and assembling a prompt from attachments the way pi's CLI does for `@file` arguments
+ * Attachments picked with the "+" dialog are held by opaque token: the renderer never supplies a
+ * path to read. A prompt is assembled from attachments the way pi's CLI does for `@file` arguments
  * (cli/file-processor.js): text files inline as `<file name="...">` blocks, images as
  * `ImageContent` in the `images` field of the RPC `prompt`.
  */
@@ -19,7 +18,6 @@ import { isPathInside } from './fs-util.ts';
 
 const run = promisify(execFile);
 
-/** Limits of listings and attachments. */
 export const FILE_LIMITS = {
   /** Candidates fd returns per "@" query before ranking. */
   listEntries: 5_000,
@@ -52,13 +50,11 @@ const IMAGE_TYPES: Record<string, { mime: string; magic: (b: Buffer) => boolean 
  * fd pattern for "@" filter text: its characters in order with anything between (a case-insensitive
  * subsequence of the basename), regex metacharacters escaped.
  * @param text Filter text without `/`.
- * @returns A regex for fd.
  */
 export function fuzzyPattern(text: string): string {
   return [...text].map((c) => c.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&')).join('.*');
 }
 
-/** Reads the start of a file. */
 async function head(file: string, bytes: number): Promise<Buffer> {
   const handle = await open(file, 'r');
   try {
@@ -70,11 +66,6 @@ async function head(file: string, bytes: number): Promise<Buffer> {
   }
 }
 
-/**
- * Classifies a file for attaching.
- * @param file Absolute path.
- * @returns Kind, MIME type and size; throws `too-large` / `unsupported-file`.
- */
 export async function classifyFile(file: string): Promise<{ kind: 'image' | 'text'; mimeType: string; size: number }> {
   const info = await stat(file);
   if (!info.isFile()) throw new AppFailure('unsupported-file', `${path.basename(file)} is not a file`);
@@ -89,9 +80,7 @@ export async function classifyFile(file: string): Promise<{ kind: 'image' | 'tex
   return { kind: 'text', mimeType: 'text/plain', size: info.size };
 }
 
-/** What `buildPrompt` needs from the rest of the app. */
 export interface PromptContext {
-  /** Session working directory (project folder). */
   cwd: string;
   /** Transcript text of another session, or null when unknown. */
   transcript: (sessionId: string) => Promise<{ title: string; text: string } | null>;
@@ -99,16 +88,13 @@ export interface PromptContext {
   element?: (token: string) => { block: string; image: ImageContent | null };
 }
 
-/** "@" listings, attachment tokens and prompt assembly. */
 export class FileService {
   readonly #fdPath: string | null;
   /** fd results by project and folder: the filter they were run for, the candidates with known mtimes. */
   #listings = new Map<string, { at: number; rest: string; entries: RankedCandidate[]; truncated: boolean }>();
   #attachments = new Map<string, { file: string; info: AttachmentInfo }>();
 
-  /**
-   * @param fdPath Bundled fd binary, or null when missing (listing then fails with `tool-missing`).
-   */
+  /** @param fdPath Bundled fd binary, or null when missing (listing then fails with `tool-missing`). */
   constructor(fdPath: string | null) {
     this.#fdPath = fdPath;
   }
@@ -121,8 +107,6 @@ export class FileService {
    * recent listing is filtered in memory instead. Results are ranked by `rankEntries` (match,
    * depth, modification time).
    * @param projectDir Absolute project folder (validated by the caller as a known project).
-   * @param query Text after "@".
-   * @param limit Maximum entries.
    * @returns Ranked entries; `truncated` when fd hit its candidate limit.
    */
   async list(projectDir: string, query: string, limit: number): Promise<{ entries: FileEntry[]; truncated: boolean }> {
@@ -195,11 +179,6 @@ export class FileService {
     return { entries, truncated: entries.length >= max };
   }
 
-  /**
-   * Registers files picked in the "+" dialog.
-   * @param files Absolute paths from the system dialog.
-   * @returns Descriptors for the renderer; files that cannot be attached are reported in `rejected`.
-   */
   async register(files: string[]): Promise<{ attachments: AttachmentInfo[]; rejected: Array<{ name: string; reason: string }> }> {
     const attachments: AttachmentInfo[] = [];
     const rejected: Array<{ name: string; reason: string }> = [];
@@ -217,21 +196,10 @@ export class FileService {
     return { attachments, rejected };
   }
 
-  /**
-   * Forgets an attachment token.
-   * @param token From `register`.
-   */
   discard(token: string): void {
     this.#attachments.delete(token);
   }
 
-  /**
-   * Builds the RPC prompt fields.
-   * @param text What the user typed.
-   * @param attachments Validated attachment references.
-   * @param ctx Session cwd and transcript access.
-   * @returns `message` (inline blocks, then the text) and `images`.
-   */
   async buildPrompt(text: string, attachments: PromptAttachment[], ctx: PromptContext): Promise<{ message: string; images: ImageContent[] }> {
     let blocks = '';
     const images: ImageContent[] = [];

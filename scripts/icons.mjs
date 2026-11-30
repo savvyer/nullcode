@@ -1,15 +1,7 @@
 #!/usr/bin/env node
 /**
- * Renders the app icon from resources/icon/icon.svg (the artwork) and icon-small.svg (thicker
- * strokes for 16–32 px) into the committed files the build and the packager use:
- * - icon.icns  macOS bundle icon; the artwork sits in Apple's 824/1024 grid with a transparent margin
- * - icon.ico   Windows icon (PNG entries 16–256)
- * - icon.png   512 px window icon for Linux and Windows
- *
  * macOS only (`sips` renders SVG, `iconutil` writes icns). Run it after editing the SVGs and
  * commit the results: CI packages from the committed files.
- *
- * Usage: node scripts/icons.mjs
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -18,13 +10,12 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ICON_DIR } from './build.mjs';
 
-/** Sizes at or below this use icon-small.svg. */
+/** icon-small.svg has thicker strokes for small sizes. */
 const SMALL_MAX = 32;
 /** Apple's macOS icon grid: an 824 px body on a 1024 px canvas (what other apps' icns use). */
 const MAC_MARGIN = 100 / 1024;
 
 /**
- * Rewrites an SVG's root size; with `margin`, scales the artwork into the middle of the canvas.
  * @param {string} svg
  * @param {number} size
  * @param {number} margin Fraction of the size left empty on each side.
@@ -71,7 +62,6 @@ if (import.meta.main) {
   /** @type {Map<string, Promise<string>>} */
   const renders = new Map();
   /**
-   * Renders one size once (sips runs in parallel); returns the PNG's path.
    * @param {number} size
    * @param {number} margin
    */

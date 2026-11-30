@@ -1,7 +1,3 @@
-/**
- * Favorite models: uses counted per model and local day, the most used of a rolling window first.
- * Pure, so tests run it without a DOM.
- */
 import { isRecord } from '../../shared/guards.ts';
 import type { ModelInfo } from '../../shared/api.ts';
 import { pickerMatch, type PickerFilter } from './models.ts';
@@ -11,7 +7,6 @@ export type ModelUsage = Record<string, Record<string, number>>;
 
 /** Length of the window in days (today included). */
 export const USAGE_WINDOW_DAYS = 30;
-/** Most favorites the picker shows. */
 export const FAVORITES_LIMIT = 5;
 
 /** Local calendar day of a time, `YYYY-MM-DD` (sorts like the date). */
@@ -20,17 +15,12 @@ function dayKey(t: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The first day inside the window that ends today. */
 function windowStart(now: number): string {
   const d = new Date(now);
   return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (USAGE_WINDOW_DAYS - 1)).getTime());
 }
 
-/**
- * Reads stored usage: keeps the window's days and drops anything malformed (localStorage is not trusted).
- * @param stored Parsed storage value.
- * @param now Current time (ms).
- */
+/** Keeps the window's days and drops anything malformed (localStorage is not trusted). */
 export function loadUsage(stored: unknown, now: number): ModelUsage {
   const out: ModelUsage = {};
   if (!isRecord(stored)) return out;
@@ -43,10 +33,6 @@ export function loadUsage(stored: unknown, now: number): ModelUsage {
   return out;
 }
 
-/**
- * Counts one use of a model today and drops days that left the window.
- * @returns New usage.
- */
 export function recordUse(usage: ModelUsage, ref: string, now: number): ModelUsage {
   const first = windowStart(now);
   const day = dayKey(now);
@@ -59,11 +45,6 @@ export function recordUse(usage: ModelUsage, ref: string, now: number): ModelUsa
   return next;
 }
 
-/**
- * The most used models of the window, most used first (ties by name), filtered like the picker's groups.
- * @param lookup A catalog model by ref (refs no longer listed are skipped).
- * @returns At most `FAVORITES_LIMIT` models; empty when nothing was used in the window.
- */
 export function favoriteModels(usage: ModelUsage, lookup: (ref: string) => ModelInfo | undefined, now: number, filter: PickerFilter): ModelInfo[] {
   const keep = pickerMatch(filter);
   const first = windowStart(now);

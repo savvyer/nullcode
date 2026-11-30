@@ -1,4 +1,3 @@
-/** The web tools in the real pi: which sessions get them, and a call that never leaves the machine. */
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -38,7 +37,6 @@ before(async () => {
   await mkdir(project);
 });
 
-/** Runs one prompt in a new session and returns the model requests it made. */
 async function turn(kind: 'project' | 'chat', prompt: string): Promise<typeof requests> {
   const { sessionId } = kind === 'project' ? await harness.service.create(project) : await harness.service.createChat();
   const since = requests.length;

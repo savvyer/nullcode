@@ -1,8 +1,3 @@
-/**
- * Types shared by the features and components: the per-session view model, the services features
- * provide, the values of the UI registries, and the kernel's service, event and hook names
- * (declaration-merged into `ServiceMap`, `KernelEventMap` and `HookMap` of src/renderer/kernel.ts).
- */
 import type { SubagentSnapshot } from '../shared/subagents.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
@@ -18,7 +13,6 @@ import type { ErrorAction } from './logic/errors.ts';
 import type { EntryLog, Item, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
-/** An attachment waiting in the composer. */
 export type ComposerAttachment =
   | { id: string; kind: 'upload'; token: string; name: string; size: number; fileKind: 'image' | 'text' }
   | { id: string; kind: 'chat'; sessionId: string; name: string }
@@ -53,17 +47,10 @@ export interface SessionView {
   project: Signal<string | null>;
 }
 
-/** A view of a session (not the draft). */
 export type LiveView = SessionView & { id: string };
 
-/**
- * Whether a view has a session.
- * @param v A view.
- * @returns False for the draft.
- */
 export const isLive = (v: SessionView): v is LiveView => v.id !== null;
 
-/** App data loaded at startup (service `app`). */
 export interface AppService {
   settings: Signal<AppSettings | null>;
   secrets: Signal<SecretsStatus | null>;
@@ -79,11 +66,9 @@ export interface AppService {
   refreshModels(): Promise<AppError | null>;
   /** A catalog model by `provider/id`. */
   model(ref: string | undefined): ModelInfo | undefined;
-  /** Whether a provider has a key (saved or in the environment). */
   keyFor(provider: string): boolean;
 }
 
-/** How `SessionsService.adopt` fills a view. */
 export interface AdoptOptions {
   project: string | null;
   /** The transcript the rebuild continues from (thinking durations, compaction estimate). */
@@ -92,13 +77,11 @@ export interface AdoptOptions {
   prefill?: string | null;
 }
 
-/** Sessions and the active view (service `sessions`). */
 export interface SessionsService {
   list: Signal<SessionSummary[]>;
   /** True once the first `list` reply has been applied (before it, an empty list means not loaded yet). */
   listed: ReadonlySignal<boolean>;
   projects: Signal<ProjectInfo[]>;
-  /** `list` by session id. */
   byId: ReadonlySignal<Map<string, SessionSummary>>;
   /** Active session id, or null for the draft. */
   activeId: Signal<string | null>;
@@ -134,7 +117,6 @@ export interface SessionsService {
   project(path: string | null): ProjectInfo | undefined;
 }
 
-/** Value of the `prompt/send` hook. */
 export interface PromptSend {
   view: LiveView;
   text: string;
@@ -143,7 +125,6 @@ export interface PromptSend {
   worktree?: boolean;
 }
 
-/** Extra groups on top of the model picker (service `favorites`, feature `model-favorites`). */
 export interface FavoritesService {
   /** Changes whenever the group may change (a picker recomputes on it). */
   version: ReadonlySignal<unknown>;
@@ -151,7 +132,6 @@ export interface FavoritesService {
   group(lookup: (ref: string) => ModelInfo | undefined, filter: PickerFilter): ModelGroup | null;
 }
 
-/** Turns (service `agent`). */
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
@@ -162,7 +142,6 @@ export interface AgentService {
   effectiveModel(view: SessionView): string;
 }
 
-/** Checkpoint access (service `checkpoints`). */
 export interface CheckpointsService {
   /** Checkpoints of a view; null until loaded. */
   list(view: SessionView): Signal<CheckpointInfo[] | null>;
@@ -171,7 +150,6 @@ export interface CheckpointsService {
   content(view: LiveView, checkpointId: string): Promise<Result<CheckpointContent>>;
 }
 
-/** Subagents of the sessions (service `subagents`; src/shared/subagents.ts). */
 export interface SubagentsService {
   /** Snapshots by subagent id, all depths, as the extension last reported them. */
   of(view: SessionView): Signal<Map<string, SubagentSnapshot>>;
@@ -180,13 +158,11 @@ export interface SubagentsService {
   send(view: LiveView, id: string, message: string): Promise<boolean>;
 }
 
-/** The session's task list (feature `tasks`, src/shared/tasks.ts). */
 export interface TasksService {
   /** As the session's file or the extension's last event has it. */
   of(view: SessionView): Signal<Task[]>;
 }
 
-/** The session's built-in browser (feature `browser`, src/shared/browser.ts). */
 export interface BrowserViewService {
   of(view: SessionView): Signal<BrowserState>;
 }
@@ -199,15 +175,12 @@ export interface AttachmentsService {
   clear(view: SessionView): void;
 }
 
-/** The settings dialog (service `settings`). */
 export interface SettingsDialogService {
   open(section?: string): void;
   close(): void;
 }
 
-/** Props of transcript item components. */
 export interface ItemProps { it: Item; s: SessionView }
-/** Props of components that render for a session. */
 export interface ViewProps { s: SessionView }
 
 /** A right-panel view (`ui.panels`); every panel with `tab !== false` gets a top bar tab. */
@@ -217,13 +190,11 @@ export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 
 /** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
 export interface ComposerSlot { place: 'above' | 'inside' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
 export interface ComposerSlotProps { s: SessionView; api: ComposerApi }
-/** What composer controls and completions can do. */
 export interface ComposerApi {
   insert(text: string): void;
   attach(a: ComposerAttachment): void;
   focus(): void;
 }
-/** One entry of a completion list. */
 export interface Completion {
   key: string;
   section?: string;
@@ -252,13 +223,9 @@ export interface MessageAction {
   enabled?: (s: SessionView, it: Item) => boolean;
   component?: ComponentType<ItemProps>;
 }
-/** A settings section (`ui.settings`). */
 export interface SettingsSection { order?: number; label: Tx; component: ComponentType<Record<string, never>> }
-/** A card in the empty chat (`ui.empty`), e.g. the first-run key prompt. */
 export interface EmptyCard { order?: number; component: ComponentType<ViewProps> }
-/** A dialog or other layer over the shell (`ui.overlays`). */
 export interface OverlayDef { order?: number; component: ComponentType<Record<string, never>> }
-/** Props of an error action button. */
 export interface ErrorActionProps { error: AppError; s?: SessionView | undefined }
 /** The button an error card shows for its `ErrorAction` (`ui.errorActions`, keyed by the action). */
 export interface ErrorActionDef { component: ComponentType<ErrorActionProps> }
@@ -319,5 +286,4 @@ declare module './kernel.ts' {
 /** Sessions with a reply the user has not seen (feature `unread-sessions`). */
 export interface UnreadService { has(id: string): boolean }
 
-/** Keys of `ui.errorActions`. */
 export type ErrorActionKey = Exclude<ErrorAction, null>;

@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-/**
- * The one check before a push, also run by CI: Node versions, build, typecheck, tests, the app's
- * smoke run and the end-to-end scenarios. Stops at the first failure.
- * On Linux without a display, run it under `xvfb-run -a`.
- */
+/** On Linux without a display, run it under `xvfb-run -a`. */
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';

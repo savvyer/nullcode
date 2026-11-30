@@ -1,10 +1,7 @@
 /** Environment the app always sets for pi (src/main/pi/launch.ts `buildPiEnv`). */
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../src/shared/session-data.ts';
 
-/**
- * A variable the app sets; its absence is a launch bug.
- * @param name Variable name.
- */
+/** A variable the app sets; its absence is a launch bug. */
 export function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);

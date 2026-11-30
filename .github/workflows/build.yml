@@ -1,8 +1,4 @@
-# Builds, tests and packages nullcode for every target; smoke-tests and e2e-tests the packaged app.
-# Runs on pull requests into main once they are ready for review, on `v<version>` tags and by hand.
-# A tag (matching package.json) also publishes the packages as a GitHub release; other runs only
-# upload them as workflow artifacts. `ci` is the one check to require before merging. Actions are
-# pinned by commit SHA (tag in the comment).
+# `ci` is the one check to require before merging. Actions are pinned by commit SHA (tag in the comment).
 name: build
 
 on:
@@ -43,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # pnpm 12.8.1 from package.json "packageManager".
+      # pnpm's version comes from package.json "packageManager".
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -101,7 +97,6 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "NULLCODE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package
-        # --strict: fail when a release file of the target cannot be built here.
         run: node scripts/package.mjs --target ${{ matrix.target }} --strict
       - name: The Windows executable carries nullcode's version strings
         if: runner.os == 'Windows'

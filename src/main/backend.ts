@@ -1,6 +1,4 @@
 /**
- * Wires the main-process backend inside Electron: data paths, stores, model catalog, session
- * index, pi host and sessions, the bridge's IPC handlers and event forwarding, and cleanup on quit.
  * The IPC handlers are registered at once and wait for the services, so the window can open while
  * the stores load (independent loads run concurrently).
  */
@@ -30,13 +28,11 @@ import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
 
-/** What `startBackend` needs from index.ts. */
 export interface BackendOptions {
   /** Build output root (out/). */
   outDir: string;
   /** The window that receives events (may change; null while closed). */
   window: () => BrowserWindow | null;
-  /** Throws unless the IPC sender is the app's own top-level page. */
   assertTrustedSender: (event: IpcMainInvokeEvent) => void;
   /** Fetch the model list once at startup (off in smoke and e2e runs, which stay offline). */
   fetchCatalogAtStart: boolean;
@@ -48,13 +44,10 @@ export interface BackendOptions {
   fixedKeys: Record<string, string>;
 }
 
-/** Running backend. */
 export interface Backend {
   /** Resolves once every service is up; rejects when startup failed (calls then answer `internal`). */
   ready: Promise<void>;
-  /** Whether an OpenCode key is saved or in the environment. */
   hasKey(): Promise<boolean>;
-  /** Stops every pi process. */
   shutdown(): Promise<void>;
 }
 
@@ -66,11 +59,6 @@ interface Services {
   browser: BrowserService;
 }
 
-/**
- * Registers the IPC handlers and starts the services behind them.
- * @param options See `BackendOptions`.
- * @returns Handles for readiness and shutdown.
- */
 export function startBackend(options: BackendOptions): Backend {
   const started = startServices(options);
   for (const name of CALL_NAMES) {

@@ -1,4 +1,3 @@
-/** Session file parsing, the index (titles, projects, branches, search) and fork planning. */
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';

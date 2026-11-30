@@ -1,7 +1,3 @@
-/**
- * Transcript item components registered in `ui.items` by the features (user and assistant
- * messages, thinking, tool cards, compaction dividers, notices, errors, extension dialogs).
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
@@ -21,7 +17,6 @@ import { Markdown } from './md.ts';
 import { toast } from './state.ts';
 import { CopyButton, DiffText, Status } from './widgets.ts';
 
-/** Effort level names (only levels the model supports are offered). */
 export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
   off: T('Без размышлений', 'Off'),
   minimal: T('Минимальный', 'Minimal'),
@@ -60,7 +55,6 @@ export function ThinkingItemView({ it }: ItemProps): VNode {
 }
 
 const MAX_BODY = 200_000;
-/** A string argument, else ''. */
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** Diff lines of edit calls by tool item (items keep their identity while unchanged). */
@@ -81,7 +75,6 @@ export function editDiff(t: ToolItem): DiffLine[] | null {
   return lines;
 }
 
-/** How a tool call is presented: label, target, body and whether it starts open. */
 export function toolView(t: ToolItem): { label: string; target: string; kind: 'code' | 'term' | 'diff'; text: string; lines: DiffLine[] | null; open: boolean } {
   const a = t.args;
   const path = str(a['path']) || str(a['file_path']);
@@ -186,7 +179,6 @@ export function NoticeItemView({ it }: ItemProps): VNode {
   return html`<div class=${'note ' + n.tone}>${noticeText(n)}${extra && html`<code class="note-x">${extra.slice(0, 300)}</code>`}</div>`;
 }
 
-/** Busy state of an action button that runs something asynchronous. */
 function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>) => {
@@ -215,7 +207,6 @@ export function RestartAction({ s }: ErrorActionProps): VNode | null {
   return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => sessions.reopen(s))}><${I} d=${IC.refresh} />${L('Перезапустить pi', 'Restart pi')}</button>`;
 }
 
-/** `install-git-bash`: the Git for Windows download page and its link. */
 export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
   const [busy, run] = useRun();
   // Only allowlisted URLs can be opened (`system.openExternal`); the detail carries the same one.
@@ -227,7 +218,6 @@ export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
   return html`<button class="btn sm primary" disabled=${busy} onClick=${open}><${I} d=${IC.external} />${L('Открыть страницу загрузки', 'Open the download page')}</button><${CopyButton} text=${installUrl} cls="btn sm" label=${L('Копировать ссылку', 'Copy link')} />`;
 }
 
-/** `retry-models`: fetches the model list again. */
 export function RetryModelsAction(): VNode | null {
   const app = svc('app');
   const [busy, run] = useRun();
@@ -235,7 +225,6 @@ export function RetryModelsAction(): VNode | null {
   return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => app.refreshModels())}><${I} d=${IC.refresh} />${L('Обновить список', 'Refresh the list')}</button>`;
 }
 
-/** An error with its localized guidance and the button its action registered (`ui.errorActions`); used in the transcript and the empty chat. */
 export function ErrorCard({ error, s }: ErrorActionProps): VNode {
   const text = errorText(error);
   const Action = text.action ? reg('ui.errorActions')?.get(text.action)?.component : undefined;
@@ -251,7 +240,6 @@ export function ErrorItemView({ it, s }: ItemProps): VNode {
   return html`<${ErrorCard} error=${(it as ErrorItem).error} s=${s} />`;
 }
 
-/** Extension dialogs: select (option buttons), confirm (yes/no), input and editor (text). */
 export function ExtUiItemView({ it, s }: ItemProps): VNode {
   const x = it as ExtUiItem;
   const agent = svc('agent');

@@ -1,5 +1,5 @@
 /**
- * Reads pi session files (`*.jsonl`, src/main/pi/pi-rpc.md §5) into sidebar summaries and search text,
+ * Reads pi session files into sidebar summaries and search text,
  * mirroring pi's `SessionManager` listing (`buildSessionInfo`). pi only appends to a session file
  * (it rewrites one in place only to migrate its format), so a summary is parsed incrementally: the
  * returned `SessionParseState` remembers where the last complete line ended, and the next parse
@@ -10,7 +10,6 @@ import { open } from 'node:fs/promises';
 import { typedText } from '../../shared/attachment-blocks.ts';
 import { isThinkingLevel, messageText, type ThinkingLevel } from '../../shared/pi-types.ts';
 
-/** What one session file says about itself. */
 export interface ParsedSession {
   id: string;
   file: string;
@@ -44,11 +43,7 @@ const TITLE_MAX = 200;
 /** Upper bound of one line (pi never writes lines this large). */
 const MAX_LINE_BYTES = 256 * 1024 * 1024;
 
-/**
- * One-line title from a user message: inline attachments removed, whitespace collapsed, capped.
- * @param text Raw message text.
- * @returns The title, possibly empty.
- */
+/** One-line title from a user message: inline attachments removed, whitespace collapsed, capped. */
 export function titleFromMessage(text: string): string {
   const clean = typedText(text);
   return clean.length > TITLE_MAX ? `${clean.slice(0, TITLE_MAX - 1)}…` : clean;
@@ -73,7 +68,6 @@ export function record(line: string): Record<string, unknown> | null {
   }
 }
 
-/** The message of a `message` entry when it is a user or assistant message. */
 function chatMessage(r: Record<string, unknown>): { role: 'user' | 'assistant'; content?: unknown; timestamp?: unknown } | null {
   if (r['type'] !== 'message') return null;
   const message = r['message'] as { role?: unknown } | undefined;
@@ -185,8 +179,6 @@ async function sameHeader(file: string, state: SessionParseState): Promise<boole
 }
 
 /**
- * Parses a session file into its summary.
- * @param file Absolute path.
  * @param options `mtime`: creation time fallback when the header has none. `from`: the state of an
  *   earlier parse of the same file; only bytes after it are read when the file still starts with
  *   the same header and is not shorter (`size`).
@@ -211,8 +203,6 @@ export async function parseSessionFile(file: string, options: { mtime?: Date; fr
 /**
  * User and assistant text of a session file (text blocks only), for search and "@chat".
  * Reading stops once `limit` characters are collected.
- * @param file Absolute path.
- * @param limit Maximum characters.
  * @returns The text, or null when the first line is not a session header.
  */
 export async function readSessionText(file: string, limit: number): Promise<string | null> {

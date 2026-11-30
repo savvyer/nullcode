@@ -1,10 +1,9 @@
 /**
- * The model catalog. OpenCode Go's list is fetched at app start and on demand only (no polling),
- * cached in userData, mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache,
- * then to pi's bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is
- * (pi-ai `providers/data/<id>.json`, no network). pi reads models.json when a runtime is created,
- * so a refresh that changes it emits `modelsJsonChanged` and the session service restarts pi
- * processes.
+ * OpenCode Go's list is fetched at app start and on demand only (no polling), cached in userData,
+ * mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache, then to pi's
+ * bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is (pi-ai
+ * `providers/data/<id>.json`, no network). pi reads models.json when a runtime is created, so a
+ * refresh that changes it emits `modelsJsonChanged` and the session service restarts pi processes.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +18,6 @@ import { buildCatalog, parseBuiltins, toModelInfo, type OpenCodeModel, type PiMo
 export const CATALOG_URL = 'https://opencode.ai/inference/go/v1/models';
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
-/** Cache file content. */
 interface CacheFile {
   version: 1;
   fetchedAt: string;
@@ -39,7 +37,6 @@ export interface CatalogOptions {
   allowLoopbackHttp?: boolean;
 }
 
-/** Events of the catalog. */
 export interface CatalogEvents {
   /** The list or its fetch error changed (forwarded to the renderer). */
   updated: CatalogState;
@@ -47,7 +44,6 @@ export interface CatalogEvents {
   modelsJsonChanged: Record<string, never>;
 }
 
-/** Catalog with cache and models.json writer. */
 export class ModelCatalog extends Emitter<CatalogEvents> {
   readonly #options: CatalogOptions;
   /** pi's bundled models by provider, then id. */
@@ -62,16 +58,11 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     this.#options = options;
   }
 
-  /** Current list. */
   get state(): CatalogState {
     return this.#state;
   }
 
-  /**
-   * Looks up a model of the current list.
-   * @param ref `provider/id`.
-   * @returns The model (also one pi bundles but the fetched list lacks), or undefined.
-   */
+  /** @returns The model (also one pi bundles but the fetched list lacks), or undefined. */
   find(ref: string): ModelInfo | undefined {
     const listed = this.#state.models.find((m) => m.ref === ref);
     if (listed) return listed;
@@ -158,7 +149,6 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 }
 
-/** Reads one provider's bundled models; a missing or broken file yields none (logged). */
 async function readBuiltins(dir: string, provider: string): Promise<Map<string, PiModelEntry>> {
   try {
     return parseBuiltins(JSON.parse(await readFile(path.join(dir, `${provider}.json`), 'utf8')));

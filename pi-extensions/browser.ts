@@ -1,7 +1,6 @@
 /**
- * nullcode browser: a pi extension with the `browser_*` tools, which drive the app's built-in
- * browser (src/shared/browser.ts). The pages live in the main process; this extension only carries
- * calls there and replies back.
+ * The `browser_*` tools, which drive the app's built-in browser (src/shared/browser.ts). The pages
+ * live in the main process; this extension only carries calls there and replies back.
  *
  * - Registers nothing unless the app set `NULLCODE_BROWSER=1` (Agent setting `browserTools`).
  *   Project sessions only: chats have an allowlist of tools, and subagents do not load it.
@@ -26,8 +25,8 @@ const ref = { type: 'string', minLength: 1, maxLength: 32, description: 'Ref fro
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', additionalProperties: false, required, properties });
 
 /**
- * Tool definitions: name, description, parameters. The workflow (refs, snapshots) is explained once,
- * in browser_snapshot; the other descriptions say only what is particular to their tool.
+ * The workflow (refs, snapshots) is explained once, in browser_snapshot; the other descriptions say
+ * only what is particular to their tool.
  */
 export const TOOL_DEFS: ReadonlyArray<{ name: BrowserTool; label: string; description: string; snippet: string; parameters: unknown }> = [
   {
@@ -186,10 +185,8 @@ export const TOOL_DEFS: ReadonlyArray<{ name: BrowserTool; label: string; descri
   },
 ];
 
-/** Requests waiting for their reply, by id. */
 const pending = new Map<string, (reply: BrowserReply) => void>();
 
-/** Sends a request and waits for the reply. */
 function request(ctx: ExtensionContext, tool: BrowserTool, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<BrowserReply> {
   const id = randomBytes(9).toString('base64url');
   const images = ctx.model?.input?.includes('image') === true;
@@ -209,7 +206,6 @@ function request(ctx: ExtensionContext, tool: BrowserTool, args: Record<string, 
   });
 }
 
-/** The tool result of a reply. */
 async function toResult(reply: BrowserReply): Promise<AgentToolResult<undefined>> {
   if (!reply.ok) throw new Error(reply.message);
   const text = reply.page ? `${reply.text}\n${wrapUntrusted(reply.page)}` : reply.text;
@@ -224,10 +220,6 @@ async function toResult(reply: BrowserReply): Promise<AgentToolResult<undefined>
   return { content, details: undefined };
 }
 
-/**
- * The extension.
- * @param enabled Whether to register the tools.
- */
 export function createBrowser(enabled: boolean) {
   return function browser(pi: ExtensionAPI): void {
     if (!enabled) return;
@@ -271,5 +263,4 @@ export function createBrowser(enabled: boolean) {
   };
 }
 
-/** Extension entry point. */
 export default createBrowser(process.env[BROWSER_ENV] === '1');

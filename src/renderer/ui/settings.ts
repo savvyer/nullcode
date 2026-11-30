@@ -1,7 +1,3 @@
-/**
- * Settings sections: General (language, theme, about, data folder, update check), Providers, Agent (pi
- * settings and model defaults), Features (the feature manager).
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -246,7 +242,6 @@ export function AgentSettingsSection(): VNode {
     <div class="row"><button class="btn" onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}</button></div>`}`;
 }
 
-/** Registration kinds in the feature manager. */
 const REG_LABEL: Record<string, Tx> = {
   'ui.items': T('элемент', 'item'), 'ui.panels': T('панель', 'panel'), 'ui.composer': T('кнопка', 'control'), 'ui.sidebar': T('ссылка', 'link'),
   'ui.completers': T('подсказки', 'completer'), 'ui.settings': T('настройка', 'setting'), 'ui.overlays': T('окно', 'overlay'),
@@ -273,7 +268,6 @@ function FeatureCard({ d, host }: { d: FeatureDef; host: Host }): VNode {
   </div>`;
 }
 
-/** The Features section; the host comes from the `feature-host` service. */
 export function FeaturesPanel(): VNode | null {
   const host = svc('feature-host');
   if (!host) return null;
@@ -292,14 +286,12 @@ export function FeaturesPanel(): VNode | null {
     <div class="row"><button class="btn" onClick=${() => host.reset()}>${L('Сбросить к умолчаниям', 'Reset to defaults')}</button></div>`;
 }
 
-/** Empty-chat card while no provider has a key. */
 export function FirstRunCard(_: ViewProps): VNode | null {
   const app = svc('app');
   if (!app?.secrets.value || app.hasKey.value) return null;
   return html`<${ErrorCard} error=${{ code: 'no-api-key', message: '', detail: {} }} />`;
 }
 
-/** Empty-chat cards for missing Git Bash (Windows) and an outdated model list. */
 export function SystemCards(_: ViewProps): VNode | null {
   const app = svc('app');
   const sys = app?.system.value;

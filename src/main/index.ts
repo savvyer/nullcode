@@ -1,10 +1,6 @@
 /**
- * Electron main process: one sandboxed window that loads the renderer from the
- * `nullcode://app/` scheme, the IPC bridge (src/main/backend.ts wires the backend behind it),
- * the dev reload hook and smoke mode.
- *
  * Environment:
- * - `NULLCODE_SMOKE=1`: open the window minimized (as e2e does, so a check never takes focus), wait for the renderer ready signal, check the
+ * - `NULLCODE_SMOKE=1`: open the window minimized, wait for the renderer ready signal, check the
  *   security posture and a few real bridge calls from inside the page, print one line and exit
  *   (0 ok, 1 failure). The startup model list fetch is skipped, so smoke runs stay offline.
  * - `NULLCODE_E2E=<keyless|turn|real>` with `NULLCODE_E2E_PROJECT=<folder>`: drive the window
@@ -38,7 +34,6 @@ const PRELOAD_FILE = path.join(OUT_DIR, 'preload', 'index.cjs');
 /** Window icon on Linux and Windows; macOS ignores it and shows the bundle's icns. */
 const ICON_FILE = path.join(OUT_DIR, 'icon.png');
 
-/** A self-check run (smoke or e2e): checks the live window, prints one status line and exits 0/1. */
 interface CheckRun {
   label: 'smoke' | 'e2e';
   /** Whole-run limit, and what the failure line says when it passes. */
@@ -50,7 +45,6 @@ interface CheckRun {
   run(contents: WebContents, payload: ReadyPayload): Promise<string>;
 }
 
-/** How this process runs, resolved once from the environment. */
 interface RunMode {
   /** userData override; `wipe`: recreate it empty first. */
   userData: { dir: string; wipe: boolean } | null;
@@ -61,7 +55,6 @@ interface RunMode {
   quitWithLastWindow: boolean;
   fetchCatalogAtStart: boolean;
   allowLoopbackHttp: boolean;
-  /** Dev loop: a `reload` line on stdin reloads the window. */
   devReload: boolean;
   /** Answer of the folder dialog instead of the dialog (e2e: its project; a system dialog cannot be driven). */
   pickFolder: (() => Promise<string | null>) | null;
@@ -77,7 +70,6 @@ function appFacts(): AppFacts {
   return { name: app.getName(), version: app.getVersion(), platform: process.platform, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node } };
 }
 
-/** Resolves the run mode; exits on an invalid e2e configuration. */
 function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
   const override = env['NULLCODE_USER_DATA'] ? { dir: path.resolve(env['NULLCODE_USER_DATA']), wipe: false } : null;
   const base = { mockKeychain: false, singleInstance: true, quitWithLastWindow: process.platform !== 'darwin', fetchCatalogAtStart: true, allowLoopbackHttp: false, devReload: env['NULLCODE_DEV'] === '1', pickFolder: null, fixedKeys: {} };
@@ -152,7 +144,7 @@ let shutDown = false;
 /** Set once the renderer signals ready; a smoke run then stops echoing renderer errors (its CSP probe logs one). */
 let rendererReady = false;
 
-/** Ends a check run with one status line, after stopping pi processes (`app.exit` skips before-quit). */
+/** Stops pi processes first: `app.exit` skips before-quit. */
 function finishCheck(check: CheckRun, ok: boolean, message: string): void {
   if (ok) console.log(`${check.label}: ok ${message}`);
   else console.error(`${check.label}: FAIL ${message}`);
@@ -160,13 +152,11 @@ function finishCheck(check: CheckRun, ok: boolean, message: string): void {
   void stop.finally(() => app.exit(ok ? 0 : 1));
 }
 
-/** Logs a failure; in a check run it is fatal. */
 function reportFailure(message: string): void {
   if (MODE.check) finishCheck(MODE.check, false, message);
   else console.error(`nullcode: ${message}`);
 }
 
-/** Stops pi processes before quitting; the quit is deferred until they exited. */
 function deferQuitUntilShutdown(): void {
   app.on('before-quit', (event) => {
     if (shutDown || !backend) return;
@@ -221,7 +211,6 @@ function registerReady(): void {
   });
 }
 
-/** Serves the renderer build with the CSP header; anything outside it is a 404. */
 function registerAppProtocol(): void {
   protocol.handle(APP_SCHEME, async (request) => {
     const file = resolveAppFile(request.url, RENDERER_DIR);

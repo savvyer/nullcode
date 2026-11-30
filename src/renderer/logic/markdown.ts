@@ -1,12 +1,9 @@
 /**
- * A small Markdown parser for model replies. It produces a tree of plain values (no HTML
- * strings); src/renderer/ui/md.ts turns it into Preact nodes, so model text always reaches the DOM
- * as text nodes and can never inject markup. Supported: fenced code, headings, lists, block
- * quotes, rules, paragraphs; inline code, bold, italic and links (shown, not navigable).
- * An unterminated fence (while streaming) runs to the end of the text.
+ * Produces a tree of plain values (no HTML strings); src/renderer/ui/md.ts turns it into Preact
+ * nodes, so model text always reaches the DOM as text nodes and can never inject markup. Links are
+ * shown, not navigable. An unterminated fence (while streaming) runs to the end of the text.
  */
 
-/** Inline content. */
 export type Inline =
   | { t: 'text'; v: string }
   | { t: 'code'; v: string }
@@ -14,7 +11,6 @@ export type Inline =
   | { t: 'em'; c: Inline[] }
   | { t: 'link'; href: string; c: Inline[] };
 
-/** Block content. */
 export type Block =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
@@ -33,11 +29,6 @@ const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 
 const isBlockStart = (line: string) => FENCE.test(line) || HEADING.test(line) || BULLET.test(line) || ORDERED.test(line) || QUOTE.test(line) || RULE.test(line);
 
-/**
- * Parses Markdown into blocks.
- * @param src Markdown text.
- * @returns Blocks in order.
- */
 export function parseMarkdown(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const out: Block[] = [];
@@ -128,9 +119,6 @@ function stableLength(src: string): number {
 /**
  * Parses Markdown that grows by appending (a streaming reply), re-parsing only the text after
  * the stable prefix of the previous call. The result equals `parseMarkdown(src)`.
- * @param src Markdown text.
- * @param prev The prefix returned for an earlier version of the text, or null.
- * @returns The blocks and the prefix to pass next time.
  */
 export function parseGrowing(src: string, prev: MarkdownPrefix | null): { blocks: Block[]; prefix: MarkdownPrefix } {
   const text = src.replace(/\r\n?/g, '\n');
@@ -143,11 +131,6 @@ export function parseGrowing(src: string, prev: MarkdownPrefix | null): { blocks
 
 const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
 
-/**
- * Parses inline Markdown.
- * @param s One line or paragraph.
- * @returns Inline nodes; anything unparsed stays text.
- */
 export function parseInline(s: string): Inline[] {
   const out: Inline[] = [];
   let buf = '';
@@ -209,11 +192,6 @@ export function parseInline(s: string): Inline[] {
   return out;
 }
 
-/**
- * Plain text of inline nodes (copy, search, tests).
- * @param nodes Inline nodes.
- * @returns Their text.
- */
 export function inlineText(nodes: Inline[]): string {
   return nodes.map((n) => (n.t === 'text' || n.t === 'code' ? n.v : inlineText(n.c))).join('');
 }

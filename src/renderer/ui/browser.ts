@@ -1,7 +1,4 @@
 /**
- * The Browser panel: tabs of the session's built-in browser, the address bar, the device menu and
- * element picking (a picked element goes straight into the composer).
- *
  * Nothing above the page ever changes height: the page is a native view sized to `.br-page`, and a
  * row that came and went would resize it under the pointer (it flickered and the next click hit
  * another element). A page dialog and the custom size form take the address bar's place, at its
@@ -29,7 +26,6 @@ import { Field, Toggle } from './widgets.ts';
 /** App popups that may cover the page area. */
 const COVERS = '.menu, .modal, .pop, .mp-list, [role="dialog"]';
 
-/** Applies a call's new state, or shows its failure. */
 function apply(view: LiveView, r: Result<BrowserState>): boolean {
   if (r.ok) {
     const st = svc('browser')?.of(view);
@@ -89,7 +85,6 @@ function usePageArea(el: { current: HTMLElement | null }): { rect: Rect | null; 
   return { rect, covered };
 }
 
-/** The device and emulation menu. */
 function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emulation, onCustom: () => void): void {
   const set = (patch: Partial<Emulation>) => void call('browser.emulate', { sessionId: view.id, tabId: tab.id, emulation: { ...em, ...patch } }).then((r) => apply(view, r));
   const device = (d: DeviceDef): MenuItem => ({ section: GROUP[d.group], label: d.name, icon: d.group === 'laptop' ? IC.monitor : IC.phone, hint: d.group === 'laptop' ? '' : `${d.width}×${d.height}`, checked: em.device === d.id, run: () => set({ device: d.id }) });
@@ -118,7 +113,6 @@ export function askClearBrowserData(): void {
   };
 }
 
-/** Settings → Browser: the agent's browser tools (Agent setting `browserTools`) and clearing the profile. */
 export function BrowserSettings(): VNode {
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setOn(r.value.values.browserTools) : toast(r.error))); }, []);
@@ -134,7 +128,6 @@ export function BrowserSettings(): VNode {
     </section>`;
 }
 
-/** The custom viewport size form, in the address bar's place. */
 function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabState; em: Emulation; close: () => void }): VNode {
   const [w, setW] = useState(String(em.width));
   const [h, setH] = useState(String(em.height));
@@ -153,7 +146,6 @@ function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabS
   </form>`;
 }
 
-/** The page's alert, confirm or prompt, in the address bar's place. */
 function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st: BrowserState }): VNode | null {
   const d = st.dialog;
   const [text, setText] = useState(d?.defaultPrompt ?? '');
@@ -168,7 +160,6 @@ function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st
   </div>`;
 }
 
-/** The agent's request mocks of the shown tab: a button in the address bar, a menu to remove them. */
 function MocksButton({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st: BrowserState }): VNode | null {
   if (!st.mocks.length) return null;
   const remove = (pattern?: string) => void call('browser.removeMocks', { sessionId: view.id, tabId: tab.id, ...(pattern ? { pattern } : {}) }).then((r) => apply(view, r));

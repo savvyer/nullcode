@@ -1,10 +1,3 @@
-/**
- * The real pi through nullcode's host and session service: startup and get_state, the typed
- * no-key error, crash detection, then (against a local fake OpenAI server, with a dummy key)
- * a turn that writes and edits a file, the checkpoints extension (list, old content, revert,
- * conflict), the session index, the idle policy (fake clock: stop, transparent restart, busy
- * sessions kept), incremental entries, fork/clone, restart and shutdown without orphans.
- */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -42,7 +35,6 @@ let checkpoints: CheckpointService;
 let apiKey: string | null = null;
 let settings: AppSettingsStore;
 
-/** A manual clock for the idle policy: `advance` fires due timers. */
 const clock = {
   t: 1_000_000,
   timers: [] as Array<{ at: number; fn: () => void; cancelled: boolean }>,
@@ -86,7 +78,6 @@ after(async () => {
   await server?.close();
 });
 
-/** Waits for a pi event of a session. */
 async function waitForEvent(sessionId: string, type: PiEvent['type'], timeoutMs = 30_000): Promise<PiEvent> {
   return (await service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === type, timeoutMs)).event;
 }
@@ -199,7 +190,6 @@ test('tool subprocesses get the bundled tools first on PATH and no ELECTRON_RUN_
   await service.close(opened.sessionId);
 });
 
-/** Runs one SCENARIO_KEYENV turn and returns the bash output and the turn's model requests. */
 async function keyEnvTurn(sessionId: string): Promise<{ output: string; requests: FakeServer['requests'] }> {
   const first = server.requests.length;
   const done = waitForEvent(sessionId, 'tool_execution_end');

@@ -1,7 +1,4 @@
-/**
- * A popup menu at a point (right click or a "…" button): an overlay driven by one signal; opening
- * one replaces the previous.
- */
+/** One signal drives the menu overlay: opening one replaces the previous. */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
@@ -25,12 +22,6 @@ export interface MenuItem {
 /** The open menu: viewport point of its top-left corner (clamped on screen) and its items. */
 export const menu = signal<{ x: number; y: number; label: string; items: MenuItem[]; opener: HTMLElement } | null>(null);
 
-/**
- * Opens a menu under a "…" button, or at the pointer of a right click.
- * @param e The click or contextmenu event.
- * @param label Accessible name of the menu.
- * @param items Menu items.
- */
 export function openMenu(e: MouseEvent, label: string, items: MenuItem[]): void {
   e.preventDefault();
   e.stopPropagation();

@@ -1,26 +1,18 @@
 /**
- * Types of the pi RPC protocol as nullcode uses it (pi-coding-agent 1.6.0, src/main/pi/pi-rpc.md §2-§5).
- * They describe what pi sends; fields nullcode does not read are left open (`[key: string]: unknown`)
- * so a newer pi with extra fields still type-checks at runtime boundaries.
+ * What pi 1.6.0 sends over RPC. Fields nullcode does not read are left open
+ * (`[key: string]: unknown`) so a newer pi with extra fields still passes the runtime boundaries.
  */
 import type { SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
 
 /** pi thinking levels, lowest to highest (`--thinking`, `set_thinking_level`). */
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
-/** One pi thinking level ("effort" in the UI). */
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
-/** Whether a parsed value is a pi thinking level. */
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
   return typeof value === 'string' && (THINKING_LEVELS as readonly string[]).includes(value);
 }
 
-/**
- * Text of a message `content` (a string, or the text blocks of an array joined with LF).
- * @param content A user, assistant or tool result `content` (any parsed value).
- * @returns The text; '' when there is none.
- */
 export function messageText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -31,13 +23,10 @@ export function messageText(content: unknown): string {
   return parts.join('\n');
 }
 
-/** Text block of a message. */
 export interface TextContent { type: 'text'; text: string }
 /** Image block (base64 data). */
 export interface ImageContent { type: 'image'; data: string; mimeType: string }
-/** Thinking block of an assistant message. */
 export interface ThinkingContent { type: 'thinking'; thinking: string; thinkingSignature?: string; redacted?: boolean }
-/** Tool call block of an assistant message. */
 export interface ToolCallContent { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> }
 
 /** Token usage of one assistant response (`input` excludes cached tokens). */
@@ -82,7 +71,6 @@ export interface ToolResultMessage {
 export interface SystemMessage { role: 'system'; content: string; sections?: Record<string, string>; toolsAdded?: unknown[] }
 /** Output of a user `bash` RPC command kept in context. */
 export interface BashExecutionMessage { role: 'bashExecution'; [key: string]: unknown }
-/** Any message pi stores or streams; extensions may add custom roles. */
 export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | SystemMessage | BashExecutionMessage | CustomMessage;
 
 /** A message an extension added with `pi.sendMessage` (role `custom`; sent to the model as user content). */
@@ -90,7 +78,6 @@ export interface CustomMessage {
   role: 'custom';
   customType: string;
   content: string | Array<TextContent | ImageContent>;
-  /** Whether a UI should show it. */
   display: boolean;
   details?: unknown;
   timestamp?: number;
@@ -162,9 +149,8 @@ export interface SessionHeader {
   parentSession?: string;
 }
 
-/** Fields every session entry has. */
 interface EntryBase { id: string; parentId: string | null; timestamp: string }
-/** A session entry (src/main/pi/pi-rpc.md §5). Unknown entry types pass through as `OtherEntry`. */
+/** Unknown entry types pass through as `OtherEntry`. */
 export type SessionEntry =
   | (EntryBase & { type: 'message'; message: AgentMessage })
   | (EntryBase & { type: 'model_change'; provider: string; modelId: string })
@@ -213,7 +199,7 @@ export const PI_EVENT_TYPES = [
 ] as const;
 
 /**
- * Every record pi writes to stdout except command responses (src/main/pi/pi-rpc.md §4). The union is
+ * Every record pi writes to stdout except command responses. The union is
  * closed: the RPC client wraps a record of another type once as `unknown` (a newer pi), so a
  * `switch (event.type)` narrows. `agent_end.messages` is dropped by the main process before
  * forwarding (`messageCount` instead).
@@ -248,5 +234,4 @@ export type PiEvent =
   | { type: 'subagent'; snapshot: SubagentSnapshot }
   /** Made by the pi host from a tasks-extension notify (src/shared/tasks.ts): the session's list after a change. */
   | { type: 'tasks'; tasks: Task[] }
-  /** A record of a type nullcode does not know, as pi sent it. */
   | { type: 'unknown'; record: { type: string; [key: string]: unknown } };

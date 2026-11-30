@@ -1,4 +1,3 @@
-/** The built-in browser's pure parts: addresses, patterns, keys, layout, snapshots, tool arguments, the extension's round trip and the bridge checks. */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -169,7 +168,6 @@ test('requests and replies are checked on both sides', () => {
   assert.deepEqual(TOOL_DEFS.map((d) => d.name), [...BROWSER_TOOLS], 'every tool is defined, in order');
 });
 
-/** A fake pi: registered tools and commands, and the notify lines the extension writes. */
 function fakePi(enabled: boolean) {
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<{ content: Array<{ type: string; text?: string; data?: string }> }> }>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();

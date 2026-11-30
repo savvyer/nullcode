@@ -1,15 +1,13 @@
 /**
- * The `browser_*` tools: argument checks, which page a call goes to, and the reply text. The
- * pages and tabs come from a `ToolHost` (src/main/browser/service.ts in the app), so this module
- * has no `electron` import. Arguments come from the model and are checked here again: calls from
- * codemode scripts may not have passed pi's schema check.
+ * The pages and tabs come from a `ToolHost` (src/main/browser/service.ts in the app), so this
+ * module has no `electron` import. Arguments come from the model and are checked here again: calls
+ * from codemode scripts may not have passed pi's schema check.
  */
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
 import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
 import type { PageDriver } from './page.ts';
 
-/** A tab as the tools see it. */
 export interface ToolTab {
   id: string;
   page: PageDriver;
@@ -20,7 +18,6 @@ export interface ToolTab {
 
 /** What the tools need from the browser service, for one session. */
 export interface ToolHost {
-  /** The agent's tab, if it has one. */
   agentTab(): Promise<ToolTab | null>;
   /** A new tab for the agent, which has none; the panel shows it unless the user looks at another. */
   openAgentTab(): Promise<ToolTab>;
@@ -60,14 +57,12 @@ const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]):
 const refCheck = strCheck({ min: 1, max: 32 });
 const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 32 })!;
 
-/** Checks a URL the agent wants opened. */
 export function agentUrl(raw: string): string {
   const url = raw.trim();
   if (!isOpenableUrl(url)) throw new Error(`only http and https URLs without a user name or password can be opened: ${url.slice(0, 200)}`);
   return new URL(url).href;
 }
 
-/** `browser_emulate` arguments applied to an emulation. */
 export function emulationPatch(current: Emulation, args: Args): Emulation {
   const next: Emulation = { ...current };
   const device = str(args, 'device', { max: 40 });
@@ -88,7 +83,6 @@ export function emulationPatch(current: Emulation, args: Args): Emulation {
   return next;
 }
 
-/** Describes an emulation in a line. */
 export function describeEmulation(e: Emulation): string {
   const vp = emulatedViewport(e);
   const name = DEVICES.find((d) => d.id === e.device)?.name;
@@ -96,7 +90,6 @@ export function describeEmulation(e: Emulation): string {
   return `Emulating ${view}; color scheme ${e.colorScheme}; network ${e.network}; CPU ${e.cpu === 1 ? 'not throttled' : `${e.cpu}× slower`}.`;
 }
 
-/** A `browser_mock` rule from arguments. */
 export function mockRule(args: Args): MockRule {
   const pattern = str(args, 'pattern', { required: true, max: 2000 })!.trim();
   if (!pattern) throw new Error('pattern is required');
@@ -119,7 +112,6 @@ export function mockRule(args: Args): MockRule {
   return { pattern, status, body, contentType, headers, delayMs, abort };
 }
 
-/** Describes a mock rule in a line. */
 export function describeMock(r: MockRule): string {
   const what = r.abort ? 'fail' : r.status ? `answer ${r.status}${r.body ? ` with ${r.body.length} characters of ${r.contentType}` : ''}` : 'pass through';
   return `${r.pattern} → ${what}${r.delayMs ? ` after ${r.delayMs} ms` : ''}`;
@@ -155,7 +147,6 @@ async function ownOrNewTab(host: ToolHost): Promise<{ tab: ToolTab; note: string
 
 const ok = (text: string, page?: string): BrowserReply => (page ? { ok: true, text, page } : { ok: true, text });
 
-/** Appends the snapshot an action asked for. */
 async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string): Promise<BrowserReply> {
   const text = [note, done].filter(Boolean).join('\n');
   if (!bool(args, 'snapshot')) return ok(text);
@@ -163,10 +154,6 @@ async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string
 }
 
 /**
- * Runs one tool call.
- * @param host The session's browser.
- * @param tool Tool name.
- * @param args The model's arguments.
  * @param images The model accepts images.
  * @returns The reply; failures are thrown.
  */

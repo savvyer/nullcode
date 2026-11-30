@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process in RPC mode (`pi --mode rpc`, one process per open session). It works in project folders (reads and edits files, runs commands) or as a plain chat without files or commands ("Just chat"; it keeps the web tools), with sessions grouped by project (a dot marks a session whose reply arrived while it was not shown; the model names each session after its first message), branches, a changes panel with revert, "@" files and chats in context, slash commands, skills, code mode, subagents, web search and page reading (through Exa), a built-in browser the agent drives with `browser_*` tools and you see in the Browser panel (tabs per session, device and network emulation, request mocks, picking an element of the page to send to the agent with ⇧⌘S), the agent's task list above the input, a git worktree per session (the Worktree checkbox under the input; automatic when the project folder is not on its default branch) and for subagents that edit files, context compaction and a Russian and English UI. The model provider is OpenCode Go. No telemetry and no background requests (the session title is one extra request to the session's own model, made with its first message). Status: first version; deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process (`pi --mode rpc`, one per open session). It works in project folders or as a plain chat without files, with any of the providers listed under [Keys](#keys). No telemetry and no background requests ([Privacy](#privacy)). Deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -26,13 +26,9 @@ pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recor
 
 The first Electron launch downloads the Electron binary into `node_modules/electron/dist` (the `electron` package verifies it against its bundled checksums).
 
-### End-to-end run
+`pnpm e2e` launches the real app with a temporary profile and lets it drive its own window (scripts/e2e.ts, src/main/e2e.ts). `--scenario <name>` picks one scenario; `--app <executable>` runs a packaged app instead of the checkout. The `real` scenario runs only with `OPENCODE_API_KEY` in the environment.
 
-`pnpm e2e` (scripts/e2e.ts) launches the real app with a temporary profile and project (the folder dialog answers with that project) and lets it drive its own window, kept minimized like the smoke run's (src/main/e2e.ts): typing into the composer, clicking buttons, a real mouse click on "Копировать", and checks on the UI, the files and the clipboard. Scenarios: `keyless` (no key: session from the sidebar, first-run key card, settings incl. the idle setting and the theme and language switches, changes panel, search), `turn` (a dummy key and a model that the seeded catalog cache points at a local fake OpenAI server: a real pi turn with write and edit, tool cards, context meter, copy, changes panel and revert, branches, search, the group + button, a turn of `browser_*` calls against a page of the fake server with the Browser panel opening on the agent's tab, a real click in that page while picking (CDP input on Windows, where Electron input to the minimized window's tab picked nothing in CI) that puts the element into the composer and the sent message, rename and delete from the session and group menus) and `real` (only with `OPENCODE_API_KEY` in the environment: one short OpenCode Go turn). `--scenario <name>` picks one; `--app <executable>` runs a packaged app instead of the checkout.
-
-### Browser mock mode
-
-`pnpm mock` bundles the real renderer with a mock `window.nullcode` (src/renderer/mock/bridge.ts) into `out-mock/` in watch mode and serves it on http://localhost:8766 with the app's Content Security Policy (reload after edits). The mock holds demo sessions (projects, a branch chain four levels deep, a session with subagents, a task list and browser tabs with a page dialog and a request mock (picking an element there "picks" a demo one), a session in its own worktree, a folderless chat; `notes` is a repository on main, `website` one on another branch, so its new sessions get a worktree without the checkbox) and replays a recorded pi turn (thinking, bash, read, write, edit, Markdown answer) for every prompt, with streaming delays. URL switches: `?nokey` (first-run state), `?empty` (no sessions), `?lang=en`, `?nobash` (Windows without Git Bash), `?offline` (outdated model list, failing update check), `?uptodate` (the update check finds nothing newer), `?conflict` (revert reports a conflict), `?speed=2`. Words in a prompt: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first). The `website` demo project has a `.pi/` folder and asks for trust.
+`pnpm mock` serves the renderer with demo data and a recorded pi turn; its URL switches are listed at the top of src/renderer/mock/bridge.ts.
 
 ## Packages
 
@@ -45,7 +41,7 @@ Releases: nullcode has its own semantic version in package.json (pi's and Electr
 
 Updates: Settings → General → "Check for updates" asks GitHub for the latest release (`api.github.com/repos/savvyer/nullcode/releases/latest`, drafts and prereleases excluded) and, when it is newer, names this platform's release files and opens the release page. The app never checks on its own and downloads or installs nothing: install the new version over the old one (see below). Sessions, keys and settings live in the data folder and stay.
 
-scripts/package.mjs uses no packaging dependency: it takes the Electron release zip of the installed version (verified against `node_modules/electron/checksums.json`; downloaded from GitHub once into `dist/cache/` unless Electron's own download cache has it), renames it to nullcode as Electron's rebranding guide describes, and adds `resources/app/` (the build, a minimal package.json and the production dependencies installed from the lockfile with the same overrides, as a flat folder without asar) and `resources/bin/<target>/` (fd and rg). The macOS bundle gets `resources/icon/icon.icns`; on Linux and Windows the window takes `out/icon.png` at runtime. On a Windows host (CI) `nullcode.exe` also gets `icon.ico` and nullcode's version strings through Electron's rcedit (pinned by SHA256, cached in `dist/cache/`); a win32 package built on another host keeps Electron's. scripts/installers.mjs then makes the release files listed in src/shared/release.ts with the host's tools (each one only where its tool exists; the others are skipped with a warning, or fail the run with `--strict`, as on CI). Output in `dist/`: the unpacked app `nullcode-<version>-<target>/` and:
+`pnpm package` writes the unpacked app `dist/nullcode-<version>-<target>/` and the release files below. Each release file is made only where its host tool exists; `--strict` (CI) fails instead of skipping.
 
 | Target | Release files | Notes |
 |---|---|---|
@@ -54,7 +50,7 @@ scripts/package.mjs uses no packaging dependency: it takes the Electron release 
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.deb`, `.rpm` | `sudo apt install ./nullcode-….deb` or `sudo dnf install ./nullcode-….rpm`: the app in `/opt/nullcode`, `nullcode` on PATH, a menu entry, and `chrome-sandbox` setuid root, which Chromium's sandbox needs where unprivileged user namespaces are restricted (Ubuntu 24.04). Built on Linux with `dpkg-deb` and `rpmbuild`. |
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.tar.gz` | Other distributions: unpack and run `./nullcode`; where user namespaces are restricted, give the sandbox helper its setuid bit: `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. |
 
-A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. [.github/workflows/build.yml](.github/workflows/build.yml) does this on every target for ready (non-draft) pull requests into main, tags `v*` and manual runs: frozen install, fetch-tools, `pnpm gate`, package, smoke and e2e of the packaged app, then each release file installed as a user would (the .dmg mounted, the .deb installed, the .exe run silently), its app smoke-tested and removed, the .rpm's setuid sandbox checked, and the release files uploaded.
+A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. CI ([build.yml](.github/workflows/build.yml)) runs them on every target for ready pull requests into main and for tags `v*`.
 
 ## Data
 
@@ -75,7 +71,7 @@ The built-in browser is different: its pages load from your machine like in any 
 ## Docs
 
 - [AGENTS.md](AGENTS.md): working rules for contributors and coding agents.
-- [src/main/pi/pi-rpc.md](src/main/pi/pi-rpc.md): how nullcode drives pi (RPC commands, events, sessions, models, settings, extensions, network).
+- [src/main/pi/AGENTS.md](src/main/pi/AGENTS.md): how pi behaves where its own docs do not say, and its network calls.
 - [todo.md](todo.md): features deferred past the first version (MCP, sandbox, subscriptions, project memory).
 
 ## License

@@ -1,16 +1,9 @@
 /**
- * Transcript model: the items the chat shows, built two ways.
+ * Live pi events carry no entry ids, which "Branch from here" needs, so the app rebuilds the
+ * transcript from saved entries once a turn settles.
  *
- * - `fromEntries` reads a session's saved entries (active branch from root to leaf): user
- *   messages, assistant text and thinking, tool calls joined with their results, compactions,
- *   provider errors. Items carry entry ids, which "Branch from here" needs.
- * - `applyEvent` folds live pi events (src/main/pi/pi-rpc.md §4) into the same items while a turn
- *   streams. Live events carry no entry ids, so the app rebuilds from entries once the turn settles.
- *
- * Pure and immutable: every change returns a new `Transcript`; unchanged items keep their
- * identity, so the UI re-renders only what changed (a fold of many events copies the item array
- * once; a rebuild reuses the items of entries it built before). Text the user sees is produced by
- * the UI (items carry codes and data, not localized strings).
+ * Pure and immutable: unchanged items keep their identity, so the UI re-renders only what changed.
+ * Items carry codes and data, not localized strings.
  */
 import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
@@ -41,17 +34,14 @@ export interface CompactionItem { kind: 'compaction'; id: string; reason: string
 /** Service lines; the UI maps `code` to localized text. */
 export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
-/** A failure shown with guidance (no key, crash, provider error). */
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
 /** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
 export interface CustomItem { kind: 'custom'; id: string; customType: string; text: string; details: unknown }
 /** An extension dialog (`select`, `confirm`, `input`, `editor`) waiting for `turn.respondUi`. */
 export interface ExtUiItem { kind: 'ext-ui'; id: string; request: ExtensionUiRequest; answer: { value?: string; confirmed?: boolean; cancelled?: boolean } | null }
 
-/** Everything the transcript shows. */
 export type Item = UserItem | TextItem | ThinkingItem | ToolItem | CompactionItem | NoticeItem | ErrorItem | ExtUiItem | CustomItem;
 
-/** Transcript state of one session. */
 export interface Transcript {
   items: Item[];
   /** Streaming assistant message: content index → item id. */
@@ -71,21 +61,14 @@ export interface Transcript {
   compactedTo: number | null;
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
   thinkDur: Record<string, number>;
-  /** Counter for ids of live items. */
   seq: number;
 }
 
-/** An empty transcript. */
 export function emptyTranscript(): Transcript {
   return { items: [], blocks: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, thinkDur: {}, seq: 0 };
 }
 
-/**
- * Splits the attachment blocks the main process puts before the typed text
- * (src/shared/attachment-blocks.ts).
- * @param text Full user message text.
- * @returns Chips and the text the user typed.
- */
+/** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
 export function parseUserText(text: string): { chips: Chip[]; text: string } {
   const chips: Chip[] = [];
   let rest = text;
@@ -144,7 +127,6 @@ const toolItem = (toolCallId: string, name: string, args: Record<string, unknown
   startedAt: null,
 });
 
-/** Applies a tool result message to its tool item. */
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
   return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
@@ -154,8 +136,6 @@ const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'runn
 /**
  * Tokens a response's usage accounts for: the provider total, else the sum of its parts (pi's
  * `calculateContextTokens`).
- * @param usage Usage of one response.
- * @returns Tokens, 0 when nothing was reported.
  */
 export function usageTokens(usage: Usage | undefined): number {
   if (!usage) return 0;
@@ -173,9 +153,7 @@ function contextOf(message: AssistantMessage): number | null {
  * The context meter value: the latest known context size (`Transcript.ctx`, else pi's
  * `contextUsage.tokens` from the session stats), and while a response streams the larger of that
  * and the live usage, so a partial count never makes the meter drop.
- * @param t Transcript.
  * @param statsTokens `get_session_stats().contextUsage.tokens` (null after a compaction until the next response).
- * @returns Tokens to show.
  */
 export function contextTokens(t: Pick<Transcript, 'streaming' | 'live' | 'ctx'>, statsTokens: number | null | undefined): number {
   const known = t.ctx ?? statsTokens ?? 0;
@@ -202,7 +180,6 @@ function assistantItems(message: AssistantMessage, idOf: (index: number) => stri
   return out;
 }
 
-/** Error or abort line after an assistant message that ended badly. */
 function endItems(message: AssistantMessage, id: string): Item[] {
   if (message.stopReason === 'error') return [{ kind: 'error', id, error: { code: 'pi-error', message: message.errorMessage ?? 'provider error' } }];
   if (message.stopReason === 'aborted') return [{ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }];
@@ -218,7 +195,6 @@ interface BuiltEntry { sawUser: boolean; durations: Array<number | undefined>; i
 const builtEntries = new WeakMap<SessionEntry, BuiltEntry>();
 /** Tool items joined with a result, by result message: reused while the call item is the same object. */
 const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: ToolItem }>();
-/** Cancelled copies of unfinished tool items. */
 const cancelledTools = new WeakMap<ToolItem, ToolItem>();
 
 /** Items of one entry (empty for entries the transcript skips and for tool results). */
@@ -255,10 +231,7 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
  * Builds the transcript of a saved session. Entries built before (the same objects, as
  * `appendEntries` keeps them) give back their previous item objects, so a rebuild after a turn
  * creates items only for new entries and for tool calls whose result arrived.
- * @param entries All entries of the session.
- * @param leafId Leaf of the active branch.
  * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimate).
- * @returns A settled transcript.
  */
 export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript): Transcript {
   const thinkDur = prev?.thinkDur ?? {};
@@ -318,23 +291,14 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
 /** Session entries the renderer holds for incremental rebuilds (`sessions.entries` with `since`). */
 export interface EntryLog { entries: SessionEntry[]; leafId: string | null }
 
-/**
- * Adds the entries pi appended since the log's last entry.
- * @param log Entries known so far.
- * @param delta `sessions.entries` result with `since` = the last known id.
- * @returns The new log (entries already known are skipped).
- */
+/** `delta`: the `sessions.entries` result with `since` = the last known id; entries already known are skipped. */
 export function appendEntries(log: EntryLog, delta: EntryLog): EntryLog {
   if (delta.entries.length === 0) return { entries: log.entries, leafId: delta.leafId };
   const known = new Set(log.entries.map((e) => e.id));
   return { entries: [...log.entries, ...delta.entries.filter((e) => !known.has(e.id))], leafId: delta.leafId };
 }
 
-/**
- * Id to pass as `since`.
- * @param log Entries known so far.
- * @returns The last entry id, or null when the log is empty (fetch everything).
- */
+/** Id to pass as `since`; null when the log is empty (fetch everything). */
 export function lastEntryId(log: EntryLog | null): string | null {
   return log?.entries[log.entries.length - 1]?.id ?? null;
 }
@@ -367,7 +331,6 @@ class Fold {
     this.items.push(...items);
     this.changed = true;
   }
-  /** Appends a local item with a fresh id. */
   add(make: (id: string) => Item): void {
     this.push(make(this.nextId()));
   }
@@ -375,7 +338,6 @@ class Fold {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.id === id) return i;
     return -1;
   }
-  /** Replaces the item with `id` (no-op when missing). */
   update<I extends Item>(id: string, fn: (item: I) => I): void {
     const at = this.indexOf(id);
     if (at < 0) return;
@@ -407,7 +369,6 @@ class Fold {
 const newText = (id: string): TextItem => ({ kind: 'text', id, entryId: null, text: '', streaming: true });
 const newThinking = (now: number) => (id: string): ThinkingItem => ({ kind: 'thinking', id, text: '', live: true, durationMs: null, startedAt: now });
 
-/** Folds one assistant streaming delta. */
 function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now: number): void {
   const tokens = usageTokens(e.usage);
   if (tokens > 0) f.set('live', tokens);
@@ -462,7 +423,6 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
   }
 }
 
-/** Folds one live pi event. */
 function fold(f: Fold, event: PiEvent, now: number): void {
   switch (event.type) {
     case 'agent_start':
@@ -609,10 +569,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
 }
 
 /**
- * Folds live pi events into the transcript, copying the item array once.
- * @param t Current transcript.
- * @param events Events of this session with their receive times in ms (thinking and tool durations).
- * @returns The new transcript (the same object when the events change nothing).
+ * Events come with their receive times in ms (thinking and tool durations). Returns the same
+ * object when the events change nothing.
  */
 export function applyEvents(t: Transcript, events: ReadonlyArray<readonly [PiEvent, number]>): Transcript {
   const f = new Fold(t);
@@ -620,36 +578,17 @@ export function applyEvents(t: Transcript, events: ReadonlyArray<readonly [PiEve
   return f.changed ? f.t : t;
 }
 
-/**
- * Folds one live pi event into the transcript.
- * @param t Current transcript.
- * @param event A pi event of this session.
- * @param now Receive time in ms (thinking and tool durations).
- * @returns The new transcript (the same object when the event changes nothing).
- */
 export function applyEvent(t: Transcript, event: PiEvent, now: number): Transcript {
   return applyEvents(t, [[event, now]]);
 }
 
-/**
- * Appends a local item (an error or notice that is not in the session log).
- * @param t Transcript.
- * @param make Builds the item from a fresh id.
- * @returns The new transcript.
- */
+/** Appends a local item (an error or notice that is not in the session log). */
 export function addLocal(t: Transcript, make: (id: string) => Item): Transcript {
   const f = new Fold(t);
   f.add(make);
   return f.t;
 }
 
-/**
- * Marks an extension dialog answered.
- * @param t Transcript.
- * @param requestId `extension_ui_request.id`.
- * @param answer What was sent with `turn.respondUi`.
- * @returns The new transcript.
- */
 export function answerUi(t: Transcript, requestId: string, answer: NonNullable<ExtUiItem['answer']>): Transcript {
   const item = t.items.find((i): i is ExtUiItem => i.kind === 'ext-ui' && i.request.id === requestId);
   if (!item) return t;
@@ -658,11 +597,6 @@ export function answerUi(t: Transcript, requestId: string, answer: NonNullable<E
   return f.t;
 }
 
-/**
- * Tool items by call id (changes panel: diffs of checkpointed calls).
- * @param t Transcript.
- * @returns Map of tool call id to item.
- */
 export function toolsById(t: Transcript): Map<string, ToolItem> {
   const out = new Map<string, ToolItem>();
   for (const i of t.items) if (i.kind === 'tool') out.set(i.toolCallId, i);

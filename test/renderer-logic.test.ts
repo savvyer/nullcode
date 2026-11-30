@@ -1,9 +1,3 @@
-/**
- * Pure renderer logic: the transcript reducer (live events and saved entries, against the
- * recorded session of the mock mode), attachment chips, the sidebar tree and breadcrumbs,
- * Markdown parsing (model text stays text), composer token parsing, diffs, formatting and the
- * localized error table.
- */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -341,7 +335,6 @@ test('every error code has Russian and English text', () => {
   assert.equal(locale.value, 'en');
 });
 
-/** A picker model for the model-list tests. */
 const pickerModel = (provider: string, id: string, name: string): ModelInfo => ({
   ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
   contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,

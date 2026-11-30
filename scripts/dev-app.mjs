@@ -1,13 +1,9 @@
 #!/usr/bin/env node
 /**
- * The Electron binary that `pnpm dev` and `pnpm start` launch. On macOS that is a copy of
- * Electron.app in dist/dev/ whose Info.plist and icon say nullcode, so the menu bar, Cmd+Tab and
- * Finder show nullcode instead of Electron. The executable keeps its name `Electron`: Electron
- * derives `app.isPackaged` from it, and a checkout run must stay unpackaged. Elsewhere it is the
- * electron package's own binary.
- *
- * Usage as a script: node scripts/dev-app.mjs [electron args...] builds out/ and runs the app
- * (`pnpm start`), exiting with its code.
+ * On macOS `pnpm dev` and `pnpm start` launch a copy of Electron.app in dist/dev/ whose Info.plist
+ * and icon say nullcode, so the menu bar, Cmd+Tab and Finder show nullcode instead of Electron.
+ * The executable keeps its name `Electron`: Electron derives `app.isPackaged` from it, and a
+ * checkout run must stay unpackaged.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -21,13 +17,9 @@ import { brandMacBundle, electronVersion } from './package.mjs';
 const require = createRequire(import.meta.url);
 /** A separate id from the packaged app, so Launch Services keeps the two apart. */
 const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev' };
-/** Age after which a dist/dev/.new-* work folder counts as abandoned. */
 const STALE_WORK_MS = 10 * 60_000;
 
-/**
- * Returns the Electron executable for checkout runs, creating or refreshing the macOS copy.
- * @returns {Promise<string>}
- */
+/** @returns {Promise<string>} */
 export async function devElectron() {
   const binary = /** @type {string} */ (require('electron'));
   if (process.platform !== 'darwin') return binary;

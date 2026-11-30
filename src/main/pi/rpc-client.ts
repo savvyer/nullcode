@@ -1,7 +1,4 @@
-/**
- * Typed request/response client for one `pi --mode rpc` process (src/main/pi/pi-rpc.md §2-§3).
- * The client does not own the process: the host feeds it stdout lines and calls `close` on exit.
- */
+/** The client does not own the process: the host feeds it stdout lines and calls `close` on exit. */
 import type { Writable } from 'node:stream';
 import { errorMessage, fail, ok, type AppError, type Result } from '../../shared/errors.ts';
 import {
@@ -17,7 +14,7 @@ import {
   type ThinkingLevel,
 } from '../../shared/pi-types.ts';
 
-/** Request fields and response data of the pi commands nullcode sends (src/main/pi/pi-rpc.md §3 lists the rest). */
+/** Only the pi commands nullcode sends. */
 export interface PiCommandMap {
   get_state: { req: Record<string, never>; res: PiState };
   prompt: { req: { message: string; images?: ImageContent[]; streamingBehavior?: 'steer' | 'followUp' }; res: { disposition: 'started' | 'queued' | 'handled' } };
@@ -32,7 +29,6 @@ export interface PiCommandMap {
   clone: { req: Record<string, never>; res: { cancelled: boolean } };
   set_session_name: { req: { name: string }; res: undefined };
 }
-/** A command name. */
 export type PiCommand = keyof PiCommandMap;
 
 /** Default response timeouts; `compact` and `abort` wait for model work, `prompt` for preflight and extension commands. */
@@ -47,12 +43,7 @@ export const DEFAULT_TIMEOUTS_MS: Partial<Record<PiCommand, number>> & { default
 
 const KNOWN_EVENTS: ReadonlySet<string> = new Set(PI_EVENT_TYPES);
 
-/**
- * Maps a pi error message to a typed failure (src/main/pi/pi-rpc.md §7).
- * @param command The command that failed.
- * @param message pi's `error` text.
- * @returns The `AppError` the UI switches on.
- */
+/** pi reports a failure only as message text, so its kind is recognized by the text's start. */
 export function mapPiError(command: string, message: string): AppError {
   const noKey = /^No API key found for (\S+?)\.?(?:\s|$)/.exec(message);
   if (noKey) return { code: 'no-api-key', message: `No API key for ${noKey[1]}`, detail: { provider: noKey[1] ?? null } };
@@ -68,7 +59,6 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-/** Receives every non-response record. */
 export type EventListener = (event: PiEvent) => void;
 
 /** Correlates requests with responses by id; everything else is an event (unknown types wrapped as `unknown`). */
@@ -80,40 +70,28 @@ export class RpcClient {
   #closed: AppError | null = null;
   readonly #idPrefix: string;
 
-  /**
-   * @param stdin pi's stdin.
-   * @param idPrefix Prefix of request ids (distinguishes hosts in logs).
-   */
+  /** @param idPrefix Prefix of request ids (distinguishes hosts in logs). */
   constructor(stdin: Writable, idPrefix = 'nc') {
     this.#stdin = stdin;
     this.#idPrefix = idPrefix;
   }
 
-  /** Whether `close` was called. */
   get closed(): boolean {
     return this.#closed !== null;
   }
 
-  /** Requests still waiting for their response. */
   get pending(): number {
     return this.#pending.size;
   }
 
-  /**
-   * Subscribes to events.
-   * @param listener Called for each event, in stdout order.
-   * @returns Unsubscribe function.
-   */
+  /** @param listener Called for each event, in stdout order. */
   onEvent(listener: EventListener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
   /**
-   * Sends one command and waits for its response.
-   * @param type Command name.
-   * @param fields Request fields.
-   * @param timeoutMs Response timeout; defaults per command (`DEFAULT_TIMEOUTS_MS`).
+   * @param timeoutMs Defaults per command (`DEFAULT_TIMEOUTS_MS`).
    * @returns The response data, or a typed failure (`timeout`, `pi-exited`, mapped pi errors).
    */
   request<K extends PiCommand>(type: K, fields: PiCommandMap[K]['req'], timeoutMs?: number): Promise<Result<PiCommandMap[K]['res']>> {
@@ -130,18 +108,11 @@ export class RpcClient {
     });
   }
 
-  /**
-   * Sends a record that pi does not answer (`extension_ui_response`).
-   * @param record The full record including `type`.
-   */
+  /** Sends a record that pi does not answer (`extension_ui_response`). */
   send(record: Record<string, unknown>): void {
     if (!this.#closed) this.#write(record);
   }
 
-  /**
-   * Handles one stdout line.
-   * @param line A complete line without LF.
-   */
   handleLine(line: string): void {
     if (line.trim() === '') return;
     let record: unknown;
@@ -166,10 +137,7 @@ export class RpcClient {
     for (const listener of this.#listeners) listener(event);
   }
 
-  /**
-   * Fails every pending request and rejects future ones.
-   * @param reason Why (usually `pi-exited`).
-   */
+  /** Fails every pending request and rejects future ones. */
   close(reason: AppError): void {
     if (this.#closed) return;
     this.#closed = reason;
@@ -190,7 +158,6 @@ export class RpcClient {
   }
 }
 
-/** Narrows an event to an extension UI request. */
 export function isUiRequest(event: PiEvent): event is ExtensionUiRequest {
   return event.type === 'extension_ui_request' && typeof event.id === 'string';
 }

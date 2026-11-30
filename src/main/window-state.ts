@@ -1,5 +1,5 @@
 /**
- * Window size and position across launches (`<userData>/window.json`; no `electron` import).
+ * `<userData>/window.json`; no `electron` import.
  *
  * The first launch, and a launch whose saved bounds no longer fit any display (a monitor was
  * unplugged), opens maximized: the whole work area, not full screen. A window that was full
@@ -22,11 +22,6 @@ function isRect(v: unknown): v is Rect {
   return [r['x'], r['y'], r['width'], r['height']].every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
-/**
- * Validates a parsed `window.json`.
- * @param raw Parsed JSON.
- * @returns The state, or null when it is malformed.
- */
 export function parseWindowState(raw: unknown): WindowState | null {
   if (!isRecord(raw)) return null;
   const r = raw;
@@ -35,12 +30,7 @@ export function parseWindowState(raw: unknown): WindowState | null {
   return { bounds: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, maximized: r['maximized'] };
 }
 
-/**
- * Picks how to open the window.
- * @param saved The saved state, or null.
- * @param workAreas Work areas of the current displays.
- * @returns Bounds to restore (with `maximized`), or null to open maximized at the default size.
- */
+/** @returns Bounds to restore (with `maximized`), or null to open maximized at the default size. */
 export function restoreState(saved: WindowState | null, workAreas: Rect[]): WindowState | null {
   if (!saved) return null;
   const b = saved.bounds;
@@ -51,7 +41,6 @@ export function restoreState(saved: WindowState | null, workAreas: Rect[]): Wind
   return onScreen ? saved : null;
 }
 
-/** Reads the saved state; null when the file is missing or malformed. */
 export function loadWindowState(file: string): WindowState | null {
   try {
     return parseWindowState(JSON.parse(readFileSync(file, 'utf8')));

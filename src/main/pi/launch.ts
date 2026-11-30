@@ -1,7 +1,4 @@
-/**
- * Builds the argv and environment of a pi RPC process (src/main/pi/pi-rpc.md §1). Pure: no `electron`,
- * no filesystem access, so tests check the exact flags.
- */
+/** Pure: no `electron`, no filesystem access, so tests check the exact argv and environment. */
 import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
@@ -10,24 +7,19 @@ import { WEB_ENV, WEB_TOOLS } from '../../shared/web.ts';
 import { BROWSER_ENV } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
-/** A pi model and effort. */
 export interface LaunchModel { provider: string; id: string; level: ThinkingLevel }
 
-/** What a pi process should run. */
 export interface LaunchSpec {
   /** `project`: tools, skills, context files, codemode. `chat`: folderless, only the web tools. */
   kind: 'project' | 'chat';
-  /** Working directory: the project folder or the chat's empty folder. */
+  /** The project folder or the chat's empty folder. */
   cwd: string;
-  /** Model and effort for `--model <provider>/<id>:<level>`. */
   model: LaunchModel;
   /** Resume this file (`--session`), or start a new session with a fixed id (`--session-id`, used to restart an unsaved session), or a fresh one. */
   session: { file: string } | { id: string } | null;
   /**
-   * `<userData>/sessions`, passed as `--session-dir` on every spawn, so every session of every
-   * project lands flat in it, forks and clones too (pi writes them next to the current file). It
-   * outranks the `sessionDir` setting that pi reads from the project's `.pi/settings.json` before
-   * trust is decided.
+   * `<userData>/sessions`: every session of every project lands flat in it, forks and clones too
+   * (pi writes them next to the current file).
    */
   sessionDir: string;
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
@@ -52,11 +44,6 @@ export function worktreePrompt(worktree: { branch: string; project: string }, cw
   ].join(' ');
 }
 
-/**
- * Returns pi's arguments after the entry script.
- * @param spec What to run.
- * @returns argv for `node rpc-entry.js ...`.
- */
 export function buildPiArgs(spec: LaunchSpec): string[] {
   const args = ['--model', `${spec.model.provider}/${spec.model.id}:${spec.model.level}`, '--session-dir', spec.sessionDir];
   if (spec.session && 'file' in spec.session) args.push('--session', spec.session.file);
@@ -78,9 +65,7 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   return args;
 }
 
-/** Inputs of the child environment. */
 export interface EnvInput {
-  /** The parent's environment (copied, then filtered). */
   base: NodeJS.ProcessEnv;
   /** pi agent dir (`<userData>/pi`). */
   agentDir: string;
@@ -105,22 +90,15 @@ export interface EnvInput {
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
 const KEY_VARIABLES = new Set(PROVIDERS.map((p) => p.env));
 
-/** Environment variable prefixes removed from the inherited environment. */
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
 /**
- * Returns the executable that runs pi in Node mode.
- *
- * On macOS it is the bundle's `<exe> Helper.app` rather than the main executable: pi sets
+ * The executable that runs pi in Node mode. On macOS it is the bundle's `<exe> Helper.app` rather than the main executable: pi sets
  * `process.title`, and on macOS libuv then checks the process in with LaunchServices, so the main
  * executable (a regular app) gets its own Dock icon per pi process. The helper's Info.plist has
  * `LSUIElement`, so it checks in as a UI element without one. Same naming in development
  * (`Electron Helper`) and packaged (`nullcode Helper`, scripts/package.mjs). Falls back to
  * `execPath` when the helper is missing (e.g. plain node in tests).
- * @param execPath `process.execPath` of the main process.
- * @param platform `process.platform`.
- * @param exists File existence check.
- * @returns Absolute path of the runtime.
  */
 export function piRuntime(execPath: string, platform: NodeJS.Platform, exists: (file: string) => boolean): string {
   if (platform !== 'darwin') return execPath;
@@ -132,25 +110,18 @@ export function piRuntime(execPath: string, platform: NodeJS.Platform, exists: (
   return exists(helper) ? helper : execPath;
 }
 
-/**
- * Whether an inherited variable is dropped from pi's environment (app flags and pi overrides).
- * @param key Variable name (any case).
- */
 export function isDroppedEnvKey(key: string): boolean {
   const upper = key.toUpperCase();
   return KEY_VARIABLES.has(upper) || DROPPED_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
 /**
- * Returns the environment of a pi child.
- *
  * Inherited variables pass through (the agent's bash needs the user's PATH, HOME, locale), except
- * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags) and
- * `ELECTRON_*` (set below) and the providers' key variables (keys reach pi only from the secret store). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain
- * Node. pi-extensions/runtime-env.ts removes it and the provider keys from pi's own environment
- * once pi runs, so tool subprocesses inherit neither.
- * @param input See `EnvInput`.
- * @returns The child environment.
+ * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags),
+ * `ELECTRON_*` (set below) and the providers' key variables (keys reach pi only from the secret
+ * store). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain Node.
+ * pi-extensions/runtime-env.ts removes it and the provider keys from pi's own environment once pi
+ * runs, so tool subprocesses inherit neither.
  */
 export function buildPiEnv(input: EnvInput): Record<string, string> {
   const env: Record<string, string> = {};

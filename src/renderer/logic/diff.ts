@@ -1,16 +1,6 @@
-/**
- * Diff lines for tool cards and the changes panel: parsing pi's unified `patch` (edit results)
- * and a line diff of old and new content (write results with the checkpoint's old text).
- */
-
 /** One rendered diff line. `hunk` lines separate regions (`@@ ... @@` or skipped context). */
 export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk'; text: string }
 
-/**
- * Parses a unified diff, dropping the `---`/`+++` header and "no newline" markers.
- * @param patch Unified diff text.
- * @returns Lines with their kind (text without the leading marker).
- */
 export function parsePatch(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
   for (const line of patch.replace(/\n$/, '').split('\n')) {
@@ -26,12 +16,7 @@ export function parsePatch(patch: string): DiffLine[] {
 /** Above this many cells the LCS table is skipped and the diff shows all old then all new lines. */
 const MAX_CELLS = 4_000_000;
 
-/**
- * Line diff of two texts (longest common subsequence).
- * @param before Old text, or null when the file did not exist.
- * @param after New text, or null when the file was deleted.
- * @returns Lines in order.
- */
+/** `before` is null when the file did not exist; `after` is null when it was deleted. */
 export function lineDiff(before: string | null, after: string | null): DiffLine[] {
   const split = (t: string | null) => (t === null || t === '' ? [] : t.replace(/\n$/, '').split('\n'));
   const a = split(before);
@@ -78,12 +63,6 @@ export function lineDiff(before: string | null, after: string | null): DiffLine[
   return out;
 }
 
-/**
- * Folds long unchanged runs, keeping `context` lines around each change.
- * @param lines Diff lines.
- * @param context Lines kept on each side of a change.
- * @returns Lines with `hunk` markers (`…`) where context was dropped.
- */
 export function foldContext(lines: DiffLine[], context = 3): DiffLine[] {
   const keep = new Array<boolean>(lines.length).fill(false);
   lines.forEach((line, i) => {
@@ -103,11 +82,6 @@ export function foldContext(lines: DiffLine[], context = 3): DiffLine[] {
   return out;
 }
 
-/**
- * Counts changed lines.
- * @param lines Diff lines.
- * @returns Added and removed line counts.
- */
 export function diffStats(lines: DiffLine[]): { add: number; del: number } {
   let add = 0;
   let del = 0;

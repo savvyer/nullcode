@@ -1,8 +1,3 @@
-/**
- * The composer: one row with "+" (and other `inside` controls), the textarea and the send/stop
- * button; completion lists for registered triggers ("/" commands, "@" files and chats);
- * attachment chips; and the `below` row (project, model, effort, context meter).
- */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -22,7 +17,6 @@ import { toast } from './state.ts';
 import { Pick, type PickOption } from './widgets.ts';
 
 let attSeq = 0;
-/** A fresh id for a composer attachment. */
 export const attachmentId = () => `a${++attSeq}`;
 
 export function Composer({ s }: ViewProps): VNode {
@@ -225,11 +219,6 @@ export function Composer({ s }: ViewProps): VNode {
   </div>`}</div>`;
 }
 
-/**
- * Project under the input: switches projects (a new session there) or a folderless chat. Lists the
- * folders that have sessions (most recent activity first) and the current one; any other folder
- * comes through "Another folder…".
- */
 export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const sessions = svc('sessions');
   const cur = s.project.value;
@@ -261,10 +250,7 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Просто чат', 'Just chat')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
-/**
- * Model of the session; the choice also becomes the default. A popover with a search field and the
- * models of every provider with a key, grouped by provider (`modelGroups`).
- */
+/** The choice also becomes the default. */
 export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
@@ -345,7 +331,6 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   </div>`;
 }
 
-/** Effort levels the model supports. */
 export function EffortPicker({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
@@ -357,7 +342,6 @@ export function EffortPicker({ s }: ComposerSlotProps): VNode {
     options=${levels.map((l): PickOption => [l, tx(EFFORT_LABEL[l])])} onChange=${(v: string) => void agent?.setEffort(s, v as ThinkingLevel)} />`;
 }
 
-/** Context meter: tokens in the model window ("8.8k / 128k"). */
 export function CtxMeter({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
@@ -370,7 +354,6 @@ export function CtxMeter({ s }: ComposerSlotProps): VNode {
   return html`<div class="ctx" title=${title}><div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div><span>${fmtK(tokens)} / ${window ? fmtK(window) : '—'}</span></div>`;
 }
 
-/** "+": the system file dialog; picked files become attachment chips. */
 export function AttachButton({ api }: ComposerSlotProps): VNode {
   async function pick() {
     const r = await call('files.pickAttachments');

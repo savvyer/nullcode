@@ -1,17 +1,12 @@
-/**
- * Smoke checks run against the live renderer after its ready signal (`NULLCODE_SMOKE=1`).
- */
 import type { WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { DEFAULT_MODEL, KEY_OWNERS } from '../shared/api.ts';
 import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
 import { piRuntime } from './pi/launch.ts';
 
-/** Static facts about the running app for the summary line. */
 export interface AppFacts {
   name: string;
   version: string;
-  /** `process.platform` of the main process. */
   platform: string;
   versions: { electron: string; chrome: string; node: string };
 }
@@ -19,7 +14,6 @@ export interface AppFacts {
 /** How long smoke mode waits for the renderer ready signal. */
 export const SMOKE_TIMEOUT_MS = 20_000;
 
-/** Facts the page reports about its own environment. */
 interface PageProbe {
   href: string;
   require: string;
@@ -28,30 +22,23 @@ interface PageProbe {
   inlineScriptRan: boolean;
   windowOpenBlocked: boolean;
   heading: string;
-  /** What the renderer shows after its ready signal. */
   ui: { sidebar: boolean; newSession: boolean; search: boolean; composer: boolean; send: boolean; pickers: number; firstRun: boolean; settingsLink: boolean };
-  /** Results of real bridge calls made from the page. */
   calls: {
     sessions: { ok: boolean; sessions?: number; projects?: number; error?: string };
     models: { ok: boolean; count?: number; source?: string; hasDefault?: boolean; error?: string };
     secrets: { ok: boolean; backend?: string; providers?: string[]; configured?: boolean; error?: string };
     invalid: { ok: boolean; code?: string };
     unknownRejected: boolean;
-    /** A folderless chat started through the bridge (pi spawned by Electron in Node mode, the helper on macOS). */
     chat: { ok: boolean; model?: string; error?: string };
     /** Prompt without a key; null when a provider has a key (no request is sent then). */
     prompt: { code?: string } | null;
     /** `clipboard.writeText` through the bridge (the page itself has no clipboard permission). */
     clipboard: { ok: boolean; error?: string };
-    /** `system.openExternal` with a URL outside the allowlist (must be rejected without opening anything). */
     openRejected: string | null;
   };
 }
 
-/**
- * Page-side probe; runs in the page's main world and must stay self-contained.
- * @param promptCheck Send a prompt and expect `no-api-key` (only when no key is configured).
- */
+/** Runs in the page's main world and must stay self-contained. */
 const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   const marker = '__nullcodeInlineProbe';
   const script = document.createElement('script');
@@ -109,16 +96,6 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   };
 })()`;
 
-/**
- * Checks the bridge round trip and the security posture from inside the page.
- * @param contents The main window's web contents.
- * @param payload The validated ready payload.
- * @param info App name, version and runtime versions.
- * @param options `keyConfigured`: some provider has a key, so the keyless prompt check is skipped.
- *   `clipboard`: the system clipboard; the check writes a marker through the bridge, reads it back,
- *   then restores the previous text.
- * @returns A one-line summary on success; rejects with every failed check.
- */
 export async function runSmokeChecks(contents: WebContents, payload: ReadyPayload, info: AppFacts, options: { keyConfigured: boolean; clipboard: { read(): Promise<string>; write(text: string): Promise<void> } }): Promise<string> {
   const saved = await options.clipboard.read();
   const marker = `nullcode smoke ${Math.random().toString(36).slice(2)}`;

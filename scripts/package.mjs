@@ -1,32 +1,16 @@
 #!/usr/bin/env node
 /**
- * Packages nullcode into a runnable app per target, without a packaging dependency: the release
- * zip of the same Electron version (verified against node_modules/electron/checksums.json),
- * renamed as Electron's docs describe for rebranding, plus the app folder and the bundled tools.
+ * Packages without a packaging dependency: the release zip of the same Electron version, renamed
+ * as Electron's docs describe for rebranding, plus the app folder and the bundled tools.
  *
- * Layout of every package (`<resources>` = nullcode.app/Contents/Resources on macOS, else
- * `resources/` next to the executable):
- * - `<resources>/app/`: package.json (name, version, main), out/ (build output) and node_modules/
- *   (production dependencies only: pi and its dependencies, installed from the lockfile with the
- *   AWS overrides, flat `nodeLinker: hoisted` so there are no symlinks). A plain folder, not
- *   asar: pi runs from these files as a child process (`ELECTRON_RUN_AS_NODE=1`) and loads its
- *   extensions with jiti, so nothing needs unpacking.
- * - `<resources>/bin/<platform>-<arch>/`: fd and rg (scripts/fetch-tools.mjs, fetched if missing).
+ * The app folder is a plain folder, not asar: pi runs from these files as a child process
+ * (`ELECTRON_RUN_AS_NODE=1`) and loads its extensions with jiti, so nothing needs unpacking.
  *
- * Output in dist/: `nullcode-<version>-<target>/` (the unpacked app) and the release files of
- * scripts/installers.mjs that this host can build: macOS `.dmg` (on macOS; the bundle is first
- * signed ad-hoc with `codesign --sign -`, since arm64 macOS runs no unsigned code and the bundle
- * changes invalidate Electron's signature; not notarized), or with the identity named by
- * `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code signing certificate): a stable
- * identity keeps the Keychain's "Always Allow" for the app's safe storage key across rebuilds,
- * while an ad-hoc signature changes with every build; Windows installer `.exe` (on Windows with
- * Inno Setup 6); Linux `.deb` and `.rpm` (on Linux with dpkg-deb, rpmbuild) and `.tar.gz` (anywhere).
- *
- * Usage: node scripts/package.mjs [--target <platform-arch>]... [--all] [--strict]
- * Without --target it packages the running machine's target. --strict (CI) fails instead of
- * skipping a release file this host cannot build. Host tools used: `ditto` and
- * `codesign`, `hdiutil` (macOS), `unzip`, `tar` (Linux, macOS), `tar` (Windows 10+), `ISCC`
- * (Windows), `dpkg-deb`, `rpmbuild` (Linux).
+ * On macOS the bundle is signed ad-hoc (`codesign --sign -`), since arm64 macOS runs no unsigned
+ * code and the bundle changes invalidate Electron's signature; not notarized. With
+ * `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code signing certificate) it is
+ * signed with that identity: a stable identity keeps the Keychain's "Always Allow" for the app's
+ * safe storage key across rebuilds, while an ad-hoc signature changes with every build.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -40,7 +24,6 @@ import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 
-/** Supported targets (Electron release platform-arch); their release files are `RELEASE_EXTS` (src/shared/release.ts). */
 export const TARGETS = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64'];
 const NAME = APP_NAME;
 const BUNDLE_ID = 'io.github.savvyer.nullcode';
@@ -70,18 +53,16 @@ async function appManifest() {
   return JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
 }
 
-/** @returns {Promise<string>} The installed Electron version. */
+/** @returns {Promise<string>} */
 export async function electronVersion() {
   return JSON.parse(await readFile(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
 }
 
 /**
- * Returns a verified copy of a download: `dist/cache/<name>`, else the first matching `elsewhere`
- * file, else a fresh download into `dist/cache/`.
  * @param {string} name
  * @param {string} url
  * @param {string} sha256
- * @param {string[]} [elsewhere] Other caches' copies, checked after dist/cache/.
+ * @param {string[]} [elsewhere]
  * @returns {Promise<string>}
  */
 async function cachedDownload(name, url, sha256, elsewhere = []) {
@@ -96,10 +77,7 @@ async function cachedDownload(name, url, sha256, elsewhere = []) {
   return cached;
 }
 
-/**
- * Builds the app folder shared by every target: out/, a minimal package.json, production node_modules.
- * @returns {Promise<string>} The folder.
- */
+/** @returns {Promise<string>} */
 async function stageApp() {
   const manifest = await appManifest();
   const app = path.join(STAGE, 'app');
@@ -137,8 +115,8 @@ async function stageApp() {
 }
 
 /**
- * Removes what the app never loads: pnpm bookkeeping, bin links, source maps and type declarations.
- * @param {string} dir node_modules.
+ * Removes what the app never loads.
+ * @param {string} dir
  */
 async function prune(dir) {
   for (const extra of ['.bin', '.pnpm', '.modules.yaml', '.package-lock.json']) await rm(path.join(dir, extra), { recursive: true, force: true });
@@ -158,10 +136,9 @@ async function prune(dir) {
 }
 
 /**
- * Finds or downloads the Electron release zip of a target and checks its SHA256.
  * @param {string} version Electron version.
- * @param {string} target `<platform>-<arch>`.
- * @returns {Promise<string>} Path of the verified zip.
+ * @param {string} target
+ * @returns {Promise<string>}
  */
 async function electronZip(version, target) {
   const name = `electron-v${version}-${target}.zip`;
@@ -189,7 +166,6 @@ function unzip(zip, dir) {
 }
 
 /**
- * Sets string keys of an Info.plist, adding missing ones to the top-level dict.
  * @param {string} file
  * @param {Record<string, string>} values
  */
@@ -207,9 +183,7 @@ async function setPlist(file, values) {
 }
 
 /**
- * Gives an Electron.app bundle nullcode's icon and display name (shared by the package and the
- * checkout runs of scripts/dev-app.mjs).
- * @param {string} contents The bundle's Contents folder.
+ * @param {string} contents
  * @param {Record<string, string>} plist Further Info.plist keys (the bundle id at least).
  */
 export async function brandMacBundle(contents, plist) {
@@ -219,8 +193,7 @@ export async function brandMacBundle(contents, plist) {
 }
 
 /**
- * Renames Electron.app, its executable and its helper apps and swaps in the icon (Electron's rebranding steps).
- * @param {string} dir Extracted release.
+ * @param {string} dir
  * @param {string} version The app's version (Finder shows it; the release says Electron's).
  * @returns {Promise<string>} The resources folder.
  */
@@ -246,7 +219,6 @@ async function rebrandMac(dir, version) {
 }
 
 /**
- * Gives nullcode.exe the app's icon and version strings (Windows hosts only; elsewhere a warning).
  * @param {string} exe
  * @param {{ version: string, productName: string, author: string }} manifest
  */
@@ -278,11 +250,10 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
 }
 
 /**
- * Packages one target.
  * @param {string} target
- * @param {string} app Staged app folder.
- * @param {{ strict: boolean }} options strict: fail when this host cannot build one of the target's release files.
- * @returns {Promise<{ dir: string, files: string[] }>} The unpacked app and the release files built here.
+ * @param {string} app
+ * @param {{ strict: boolean }} options
+ * @returns {Promise<{ dir: string, files: string[] }>}
  */
 export async function packageTarget(target, app, { strict }) {
   if (!TARGETS.includes(target)) throw new Error(`unsupported target ${target}; known: ${TARGETS.join(', ')}`);

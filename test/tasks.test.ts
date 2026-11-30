@@ -1,9 +1,3 @@
-/**
- * The task list: its operations, and the tasks extension through the real pi and nullcode's host
- * against a scripted local OpenAI server: the session creates tasks, a subagent updates the same
- * list, the host reports each change, the model is reminded of open tasks after a run of turns
- * without a task tool, and deleting the session deletes its list.
- */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -30,7 +24,7 @@ let server: FakeServer;
 let harness: Harness;
 let project = '';
 
-/** The scripted model; a subagent's first message starts with `CHILD`. */
+/** A subagent's first message starts with `CHILD`. */
 async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const who = users[0]?.startsWith('CHILD') ? 'child' : 'session';

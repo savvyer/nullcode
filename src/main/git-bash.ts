@@ -1,26 +1,21 @@
 /**
- * Windows Git Bash detection. pi runs the agent's `bash` tool through Git Bash on Windows; nullcode
- * finds it the way pi does (pi 1.6.0 utils/shell.js `getShellConfig`) plus the per-user install
- * location, and passes it to pi as `shellPath` in settings.json so both agree. Registry-free: only
- * standard install paths and PATH are checked. Pure apart from the injected `exists` check.
+ * pi runs the agent's `bash` tool through Git Bash on Windows; nullcode finds it the way pi does
+ * (pi 1.6.0 utils/shell.js `getShellConfig`) plus the per-user install location, and passes it to
+ * pi as `shellPath` in settings.json so both agree. Registry-free: only standard install paths and
+ * PATH are checked.
  */
 import path from 'node:path';
 import { GIT_FOR_WINDOWS_URL, type GitBashStatus } from '../shared/api.ts';
 import { isPathInside } from './fs-util.ts';
 
-/** Inputs of the detection (injected so tests use fake paths). */
+/** Injected so tests use fake paths. */
 export interface GitBashProbe {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
-  /** Returns true when a file exists at the path. */
   exists: (file: string) => boolean;
 }
 
-/**
- * Lists candidate bash.exe paths in priority order.
- * @param env Process environment (ProgramFiles, ProgramFiles(x86), LOCALAPPDATA, PATH).
- * @returns Absolute Windows paths.
- */
+/** In priority order. */
 export function gitBashCandidates(env: NodeJS.ProcessEnv): string[] {
   const win = path.win32;
   const get = (name: string) => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
@@ -44,11 +39,6 @@ export function gitBashCandidates(env: NodeJS.ProcessEnv): string[] {
   return [...new Set(candidates)];
 }
 
-/**
- * Detects Git Bash.
- * @param probe Platform, environment and an existence check.
- * @returns `not-needed` off Windows, `found` with the path, or `missing` with the install URL.
- */
 export function detectGitBash(probe: GitBashProbe): GitBashStatus {
   if (probe.platform !== 'win32') return { status: 'not-needed' };
   const candidates = gitBashCandidates(probe.env);

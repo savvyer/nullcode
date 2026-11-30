@@ -1,19 +1,7 @@
 #!/usr/bin/env node
 /**
- * End-to-end run of the real app (Electron, not the mock): for each scenario of src/main/e2e.ts
- * it creates a temporary profile (`NULLCODE_USER_DATA`), a temporary project folder and HOME,
- * seeds the app settings, launches the app with `NULLCODE_E2E=<scenario>`, and checks the exit
- * code and the `e2e: ok` line.
- *
- * - `keyless`: no key in the environment.
- * - `turn`: a local fake OpenAI server (test/helpers/fake-openai.ts) and a dummy key; the catalog
- *   cache is seeded with a model `nc-e2e` whose base URL is the fake server, so the app's own
- *   catalog → models.json path points pi at it (no network).
- * - `real`: only when `OPENCODE_API_KEY` is set: one turn against OpenCode Go.
- *
- * Usage: node scripts/e2e.ts [--app <executable>] [--scenario <name>]...
- * Without --app it builds out/ and runs `electron .` from the checkout; with --app it runs a
- * packaged app (dist/…/nullcode.app/Contents/MacOS/nullcode, dist/…/nullcode, nullcode.exe).
+ * `turn` seeds the catalog cache with a model `nc-e2e` whose base URL is the fake server, so the
+ * app's own catalog → models.json path points pi at it (no network).
  */
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -26,7 +14,6 @@ import { isDroppedEnvKey } from '../src/main/pi/launch.ts';
 import { startFakeOpenAI } from '../test/helpers/fake-openai.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-/** Output kept per scenario for the failure report. */
 const OUTPUT_TAIL = 64 * 1024;
 const { values } = parseArgs({ options: { app: { type: 'string' }, scenario: { type: 'string', multiple: true } } });
 const app = values.app ?? null;
@@ -34,7 +21,6 @@ const requested = values.scenario ?? [];
 const scenarios = (requested.length ? requested : ['keyless', 'turn', 'real']).filter((s) => s !== 'real' || process.env['OPENCODE_API_KEY']);
 if (!requested.includes('real') && !process.env['OPENCODE_API_KEY']) console.log('e2e: real OpenCode turn skipped (OPENCODE_API_KEY is not set)');
 
-/** Inherited environment without app flags and without keys (the scenario adds what it needs). */
 function baseEnv(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {

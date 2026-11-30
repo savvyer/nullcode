@@ -1,8 +1,7 @@
 /**
- * Main-process side of file checkpoints: lists and reverts through the checkpoints extension's
- * commands (protocol in src/shared/checkpoints.ts) and reads old content from the blob store for
- * the changes panel. Only the extension writes project files; the main process only reads blobs.
- * The last listing per session is kept, so reading old content needs no extension call.
+ * Only the checkpoints extension writes project files (protocol in src/shared/checkpoints.ts); the
+ * main process only reads blobs. The last listing per session is kept, so reading old content
+ * needs no extension call.
  */
 import { readFile, stat } from 'node:fs/promises';
 import type { CheckpointContent, RevertResult } from '../shared/api.ts';
@@ -29,25 +28,17 @@ const REPLY_CODES: Record<ErrorReply['code'], AppErrorCode> = {
 
 const parseReply = <T extends { ok: true }>(text: string): T => parseExtensionReply<T, ErrorReply['code']>(text, REPLY_CODES, 'checkpoint');
 
-/** Checkpoint operations on a session process. */
 export class CheckpointService {
   readonly #root: string;
   readonly #processOf: (sessionId: string) => Promise<PiProcess>;
   #listings = new Map<string, CheckpointInfo[]>();
 
-  /**
-   * @param root Blob store root (`<userData>/checkpoints`).
-   * @param processOf Returns the session's running process (starting it if needed).
-   */
   constructor(root: string, processOf: (sessionId: string) => Promise<PiProcess>) {
     this.#root = root;
     this.#processOf = processOf;
   }
 
-  /**
-   * Checkpoints of the session's active branch, oldest first.
-   * @param sessionId Session id.
-   */
+  /** Checkpoints of the session's active branch, oldest first. */
   async list(sessionId: string): Promise<CheckpointInfo[]> {
     const proc = await this.#processOf(sessionId);
     const { checkpoints } = parseReply<Extract<ListReply, { ok: true }>>(unwrap(await proc.callExtension(`/${LIST_COMMAND}`)));
@@ -57,12 +48,7 @@ export class CheckpointService {
     return checkpoints;
   }
 
-  /**
-   * Reverts the last change of a file.
-   * @param sessionId Session id.
-   * @param file Absolute path as listed.
-   * @param force Overwrite a file that changed since the checkpoint.
-   */
+  /** @param force Overwrite a file that changed since the checkpoint. */
   async revert(sessionId: string, file: string, force: boolean): Promise<RevertResult> {
     const proc = await this.#processOf(sessionId);
     requireIdle(proc, 'reverting');
@@ -71,11 +57,6 @@ export class CheckpointService {
     return { checkpoint: reply.checkpoint, restored: reply.restored };
   }
 
-  /**
-   * Old content of a checkpoint for diffs.
-   * @param sessionId Session id.
-   * @param checkpointId Checkpoint id from `list` (looked up in the last listing, else listed again).
-   */
   async content(sessionId: string, checkpointId: string): Promise<CheckpointContent> {
     const find = (list: CheckpointInfo[] | undefined) => list?.find((c) => c.id === checkpointId);
     const checkpoint = find(this.#listings.get(sessionId)) ?? find(await this.list(sessionId));

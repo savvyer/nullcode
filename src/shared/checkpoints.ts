@@ -10,19 +10,13 @@
  *   `/nc-checkpoints <nonce>` lists, `/nc-revert <nonce> <base64url JSON RevertRequest>` reverts.
  */
 
-/** Custom entry type of a recorded change. */
 export const CHECKPOINT_ENTRY = 'nc-checkpoint';
-/** Custom entry type recording that a checkpoint was reverted. */
 export const REVERT_ENTRY = 'nc-revert';
-/** Command that lists checkpoints of the active branch. */
 export const LIST_COMMAND = 'nc-checkpoints';
-/** Command that reverts the last change of one file. */
 export const REVERT_COMMAND = 'nc-revert';
 /** Files larger than this are recorded without content and cannot be reverted. */
 export const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
-/** A blob name: the sha256 hex of its content. */
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
-/** Data of one `nc-checkpoint` entry. */
 export interface CheckpointRecord {
   v: 1;
   /** Unique id: the tool call id, plus `#<n>` when one call changed several files. */
@@ -51,7 +45,6 @@ export interface CheckpointRecord {
   timestamp: string;
 }
 
-/** Data of one `nc-revert` entry. */
 export interface RevertRecord {
   v: 1;
   checkpointId: string;
@@ -59,7 +52,6 @@ export interface RevertRecord {
   timestamp: string;
 }
 
-/** A checkpoint as listed to the main process and the UI. */
 export interface CheckpointInfo extends CheckpointRecord {
   /** Path relative to the session cwd with `/` separators, or the absolute path when outside it. */
   relPath: string;
@@ -68,7 +60,6 @@ export interface CheckpointInfo extends CheckpointRecord {
   latest: boolean;
 }
 
-/** Argument of the revert command. */
 export interface RevertRequest {
   /** Absolute path of the file (as in `CheckpointInfo.path`). */
   path: string;
@@ -76,11 +67,8 @@ export interface RevertRequest {
   force?: boolean;
 }
 
-/** Reply of the list command. */
 export type ListReply = { ok: true; checkpoints: CheckpointInfo[] } | ErrorReply;
-/** Reply of the revert command. */
 export type RevertReply = { ok: true; checkpoint: CheckpointInfo; restored: 'written' | 'deleted' } | ErrorReply;
-/** Failure reply of either command. */
 export interface ErrorReply {
   ok: false;
   /** `busy`: the agent is running; `not-revertible`: no snapshot was stored. */

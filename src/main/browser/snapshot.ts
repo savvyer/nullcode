@@ -1,6 +1,4 @@
 /**
- * Formats CDP `Accessibility.getFullAXTree` nodes as the text `browser_snapshot` returns. Pure.
- *
  * One line per element: `- role "name" [state…] [ref=e12]: value`, indented by depth. A ref is
  * `e` plus the element's backend DOM node id, which stays the same while the element exists, so
  * refs from an older snapshot still work until the element is gone. Ignored and purely structural
@@ -32,17 +30,11 @@ const ROOTS = new Set(['RootWebArea', 'WebArea']);
 const STATES = ['focused', 'disabled', 'checked', 'pressed', 'selected', 'expanded', 'required', 'invalid', 'readonly', 'modal', 'level'];
 const VALUED = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'progressbar', 'meter', 'scrollbar', 'TextField']);
 
-/** The ref of a backend DOM node id. */
 export const refOf = (backendNodeId: number): string => `e${backendNodeId}`;
 
-/** Whether text is a ref (`e12`). */
 export const isRef = (text: string): boolean => REF.test(text.trim());
 const REF = /^e(\d{1,12})$/;
 
-/**
- * The backend DOM node id of a ref.
- * @returns The id; throws for text that is no ref.
- */
 export function parseRef(ref: string): number {
   const m = REF.exec(ref.trim());
   if (!m) throw new Error(`"${ref}" is not a ref; take one from browser_snapshot (like e12)`);
@@ -56,11 +48,6 @@ const clip = (s: string): string => {
 };
 const quote = (s: string): string => JSON.stringify(s);
 
-/**
- * The snapshot text.
- * @param nodes All nodes of the tree, root first.
- * @returns Lines, or a note when the page has no content.
- */
 export function formatSnapshot(nodes: readonly AxNode[]): string {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   const root = nodes.find((n) => !n.parentId || !byId.has(n.parentId));

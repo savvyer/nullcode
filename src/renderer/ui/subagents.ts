@@ -1,8 +1,3 @@
-/**
- * Subagent UI: the card of a `subagent` tool call, the line of a background subagent's result
- * message, and the right panel with a subagent's transcript, where the user can write to it or
- * stop it. State comes from the `subagents` service (snapshots the extension reports, per view).
- */
 import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
@@ -22,10 +17,8 @@ import { ItemBody } from './shell.ts';
 import { openPanel } from './state.ts';
 import { Status } from './widgets.ts';
 
-/** Panel id of the subagent transcript. */
 export const SUBAGENT_PANEL = 'subagent';
 
-/** The subagent the panel shows. */
 export interface OpenSubagent { view: SessionView; id: string | null; file: string | null; title: string }
 export const openSubagent = signal<OpenSubagent | null>(null);
 
@@ -64,7 +57,6 @@ function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
   };
 }
 
-/** Model, effort and usage: turns, tokens, cost, time. */
 function usageText(s: SubagentSnapshot): string {
   const parts = [[s.model, s.thinking].filter(Boolean).join(':'), L(`ходов: ${s.turns}`, `${s.turns} turns`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
   if (s.usage.cost > 0) parts.push(`$${s.usage.cost.toFixed(s.usage.cost < 0.1 ? 4 : 2)}`);
@@ -76,7 +68,6 @@ function StatusIcon({ status }: { status: CardData['status'] }): VNode {
   return html`<${Status} st=${status === 'running' || status === 'pending' ? 'running' : status === 'idle' ? 'done' : status === 'error' ? 'error' : 'cancelled'} />`;
 }
 
-/** Card of a `subagent` tool call (`ui.items` `tool:subagent`). */
 export function SubagentCard({ it, s }: ItemProps): VNode {
   const t = it as ToolItem;
   const subs = svc('subagents');
@@ -114,7 +105,6 @@ function resultBody(text: string): string {
   return text.replace(/^<subagent_result[^>]*>\n?/, '').replace(/\n?<\/subagent_result>\s*$/, '');
 }
 
-/** A background subagent's result message (`ui.items` `custom:nc-subagent-result`). */
 export function SubagentResultView({ it, s }: ItemProps): VNode {
   const c = it as CustomItem;
   const [expanded, setExpanded] = useState(false);
@@ -134,7 +124,6 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
 /** Entries of the open subagent's file read so far, and where to continue. */
 interface Loaded { file: string; entries: SessionEntry[]; next: number }
 
-/** Right panel: the open subagent's transcript, its state, and a field to write to it. */
 export function SubagentPanel({ s }: ViewProps): VNode {
   const subs = svc('subagents');
   const o = openSubagent.value;

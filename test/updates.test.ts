@@ -1,7 +1,3 @@
-/**
- * Update check against a fake GitHub "latest release" answer: version comparison, the platform's
- * files from the release's list, and every failure reported as `network`.
- */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EXTERNAL_URLS, LATEST_RELEASE_PAGE } from '../src/shared/api.ts';
@@ -11,7 +7,6 @@ import { checkForUpdate, compareVersions, LATEST_RELEASE_URL } from '../src/main
 import { TARGETS } from '../scripts/package.mjs';
 import { RELEASE_EXTS, releaseFileName } from '../src/shared/release.ts';
 
-/** Every file scripts/package.mjs publishes for a version (its targets × `RELEASE_EXTS`). */
 const filesOf = (version: string) => TARGETS.flatMap((target) => {
   const [platform = '', arch = ''] = target.split('-');
   return (RELEASE_EXTS[platform] ?? []).map((ext) => releaseFileName(version, platform, arch, ext));

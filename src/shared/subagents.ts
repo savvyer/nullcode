@@ -14,11 +14,9 @@
 import { isRecord } from './guards.ts';
 import { isThinkingLevel, type ThinkingLevel } from './pi-types.ts';
 
-/** Environment variable with the maximum nesting depth (Settings → Agent); 0 turns subagents off. */
 export const SUBAGENT_DEPTH_ENV = 'NULLCODE_SUBAGENT_DEPTH';
 /** Settings range of the depth: 0 = off, 1 = subagents that cannot start their own. */
 export const MAX_SUBAGENT_DEPTH = 5;
-/** Default depth: subagents without nesting. */
 export const DEFAULT_SUBAGENT_DEPTH = 1;
 /** Subagents running at once in one pi process (all depths together). */
 export const MAX_RUNNING_SUBAGENTS = 10;
@@ -33,13 +31,11 @@ export const SUBAGENT_TOOLS: readonly string[] = [SUBAGENT_TOOL, SUBAGENT_SEND_T
 
 /** Custom message type of a background subagent's result, sent to the parent. */
 export const RESULT_MESSAGE = 'nc-subagent-result';
-/** Event channel of snapshots (src/shared/extension-rpc.ts). */
 export const SUBAGENT_CHANNEL = 'subagent';
 export const LIST_COMMAND = 'nc-subagents';
 export const STOP_COMMAND = 'nc-subagent-stop';
 export const SEND_COMMAND = 'nc-subagent-send';
 
-/** A subagent id: `sa-` and a short random part. */
 export const SUBAGENT_ID = /^sa-[a-z0-9]{1,32}$/;
 
 /**
@@ -48,7 +44,6 @@ export const SUBAGENT_ID = /^sa-[a-z0-9]{1,32}$/;
  */
 export type SubagentStatus = 'running' | 'idle' | 'error' | 'stopped';
 
-/** State of one subagent, as the extension reports it. */
 export interface SubagentSnapshot {
   id: string;
   /** The subagent that started this one, or null when the session itself did. */
@@ -75,21 +70,16 @@ export interface SubagentSnapshot {
   /** Start of the first run and end of the last one (ms since epoch). */
   startedAt: number;
   endedAt: number | null;
-  /** Error message of a failed run. */
   error: string | null;
 }
 
-/** Argument of the send command. */
 export interface SendRequest {
   id: string;
   message: string;
 }
 
-/** Reply of the list command. */
 export type ListReply = { ok: true; subagents: SubagentSnapshot[] } | SubagentErrorReply;
-/** Reply of the stop and send commands. */
 export type ActionReply = { ok: true; snapshot: SubagentSnapshot } | SubagentErrorReply;
-/** Failure reply. */
 export interface SubagentErrorReply {
   ok: false;
   /** `failed`: the subagent could not be opened or written to. */
@@ -102,9 +92,8 @@ const nullableString = (v: unknown): boolean => v === null || typeof v === 'stri
 const count = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /**
- * Checks a snapshot from an event. It comes from our extension in the pi process, but the
- * renderer shows its fields, so the shape is checked anyway.
- * @param v Parsed event payload.
+ * It comes from our extension in the pi process, but the renderer shows its fields, so the shape
+ * is checked anyway.
  */
 export function isSnapshot(v: unknown): v is SubagentSnapshot {
   if (!isRecord(v) || !isRecord(v['usage'])) return false;
@@ -118,11 +107,6 @@ export function isSnapshot(v: unknown): v is SubagentSnapshot {
     && nullableString(v['activity']) && count(v['startedAt']) && (v['endedAt'] === null || count(v['endedAt'])) && nullableString(v['error']);
 }
 
-/**
- * Reads the depth setting from the environment.
- * @param value `process.env[SUBAGENT_DEPTH_ENV]`.
- * @returns 0..MAX_SUBAGENT_DEPTH; the default when unset or malformed.
- */
 export function depthFromEnv(value: string | undefined): number {
   if (value === undefined || !/^\d+$/.test(value)) return DEFAULT_SUBAGENT_DEPTH;
   return Math.min(Number(value), MAX_SUBAGENT_DEPTH);

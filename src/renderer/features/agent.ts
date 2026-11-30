@@ -1,12 +1,4 @@
-/**
- * Core feature `agent-loop`: sending prompts (starting the session of the draft first), queueing
- * while the agent works (the main process queues a prompt as a follow-up while pi streams),
- * stopping (also with Esc), model and effort changes (also saved as defaults), extension dialog
- * answers, and the model / effort / context controls under the input.
- *
- * Waterfall hook `prompt/send` `{ view, text, attachments }`: features may rewrite the prompt or
- * short-circuit it before it reaches pi.
- */
+/** A prompt sent while the agent works is queued: the main process queues it as a follow-up while pi streams. */
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import { T } from '../i18n.ts';

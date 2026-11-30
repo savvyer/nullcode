@@ -1,11 +1,3 @@
-/**
- * Sidebar structure: sessions grouped by project, branches nested under their parent with the
- * indentation capped at two levels (deeper branches stay at level 2 and name their parent in a
- * meta line), collapse state with hidden-branch counts, auto-expansion along the active session's
- * path, collapsed groups that keep only the active session, and the breadcrumb chain of the title.
- */
-
-/** What the tree needs from a session summary. */
 export interface TreeSession {
   id: string;
   parentId: string | null;
@@ -31,7 +23,6 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
-/** A project group (or the folderless chats). */
 export interface TreeGroup {
   /** Project folder, or `chat` for folderless chats. */
   key: string;
@@ -41,15 +32,9 @@ export interface TreeGroup {
   nodes: TreeNode[];
 }
 
-/** Indentation stops at this depth. */
 export const MAX_INDENT = 2;
 
-/**
- * Chain from the root ancestor down to a session (unknown parents end the chain; cycles stop it).
- * @param id Session id.
- * @param byId Sessions by id.
- * @returns Sessions root first; empty when `id` is unknown.
- */
+/** Chain from the root ancestor down to a session (unknown parents end the chain; cycles stop it). */
 export function chainOf<S extends { id: string; parentId: string | null }>(id: string | null, byId: ReadonlyMap<string, S>): S[] {
   const out: S[] = [];
   const seen = new Set<string>();
@@ -61,12 +46,8 @@ export function chainOf<S extends { id: string; parentId: string | null }>(id: s
 }
 
 /**
- * Builds the sidebar groups.
- * @param sessions All sessions.
- * @param activeId Current session (its ancestors are expanded even if collapsed).
- * @param collapsed Ids the user collapsed.
- * @param collapsedGroups Group keys the user collapsed.
- * @returns Groups ordered by their latest activity; roots newest first, branches oldest first.
+ * The active session's ancestors are expanded even if collapsed. Groups are ordered by their
+ * latest activity; roots newest first, branches oldest first.
  */
 export function buildTree(sessions: TreeSession[], activeId: string | null, collapsed: ReadonlySet<string>, collapsedGroups: ReadonlySet<string> = new Set()): TreeGroup[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
@@ -140,9 +121,6 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
 /**
  * Breadcrumbs of a branch chain: the whole chain up to 4 entries, otherwise the root, an
  * ellipsis (null) and the last two.
- * @param chain Root-first chain.
- * @param expanded The user clicked the ellipsis.
- * @returns Entries with null for the ellipsis.
  */
 export function crumbs<S>(chain: S[], expanded: boolean): Array<S | null> {
   if (expanded || chain.length <= 4) return chain;

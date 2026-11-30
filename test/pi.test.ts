@@ -1,7 +1,3 @@
-/**
- * pi as nullcode runs it: installed without the AWS SDK, started in RPC mode with a
- * temporary agent dir, offline, and without an API key.
- */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir } from 'node:fs/promises';
@@ -17,7 +13,6 @@ const tmp = await tempDir('nullcode-pi-test-');
 
 type RpcRecord = { id?: string; type: string; command?: string; success?: boolean; error?: string; data?: Record<string, unknown> };
 
-/** Starts pi in RPC mode, sends the commands, and collects stdout records until every command has a response. */
 async function rpc(commands: Array<Record<string, unknown>>): Promise<RpcRecord[]> {
   const cwd = await mkdtemp(path.join(tmp, 'cwd-'));
   const env = buildPiEnv({ base: { PATH: process.env['PATH'] ?? '', HOME: tmp }, agentDir: path.join(tmp, 'agent'), sessionsDir: path.join(tmp, 'sessions'), worktreesDir: path.join(tmp, 'worktrees'), binDir: null, apiKeys: {}, platform: process.platform, subagentDepth: 0, web: false });
