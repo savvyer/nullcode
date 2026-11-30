@@ -8,13 +8,13 @@
  * - Every session has its own tabs. The agent works on its own tab (`agentTabId`); the user may
  *   look at another one meanwhile.
  * - A tool call is a request on the `browser` event channel of src/shared/extension-rpc.ts
- *   (`{id, tool, args}`); the main process answers with the extension command
+ *   (`{id, action, args}`); the main process answers with the extension command
  *   `/nc-browser-reply <nonce> <id> <encoded reply>`, which pi runs while the turn streams.
  */
 import { NONCE } from './extension-rpc.ts';
 import { isRecord } from './guards.ts';
 
-/** Environment variable that turns the browser tools on (`1`); set by the app from the Agent setting `browserTools`. */
+/** Environment variable that turns the `browser` tool on (`1`); set by the app from the Agent setting `browserTools`. */
 export const BROWSER_ENV = 'NULLCODE_BROWSER';
 export const BROWSER_CHANNEL = 'browser';
 /**
@@ -61,32 +61,13 @@ export function dialogScript(token: string): string {
 
 export const BROWSER_REPLY_COMMAND = 'nc-browser-reply';
 
-export const BROWSER_TOOLS = [
-  'browser_tabs',
-  'browser_navigate',
-  'browser_snapshot',
-  'browser_click',
-  'browser_hover',
-  'browser_type',
-  'browser_fill_form',
-  'browser_select',
-  'browser_press',
-  'browser_dialog',
-  'browser_wait',
-  'browser_screenshot',
-  'browser_console',
-  'browser_network',
-  'browser_evaluate',
-  'browser_emulate',
-  'browser_mock',
-  'browser_cookies',
-] as const;
-export type BrowserTool = (typeof BROWSER_TOOLS)[number];
+export const BROWSER_ACTIONS = ['tabs', 'navigate', 'snapshot', 'click', 'hover', 'type', 'fill_form', 'select', 'press', 'dialog', 'wait', 'screenshot', 'console', 'network', 'evaluate', 'emulate', 'mock', 'cookies'] as const;
+export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
 export interface BrowserRequest {
   /** Matches the reply (`NONCE` of src/shared/extension-rpc.ts). */
   id: string;
-  tool: BrowserTool;
+  action: BrowserAction;
   args: Record<string, unknown>;
   /** The model accepts images (screenshots are sent as images only then). */
   images: boolean;
@@ -99,7 +80,7 @@ export type BrowserReply =
 
 export function isBrowserRequest(value: unknown): value is BrowserRequest {
   return isRecord(value) && typeof value['id'] === 'string' && NONCE.test(value['id'])
-    && typeof value['tool'] === 'string' && (BROWSER_TOOLS as readonly string[]).includes(value['tool'])
+    && typeof value['action'] === 'string' && (BROWSER_ACTIONS as readonly string[]).includes(value['action'])
     && isRecord(value['args']) && typeof value['images'] === 'boolean';
 }
 

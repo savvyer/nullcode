@@ -37,7 +37,7 @@ const REF = /^e(\d{1,12})$/;
 
 export function parseRef(ref: string): number {
   const m = REF.exec(ref.trim());
-  if (!m) throw new Error(`"${ref}" is not a ref; take one from browser_snapshot (like e12)`);
+  if (!m) throw new Error(`"${ref}" is not a ref; take one from a snapshot (like e12)`);
   return Number(m[1]);
 }
 
@@ -97,6 +97,6 @@ export function formatSnapshot(nodes: readonly AxNode[]): string {
   };
   visit(root, 0, '', new Set());
   if (lines.length === 0) return '(empty page)';
-  if (cut) lines.push(`[snapshot cut at ${MAX_SNAPSHOT_CHARS} characters; use browser_evaluate or browser_screenshot for the rest]`);
+  if (cut) lines.push(`[snapshot cut at ${MAX_SNAPSHOT_CHARS} characters; use the evaluate or screenshot action for the rest]`);
   return lines.join('\n');
 }

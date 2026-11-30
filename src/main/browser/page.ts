@@ -1,5 +1,5 @@
 /**
- * One page of the built-in browser driven over CDP: what the `browser_*` tools do inside a tab.
+ * One page of the built-in browser driven over CDP: what the `browser` tool's actions do inside a tab.
  * It knows nothing about Electron: `Cdp` sends commands (`webContents.debugger` in the app) and
  * the owner passes every CDP event to `onEvent`.
  *
@@ -238,14 +238,14 @@ export class PageDriver {
       } finally {
         commit.cancel();
       }
-      if (done === false) throw new Error(`the page gave no picture in ${PICTURE_TIMEOUT_MS / 1000} s (it may be busy or loading); try again, or read it with browser_snapshot`);
+      if (done === false) throw new Error(`the page gave no picture in ${PICTURE_TIMEOUT_MS / 1000} s (it may be busy or loading); try again, or read it with the snapshot action`);
       if (done !== true) {
         if ('value' in done) return done.value;
         // What a capture sent while the navigation commits fails with; any other failure is the caller's.
         if (!/Not attached to an active page/.test(errorMessage(done.error))) throw done.error;
       }
     }
-    throw new Error('the page navigated while its picture was being taken; wait until it settles (browser_wait), then take it again');
+    throw new Error('the page navigated while its picture was being taken; wait until it settles (the wait action), then take it again');
   }
 
   #metrics(): Promise<LayoutMetrics> {
@@ -274,7 +274,7 @@ export class PageDriver {
     const [tree] = await Promise.all([
       this.#cdp.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree'),
       ...['Page.enable', 'Runtime.enable', 'DOM.enable', 'Log.enable'].map((m) => this.#cdp.send(m)),
-      // Bodies are kept for `browser_network`, which shows MAX_BODY_CHARS of one: bounded per tab.
+      // Bodies are kept for `network`, which shows MAX_BODY_CHARS of one: bounded per tab.
       this.#cdp.send('Network.enable', { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 5_000_000 }),
       this.#cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: dialogScript }),
       // Without it a page in a minimized or hidden window drops input events.
@@ -380,7 +380,7 @@ export class PageDriver {
     }
   }
 
-  /** Adds nullcode's own line to the tab's console (what the agent reads with `browser_console`). */
+  /** Adds nullcode's own line to the tab's console (what the agent reads with `console`). */
   note(text: string): void {
     this.#log('warning', `[nullcode] ${text}`);
   }
@@ -458,7 +458,7 @@ export class PageDriver {
     return formatSnapshot(nodes);
   }
 
-  /** `browser_console`: entries since the last call, or all kept. */
+  /** `console`: entries since the last call, or all kept. */
   console(all: boolean, level: 'all' | 'error' | 'warning'): string {
     const from = all ? 0 : this.#consoleRead;
     this.#consoleRead = this.#console.length;
@@ -466,7 +466,7 @@ export class PageDriver {
     return entries.map((e) => `[${e.level}] ${e.text}`).join('\n');
   }
 
-  /** `browser_network` without an id. */
+  /** `network` without an id. */
   network(filter: string, failed: boolean, all: boolean): string {
     const lines: string[] = [];
     for (const r of this.#requests.values()) {
@@ -480,10 +480,10 @@ export class PageDriver {
     return lines.join('\n');
   }
 
-  /** `browser_network` with an id: headers and body. */
+  /** `network` with an id: headers and body. */
   async request(id: string): Promise<string> {
     const r = [...this.#requests.values()].find((x) => x.id === id.replace(/^#/, ''));
-    if (!r) throw new Error(`no request #${id}; list them with browser_network`);
+    if (!r) throw new Error(`no request #${id}; list them with the network action`);
     const lines = [`${r.method} ${r.url}`, `status: ${r.failure ?? r.status ?? 'pending'}`, 'request headers:', ...Object.entries(r.requestHeaders).map(([k, v]) => `  ${k}: ${v}`), 'response headers:', ...Object.entries(r.responseHeaders).map(([k, v]) => `  ${k}: ${v}`)];
     if (r.finished && !r.failure) {
       try {
@@ -507,7 +507,7 @@ export class PageDriver {
   }
 
   #noDialog(): void {
-    if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog; answer it with browser_dialog first. Its message:${fromPage(this.#dialog.message)}`);
+    if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog; answer it with the dialog action first. Its message:${fromPage(this.#dialog.message)}`);
   }
 
   /** Runs an input command, returning early when it opens a dialog (it completes only after the dialog closes). */
@@ -526,7 +526,7 @@ export class PageDriver {
 
   /** After an action: waits for a navigation it started, and reports a dialog it opened. */
   async #settle(result: unknown): Promise<string> {
-    if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog; answer it with browser_dialog. Its message:${fromPage(this.#dialog?.message ?? '')}`;
+    if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog; answer it with the dialog action. Its message:${fromPage(this.#dialog?.message ?? '')}`;
     const load = this.#nextLoad(SETTLE_MS);
     if (await load.promise) {
       // Something loaded or navigated: give a full load its time.
@@ -546,7 +546,7 @@ export class PageDriver {
     } catch {
       objectId = undefined;
     }
-    if (!objectId) throw new Error(`element ${ref} is gone; take a new browser_snapshot`);
+    if (!objectId) throw new Error(`element ${ref} is gone; take a new snapshot`);
     if (scroll) await this.#cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
     return { backendNodeId, objectId };
   }
@@ -587,7 +587,7 @@ export class PageDriver {
     return { x, y, covered };
   }
 
-  /** `browser_click` and `browser_hover`. */
+  /** `click` and `hover`. */
   async click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<string> {
     const { note, result } = await this.#click(ref, options);
     return [note, await this.#settle(result)].filter(Boolean).join('\n');
@@ -647,7 +647,7 @@ export class PageDriver {
   }
 
   /**
-   * `browser_fill_form`. One `#settle` after the last field, not one per field (each idles
+   * `fill_form`. One `#settle` after the last field, not one per field (each idles
    * `SETTLE_MS` without a load). A dialog stops the loop at once; a field that navigated away makes
    * the next one fail with "element is gone".
    */
@@ -718,7 +718,7 @@ export class PageDriver {
     return answered;
   }
 
-  /** `browser_dialog`, and the panel's answer. */
+  /** `dialog`, and the panel's answer. */
   async answerDialog(accept: boolean, text?: string): Promise<string> {
     const d = this.#dialog;
     if (!d || !this.#answer) throw new Error('no dialog is open');

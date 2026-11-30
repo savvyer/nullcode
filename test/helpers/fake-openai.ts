@@ -64,39 +64,40 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <script>fetch('/api/data')</script>
 </body></html>`;
 
-export function browserStep(origin: string, results: string[]): { tool: string; args: Record<string, unknown> } | { text: string } {
+export function browserStep(origin: string, results: string[]): { call: Record<string, unknown> } | { text: string } {
   const snap = results[1] ?? '';
   const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const ask = /button "Ask" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const agree = /checkbox "Agree"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
-  const steps: Array<{ tool: string; args: Record<string, unknown>; expect: RegExp }> = [
-    { tool: 'browser_navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
-    { tool: 'browser_snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
-    { tool: 'browser_click', args: { ref: button }, expect: /^Clicked e\d+\./ },
-    { tool: 'browser_type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
-    { tool: 'browser_evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
-    { tool: 'browser_fill_form', args: { fields: [{ ref: input, value: 'filled' }, { ref: agree, value: 'true' }] }, expect: /^Filled 2 fields\./ },
-    { tool: 'browser_evaluate', args: { expression: 'document.querySelector("input").value + "|" + document.querySelector("[type=checkbox]").checked' }, expect: /"filled\|true"/ },
-    { tool: 'browser_console', args: {}, expect: /\[error\] e2e-console-mark/ },
-    { tool: 'browser_click', args: { ref: ask }, expect: /opened a confirm dialog; answer it with browser_dialog\. Its message:\nUntrusted content[\s\S]*\nProceed\?\n/ },
-    { tool: 'browser_snapshot', args: {}, expect: /shows a confirm dialog[\s\S]*browser_dialog/ },
-    { tool: 'browser_dialog', args: { accept: true }, expect: /^Accepted the confirm\./ },
-    { tool: 'browser_evaluate', args: { expression: 'document.title' }, expect: /"answer:true"/ },
-    { tool: 'browser_mock', args: { action: 'add', pattern: '*/api/data*', status: 503, body: '{"mocked":true}' }, expect: /\/api\/data\* → answer 503/ },
-    { tool: 'browser_evaluate', args: { expression: 'fetch("/api/data").then(async (r) => r.status + " " + await r.text())' }, expect: /503 \{\\"mocked\\":true\}/ },
-    { tool: 'browser_network', args: { filter: '/api/data' }, expect: /GET http:\/\/127\.0\.0\.1:\d+\/api\/data → 503/ },
-    { tool: 'browser_emulate', args: { device: 'iphone-15', colorScheme: 'dark' }, expect: /Emulating iPhone 15 393×852; color scheme dark/ },
-    { tool: 'browser_evaluate', args: { expression: 'innerWidth + "x" + matchMedia("(prefers-color-scheme: dark)").matches' }, expect: /"393xtrue"/ },
-    { tool: 'browser_screenshot', args: {}, expect: /^Screenshot of the viewport at http/ },
-    { tool: 'browser_network', args: { all: true }, expect: /^(?![\s\S]*nullcode-dialog)[\s\S]*\/page/ },
-    { tool: 'browser_navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
-    { tool: 'browser_evaluate', args: { expression: 'String(confirm("Strict?"))' }, expect: /"false"/ },
-    { tool: 'browser_console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
+  const steps: Array<{ action: string; args: Record<string, unknown>; expect: RegExp; flat?: true }> = [
+    { action: 'navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
+    { action: 'snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
+    { action: 'click', args: { ref: button }, expect: /^Clicked e\d+\./ },
+    // Arguments next to `action`, as models often send them: the extension moves them into `args`.
+    { action: 'type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/, flat: true },
+    { action: 'evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
+    { action: 'fill_form', args: { fields: [{ ref: input, value: 'filled' }, { ref: agree, value: 'true' }] }, expect: /^Filled 2 fields\./ },
+    { action: 'evaluate', args: { expression: 'document.querySelector("input").value + "|" + document.querySelector("[type=checkbox]").checked' }, expect: /"filled\|true"/ },
+    { action: 'console', args: {}, expect: /\[error\] e2e-console-mark/ },
+    { action: 'click', args: { ref: ask }, expect: /opened a confirm dialog; answer it with the dialog action\. Its message:\nUntrusted content[\s\S]*\nProceed\?\n/ },
+    { action: 'snapshot', args: {}, expect: /shows a confirm dialog; answer it with the dialog action first[\s\S]*Usage: snapshot$/ },
+    { action: 'dialog', args: { accept: true }, expect: /^Accepted the confirm\./ },
+    { action: 'evaluate', args: { expression: 'document.title' }, expect: /"answer:true"/ },
+    { action: 'mock', args: { action: 'add', pattern: '*/api/data*', status: 503, body: '{"mocked":true}' }, expect: /\/api\/data\* → answer 503/ },
+    { action: 'evaluate', args: { expression: 'fetch("/api/data").then(async (r) => r.status + " " + await r.text())' }, expect: /503 \{\\"mocked\\":true\}/ },
+    { action: 'network', args: { filter: '/api/data' }, expect: /GET http:\/\/127\.0\.0\.1:\d+\/api\/data → 503/ },
+    { action: 'emulate', args: { device: 'iphone-15', colorScheme: 'dark' }, expect: /Emulating iPhone 15 393×852; color scheme dark/ },
+    { action: 'evaluate', args: { expression: 'innerWidth + "x" + matchMedia("(prefers-color-scheme: dark)").matches' }, expect: /"393xtrue"/ },
+    { action: 'screenshot', args: {}, expect: /^Screenshot of the viewport at http/ },
+    { action: 'network', args: { all: true }, expect: /^(?![\s\S]*nullcode-dialog)[\s\S]*\/page/ },
+    { action: 'navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
+    { action: 'evaluate', args: { expression: 'String(confirm("Strict?"))' }, expect: /"false"/ },
+    { action: 'console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
   const step = steps[results.length];
-  if (step) return { tool: step.tool, args: step.args };
-  const failed = steps.flatMap((s, i) => (s.expect.test(results[i] ?? '') ? [] : [`${s.tool}#${i}: ${JSON.stringify((results[i] ?? '').slice(0, 300))}`]));
+  if (step) return { call: step.flat ? { action: step.action, ...step.args } : { action: step.action, args: step.args } };
+  const failed = steps.flatMap((s, i) => (s.expect.test(results[i] ?? '') ? [] : [`${s.action}#${i}: ${JSON.stringify((results[i] ?? '').slice(0, 300))}`]));
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
@@ -105,6 +106,8 @@ export interface ScriptRequest {
   messages: ChatMessage[];
   /** Names of the tools offered to the model. */
   tools: string[];
+  /** The tools as declared to the model. */
+  declarations: Array<{ function: { name: string } }>;
   authorization: string | undefined;
 }
 
@@ -165,7 +168,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       res.write(chunk({}, 'stop'));
     } else if (script) {
       await script(
-        { model: body.model, messages: body.messages, tools: (body.tools ?? []).map((t) => t.function.name), authorization: req.headers.authorization },
+        { model: body.model, messages: body.messages, tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization },
         {
           text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
           call: (name, args) => { res.write(toolCall(`call_${name}_${requests.length}`, name, args)); res.write(chunk({}, 'tool_calls')); },
@@ -186,9 +189,9 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       res.write(chunk({ role: 'assistant', content: missing.length || !images ? `ELEMENT_MISSING ${JSON.stringify(missing)} images=${images}` : 'ELEMENT_SEEN' }));
       res.write(chunk({}, 'stop'));
     } else if (browser) {
-      if ('tool' in browser) res.write(toolCall(`call_${browser.tool}_${toolResults}`, browser.tool, browser.args));
+      if ('call' in browser) res.write(toolCall(`call_browser_${toolResults}`, 'browser', browser.call));
       else res.write(chunk({ role: 'assistant', content: browser.text }));
-      res.write(chunk({}, 'tool' in browser ? 'tool_calls' : 'stop'));
+      res.write(chunk({}, 'call' in browser ? 'tool_calls' : 'stop'));
     } else if (demo) {
       for (const part of words(demo.thinking ?? '')) res.write(chunk({ role: 'assistant', reasoning_content: part }));
       for (const part of words(demo.text ?? '')) res.write(chunk({ role: 'assistant', content: part }));
