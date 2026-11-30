@@ -23,6 +23,7 @@ import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPatte
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
+import { wrapUntrusted } from '../../shared/web.ts';
 import { planPicture, quadsBox } from './picture.ts';
 import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.ts';
 
@@ -149,6 +150,12 @@ const ELEMENT_INFO = `function () {
   if (from + 15 < kids.length) siblings.push('… ' + (kids.length - from - 15) + ' after');
   return { label, selector: parts.join(' > '), text: text.length > 500 ? text.slice(0, 500) + '…' : text, html: html.length > 4000 ? html.slice(0, 4000) + '…' : html, siblings, styles, components, source };
 }`;
+
+/**
+ * Page text inside the driver's own messages and errors: the model gets it wrapped as untrusted
+ * (the extension wraps only a reply's `page`).
+ */
+const fromPage = (text: string): string => `\n${wrapUntrusted(text)}\n`;
 
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}… [${s.length - max} more characters]` : s);
 
@@ -458,7 +465,7 @@ export class PageDriver {
     this.#noDialog();
     const r = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: LOAD_TIMEOUT_MS }));
     if (r === 'dialog') return this.#settle(r);
-    if (r.exceptionDetails) throw new Error(`the expression threw: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error'}`);
+    if (r.exceptionDetails) throw new Error(`the expression threw:${fromPage(clip(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error', MAX_EVAL_CHARS))}`);
     const v = r.result;
     const text = v.type === 'undefined' ? 'undefined' : v.unserializableValue ?? (v.value !== undefined ? JSON.stringify(v.value, null, 2) : (v.description ?? v.type ?? ''));
     return clip(text, MAX_EVAL_CHARS);
@@ -468,7 +475,7 @@ export class PageDriver {
 
   /** Throws while a dialog blocks the page. */
   #noDialog(): void {
-    if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog: ${JSON.stringify(this.#dialog.message)}; answer it with browser_dialog first`);
+    if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog; answer it with browser_dialog first. Its message:${fromPage(this.#dialog.message)}`);
   }
 
   /** Runs an input command, returning early when it opens a dialog (it completes only after the dialog closes). */
@@ -487,7 +494,7 @@ export class PageDriver {
 
   /** After an action: waits for a navigation it started, and reports a dialog it opened. */
   async #settle(result: unknown): Promise<string> {
-    if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog: ${JSON.stringify(this.#dialog?.message ?? '')}. Answer it with browser_dialog.`;
+    if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog; answer it with browser_dialog. Its message:${fromPage(this.#dialog?.message ?? '')}`;
     const load = this.#nextLoad(SETTLE_MS);
     if (await load.promise) {
       // Something loaded or navigated: give a full load its time.
@@ -516,7 +523,7 @@ export class PageDriver {
   /** Calls a function on an element (`this`) and returns its value. */
   async #call<T>(objectId: string, fn: string, args: unknown[] = []): Promise<T> {
     const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error');
+    if (r.exceptionDetails) throw new Error(`the page reported:${fromPage(clip(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error', MAX_ENTRY_CHARS))}`);
     return r.result.value as T;
   }
 
@@ -575,7 +582,7 @@ export class PageDriver {
         }
       })());
     }
-    const note = covered ? `Note: ${covered} covers the center of ${ref}, so it got the ${options.hoverOnly ? 'hover' : 'click'}.` : '';
+    const note = covered ? `Note: another element covers the center of ${ref}, so it got the ${options.hoverOnly ? 'hover' : 'click'}. The page describes it as:${fromPage(clip(covered, 500))}` : '';
     return [note, await this.#settle(result)].filter(Boolean).join('\n');
   }
 
@@ -675,7 +682,7 @@ export class PageDriver {
     this.#dialog = null;
     this.#answer = null;
     this.onChange();
-    return `${accept ? 'Accepted' : 'Dismissed'} the ${d.type} ${JSON.stringify(d.message)}.`;
+    return `${accept ? 'Accepted' : 'Dismissed'} the ${d.type}.`;
   }
 
   /** Lets a waiting page go on (the tab closes). */
@@ -780,7 +787,8 @@ export class PageDriver {
     if (rule.delayMs) await delay(rule.delayMs);
     if (rule.abort) return void (await this.#cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }));
     if (!rule.status) return void (await this.#cdp.send('Fetch.continueRequest', { requestId }));
-    const responseHeaders = [{ name: 'content-type', value: rule.contentType }, ...Object.entries(rule.headers).map(([name, value]) => ({ name, value }))];
+    const own = Object.entries(rule.headers).map(([name, value]) => ({ name, value }));
+    const responseHeaders = own.some((h) => h.name.toLowerCase() === 'content-type') ? own : [{ name: 'content-type', value: rule.contentType }, ...own];
     await this.#cdp.send('Fetch.fulfillRequest', { requestId, responseCode: rule.status, responseHeaders, body: Buffer.from(rule.body).toString('base64') });
   }
 

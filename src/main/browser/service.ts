@@ -207,16 +207,17 @@ export class BrowserService extends Emitter<BrowserEvents> {
       wc.debugger.attach('1.3');
       wc.debugger.on('message', (_event, method, params) => page.onEvent(method, params as Record<string, unknown>));
       await page.setup(dialogScript(tab.dialogToken));
-      await this.#apply(sessionId, tab);
+      await this.#apply(owner() ?? sessionId, tab);
     })();
     try {
       await tab.ready;
     } catch (error) {
-      this.#remove(sessionId, id);
+      // The session may have a new id by now (`renameSession`).
+      this.#remove(owner() ?? sessionId, id);
       throw error;
     }
     if (url) void page.navigate(url).catch(() => {});
-    this.#emit(sessionId);
+    emit();
     return tab;
   }
 

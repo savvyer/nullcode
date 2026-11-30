@@ -243,8 +243,12 @@ export function createBrowser(enabled: boolean) {
         } catch {
           reply = undefined;
         }
-        // A reply to a call that was aborted or timed out finds no waiter; that is fine.
-        if (isBrowserReply(reply)) pending.get(id)?.(reply);
+        // A reply to a call that was aborted or timed out finds no waiter; its picture is dropped.
+        if (isBrowserReply(reply)) {
+          const waiter = pending.get(id);
+          if (waiter) waiter(reply);
+          else if (reply.ok && reply.image) await rm(reply.image.file, { force: true });
+        }
         ctx.ui.notify(replyMessage(nonce, { ok: isBrowserReply(reply) }), 'info');
       },
     });
