@@ -35,6 +35,9 @@ const VALUED = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slide
 /** The ref of a backend DOM node id. */
 export const refOf = (backendNodeId: number): string => `e${backendNodeId}`;
 
+/** Whether text is a ref (`e12`). */
+export const isRef = (text: string): boolean => /^e\d{1,12}$/.test(text.trim());
+
 /**
  * The backend DOM node id of a ref.
  * @returns The id; throws for text that is no ref.

@@ -14,9 +14,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
-import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isOpenableUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
-import { ELEMENT_PICTURE, escapeAttr } from '../../shared/attachment-blocks.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
+import { elementBlock } from '../../shared/attachment-blocks.ts';
 import { Emitter } from '../../shared/emitter.ts';
+import { isRecord } from '../../shared/guards.ts';
 import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import type { ImageContent } from '../../shared/pi-types.ts';
 import { wrapUntrusted } from '../../shared/web.ts';
@@ -36,9 +37,12 @@ export function isBrowserContents(contents: WebContents): boolean {
 }
 
 interface Tab extends ToolTab {
+  /** Names the tab in its dialog requests (`DIALOG_SCHEME`). */
+  dialogToken: string;
   view: WebContentsView;
   wc: WebContents;
-  attached: boolean;
+  /** The window the view is in; null while it is not shown. */
+  host: BrowserWindow | null;
   /** The last emulation applied, as a key, so a resize does not resend it. */
   applied: string;
   ready: Promise<void>;
@@ -54,7 +58,6 @@ interface SessionTabs {
 
 interface Picked {
   sessionId: string;
-  label: string;
   url: string;
   info: ElementInfo;
   image: Buffer | null;
@@ -94,6 +97,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.on('will-download', (event) => event.preventDefault());
+    // A token is accepted only from its own tab: another tab that learned it cannot ask there.
+    ses.webRequest.onBeforeRequest({ urls: [`${DIALOG_SCHEME}://*/*`] }, (details, callback) => {
+      const tab = this.#dialogTab(details.url);
+      callback({ cancel: !tab || tab.wc.isDestroyed() || tab.wc.id !== details.webContentsId });
+    });
+    ses.protocol.handle(DIALOG_SCHEME, (request) => this.#onDialog(request));
     this.#ses = ses;
     return ses;
   }
@@ -134,13 +143,15 @@ export class BrowserService extends Emitter<BrowserEvents> {
         spellcheck: false,
         // A tab the agent works on is often not shown.
         backgroundThrottling: false,
+        // Electron's system dialogs: the page's own are replaced (`dialogScript`).
+        disableDialogs: true,
       },
     });
     const wc = view.webContents;
     const id = `tab${++this.#tabSeq}`;
     const page = new PageDriver({ send: (method, params) => wc.debugger.sendCommand(method, params) as Promise<never> });
     const tab: Tab = {
-      id, view, wc, page, attached: false, applied: '', emulation: { ...DEFAULT_EMULATION },
+      id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', emulation: { ...DEFAULT_EMULATION },
       url: () => (wc.isDestroyed() ? '' : wc.getURL()),
       title: () => (wc.isDestroyed() ? '' : wc.getTitle()),
       ready: Promise.resolve(),
@@ -182,7 +193,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
       await wc.loadURL('about:blank');
       wc.debugger.attach('1.3');
       wc.debugger.on('message', (_event, method, params) => page.onEvent(method, params as Record<string, unknown>));
-      await page.setup();
+      await page.setup(dialogScript(tab.dialogToken));
       await this.#apply(sessionId, tab);
     })();
     try {
@@ -201,6 +212,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const tab = s?.tabs.find((t) => t.id === tabId);
     if (!s || !tab) return;
     this.#detach(tab);
+    tab.page.dismissDialog();
     if (!tab.wc.isDestroyed()) tab.wc.close();
     const at = s.tabs.indexOf(tab);
     s.tabs.splice(at, 1);
@@ -221,13 +233,54 @@ export class BrowserService extends Emitter<BrowserEvents> {
     this.#emit(sessionId);
   }
 
+  /** The tab a dialog URL names, if any. */
+  #dialogTab(url: string): Tab | undefined {
+    let path = '';
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      return undefined;
+    }
+    const token = /^\/([0-9a-f]{32})(\/dismissed)?$/.exec(path)?.[1];
+    if (!token) return undefined;
+    for (const s of this.#sessions.values()) {
+      const tab = s.tabs.find((t) => t.dialogToken === token);
+      if (tab) return tab;
+    }
+    return undefined;
+  }
+
+  /** A page's `alert`, `confirm` or `prompt`: held until answered (`DIALOG_SCHEME`). */
+  async #onDialog(request: Request): Promise<Response> {
+    // The asking frame's origin may differ from the tab's (an iframe): the answer is only for it.
+    const origin = request.headers.get('origin') ?? '';
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'access-control-allow-origin': origin && origin !== 'null' ? origin : '*' } });
+    const tab = this.#dialogTab(request.url);
+    const dismissed = request.url.endsWith('/dismissed');
+    let body: unknown = null;
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      body = null;
+    }
+    const b = isRecord(body) ? body : {};
+    const type = b['type'] === 'confirm' || b['type'] === 'prompt' ? b['type'] : 'alert';
+    if (!tab || request.method !== 'POST') return json({ accept: false, text: '' });
+    const text = (v: unknown) => String(v ?? '').slice(0, MAX_DIALOG_MESSAGE);
+    if (dismissed) {
+      tab.page.note(`the page's ${type} ${JSON.stringify(text(b['message']).slice(0, 500))} was dismissed at once: its Permissions-Policy forbids synchronous requests, which nullcode's page dialogs wait with`);
+      return json({ ok: true });
+    }
+    return json(await tab.page.openDialog({ type, origin: origin === 'null' ? '' : origin.slice(0, 300), message: text(b['message']), defaultPrompt: text(b['defaultPrompt']) }));
+  }
+
   // ---- views ----
 
   #detach(tab: Tab): void {
-    if (!tab.attached) return;
-    tab.attached = false;
-    const win = this.#window();
-    if (win && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
+    const host = tab.host;
+    if (!host) return;
+    tab.host = null;
+    if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
   }
 
   /** Puts the shown tab over the panel and takes every other view out of the window. */
@@ -237,7 +290,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const visible = shown && s?.active ? s.tabs.find((t) => t.id === s.active) : undefined;
     for (const [sessionId, st] of this.#sessions) {
       for (const tab of st.tabs) {
-        if (tab !== visible) {
+        // A tab leaving the panel keeps the viewport it had there; hidden tabs are not touched again.
+        if (tab !== visible && tab.host) {
           this.#detach(tab);
           void this.#apply(sessionId, tab).catch(() => {});
         }
@@ -249,9 +303,11 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const vp = emulatedViewport(visible.emulation);
     const bounds = vp ? fitDevice(shown.area, vp) : shown.area;
     visible.view.setBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.max(1, Math.round(bounds.width)), height: Math.max(1, Math.round(bounds.height)) });
-    if (!visible.attached) {
+    // A window closed and opened again (macOS) is another window: the view moves there.
+    if (visible.host !== win) {
+      this.#detach(visible);
       win.contentView.addChildView(visible.view);
-      visible.attached = true;
+      visible.host = win;
     }
     void this.#apply(shown.sessionId, visible).catch(() => {});
   }
@@ -259,7 +315,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   /** Sends a tab's emulation and viewport over CDP when they changed. */
   async #apply(sessionId: string, tab: Tab): Promise<void> {
     if (tab.wc.isDestroyed()) return;
-    const shown = this.#shown?.sessionId === sessionId && tab.attached ? this.#shown.area : null;
+    const shown = this.#shown?.sessionId === sessionId && tab.host ? this.#shown.area : null;
     const fill = shown ? { width: shown.width, height: shown.height } : this.#fill;
     const vp = emulatedViewport(tab.emulation);
     const scale = vp && shown ? fitDevice(shown, vp).scale : 1;
@@ -280,8 +336,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
    * @param area Page area in window coordinates; null hides every view.
    */
   setView(sessionId: string | null, area: Rect | null): void {
-    this.#shown = sessionId && area && area.width > 0 && area.height > 0 ? { sessionId, area } : null;
-    if (this.#shown) this.#fill = { width: area!.width, height: area!.height };
+    // The renderer measures CSS pixels; views are placed in window points, which differ by its zoom.
+    const win = this.#window();
+    const zoom = win && !win.isDestroyed() ? win.webContents.getZoomFactor() : 1;
+    const points = area && { x: Math.round(area.x * zoom), y: Math.round(area.y * zoom), width: Math.round(area.width * zoom), height: Math.round(area.height * zoom) };
+    this.#shown = sessionId && points && points.width > 0 && points.height > 0 ? { sessionId, area: points } : null;
+    if (this.#shown) this.#fill = { width: this.#shown.area.width, height: this.#shown.area.height };
     this.#layout();
   }
 
@@ -289,7 +349,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
 
   state(sessionId: string): BrowserState {
     const s = this.#sessions.get(sessionId);
-    if (!s) return { tabs: [], activeTabId: null, agentTabId: null, agentBusy: false, emulation: { ...DEFAULT_EMULATION }, mocks: [], dialog: null, picking: false };
+    if (!s) return { ...EMPTY_BROWSER_STATE, emulation: { ...DEFAULT_EMULATION } };
     const active = s.tabs.find((t) => t.id === s.active);
     return {
       tabs: s.tabs.map((t) => ({
@@ -397,7 +457,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   async #setEmulation(sessionId: string, tab: Tab, e: Emulation): Promise<void> {
     tab.emulation = e;
     await tab.ready;
-    if (tab.attached) this.#layout();
+    if (tab.host) this.#layout();
     await this.#apply(sessionId, tab);
     this.#emit(sessionId);
   }
@@ -434,7 +494,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const tab = this.#tab(sessionId, tabId);
     if (target === 'stop') tab.wc.stop();
     else {
-      const go = target === 'back' || target === 'forward' || target === 'reload' ? target : this.#address(target);
+      const go = isHistoryTarget(target) ? target : this.#address(target);
       // The panel does not wait for the load; the tab state follows it.
       void tab.ready.then(() => tab.page.navigate(go)).catch(() => {});
     }
@@ -450,7 +510,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   async pick(sessionId: string, on: boolean): Promise<BrowserState> {
     const s = this.#of(sessionId);
     const active = s.tabs.find((t) => t.id === s.active);
-    for (const tab of s.tabs) if (tab !== active || !on) await tab.page.setPicking(false).catch(() => {});
+    await Promise.all(s.tabs.filter((tab) => tab !== active || !on).map((tab) => tab.page.setPicking(false).catch(() => {})));
     if (on && !active) throw new AppFailure('invalid-argument', 'open a page first');
     if (on && active) {
       await active.ready;
@@ -487,9 +547,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
 
   /** Deletes cookies, cache and storage of every tab, and reloads the open pages. */
   async clearData(): Promise<void> {
-    await this.#session.clearStorageData();
-    await this.#session.clearCache();
-    await this.#session.clearAuthCache();
+    await Promise.all([this.#session.clearStorageData(), this.#session.clearCache(), this.#session.clearAuthCache()]);
     for (const s of this.#sessions.values()) for (const tab of s.tabs) if (!tab.wc.isDestroyed() && tab.url() !== 'about:blank') tab.wc.reload();
   }
 
@@ -498,9 +556,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
   async #onPick(sessionId: string, tab: Tab, backendNodeId: number): Promise<void> {
     const { info, image } = await tab.page.pickInfo(backendNodeId);
     const token = randomUUID();
-    this.#picked.set(token, { sessionId, label: info.label, url: tab.url(), info, image });
+    const url = tab.url();
+    this.#picked.set(token, { sessionId, url, info, image });
     while (this.#picked.size > MAX_PICKED) this.#picked.delete(this.#picked.keys().next().value!);
-    this.emit('picked', { sessionId, element: { token, label: info.label, url: tab.url(), components: info.components } });
+    this.emit('picked', { sessionId, element: { token, label: info.label, url, components: info.components } });
   }
 
   discardElement(token: string): void {
@@ -523,11 +582,13 @@ export class BrowserService extends Emitter<BrowserEvents> {
       `styles: ${Object.entries(i.styles).map(([k, v]) => `${k}: ${v}`).join('; ')}`,
       'html:',
       i.html,
-    ].filter(Boolean).join('\n');
+    ].filter(Boolean).join('\n')
+      // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
+      .replace(/<\/element/gi, '<\\/element');
     const note = comment.trim() ? `The user's note: ${comment.trim()}\n` : '';
-    const body = `${note}An element the user picked in the built-in browser${p.image ? ` ${ELEMENT_PICTURE}` : ''}.\n${wrapUntrusted(page)}`;
+    const body = `${note}An element the user picked in the built-in browser${p.image ? '; its picture is attached' : ''}.\n${wrapUntrusted(page)}`;
     return {
-      block: `<element name="${escapeAttr(p.label)}" url="${escapeAttr(p.url)}">\n${body}\n</element>\n`,
+      block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,
     };
   }

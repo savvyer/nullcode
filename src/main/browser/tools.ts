@@ -4,7 +4,9 @@
  * has no `electron` import. Arguments come from the model and are checked here again: calls from
  * codemode scripts may not have passed pi's schema check.
  */
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, isOpenableUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
+import { isRecord } from '../../shared/guards.ts';
+import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, isHistoryTarget, isOpenableUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserTool, type Emulation, type MockRule } from '../../shared/browser.ts';
 import type { PageDriver } from './page.ts';
 
 /** A tab as the tools see it. */
@@ -38,37 +40,22 @@ export interface ToolHost {
 
 type Args = Record<string, unknown>;
 
-function str(args: Args, key: string, options: { required?: boolean; max?: number } = {}): string | undefined {
+/** An argument checked with a validate.ts check; null counts as absent (models send it for omitted fields). */
+function arg<T>(args: Args, key: string, check: Check<T>): T | undefined {
   const v = args[key];
-  if (v === undefined || v === null) {
-    if (options.required) throw new Error(`${key} is required`);
-    return undefined;
-  }
-  if (typeof v !== 'string') throw new Error(`${key} must be a string`);
-  if (options.max !== undefined && v.length > options.max) throw new Error(`${key} is longer than ${options.max} characters`);
+  return v === undefined || v === null ? undefined : check(v, key);
+}
+
+function str(args: Args, key: string, options: { required?: boolean; max: number }): string | undefined {
+  const v = arg(args, key, strCheck({ max: options.max }));
+  if (v === undefined && options.required) throw new Error(`${key} is required`);
   return v;
 }
 
-function bool(args: Args, key: string): boolean {
-  const v = args[key];
-  if (v === undefined || v === null) return false;
-  if (typeof v !== 'boolean') throw new Error(`${key} must be true or false`);
-  return v;
-}
-
-function num(args: Args, key: string, min: number, max: number): number | undefined {
-  const v = args[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) throw new Error(`${key} must be a number in ${min}..${max}`);
-  return v;
-}
-
-function oneOf<T extends string>(args: Args, key: string, values: readonly T[]): T | undefined {
-  const v = args[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== 'string' || !(values as readonly string[]).includes(v)) throw new Error(`${key} must be one of ${values.join(', ')}`);
-  return v as T;
-}
+const bool = (args: Args, key: string): boolean => arg(args, key, boolCheck) ?? false;
+const num = (args: Args, key: string, min: number, max: number): number | undefined => arg(args, key, numCheck(min, max));
+const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]): T | undefined => arg(args, key, oneOfCheck(values));
+const refCheck = strCheck({ min: 1, max: 32 });
 
 /** Checks a URL the agent wants opened. */
 export function agentUrl(raw: string): string {
@@ -94,11 +81,7 @@ export function emulationPatch(current: Emulation, args: Args): Emulation {
   if (args['landscape'] !== undefined) next.landscape = bool(args, 'landscape');
   next.colorScheme = oneOf(args, 'colorScheme', COLOR_SCHEMES) ?? next.colorScheme;
   next.network = oneOf(args, 'network', NETWORKS) ?? next.network;
-  const cpu = args['cpu'];
-  if (cpu !== undefined) {
-    if (!(CPU_RATES as readonly unknown[]).includes(cpu)) throw new Error(`cpu must be one of ${CPU_RATES.join(', ')}`);
-    next.cpu = cpu as Emulation['cpu'];
-  }
+  next.cpu = (arg(args, 'cpu', intOf(CPU_RATES)) as Emulation['cpu'] | undefined) ?? next.cpu;
   return next;
 }
 
@@ -120,8 +103,8 @@ export function mockRule(args: Args): MockRule {
   if (!abort && !status && !delayMs) throw new Error('give status or body, abort, or delayMs');
   const raw = args['headers'];
   const headers: Record<string, string> = {};
-  if (raw !== undefined) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('headers must be an object of strings');
+  if (raw !== undefined && raw !== null) {
+    if (!isRecord(raw)) throw new Error('headers must be an object of strings');
     for (const [k, v] of Object.entries(raw)) {
       if (typeof v !== 'string' || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$/.test(k)) throw new Error(`header ${k} must be a valid name with a string value`);
       headers[k] = v;
@@ -179,8 +162,8 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
     }
     case 'browser_navigate': {
       const raw = str(args, 'url', { required: true, max: 4096 })!.trim();
-      const target = raw === 'back' || raw === 'forward' || raw === 'reload' ? raw : agentUrl(raw);
-      const tab = await host.agentTab(target !== 'back' && target !== 'forward' && target !== 'reload');
+      const target = isHistoryTarget(raw) ? raw : agentUrl(raw);
+      const tab = await host.agentTab(!isHistoryTarget(target));
       const note = await tab.page.navigate(target);
       const status = tab.page.documentStatus();
       return ok([`Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
@@ -206,20 +189,16 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
     }
     case 'browser_fill_form': {
       const tab = await host.agentTab(false);
-      const fields = args['fields'];
-      if (!Array.isArray(fields) || !fields.length || fields.length > 50) throw new Error('fields must be a list of 1..50 {ref, value}');
-      const list = fields.map((f, i) => {
-        if (!f || typeof f !== 'object') throw new Error(`fields[${i}] must be {ref, value}`);
-        return { ref: str(f as Args, 'ref', { required: true, max: 32 })!, value: str(f as Args, 'value', { required: true, max: 100_000 })! };
-      });
+      const list = arg(args, 'fields', arrayOf(obj({ ref: refCheck, value: strCheck({ max: 100_000 }) }), 50)) ?? [];
+      if (!list.length) throw new Error('fields must list at least one {ref, value}');
       const note = await tab.page.fill(list);
       return withSnapshot(tab, args, note, `Filled ${list.length} field${list.length > 1 ? 's' : ''}.`);
     }
     case 'browser_select': {
       const tab = await host.agentTab(false);
-      const values = args['values'];
-      if (!Array.isArray(values) || !values.length || values.length > 50 || !values.every((v) => typeof v === 'string')) throw new Error('values must be a list of strings');
-      const note = await tab.page.select(str(args, 'ref', { required: true, max: 32 })!, values as string[]);
+      const values = arg(args, 'values', arrayOf(strCheck({ max: 1000 }), 50)) ?? [];
+      if (!values.length) throw new Error('values must list at least one option');
+      const note = await tab.page.select(str(args, 'ref', { required: true, max: 32 })!, values);
       return withSnapshot(tab, args, '', note);
     }
     case 'browser_press': {
@@ -264,8 +243,8 @@ export async function runTool(host: ToolHost, tool: BrowserTool, args: Args, ima
     case 'browser_evaluate': {
       const tab = await host.agentTab(false);
       const result = await tab.page.evaluate(str(args, 'expression', { required: true, max: 100_000 })!);
-      if (tab.page.dialog) return ok(`The page opened a ${tab.page.dialog.type} dialog: ${JSON.stringify(tab.page.dialog.message)}. Answer it with browser_dialog.`);
-      return ok('Result:', result);
+      // A dialog the expression opened: the driver's note, not page text.
+      return tab.page.dialog ? ok(result) : ok('Result:', result);
     }
     case 'browser_emulate': {
       const tab = await host.agentTab(true);

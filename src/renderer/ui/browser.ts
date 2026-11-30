@@ -10,13 +10,14 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { DEVICES, emulatedViewport, fitDevice, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
+import { DEVICES, emulatedViewport, fitDevice, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, T, tx } from '../i18n.ts';
 import { isLive, type LiveView, type ViewProps } from '../types.ts';
 import { attachmentId } from './composer.ts';
+import { confirmAsk } from './modals.ts';
 import { I, IC } from './icons.ts';
 import { openMenu, type MenuItem } from './menu.ts';
 import { MOD, toast } from './state.ts';
@@ -61,9 +62,14 @@ function usePageArea(el: { current: HTMLElement | null }): { rect: Rect | null; 
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(node);
-    ro.observe(document.body);
     // Popups mount anywhere in the document; the panel moves when the sidebar or a strip changes.
-    const mo = new MutationObserver(() => requestAnimationFrame(measure));
+    // One measurement per frame however many mutations come.
+    let pending = false;
+    const mo = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; measure(); });
+    });
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
     addEventListener('resize', measure);
     return () => {
@@ -91,6 +97,19 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
   openMenu(e, L('Устройство', 'Device'), items);
 }
 
+/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Agent). */
+export function askClearBrowserData(): void {
+  confirmAsk.value = {
+    title: L('Очистить данные браузера?', 'Clear browser data?'),
+    text: L('Удалятся cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session are deleted; open pages reload.'),
+    ok: L('Очистить', 'Clear'),
+    run: async () => {
+      const r = await call('browser.clearData');
+      toast(r.ok ? L('Данные браузера удалены', 'Browser data cleared') : r.error);
+    },
+  };
+}
+
 /** Strip for a custom viewport size. */
 function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabState; em: Emulation; close: () => void }): VNode {
   const [w, setW] = useState(String(em.width));
@@ -98,13 +117,14 @@ function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabS
   const submit = async (ev: Event) => {
     ev.preventDefault();
     const width = Math.round(Number(w)), height = Math.round(Number(h));
-    if (!(width >= 200 && width <= 4000 && height >= 200 && height <= 4000)) return toast(L('Ширина и высота — от 200 до 4000', 'Width and height must be 200 to 4000'));
+    const fits = (n: number) => n >= MIN_VIEWPORT && n <= MAX_VIEWPORT;
+    if (!fits(width) || !fits(height)) return toast(L(`Ширина и высота — от ${MIN_VIEWPORT} до ${MAX_VIEWPORT}`, `Width and height must be ${MIN_VIEWPORT} to ${MAX_VIEWPORT}`));
     if (apply(view, await call('browser.emulate', { sessionId: view.id, tabId: tab.id, emulation: { ...em, device: 'custom', width, height, landscape: false } }))) close();
   };
   return html`<form class="br-strip" onSubmit=${submit}>
     <span>${L('Свой размер', 'Custom size')}</span>
-    <input class="br-num" type="number" min="200" max="4000" value=${w} aria-label=${L('Ширина', 'Width')} onInput=${(e: Event) => setW((e.target as HTMLInputElement).value)} />×
-    <input class="br-num" type="number" min="200" max="4000" value=${h} aria-label=${L('Высота', 'Height')} onInput=${(e: Event) => setH((e.target as HTMLInputElement).value)} />
+    <input class="br-num" type="number" min=${MIN_VIEWPORT} max=${MAX_VIEWPORT} value=${w} aria-label=${L('Ширина', 'Width')} onInput=${(e: Event) => setW((e.target as HTMLInputElement).value)} />×
+    <input class="br-num" type="number" min=${MIN_VIEWPORT} max=${MAX_VIEWPORT} value=${h} aria-label=${L('Высота', 'Height')} onInput=${(e: Event) => setH((e.target as HTMLInputElement).value)} />
     <span class="grow"></span><button class="btn sm primary" type="submit">${L('Применить', 'Apply')}</button><button class="btn sm" type="button" onClick=${close}>${L('Отмена', 'Cancel')}</button>
   </form>`;
 }
@@ -140,9 +160,9 @@ function DialogStrip({ view, tab, st }: { view: LiveView; tab: BrowserTabState; 
   if (!d) return null;
   const answer = (accept: boolean) => void call('browser.dialog', { sessionId: view.id, tabId: tab.id, accept, ...(d.type === 'prompt' && accept ? { text } : {}) }).then((r) => apply(view, r));
   return html`<div class="br-strip br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
-    <${I} d=${IC.warn} /><span class="br-msg">${L('Страница спрашивает: ', 'The page says: ')}<b>${d.message}</b></span>
+    <${I} d=${IC.warn} /><span class="br-msg">${d.origin ? L(`${d.origin} спрашивает: `, `${d.origin} says: `) : L('Страница спрашивает: ', 'The page says: ')}<b>${d.message}</b></span>
     ${d.type === 'prompt' && html`<input class="br-note" value=${text} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
-    <button class="btn sm primary" onClick=${() => answer(true)}>OK</button>
+    <button class="btn sm primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}</button>
     ${d.type !== 'alert' && html`<button class="btn sm" onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}</button>`}
   </div>`;
 }
@@ -176,7 +196,6 @@ function LivePanel({ view }: { view: LiveView }): VNode {
   const { rect, covered } = usePageArea(area);
   const [address, setAddress] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
   const tab = st?.tabs.find((t) => t.id === st.activeTabId) ?? null;
 
   // The native view follows the page area; it is hidden while covered and when the panel goes away.
@@ -201,13 +220,8 @@ function LivePanel({ view }: { view: LiveView }): VNode {
   const more = (e: MouseEvent) => tab && openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
     { label: T('Инструменты разработчика', 'Developer tools'), icon: IC.term, run: () => void call('browser.devtools', { sessionId: view.id, tabId: tab.id }) },
-    { label: T('Очистить данные браузера…', 'Clear browser data…'), icon: IC.trash, danger: true, run: () => setConfirmClear(true) },
+    { label: T('Очистить данные браузера…', 'Clear browser data…'), icon: IC.trash, danger: true, run: askClearBrowserData },
   ]);
-  const clearData = async () => {
-    setConfirmClear(false);
-    const r = await call('browser.clearData');
-    toast(r.ok ? L('Данные браузера удалены', 'Browser data cleared') : r.error);
-  };
   const vp = emulatedViewport(em);
   const frame = vp && rect ? fitDevice(rect, vp) : null;
 
@@ -243,10 +257,6 @@ function LivePanel({ view }: { view: LiveView }): VNode {
     ${tab && html`<${DialogStrip} key=${`${tab.id}:${st.dialog?.message ?? ''}`} view=${view} tab=${tab} st=${st} />`}
     ${tab && html`<${MocksStrip} view=${view} tab=${tab} st=${st} />`}
     ${custom && tab && html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`}
-    ${confirmClear && html`<div class="br-strip br-dialog" role="alertdialog">
-      <${I} d=${IC.warn} /><span class="br-msg">${L('Удалить cookies, кэш и хранилище всех вкладок во всех сессиях? Открытые страницы перезагрузятся.', 'Delete cookies, cache and storage of every tab in every session? Open pages reload.')}</span>
-      <button class="btn sm danger" onClick=${() => void clearData()}>${L('Очистить', 'Clear')}</button><button class="btn sm" onClick=${() => setConfirmClear(false)}>${L('Отмена', 'Cancel')}</button>
-    </div>`}
     ${picked.map((el) => html`<${PickedStrip} key=${el.token} view=${view} el=${el} />`)}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
       ${!tab && html`<div class="br-empty">

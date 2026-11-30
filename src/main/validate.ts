@@ -37,6 +37,11 @@ export function int(min: number, max: number): Check<number> {
   return (value, name) => (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : bad(name, `an integer in ${min}..${max}`));
 }
 
+/** A finite number within bounds. */
+export function num(min: number, max: number): Check<number> {
+  return (value, name) => (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : bad(name, `a number in ${min}..${max}`));
+}
+
 /** One of a fixed set of strings. */
 export function oneOf<const T extends readonly string[]>(values: T): Check<T[number]> {
   return (value, name) => (typeof value === 'string' && (values as readonly string[]).includes(value) ? (value as T[number]) : bad(name, `one of ${values.join(', ')}`));

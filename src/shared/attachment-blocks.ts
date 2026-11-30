@@ -13,9 +13,6 @@ export const INLINE_BLOCKS = /<(file|chat|element)\b[^>]*>[\s\S]*?<\/\1>\n?/g;
 /** Opening tag of a block at the start of a text: tag name and raw attributes. */
 export const BLOCK_START = /^<(file|chat|element)\s([^>]*)>/;
 
-/** Said in an `<element>` block whose picture is one of the message's images. */
-export const ELEMENT_PICTURE = '(its picture is attached)';
-
 /** Escapes an attribute value (`&` and `"`). */
 export const escapeAttr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 /** Reverses `escapeAttr`. */
@@ -40,6 +37,18 @@ export function blockAttr(attrs: string, name: string): string {
  */
 export function fileBlock(name: string, body: string | null): string {
   return body === null ? `<file name="${escapeAttr(name)}"></file>\n` : `<file name="${escapeAttr(name)}">\n${body}\n</file>\n`;
+}
+
+/**
+ * An `<element>` block: an element picked in the built-in browser.
+ * @param name Its label (`button.login-btn`).
+ * @param url The page.
+ * @param body The user's note and what the page says about the element.
+ * @param picture Its picture is one of the message's images (`ImageContent`).
+ * @returns The block with its trailing newline.
+ */
+export function elementBlock(name: string, url: string, body: string, picture: boolean): string {
+  return `<element name="${escapeAttr(name)}" url="${escapeAttr(url)}"${picture ? ' picture="1"' : ''}>\n${body}\n</element>\n`;
 }
 
 /**

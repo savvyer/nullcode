@@ -313,7 +313,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => /393 × 852/.test(text($('.br-size', panel))), 'the device size under the page');
       const own = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /SCENARIO_BROWSER/.test(x.title));
       const state = (await window.nullcode.call('browser.state', { sessionId: own.id })).value;
-      if (state.mocks.length !== 1 || state.tabs[0].title !== 'clicked') throw new Error('browser state ' + JSON.stringify(state).slice(0, 400));
+      if (state.mocks.length !== 1 || state.tabs[0].title !== 'strict page' || state.dialog) throw new Error('browser state ' + JSON.stringify(state).slice(0, 400));
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
       return true;`);
     await page('Rename from the "…" menu of a session renames it', `

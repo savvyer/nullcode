@@ -17,6 +17,49 @@ import { isRecord } from './guards.ts';
 export const BROWSER_ENV = 'NULLCODE_BROWSER';
 /** Event channel of tool requests. */
 export const BROWSER_CHANNEL = 'browser';
+/**
+ * Scheme of the page dialogs: a page's `alert`, `confirm` and `prompt` are replaced
+ * (`dialogScript`) by a synchronous request to `nullcode-dialog://tab/<token>`, which the main
+ * process holds until the agent or the panel answers. Electron's own dialogs are off for these
+ * pages: it would show a system window, and one answered over CDP stays on screen. A page whose
+ * Permissions-Policy forbids synchronous requests gets its dialogs dismissed
+ * (`nullcode-dialog://tab/<token>/dismissed` reports them).
+ */
+export const DIALOG_SCHEME = 'nullcode-dialog';
+/** Longest dialog message kept. */
+export const MAX_DIALOG_MESSAGE = 10_000;
+
+/**
+ * The script every frame of a tab runs before its own: page dialogs ask the main process.
+ * @param token The tab's dialog token (letters and digits).
+ */
+export function dialogScript(token: string): string {
+  // The natives are taken before the page's scripts run, so a page that patches them later never
+  // sees the token. The main process accepts it only from this tab anyway (src/main/browser/service.ts).
+  return `(() => {
+  const XHR = XMLHttpRequest, open = XHR.prototype.open, send = XHR.prototype.send;
+  const text = Object.getOwnPropertyDescriptor(XHR.prototype, 'responseText').get;
+  const nativeFetch = fetch, stringify = JSON.stringify, parse = JSON.parse;
+  const ask = (type, message, def) => {
+    const body = stringify({ type, message: String(message === undefined ? '' : message), defaultPrompt: String(def === undefined ? '' : def) });
+    try {
+      const x = new XHR();
+      open.call(x, 'POST', '${DIALOG_SCHEME}://tab/${token}', false);
+      send.call(x, body);
+      return parse(text.call(x));
+    } catch {
+      // A Permissions-Policy without sync-xhr forbids the wait: dismissed, as in a browser with
+      // dialogs off, and reported to the agent instead.
+      nativeFetch('${DIALOG_SCHEME}://tab/${token}/dismissed', { method: 'POST', body }).catch(() => {});
+      return { accept: false, text: '' };
+    }
+  };
+  window.alert = function alert(message) { ask('alert', message, ''); };
+  window.confirm = function confirm(message) { return ask('confirm', message, '').accept === true; };
+  window.prompt = function prompt(message, def) { const r = ask('prompt', message, def); return r.accept === true ? String(r.text) : null; };
+})();`;
+}
+
 /** Extension command that carries a reply to a request. */
 export const BROWSER_REPLY_COMMAND = 'nc-browser-reply';
 
@@ -149,8 +192,8 @@ export function emulatedViewport(e: Emulation): { width: number; height: number;
 }
 
 /** Space the panel keeps around an emulated device and for its size label (px). */
-export const DEVICE_PAD = 16;
-export const DEVICE_LABEL = 24;
+const DEVICE_PAD = 16;
+const DEVICE_LABEL = 24;
 
 /**
  * Where an emulated page goes inside the panel's page area: centered, shrunk to fit, never enlarged.
@@ -189,6 +232,10 @@ export function normalizeAddress(input: string): string | null {
   }
   return isOpenableUrl(candidate) ? new URL(candidate).href : null;
 }
+
+/** Navigation targets that are history moves rather than URLs. */
+export type HistoryTarget = 'back' | 'forward' | 'reload';
+export const isHistoryTarget = (target: string): target is HistoryTarget => target === 'back' || target === 'forward' || target === 'reload';
 
 /** Whether the browser may open a URL: http and https without credentials, and `about:blank`. */
 export function isOpenableUrl(raw: string): boolean {
@@ -292,9 +339,11 @@ export interface BrowserTabState {
   canGoForward: boolean;
 }
 
-/** A JavaScript dialog the page opened (`alert`, `confirm`, `prompt`, `beforeunload`). */
+/** A JavaScript dialog the page opened (`dialogScript`). */
 export interface PageDialog {
-  type: string;
+  type: 'alert' | 'confirm' | 'prompt';
+  /** Origin of the frame that asks (an iframe's may differ from the page's); '' when unknown. */
+  origin: string;
   message: string;
   defaultPrompt: string;
 }

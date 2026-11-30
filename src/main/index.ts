@@ -24,7 +24,7 @@ import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
 import { startBackend, type Backend } from './backend.ts';
 import { isBrowserContents } from './browser/service.ts';
-import { isOpenableUrl } from '../shared/browser.ts';
+import { DIALOG_SCHEME, isOpenableUrl } from '../shared/browser.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
 import { dataPaths } from './paths.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
@@ -140,6 +140,8 @@ if (MODE.mockKeychain) app.commandLine.appendSwitch('use-mock-keychain');
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // Page dialogs of the built-in browser (src/shared/browser.ts); answered only in its session.
+  { scheme: DIALOG_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } },
 ]);
 
 let mainWindow: BrowserWindow | null = null;

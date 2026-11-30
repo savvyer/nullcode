@@ -62,6 +62,7 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <h1>Browser check</h1>
 <button onclick="document.title = 'clicked'; console.error('e2e-console-mark')">Press me</button>
 <input aria-label="Name">
+<button onclick="document.title = 'answer:' + confirm('Proceed?')">Ask</button>
 <script>fetch('/api/data')</script>
 </body></html>`;
 
@@ -75,6 +76,7 @@ export function browserStep(origin: string, results: string[]): { tool: string; 
   const snap = results[1] ?? '';
   const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
+  const ask = /button "Ask" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const steps: Array<{ tool: string; args: Record<string, unknown>; expect: RegExp }> = [
     { tool: 'browser_navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
     { tool: 'browser_snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
@@ -82,12 +84,20 @@ export function browserStep(origin: string, results: string[]): { tool: string; 
     { tool: 'browser_type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
     { tool: 'browser_evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
     { tool: 'browser_console', args: {}, expect: /\[error\] e2e-console-mark/ },
+    { tool: 'browser_click', args: { ref: ask }, expect: /opened a confirm dialog: "Proceed\?"/ },
+    { tool: 'browser_snapshot', args: {}, expect: /shows a confirm dialog[\s\S]*browser_dialog/ },
+    { tool: 'browser_dialog', args: { accept: true }, expect: /^Accepted the confirm "Proceed\?"/ },
+    { tool: 'browser_evaluate', args: { expression: 'document.title' }, expect: /"answer:true"/ },
     { tool: 'browser_mock', args: { action: 'add', pattern: '*/api/data*', status: 503, body: '{"mocked":true}' }, expect: /\/api\/data\* → answer 503/ },
     { tool: 'browser_evaluate', args: { expression: 'fetch("/api/data").then(async (r) => r.status + " " + await r.text())' }, expect: /503 \{\\"mocked\\":true\}/ },
     { tool: 'browser_network', args: { filter: '/api/data' }, expect: /GET http:\/\/127\.0\.0\.1:\d+\/api\/data → 503/ },
     { tool: 'browser_emulate', args: { device: 'iphone-15', colorScheme: 'dark' }, expect: /Emulating iPhone 15 393×852; color scheme dark/ },
     { tool: 'browser_evaluate', args: { expression: 'innerWidth + "x" + matchMedia("(prefers-color-scheme: dark)").matches' }, expect: /"393xtrue"/ },
-    { tool: 'browser_screenshot', args: {}, expect: /Screenshot of the viewport|does not accept images/ },
+    { tool: 'browser_screenshot', args: {}, expect: /^Screenshot of the viewport at http/ },
+    { tool: 'browser_network', args: { all: true }, expect: /^(?![\s\S]*nullcode-dialog)[\s\S]*\/page/ },
+    { tool: 'browser_navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
+    { tool: 'browser_evaluate', args: { expression: 'String(confirm("Strict?"))' }, expect: /"false"/ },
+    { tool: 'browser_console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
   const step = steps[results.length];
   if (step) return { tool: step.tool, args: step.args };
@@ -122,6 +132,10 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
   const server: Server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/page') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(BROWSER_PAGE);
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/strict') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'permissions-policy': 'sync-xhr=()' }).end('<!doctype html><title>strict page</title><p>strict</p>');
       return;
     }
     if (req.method === 'GET' && req.url === '/api/data') {

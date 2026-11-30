@@ -9,12 +9,16 @@
  *   minimized it takes input only with focus emulation on.
  * - With an emulation `scale`, input coordinates are CSS pixels times the scale.
  * - With touch emulation, mouse events do not click: taps are touch events.
- * - An input event that opens `alert`/`confirm` does not complete until the dialog is answered, so
- *   actions race it against `Page.javascriptDialogOpening`.
+ * - Page dialogs are not Electron's (src/shared/browser.ts `DIALOG_SCHEME`): the owner calls
+ *   `openDialog` while the page waits. An input event or evaluation that opens one does not
+ *   complete until it is answered, so actions race it.
+ * - DevTools of a tab and this driver work side by side (both are CDP clients).
  */
-import { emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog } from '../../shared/browser.ts';
+import { DIALOG_SCHEME, emulatedViewport, NETWORK_CONDITIONS, parseKey, urlPattern, type Emulation, type MockRule, type PageDialog } from '../../shared/browser.ts';
+import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
-import { formatSnapshot, parseRef, type AxNode } from './snapshot.ts';
+import { isRecord } from '../../shared/guards.ts';
+import { formatSnapshot, isRef, parseRef, refOf, type AxNode } from './snapshot.ts';
 
 /** Sends CDP commands. */
 export interface Cdp {
@@ -42,6 +46,8 @@ interface ConsoleEntry { level: 'log' | 'info' | 'warning' | 'error' | 'debug'; 
 interface RequestEntry {
   id: string;
   requestId: string;
+  /** Frame that sent it (`documentStatus` looks for the page's own document). */
+  frameId: string;
   method: string;
   url: string;
   type: string;
@@ -99,7 +105,6 @@ const ELEMENT_INFO = `function () {
 }`;
 
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}… [${s.length - max} more characters]` : s);
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function describe(o: RemoteObject | undefined): string {
   if (!o) return '';
@@ -111,7 +116,7 @@ function describe(o: RemoteObject | undefined): string {
 
 function headers(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) out[k] = clip(String(v), 500);
+  if (isRecord(value)) for (const [k, v] of Object.entries(value)) out[k] = clip(String(v), 500);
   return out;
 }
 
@@ -128,9 +133,13 @@ export class PageDriver {
   #requests = new Map<string, RequestEntry>();
   #requestSeq = 0;
   #dialog: PageDialog | null = null;
+  /** Answers the open dialog (the page waits for it). */
+  #answer: ((answer: { accept: boolean; text: string }) => void) | null = null;
   #dialogWaiters = new Set<() => void>();
   #loadWaiters = new Set<() => void>();
   #mocks: MockRule[] = [];
+  /** `#mocks` patterns, compiled once. */
+  #mockPatterns: RegExp[] = [];
   #picking = false;
   /** Called when something the panel shows changed (dialog, mocks, picking). */
   onChange: () => void = () => {};
@@ -149,16 +158,15 @@ export class PageDriver {
     return this.#mocks;
   }
 
-  get picking(): boolean {
-    return this.#picking;
-  }
-
   /** Enables the CDP domains; the page must have loaded something (`about:blank`) first. */
-  async setup(): Promise<void> {
-    await Promise.all(['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Log.enable'].map((m) => this.#cdp.send(m)));
-    // Without it a page in a minimized or hidden window drops input events.
-    await this.#cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    const tree = await this.#cdp.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree');
+  async setup(dialogScript: string): Promise<void> {
+    const [tree] = await Promise.all([
+      this.#cdp.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree'),
+      ...['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Log.enable'].map((m) => this.#cdp.send(m)),
+      this.#cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: dialogScript }),
+      // Without it a page in a minimized or hidden window drops input events.
+      this.#cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }),
+    ]);
     this.#mainFrameId = tree.frameTree.frame.id;
   }
 
@@ -167,26 +175,23 @@ export class PageDriver {
   /** Feeds one CDP event. */
   onEvent(method: string, params: Record<string, unknown>): void {
     switch (method) {
-      case 'Page.javascriptDialogOpening':
-        this.#dialog = { type: String(params['type'] ?? 'alert'), message: String(params['message'] ?? ''), defaultPrompt: String(params['defaultPrompt'] ?? '') };
-        for (const wake of this.#dialogWaiters) wake();
-        this.onChange();
-        break;
-      case 'Page.javascriptDialogClosed':
-        this.#dialog = null;
-        this.onChange();
-        break;
       case 'Page.loadEventFired':
-      case 'Page.navigatedWithinDocument':
         this.#wakeLoad();
         break;
+      case 'Page.navigatedWithinDocument':
       case 'Page.frameStoppedLoading':
+        // Iframes report these too; only the page's own frame ends a wait.
         if (params['frameId'] === this.#mainFrameId) this.#wakeLoad();
         break;
       case 'Page.frameNavigated': {
         const frame = params['frame'] as { id?: string; parentId?: string; url?: string } | undefined;
         if (frame && !frame.parentId && frame.id) {
           this.#mainFrameId = frame.id;
+          // A question of the page that is gone must not stand over the new one.
+          if (this.#dialog) {
+            this.dismissDialog();
+            this.onChange();
+          }
           this.#log('info', `--- navigated to ${frame.url ?? ''}`);
         }
         break;
@@ -217,9 +222,11 @@ export class PageDriver {
         const requestId = String(params['requestId']);
         const req = params['request'] as { url?: string; method?: string; headers?: unknown } | undefined;
         const type = String(params['type'] ?? 'Other');
+        // The page's dialogs travel as requests of their own (src/shared/browser.ts): not the page's traffic.
+        if (req?.url?.startsWith(`${DIALOG_SCHEME}:`)) break;
         // A new document of the main frame starts a new page: its requests start over.
         if (type === 'Document' && params['frameId'] === this.#mainFrameId && params['loaderId'] === requestId) this.#requests.clear();
-        this.#requests.set(requestId, { id: String(++this.#requestSeq), requestId, method: req?.method ?? 'GET', url: req?.url ?? '', type, status: null, failure: null, mimeType: '', requestHeaders: headers(req?.headers), responseHeaders: {}, finished: false });
+        this.#requests.set(requestId, { id: String(++this.#requestSeq), requestId, frameId: String(params['frameId'] ?? ''), method: req?.method ?? 'GET', url: req?.url ?? '', type, status: null, failure: null, mimeType: '', requestHeaders: headers(req?.headers), responseHeaders: {}, finished: false });
         while (this.#requests.size > MAX_REQUESTS) this.#requests.delete(this.#requests.keys().next().value!);
         break;
       }
@@ -252,6 +259,11 @@ export class PageDriver {
       default:
         break;
     }
+  }
+
+  /** Adds nullcode's own line to the tab's console (what the agent reads with `browser_console`). */
+  note(text: string): void {
+    this.#log('warning', `[nullcode] ${text}`);
   }
 
   #log(level: ConsoleEntry['level'], text: string): void {
@@ -310,14 +322,17 @@ export class PageDriver {
 
   /** The HTTP status of the main document, when known. */
   documentStatus(): number | null {
-    for (const r of [...this.#requests.values()].reverse()) if (r.type === 'Document') return r.status;
-    return null;
+    let status: number | null = null;
+    for (const r of this.#requests.values()) if (r.type === 'Document' && r.frameId === this.#mainFrameId) status = r.status;
+    return status;
   }
 
   // ---- reading ----
 
   /** `browser_snapshot`. */
   async snapshot(): Promise<string> {
+    // A page that waits for a dialog cannot answer.
+    this.#noDialog();
     const { nodes } = await this.#cdp.send<{ nodes: AxNode[] }>('Accessibility.getFullAXTree');
     return formatSnapshot(nodes);
   }
@@ -364,7 +379,7 @@ export class PageDriver {
   async evaluate(expression: string): Promise<string> {
     this.#noDialog();
     const r = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: LOAD_TIMEOUT_MS }));
-    if (r === 'dialog') return '';
+    if (r === 'dialog') return this.#settle(r);
     if (r.exceptionDetails) throw new Error(`the expression threw: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error'}`);
     const v = r.result;
     const text = v.type === 'undefined' ? 'undefined' : v.unserializableValue ?? (v.value !== undefined ? JSON.stringify(v.value, null, 2) : (v.description ?? v.type ?? ''));
@@ -407,15 +422,17 @@ export class PageDriver {
   }
 
   /** Resolves a ref to a remote object id. */
-  async #object(ref: string): Promise<{ backendNodeId: number; objectId: string }> {
+  async #object(ref: string, scroll = false): Promise<{ backendNodeId: number; objectId: string }> {
     const backendNodeId = parseRef(ref);
+    let objectId: string | undefined;
     try {
-      const r = await this.#cdp.send<{ object: RemoteObject }>('DOM.resolveNode', { backendNodeId });
-      if (!r.object.objectId) throw new Error('no object');
-      return { backendNodeId, objectId: r.object.objectId };
+      objectId = (await this.#cdp.send<{ object: RemoteObject }>('DOM.resolveNode', { backendNodeId })).object.objectId;
     } catch {
-      throw new Error(`element ${ref} is gone; take a new browser_snapshot`);
+      objectId = undefined;
     }
+    if (!objectId) throw new Error(`element ${ref} is gone; take a new browser_snapshot`);
+    if (scroll) await this.#cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+    return { backendNodeId, objectId };
   }
 
   /** Calls a function on an element (`this`) and returns its value. */
@@ -427,8 +444,7 @@ export class PageDriver {
 
   /** The center of an element in view, and what covers that point if it is not the element. */
   async #point(ref: string): Promise<{ x: number; y: number; covered: string }> {
-    const { backendNodeId, objectId } = await this.#object(ref);
-    await this.#cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+    const { backendNodeId, objectId } = await this.#object(ref, true);
     let quads: number[][];
     try {
       ({ quads } = await this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }));
@@ -488,8 +504,7 @@ export class PageDriver {
   /** `browser_type`. */
   async type(ref: string, text: string, clear: boolean, submit: boolean): Promise<string> {
     this.#noDialog();
-    const { backendNodeId, objectId } = await this.#object(ref);
-    await this.#cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+    const { backendNodeId, objectId } = await this.#object(ref, true);
     await this.#cdp.send('DOM.focus', { backendNodeId }).catch(() => {
       throw new Error(`element ${ref} cannot take focus`);
     });
@@ -511,10 +526,12 @@ export class PageDriver {
     for (const f of fields) {
       this.#noDialog();
       const { objectId } = await this.#object(f.ref);
-      const kind = await this.#call<string>(objectId, "function () { return this.tagName === 'SELECT' ? 'select' : this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio') ? 'check' : 'text'; }");
+      const kind = await this.#call<string>(objectId, "function () { return this.tagName === 'SELECT' ? 'select' : this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio') ? this.type : 'text'; }");
       if (kind === 'select') await this.select(f.ref, [f.value]);
-      else if (kind === 'check') {
+      else if (kind === 'checkbox' || kind === 'radio') {
         const want = f.value === 'true';
+        // Clicking a checked radio leaves it checked: another option of the group unchecks it.
+        if (kind === 'radio' && !want) throw new Error(`${f.ref} is a radio button: it cannot be unchecked, set another option of its group to "true"`);
         const now = await this.#call<boolean>(objectId, 'function () { return this.checked; }');
         if (now !== want) {
           const note = await this.click(f.ref, {});
@@ -556,27 +573,49 @@ export class PageDriver {
   /** `browser_press`. */
   async press(combo: string): Promise<string> {
     this.#noDialog();
-    parseKey(combo);
     return this.#settle(await this.#raceDialog(this.#key(combo)));
+  }
+
+  /**
+   * A dialog the page opened; the page waits until it is answered.
+   * @returns The answer for the page. A dialog that comes while one is open is dismissed.
+   */
+  openDialog(d: PageDialog): Promise<{ accept: boolean; text: string }> {
+    if (this.#dialog) return Promise.resolve({ accept: false, text: '' });
+    this.#dialog = d;
+    const answered = new Promise<{ accept: boolean; text: string }>((resolve) => { this.#answer = resolve; });
+    for (const wake of this.#dialogWaiters) wake();
+    this.onChange();
+    return answered;
   }
 
   /** `browser_dialog`, and the panel's answer. */
   async answerDialog(accept: boolean, text?: string): Promise<string> {
-    if (!this.#dialog) throw new Error('no dialog is open');
     const d = this.#dialog;
-    await this.#cdp.send('Page.handleJavaScriptDialog', text === undefined ? { accept } : { accept, promptText: text });
+    if (!d || !this.#answer) throw new Error('no dialog is open');
+    this.#answer({ accept, text: text ?? d.defaultPrompt });
     this.#dialog = null;
+    this.#answer = null;
     this.onChange();
     return `${accept ? 'Accepted' : 'Dismissed'} the ${d.type} ${JSON.stringify(d.message)}.`;
+  }
+
+  /** Lets a waiting page go on (the tab closes). */
+  dismissDialog(): void {
+    this.#answer?.({ accept: false, text: '' });
+    this.#dialog = null;
+    this.#answer = null;
   }
 
   /** `browser_wait`. */
   async wait(options: { text?: string; gone?: string; timeoutMs: number }): Promise<string> {
     const until = Date.now() + options.timeoutMs;
-    const goneRef = options.gone && /^e\d+$/.test(options.gone) ? options.gone : null;
+    const goneRef = options.gone && isRef(options.gone) ? options.gone : null;
     for (;;) {
       this.#noDialog();
-      const body = await this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'document.body ? document.body.innerText : ""', returnByValue: true }).then((r) => String(r.result.value ?? ''), () => '');
+      const read = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'document.body ? document.body.innerText : ""', returnByValue: true }));
+      if (read === 'dialog') this.#noDialog();
+      const body = String((read as { result: RemoteObject }).result.value ?? '');
       let ok = true;
       if (options.text && !body.includes(options.text)) ok = false;
       if (ok && goneRef) {
@@ -585,28 +624,30 @@ export class PageDriver {
       } else if (ok && options.gone && body.includes(options.gone)) ok = false;
       if (ok) return 'Done.';
       if (Date.now() >= until) throw new Error(`still waiting after ${options.timeoutMs / 1000} s`);
-      await sleep(200);
+      await delay(200);
     }
   }
 
   /** `browser_screenshot`: the image and its type. */
   async screenshot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
     this.#noDialog();
-    const metrics = await this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }; cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics');
-    const dpr = await this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1);
+    // Scrolled first: the metrics then describe the view the element is in.
+    const target = options.ref ? await this.#object(options.ref, true) : null;
+    const [metrics, dpr] = await Promise.all([
+      this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }; cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics'),
+      this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }).then((r) => Number(r.result.value) || 1, () => 1),
+    ]);
     const vv = metrics.cssVisualViewport;
     let clipRect = { x: vv.pageX, y: vv.pageY, width: vv.clientWidth, height: vv.clientHeight };
     let note = '';
-    if (options.ref) {
-      const { backendNodeId } = await this.#object(options.ref);
-      await this.#cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
-      const after = await this.#cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>('Page.getLayoutMetrics');
+    if (options.ref && target) {
+      const { backendNodeId } = target;
       const { quads } = await this.#cdp.send<{ quads: number[][] }>('DOM.getContentQuads', { backendNodeId }).catch(() => ({ quads: [] as number[][] }));
       if (!quads.length) throw new Error(`element ${options.ref} is not visible`);
       const xs = quads.flatMap((q) => [q[0]!, q[2]!, q[4]!, q[6]!]);
       const ys = quads.flatMap((q) => [q[1]!, q[3]!, q[5]!, q[7]!]);
       const left = Math.min(...xs), top = Math.min(...ys);
-      clipRect = { x: left + after.cssVisualViewport.pageX, y: top + after.cssVisualViewport.pageY, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+      clipRect = { x: left + vv.pageX, y: top + vv.pageY, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
     } else if (options.fullPage) {
       const height = Math.min(metrics.cssContentSize.height, MAX_SHOT_HEIGHT);
       if (metrics.cssContentSize.height > MAX_SHOT_HEIGHT) note = `The page is ${Math.round(metrics.cssContentSize.height)} px tall; the picture shows the top ${MAX_SHOT_HEIGHT} px.`;
@@ -636,15 +677,17 @@ export class PageDriver {
     const s = vp ? scale : 1;
     this.#inputScale = s;
     this.#touch = !!vp?.mobile;
-    await this.#cdp.send('Emulation.setDeviceMetricsOverride', vp
-      ? { width: vp.width, height: vp.height, deviceScaleFactor: vp.dpr, mobile: vp.mobile, scale: s, screenWidth: vp.width, screenHeight: vp.height }
-      : { width: Math.max(1, Math.round(fill.width)), height: Math.max(1, Math.round(fill.height)), deviceScaleFactor: 0, mobile: false });
-    await this.#cdp.send('Emulation.setUserAgentOverride', { userAgent: vp?.userAgent ?? '' });
-    await this.#cdp.send('Emulation.setTouchEmulationEnabled', vp?.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
-    await this.#cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: e.colorScheme === 'system' ? '' : e.colorScheme }] });
     const net = NETWORK_CONDITIONS[e.network];
-    await this.#cdp.send('Network.emulateNetworkConditions', { offline: net.offline, latency: net.latency, downloadThroughput: net.download, uploadThroughput: net.upload });
-    await this.#cdp.send('Emulation.setCPUThrottlingRate', { rate: e.cpu });
+    await Promise.all([
+      this.#cdp.send('Emulation.setDeviceMetricsOverride', vp
+        ? { width: vp.width, height: vp.height, deviceScaleFactor: vp.dpr, mobile: vp.mobile, scale: s, screenWidth: vp.width, screenHeight: vp.height }
+        : { width: Math.max(1, Math.round(fill.width)), height: Math.max(1, Math.round(fill.height)), deviceScaleFactor: 0, mobile: false }),
+      this.#cdp.send('Emulation.setUserAgentOverride', { userAgent: vp?.userAgent ?? '' }),
+      this.#cdp.send('Emulation.setTouchEmulationEnabled', vp?.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }),
+      this.#cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: e.colorScheme === 'system' ? '' : e.colorScheme }] }),
+      this.#cdp.send('Network.emulateNetworkConditions', { offline: net.offline, latency: net.latency, downloadThroughput: net.download, uploadThroughput: net.upload }),
+      this.#cdp.send('Emulation.setCPUThrottlingRate', { rate: e.cpu }),
+    ]);
   }
 
   // ---- mocks ----
@@ -652,6 +695,7 @@ export class PageDriver {
   /** Replaces the mock rules and turns request interception on or off. */
   async setMocks(rules: MockRule[]): Promise<void> {
     this.#mocks = rules;
+    this.#mockPatterns = rules.map((r) => urlPattern(r.pattern));
     if (rules.length) await this.#cdp.send('Fetch.enable', { patterns: rules.map((r) => ({ urlPattern: r.pattern, requestStage: 'Request' })) });
     else await this.#cdp.send('Fetch.disable');
     this.onChange();
@@ -660,9 +704,9 @@ export class PageDriver {
   async #onPaused(params: Record<string, unknown>): Promise<void> {
     const requestId = String(params['requestId']);
     const url = String((params['request'] as { url?: string } | undefined)?.url ?? '');
-    const rule = this.#mocks.find((r) => urlPattern(r.pattern).test(url));
+    const rule = this.#mocks[this.#mockPatterns.findIndex((p) => p.test(url))];
     if (!rule) return void (await this.#cdp.send('Fetch.continueRequest', { requestId }));
-    if (rule.delayMs) await sleep(rule.delayMs);
+    if (rule.delayMs) await delay(rule.delayMs);
     if (rule.abort) return void (await this.#cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }));
     if (!rule.status) return void (await this.#cdp.send('Fetch.continueRequest', { requestId }));
     const responseHeaders = [{ name: 'content-type', value: rule.contentType }, ...Object.entries(rule.headers).map(([name, value]) => ({ name, value }))];
@@ -688,10 +732,9 @@ export class PageDriver {
 
   /** What the agent gets about a picked element, and a picture of it. */
   async pickInfo(backendNodeId: number): Promise<{ info: ElementInfo; image: Buffer | null }> {
-    const ref = `e${backendNodeId}`;
+    const ref = refOf(backendNodeId);
     const { objectId } = await this.#object(ref);
-    const info = await this.#call<ElementInfo>(objectId, ELEMENT_INFO);
-    const image = await this.screenshot({ ref }).then((s) => s.data, () => null);
+    const [info, image] = await Promise.all([this.#call<ElementInfo>(objectId, ELEMENT_INFO), this.screenshot({ ref }).then((s) => s.data, () => null)]);
     return { info, image };
   }
 }

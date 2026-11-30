@@ -68,6 +68,8 @@ async function runScenario(scenario: string): Promise<boolean> {
       ...base,
       id: 'nc-e2e',
       name: 'nullcode e2e model',
+      // Images in: the browser step gets a real screenshot back.
+      modalities: { input: ['text', 'image/png', 'image/jpeg'], output: ['text'] },
       capabilities: { tools: { supported: true }, reasoning: { supported: false } },
       limit: { context: 262144, output: 32768 },
       recommended_api: 'chat-completions',

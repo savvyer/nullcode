@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { createBrowser, TOOL_DEFS } from '../pi-extensions/browser.ts';
 import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_TOOLS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
-import { ELEMENT_PICTURE, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
+import { elementBlock, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
 import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/extension-rpc.ts';
 import { unwrapWeb } from '../src/shared/web.ts';
 import { createHandlers, dispatch } from '../src/main/api.ts';
@@ -200,7 +200,7 @@ test('bridge calls of the browser check their arguments before reaching it', asy
 
 test('a picked element becomes a prompt block, a picture and a transcript chip', async () => {
   const files = new FileService(null);
-  const block = `<element name="button.login-btn" url="http://localhost:3000/">\nThe user's note: too low\nAn element the user picked in the built-in browser ${ELEMENT_PICTURE}.\n</element>\n`;
+  const block = elementBlock('button.login-btn', 'http://localhost:3000/', "The user's note: too low\nAn element the user picked.", true);
   const taken: string[] = [];
   const built = await files.buildPrompt('fix it', [{ kind: 'element', token: 't1', comment: 'too low' }], {
     cwd: tmp,

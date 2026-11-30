@@ -12,7 +12,7 @@
  * once; a rebuild reuses the items of entries it built before). Text the user sees is produced by
  * the UI (items carry codes and data, not localized strings).
  */
-import { BLOCK_START, blockAttr, ELEMENT_PICTURE } from '../../shared/attachment-blocks.ts';
+import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
@@ -104,7 +104,7 @@ export function parseUserText(text: string): { chips: Chip[]; text: string } {
     }
     const body = afterOpen.slice(0, Math.max(0, end - m[0].length - close.length));
     if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(m[2]!, 'title') || blockAttr(m[2]!, 'session'), path: blockAttr(m[2]!, 'session') });
-    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(m[2]!, 'name'), path: blockAttr(m[2]!, 'url'), picture: body.includes(ELEMENT_PICTURE) });
+    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(m[2]!, 'name'), path: blockAttr(m[2]!, 'url'), picture: blockAttr(m[2]!, 'picture') === '1' });
     else {
       const full = blockAttr(m[2]!, 'name');
       const folder = /[/\\]$/.test(full);

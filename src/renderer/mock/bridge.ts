@@ -629,7 +629,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   b.activeTabId = tab.id;
   b.agentTabId = tab.id;
   b.mocks = [{ pattern: '*/api/orders*', status: 500, body: '{"error":"boom"}', contentType: 'application/json', headers: {}, delayMs: 0, abort: false }];
-  b.dialog = { type: 'confirm', message: 'Delete this order?', defaultPrompt: '' };
+  b.dialog = { type: 'confirm', origin: 'http://localhost:5173', message: 'Delete this order?', defaultPrompt: '' };
 }
 
 function secretsStatus(): SecretsStatus {

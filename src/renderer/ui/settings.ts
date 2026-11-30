@@ -17,6 +17,7 @@ import type { Host, FeatureDef } from '../kernel.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
+import { askClearBrowserData } from './browser.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 import { Field, NumIn, Seg, Toggle } from './widgets.ts';
@@ -237,7 +238,7 @@ export function AgentSettingsSection(): VNode {
       <h4 class="set-h">${L('Интернет', 'Web')}</h4>
       <${Field} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} hint=${L('Инструменты web_search и web_fetch, в проектах и в «Просто чате». Запросы и адреса страниц уходят в сервис Exa (mcp.exa.ai), без ключа.', 'The web_search and web_fetch tools, in projects and in "Just chat". Queries and page URLs go to the Exa service (mcp.exa.ai), without a key.')}><${Toggle} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} on=${p.webTools} onChange=${(v: boolean) => void set({ webTools: v })} /><//>
       <${Field} id="browser" label=${L('Встроенный браузер', 'Built-in browser')} hint=${L('Инструменты browser_* в проектах: агент открывает страницы во вкладке «Браузер», кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser_* tools in projects: the agent opens pages in the Browser tab, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Встроенный браузер', 'Built-in browser')} on=${p.browserTools} onChange=${(v: boolean) => void set({ browserTools: v })} /><//>
-      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><button id="browser-clear" class="btn sm" onClick=${async () => { const r = await call('browser.clearData'); toast(r.ok ? L('Данные браузера удалены', 'Browser data cleared') : r.error); }}>${L('Очистить', 'Clear')}</button><//>
+      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><button id="browser-clear" class="btn sm" onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}</button><//>
     </section>
     <section class="set-sec">
       <h4 class="set-h">${L('Субагенты', 'Subagents')}</h4>
