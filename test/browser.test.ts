@@ -318,3 +318,93 @@ test('only a full-page picture uses a clip: viewport, element and picked-element
   await page.screenshot({ fullPage: true });
   assert.deepEqual(shots[3], { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 800, height: 3000, scale: 0.5 } });
 });
+
+/** A page whose next capture Chromium answers, never answers (`lose`) or refuses (`refuse`). */
+async function navigatingPage(): Promise<{ page: PageDriver; count: (method: string) => number; next: (capture: 'lose' | 'refuse') => void; commit: () => void; turn: () => Promise<void> }> {
+  let capture: 'answer' | 'lose' | 'refuse' = 'answer';
+  const sent: string[] = [];
+  const page = new PageDriver({
+    send: async (method: string) => {
+      sent.push(method);
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } } as never;
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 }, cssContentSize: { width: 800, height: 3000 } } as never;
+      if (method !== 'Page.captureScreenshot') return { result: { value: 1 }, object: { objectId: 'o1' }, quads: [] } as never;
+      const now = capture;
+      capture = 'answer';
+      if (now === 'lose') return new Promise<never>(() => {});
+      if (now === 'refuse') throw new Error('Not attached to an active page');
+      return { data: 'AAAA' } as never;
+    },
+  }, { picture: (png) => png });
+  await page.setup('');
+  return {
+    page,
+    count: (method) => sent.filter((m) => m === method).length,
+    next: (c) => { capture = c; },
+    commit: () => page.onEvent('Page.frameNavigated', { frame: { id: 'main', url: 'http://localhost/next' } }),
+    turn: () => new Promise<void>((resolve) => setImmediate(resolve)),
+  };
+}
+
+test('a picture caught by a navigation is taken again on the page that loaded', async () => {
+  for (const options of [{}, { fullPage: true }]) {
+    const { page, count, next, commit, turn } = await navigatingPage();
+    next('lose');
+    const shot = page.screenshot(options);
+    await turn();
+    page.onEvent('Page.frameStartedLoading', { frameId: 'main' });
+    commit();
+    await turn();
+    assert.equal(count('Page.captureScreenshot'), 1, 'the new page is pictured once it has loaded');
+    page.onEvent('Page.frameStoppedLoading', { frameId: 'main' });
+    assert.equal((await shot).data.length, 3);
+    assert.deepEqual([count('Page.captureScreenshot'), count('Page.getLayoutMetrics')], [2, 2], "measured again: the metrics are the new page's");
+  }
+});
+
+test('a capture refused while a navigation commits is taken again; any other failure is reported', async () => {
+  const { page, next, commit, turn } = await navigatingPage();
+  next('refuse');
+  page.onEvent('Page.frameStartedLoading', { frameId: 'main' });
+  const shot = page.screenshot({});
+  await turn();
+  commit();
+  page.onEvent('Page.frameStoppedLoading', { frameId: 'main' });
+  assert.equal((await shot).data.length, 3);
+  await assert.rejects(page.screenshot({ ref: 'e0' }), /not visible/);
+});
+
+test('a picture never waits without a limit: an unanswered capture and a page that keeps navigating fail with advice', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { page, next, commit, turn } = await navigatingPage();
+  next('lose');
+  const stuck = assert.rejects(page.screenshot({}), /gave no picture in 20 s/);
+  await turn();
+  t.mock.timers.tick(20_000);
+  await stuck;
+
+  next('lose');
+  const moving = assert.rejects(page.screenshot({}), /navigated while its picture was being taken.*browser_wait/);
+  await turn();
+  next('lose');
+  commit();
+  await turn();
+  commit();
+  await moving;
+
+});
+
+test('an element is not pictured on the page a navigation brought: a ref screenshot fails, a picked element comes without a picture', async () => {
+  const { page, count, next, commit, turn } = await navigatingPage();
+  next('lose');
+  const shot = assert.rejects(page.screenshot({ ref: 'e5' }), /navigated while its picture was being taken/);
+  await turn();
+  commit();
+  await shot;
+  next('lose');
+  const picked = page.pickInfo(5);
+  await turn();
+  commit();
+  assert.equal((await picked).image, null);
+  assert.equal(count('Page.captureScreenshot'), 2);
+});
