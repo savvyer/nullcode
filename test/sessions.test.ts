@@ -63,6 +63,13 @@ test('generated titles: the typed text goes in, one clean line comes out', () =>
   assert.equal(cleanTitle('Название: «Тёмная тема»'), 'Тёмная тема');
   assert.equal(cleanTitle('# Parser fix'), 'Parser fix');
   assert.equal(cleanTitle('  \n<think>x</think>'), null);
+  assert.equal(cleanTitle('<think>The user wants to fix'), null, 'an unclosed thinking block');
+  assert.equal(cleanTitle('"parse" vs "tokenize"'), '"parse" vs "tokenize"');
+  assert.equal(cleanTitle('__init__ import error'), '__init__ import error');
+  assert.equal(cleanTitle('`parse.ts` cleanup'), '`parse.ts` cleanup');
+  assert.equal(cleanTitle('*Parser fix*'), 'Parser fix');
+  assert.equal(cleanTitle('"Don\'t retry on 404"'), "Don't retry on 404");
+  assert.equal(cleanTitle("'Cache keys'"), 'Cache keys');
   const long = cleanTitle('word '.repeat(30))!;
   assert.ok(long.length <= GENERATED_TITLE_MAX && long.endsWith('…') && !long.includes(' …'), long);
 });

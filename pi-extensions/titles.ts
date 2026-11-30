@@ -40,7 +40,8 @@ async function requestTitle(ctx: ExtensionContext, text: string, signal: AbortSi
     { maxTokens: MAX_TOKENS, signal, cacheRetention: 'none', sessionId: randomUUID() },
   );
   const reply = await stream.result();
-  if (reply.stopReason === 'error' || reply.stopReason === 'aborted') return null;
+  // A reply cut at the token limit may hold half a title or unfinished reasoning.
+  if (reply.stopReason !== 'stop') return null;
   return cleanTitle(messageText(reply.content));
 }
 

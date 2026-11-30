@@ -30,19 +30,21 @@ export function titleInput(prompt: string): string {
 }
 
 /**
- * The title in a model reply: the first non-empty line, without thinking tags, a `Title:` label,
- * Markdown emphasis, enclosing quotes or a final period, whitespace collapsed, cut at a word.
+ * The title in a model reply: the first non-empty line, without thinking (closed or cut off), a
+ * `Title:` label, emphasis or code ticks and quotes around the whole title, or a final period;
+ * whitespace collapsed, cut at a word.
  * @param reply The reply text.
  * @returns The title, or null when nothing usable is left.
  */
 export function cleanTitle(reply: string): string | null {
-  const line = reply.replace(/<think>[\s\S]*?<\/think>/g, '').trim().split('\n')[0] ?? '';
+  const line = reply.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim().split('\n')[0] ?? '';
   let title = line
     .trim()
     .replace(/^#+\s*/, '')
     .replace(/^(title|название|заголовок)\s*:\s*/i, '')
-    .replace(/^[*_`]+|[*_`]+$/g, '')
-    .replace(/^["'«“„](.*)["'»”“]$/, '$1')
+    .replace(/^(\*{1,2}|_{1,2}|`)([^*_`]+)\1$/, '$2')
+    .replace(/^["«“„]([^"«»“”„]*)["»”“]$/, '$1')
+    .replace(/^'([^']*)'$/, '$1')
     .replace(/[.。]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
