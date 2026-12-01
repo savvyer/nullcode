@@ -31,7 +31,14 @@ function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
   return TOOL_GROUPS.filter((group) => section?.includes(`\n- ${group.name}: `));
 }
 
-export default function prompt(pi: ExtensionAPI): void {
+/** @param subagent The session is a subagent's: its replies go to the agent that started it. */
+export function createPrompt(subagent: boolean): (pi: ExtensionAPI) => void {
+  return (pi) => install(pi, subagent);
+}
+
+export default createPrompt(false);
+
+function install(pi: ExtensionAPI, subagent: boolean): void {
   /** Group names `load_tool` is registered with. */
   let offered = '';
 
@@ -95,7 +102,7 @@ export default function prompt(pi: ExtensionAPI): void {
     const declared = options.selectedTools.filter((name) => !options.hiddenTools.includes(name));
     // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.6.0
     // `buildSystemPromptSections`). A SYSTEM.md of the user's stays the preamble.
-    options.customPrompt ||= preamble(declared);
+    options.customPrompt ||= preamble(declared, subagent);
     // Built once per run: pi re-renders the prompt between turns from a copy of these options, so
     // the rules of a tool `load_tool` declares join the section with the next user message.
     const rules = rulesSection(declared, options.toolGuidelines, options.promptGuidelines);

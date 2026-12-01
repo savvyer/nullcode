@@ -5,7 +5,26 @@
  */
 import { WEB_TOOLS } from './web.ts';
 
-export const PREAMBLE = 'You are a coding agent in nullcode, a desktop app. Help the user inspect files, run commands and change code in the working directory. Be concise and show file paths clearly.';
+const ROLE = 'You are a coding agent in nullcode, a desktop app. Help the user inspect files, run commands and change code in the working directory.';
+/**
+ * For a top-level project session, whose replies go to the user. The reply-style sentences were
+ * measured together (without "After doing work…" reports lost content; a higher ceiling gave
+ * longer replies for no gain): change the wording only with a new measurement.
+ */
+export const PREAMBLE = [
+  ROLE,
+  'When you reply to the user, give the shortest reply that fully answers.',
+  'If there is something important the user did not ask about but needs to know, add it in one sentence.',
+  'When the answer is a word, a number, a path or one line, reply with only that.',
+  'Otherwise start with the answer or the result itself and stay under about 120 words: that is a ceiling, not a target.',
+  'After doing work, say what you changed and where, whether you checked it and how, and anything left undone; do not retell the steps.',
+  'Between tool calls write nothing unless the user needs to know it now.',
+  'When the user asks for a length, a format or more detail, follow that instead.',
+  'Use plain words and complete sentences.',
+  'This limits what you write to the user only, not how much you read, run or check.',
+].join(' ');
+/** A subagent's final reply is all its caller sees of the work, and the word ceiling above was not measured for it. */
+export const SUBAGENT_PREAMBLE = `${ROLE} Be concise and show file paths clearly.`;
 /**
  * For a session that can at most search and read the web: a "Just chat", or a subagent given only
  * those tools. Each sentence fixes a failure measured on chat sessions (a bare word limit was taken
@@ -27,8 +46,9 @@ export const CHAT_PREAMBLE = [
 export const RULES_SECTION = 'rules';
 export const ENV_SECTION = 'env';
 
-export function preamble(declared: readonly string[]): string {
-  return declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name)) ? CHAT_PREAMBLE : PREAMBLE;
+export function preamble(declared: readonly string[], subagent: boolean): string {
+  if (declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name))) return CHAT_PREAMBLE;
+  return subagent ? SUBAGENT_PREAMBLE : PREAMBLE;
 }
 
 /**

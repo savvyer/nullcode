@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { worktreePrompt } from '../src/main/pi/launch.ts';
 import { OUTPUT_RULE } from '../src/shared/more-tools.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { CHAT_PREAMBLE, envSection, PREAMBLE, preamble, rulesSection } from '../src/shared/prompt.ts';
+import { CHAT_PREAMBLE, envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE } from '../src/shared/prompt.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
 import { killPi, startHarness, type Harness } from './helpers/harness.ts';
@@ -52,9 +52,15 @@ async function turn(sessionId: string, text: string, worktree = false): Promise<
 const ENV = /<env>\nDate: \d{4}-\d{2}-\d{2}\nSystem: (macOS|Windows|Linux) \(\w+\)\nShell: [^\n]+\n<\/env>$/;
 
 test('the texts: a chat preamble for web-only tools, rules without pi\'s own, the shell by platform', () => {
-  assert.equal(preamble(['read', 'bash']), PREAMBLE);
-  assert.equal(preamble(['web_search', 'web_fetch']), CHAT_PREAMBLE);
-  assert.equal(preamble([]), CHAT_PREAMBLE);
+  assert.equal(preamble(['read', 'bash'], false), PREAMBLE);
+  assert.equal(preamble(['read', 'bash'], true), SUBAGENT_PREAMBLE);
+  assert.equal(preamble(['web_search', 'web_fetch'], false), CHAT_PREAMBLE);
+  assert.equal(preamble(['web_search'], true), CHAT_PREAMBLE);
+  assert.equal(preamble([], false), CHAT_PREAMBLE);
+  assert.match(PREAMBLE, /^You are a coding agent in nullcode, a desktop app\. .* stay under about 120 words: that is a ceiling, not a target\. .* not how much you read, run or check\.$/);
+  assert.equal(PREAMBLE.length, 910);
+  // The word ceiling is for replies to the user; a subagent's reply is all its caller sees.
+  assert.ok(!SUBAGENT_PREAMBLE.includes('120 words') && SUBAGENT_PREAMBLE.endsWith('Be concise and show file paths clearly.'));
   // Only a session whose answers come from the web is asked for links.
   assert.match(CHAT_PREAMBLE, /^You are an assistant in nullcode, a desktop app\. Give the shortest reply that fully answers the question\. .* stay under about 200 words: that is a ceiling, not a target\. .* When you used the web, give the links to your sources\.$/);
   assert.equal(CHAT_PREAMBLE.length, 802);
@@ -139,11 +145,11 @@ test('a worktree session is still told where it works', async () => {
   assert.match(first!.system, ENV);
 });
 
-test('a subagent gets the same preamble and rules, then what it is told as a subagent and its own systemPrompt', async () => {
+test('a subagent gets the preamble without the reply ceiling and the same rules, then what it is told as a subagent and its own systemPrompt', async () => {
   const { sessionId } = await harness.service.create(project);
   const all = await turn(sessionId, 'SPAWN');
   const child = all.find((r) => r.first.startsWith('CHILD'))!;
-  assert.ok(child.system.startsWith(`${PREAMBLE}\n\n<addendum>\nYou are a subagent`), child.system.slice(0, 300));
+  assert.ok(child.system.startsWith(`${SUBAGENT_PREAMBLE}\n\n<addendum>\nYou are a subagent`), child.system.slice(0, 300));
   assert.match(child.system, /\n\nReply as a reviewer\.\n<\/addendum>/);
   assert.match(child.system, /<rules>\n[\s\S]*- Use edit for targeted changes/);
   assert.ok(!/<docs>|<tools>|inside pi/.test(child.system));
