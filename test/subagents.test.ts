@@ -272,7 +272,7 @@ test('a finished subagent continues, tracked, when its own background subagent r
   // Its session was freed after the first run: the tools it loaded come back from its file.
   const continued = requests.findLast((r) => r.who === 'child' && r.users[0] === 'CHILD_NESTBG' && r.users.some((u) => u.includes('<subagent_result')))!;
   assert.ok(continued.tools.includes('subagent'), continued.tools.join(','));
-  assert.deepEqual(moreTools(continued.system), ['codemode']);
+  assert.deepEqual(moreTools(continued.system), ['subagents', 'codemode']);
 });
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {

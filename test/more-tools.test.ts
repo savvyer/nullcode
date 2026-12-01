@@ -79,62 +79,72 @@ test('the first request declares neither group: it has load_tool, the section an
   assert.ok(!first!.declarations.includes('Codemode:'), 'an inactive codemode adds nothing to other tools\' descriptions');
 });
 
-test('load_tool declares the group in the next request, and the section and its own choices follow in the next turn', async () => {
+const BOTH = ['subagents', 'codemode'];
+
+test('load_tool declares the group in the next request; the section and the loader stay as they were', async () => {
   const [call, next] = await turn(loaded, 'LOAD subagents');
   assert.ok(declaresNone(call!, SUBAGENTS));
   assert.deepEqual(next!.results, ['Declared: subagent, subagent_send, subagent_stop. Call subagent in your next step.']);
   assert.ok(declares(next!, SUBAGENTS), next!.tools.join(','));
   assert.match(next!.system, /pass it with subagent_send instead of starting a new subagent/, 'the rules arrive with the tools');
-  // pi rebuilds a run's prompt from what `before_agent_start` left (pi-extensions/prompt.ts).
-  assert.deepEqual(section(next!), ['subagents', 'codemode']);
 
   const [later] = await turn(loaded, 'again');
   assert.ok(declares(later!, SUBAGENTS) && !later!.tools.includes('codemode'));
-  assert.deepEqual(section(later!), ['codemode']);
-  assert.deepEqual(later!.loadable, ['codemode']);
+  // The prefix of every later request: one change per load.
+  assert.equal(later!.system, next!.system);
+  assert.equal(later!.declarations, next!.declarations);
+  assert.deepEqual([section(later!), later!.loadable], [BOTH, BOTH]);
 });
 
 const lastOf = async (sessionId: string, role: string) => (await harness.service.entries(sessionId)).entries.findLast((e) => e.type === 'message' && (e.message as { role: string }).role === role)!;
 
 test('a loaded group stays declared in a resumed session, a clone and a fork past the call; a fork before it has none', async () => {
+  const [before] = await turn(loaded, 'before a restart');
   await killPi(harness, loaded);
   const [resumed] = await turn(loaded, 'after a restart');
+  assert.equal(resumed!.system, before!.system);
+  assert.equal(resumed!.declarations, before!.declarations);
   assert.ok(declares(resumed!, SUBAGENTS) && !resumed!.tools.includes('codemode'), resumed!.tools.join(','));
-  assert.deepEqual(section(resumed!), ['codemode']);
-  assert.deepEqual(resumed!.loadable, ['codemode']);
 
   const clone = await harness.service.fork(loaded, (await lastOf(loaded, 'assistant')).id);
   assert.equal(clone.mode, 'clone');
   const [cloned] = await turn(clone.sessionId, 'in the clone');
   assert.ok(declares(cloned!, SUBAGENTS), cloned!.tools.join(','));
-  assert.deepEqual(section(cloned!), ['codemode']);
+  assert.deepEqual([section(cloned!), cloned!.loadable], [BOTH, BOTH]);
 
   // The last user message comes after the call, so the fork's branch still holds it.
   const fork = await harness.service.fork(loaded, (await lastOf(loaded, 'user')).id);
   assert.equal(fork.mode, 'fork');
   const [forked] = await turn(fork.sessionId, 'in the fork');
   assert.ok(declares(forked!, SUBAGENTS), forked!.tools.join(','));
-  assert.deepEqual(section(forked!), ['codemode']);
+  assert.deepEqual([section(forked!), forked!.loadable], [BOTH, BOTH]);
 
   const { entries } = await harness.service.entries(loaded);
   const firstUser = entries.find((e) => e.type === 'message' && (e.message as { role: string }).role === 'user')!;
   const early = await harness.service.fork(loaded, firstUser.id);
   const [fresh] = await turn(early.sessionId, 'before the call');
   assert.ok(declaresNone(fresh!, SUBAGENTS), fresh!.tools.join(','));
-  assert.deepEqual(section(fresh!), ['subagents', 'codemode']);
+  assert.deepEqual([section(fresh!), fresh!.loadable], [BOTH, BOTH]);
 });
 
-test('with every group loaded the loader and the section are gone, also after a restart', async () => {
+test('with every group loaded the section and the loader are still the same, also after a restart and a setting that removes a group', async () => {
   const { sessionId } = await harness.service.create(project);
   await turn(sessionId, 'LOAD subagents');
   const [, next] = await turn(sessionId, 'LOAD codemode');
-  assert.ok(declares(next!, [...SUBAGENTS, 'codemode']), next!.tools.join(','));
+  assert.ok(declares(next!, [...SUBAGENTS, 'codemode', 'load_tool']), next!.tools.join(','));
   for (const restart of [false, true]) {
     if (restart) await killPi(harness, sessionId);
     const [later] = await turn(sessionId, 'done loading');
-    assert.ok(declares(later!, [...SUBAGENTS, 'codemode']) && !later!.tools.includes('load_tool'), `restart=${restart}: ${later!.tools.join(',')}`);
-    assert.equal(section(later!), null);
+    assert.equal(later!.system, next!.system, `restart=${restart}`);
+    assert.equal(later!.declarations, next!.declarations, `restart=${restart}`);
   }
+  await harness.settings.updateAgent({ subagentDepth: 0 });
+  await until(() => harness.service.status(sessionId) === 'idle', 'the restart');
+  const [, off] = await turn(sessionId, 'LOAD subagents');
+  assert.ok(declaresNone(off!, SUBAGENTS));
+  assert.deepEqual([section(off!), off!.loadable], [BOTH, BOTH]);
+  assert.match(off!.results.at(-1)!, /subagents is not available in this session/);
+  await harness.settings.updateAgent({ subagentDepth: 1 });
 });
 
 test('a subagent has codemode declared when its caller loaded it', async () => {
