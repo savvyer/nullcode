@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -34,14 +33,13 @@ before(async () => {
  * the model needs before its first call; the rest can be returned on demand, as `browser help` is.
  */
 const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
-  builtIn: { tools: /^(read|bash|edit|write|grep|find|ls)$/, max: 3400 },
-  browser: { tools: /^browser$/, max: 2100 },
-  subagents: { tools: /^subagent/, max: 3900 },
-  tasks: { tools: /^task_/, max: 1750 },
-  web: { tools: /^web_/, max: 1400 },
-  codemode: { tools: /^codemode$/, max: 1850 },
+  builtIn: { tools: /^(read|bash|edit|write|grep|find|ls)$/, max: 3000 },
+  browser: { tools: /^browser$/, max: 2050 },
+  tasks: { tools: /^task_/, max: 1600 },
+  web: { tools: /^web_/, max: 1300 },
+  loader: { tools: /^load_tool$/, max: 400 },
 };
-const SYSTEM_PROMPT_MAX = 5400;
+const SYSTEM_PROMPT_MAX = 3750;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');
@@ -55,11 +53,12 @@ test('the first request of a default project session stays within its size budge
   for (const declaration of request.declarations) {
     const name = declaration.function.name;
     const group = Object.keys(BUDGETS).find((g) => BUDGETS[g]!.tools.test(name));
+    // The subagent tools and codemode have none: they are declared on demand (src/shared/more-tools.ts).
     assert.ok(group, `tool ${name} belongs to no budget group: add it to one`);
     sizes[group] = sizes[group]! + JSON.stringify(declaration).length;
   }
   // Without the project's path (pi reports realpaths), whose length differs between machines.
-  const system = request.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('').replaceAll(await realpath(project), '').length;
+  const system = request.system.replaceAll(await realpath(project), '').length;
   for (const [group, { max }] of Object.entries(BUDGETS)) assert.ok(sizes[group]! > 0 && sizes[group]! <= max, `${group} tools: ${sizes[group]} characters, budget ${max}`);
   assert.ok(system > 0 && system <= SYSTEM_PROMPT_MAX, `system prompt: ${system} characters, budget ${SYSTEM_PROMPT_MAX}`);
 });
