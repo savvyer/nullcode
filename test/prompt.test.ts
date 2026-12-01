@@ -56,7 +56,8 @@ test('the texts: a chat preamble for web-only tools, rules without pi\'s own, th
   assert.equal(preamble(['web_search', 'web_fetch']), CHAT_PREAMBLE);
   assert.equal(preamble([]), CHAT_PREAMBLE);
   // Only a session whose answers come from the web is asked for links.
-  assert.match(CHAT_PREAMBLE, /give the links to your sources\.$/);
+  assert.match(CHAT_PREAMBLE, /^You are an assistant in nullcode, a desktop app\. Give the shortest reply that fully answers the question\. .* stay under about 200 words: that is a ceiling, not a target\. .* When you used the web, give the links to your sources\.$/);
+  assert.equal(CHAT_PREAMBLE.length, 802);
   assert.ok(!PREAMBLE.includes('sources'));
 
   const guidelines = { bash: ['You can inspect PI_* environment variables for current model and session details.', ' Rule A '], edit: ['Rule B', 'Rule A'], grep: ['Not declared'] };
