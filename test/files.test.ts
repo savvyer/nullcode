@@ -6,7 +6,7 @@ import { before, test } from 'node:test';
 import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
 import { classifyFile, FileService, fuzzyPattern } from '../src/main/files.ts';
 import { rankEntries } from '../src/shared/fuzzy.ts';
-import { isPathInside, samePath } from '../src/main/fs-util.ts';
+import { isBusyRename, isPathInside, samePath } from '../src/main/fs-util.ts';
 import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
 import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
@@ -203,4 +203,12 @@ test('openExternal accepts only the allowlisted URLs; the clipboard call checks 
     assert.equal(!r.ok && r.error.code, 'invalid-argument');
   }
   assert.deepEqual(touched, ['open https://git-scm.com/download/win', 'clip 6']);
+});
+
+test('a rename blocked by a reader is tried again on Windows only, a few times', () => {
+  const error = (code: string) => Object.assign(new Error(code), { code });
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) assert.equal(isBusyRename(error(code), 0, 'win32'), true, code);
+  assert.equal(isBusyRename(error('ENOENT'), 0, 'win32'), false);
+  assert.equal(isBusyRename(error('EPERM'), 0, 'linux'), false, 'elsewhere it is a real permission error');
+  assert.equal(isBusyRename(error('EPERM'), 6, 'win32'), false, 'the reader never let go');
 });

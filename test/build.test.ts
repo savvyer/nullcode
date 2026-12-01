@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { build } from '../scripts/build.mjs';
+import { downloadVerified, sha256Hex } from '../scripts/fetch-tools.mjs';
 import { tempDir } from './helpers/temp.ts';
 
 const outDir = await tempDir('nullcode-build-test-');
@@ -54,5 +57,25 @@ test('pi extensions are ESM with a default export and import only node: builtins
     for (const spec of imported) assert.ok(spec.startsWith('node:'), `${name} imports ${spec}`);
     assert.match(code, /export\s*\{[^}]*\bas default\b|export default/);
     assert.doesNotMatch(code, /\brequire\(/);
+  }
+});
+
+test('a download is tried again after a server error, and not after a missing file', async () => {
+  let hits = 0;
+  const server = createServer((req, res) => {
+    hits++;
+    if (req.url === '/missing') res.writeHead(404).end();
+    else if (hits === 1) res.writeHead(503).end();
+    else res.end('tool');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    assert.equal((await downloadVerified(`${origin}/tool`, sha256Hex(Buffer.from('tool')))).toString(), 'tool');
+    assert.equal(hits, 2);
+    await assert.rejects(downloadVerified(`${origin}/missing`, sha256Hex(Buffer.from('tool'))), /HTTP 404/);
+    assert.equal(hits, 3);
+  } finally {
+    server.close();
   }
 });
