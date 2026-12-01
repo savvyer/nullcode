@@ -39,7 +39,7 @@ export interface AppResources {
   piEntry: string;
   /** Directory of pi-coding-agent's package (for its bundled data files). */
   piPackageDir: string;
-  /** Our built pi extensions (absolute .js paths) in load order. */
+  /** Our built pi extensions (absolute .js paths) in load order; prompt.js last, since it renders the rules the others add. */
   extensions: string[];
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;

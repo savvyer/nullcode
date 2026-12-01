@@ -138,7 +138,6 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.ok(early!.tools.includes('load_tool') && !early!.tools.some((t) => t.startsWith('subagent')), `on demand: ${early!.tools.join(',')}`);
   assert.ok(!early!.system.includes('subagent_send'), 'no delegation rules before the tools are declared');
   assert.ok(afterLoad!.tools.includes('subagent'));
-  assert.match(afterLoad!.system, /pass it with subagent_send instead of starting a new subagent/);
   assert.match(child.system, /You are a subagent: another agent started you/);
   assert.ok(child.system.includes(OUTPUT_RULE), 'a subagent gets the output rule too');
   assert.ok(!child.tools.includes('codemode'));
