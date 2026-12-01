@@ -6,8 +6,11 @@
 import { WEB_TOOLS } from './web.ts';
 
 export const PREAMBLE = 'You are a coding agent in nullcode, a desktop app. Help the user inspect files, run commands and change code in the working directory. Be concise and show file paths clearly.';
-/** For a session that can at most search and read the web: a "Just chat", or a subagent given only those tools. */
-export const CHAT_PREAMBLE = 'You are an assistant in nullcode, a desktop app. Answer the user; be concise.';
+/**
+ * For a session that can at most search and read the web: a "Just chat", or a subagent given only
+ * those tools. Without the last sentence the model searched but put no link in its answer.
+ */
+export const CHAT_PREAMBLE = 'You are an assistant in nullcode, a desktop app. Answer the user; be concise. When you used the web, give the links to your sources.';
 
 export const RULES_SECTION = 'rules';
 export const ENV_SECTION = 'env';

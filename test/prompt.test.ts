@@ -55,6 +55,9 @@ test('the texts: a chat preamble for web-only tools, rules without pi\'s own, th
   assert.equal(preamble(['read', 'bash']), PREAMBLE);
   assert.equal(preamble(['web_search', 'web_fetch']), CHAT_PREAMBLE);
   assert.equal(preamble([]), CHAT_PREAMBLE);
+  // Only a session whose answers come from the web is asked for links.
+  assert.match(CHAT_PREAMBLE, /give the links to your sources\.$/);
+  assert.ok(!PREAMBLE.includes('sources'));
 
   const guidelines = { bash: ['You can inspect PI_* environment variables for current model and session details.', ' Rule A '], edit: ['Rule B', 'Rule A'], grep: ['Not declared'] };
   assert.equal(rulesSection(['bash', 'edit'], guidelines, ['Rule C', 'Rule B']), '- Rule A\n- Rule B\n- Rule C');
