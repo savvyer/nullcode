@@ -24,8 +24,11 @@ export interface LaunchSpec {
   sessionDir: string;
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
   trust: 'approve' | 'deny' | 'none';
-  /** Load pi's built-in codemode extension and tool (project sessions only). */
-  codemode: boolean;
+  /**
+   * pi's built-in codemode extension (project sessions only): not loaded, loaded with its tool
+   * left for `load_tool` to declare (src/shared/more-tools.ts), or declared from the start.
+   */
+  codemode: 'off' | 'on' | 'only';
   /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
   extensions: string[];
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
@@ -58,8 +61,10 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
     // An allowlist: no built-in tools and none of our other extensions' tools. The web tools exist
     // only while `NULLCODE_WEB` is 1; pi skips listed names that no tool has.
     args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-context-files');
-  } else if (spec.codemode) {
-    args.push('-e', 'builtin:codemode', '--tools', '+codemode');
+  } else if (spec.codemode !== 'off') {
+    // The extension registers its tool inactive, and adds nothing to other tools' descriptions until it is active.
+    args.push('-e', 'builtin:codemode');
+    if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
   for (const extension of spec.extensions) args.push('-e', extension);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');

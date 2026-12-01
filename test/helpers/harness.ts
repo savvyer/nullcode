@@ -39,6 +39,13 @@ export interface Harness {
   close(): Promise<void>;
 }
 
+/** Kills a session's pi process, as a crash would. */
+export async function killPi(harness: Harness, sessionId: string): Promise<void> {
+  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
+  harness.service.processOf(sessionId)!.child.kill('SIGKILL');
+  await crashed;
+}
+
 export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const outDir = path.join(options.root, 'out');
   await build({ outDir });

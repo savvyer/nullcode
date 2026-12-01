@@ -225,7 +225,7 @@ export function AgentSettingsSection(): VNode {
       <h4 class="set-h">${L('Окружение', 'Environment')}</h4>
       <${Field} id="sh" label=${L('Оболочка для bash', 'Shell for bash')} hint=${L('Полный путь. Пусто — системная по умолчанию (в Windows найденный Git Bash).', 'A full path. Empty means the system default (the detected Git Bash on Windows).')} setting="shellPath"><input id="sh" class="txt" placeholder="/bin/zsh" value=${p.shellPath} onChange=${(e: Event) => void set({ shellPath: (e.target as HTMLInputElement).value })} /><//>
       <${Field} id="sk" label=${L('Навыки как slash-команды', 'Skills as slash commands')} setting="enableSkillCommands"><${Toggle} id="sk" label=${L('Навыки как slash-команды', 'Skills as slash commands')} on=${p.skillCommands} onChange=${(v: boolean) => void set({ skillCommands: v })} /><//>
-      <${Field} id="cm" label="Code mode" hint=${L('Модель вызывает инструменты из скрипта. В pi включён по умолчанию.', 'The model calls tools from a script. On by default in pi.')} setting="codemode.mode">
+      <${Field} id="cm" label="Code mode" hint=${L('Модель вызывает инструменты из скрипта. «Включён»: модель подключает его, когда он нужен.', 'The model calls tools from a script. On: the model loads it when it needs it.')} setting="codemode.mode">
         <select id="cm" class="sel" value=${p.codemode} onChange=${(e: Event) => void set({ codemode: (e.target as HTMLSelectElement).value as AgentSettings['codemode'] })}>
           <option value="on">${L('Включён', 'On')}</option><option value="only">${L('Только code mode', 'Code mode only')}</option><option value="off">${L('Выключен', 'Off')}</option></select><//>
     </section>

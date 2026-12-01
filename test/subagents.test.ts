@@ -10,13 +10,14 @@ import { after, before, test } from 'node:test';
 import { SubagentService } from '../src/main/subagents.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
+import { OUTPUT_RULE } from '../src/shared/more-tools.ts';
 import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/subagents.ts';
 import { samePath } from '../src/main/fs-util.ts';
 import { subagentsDir } from '../src/main/session-paths.ts';
 import { WorktreeStore } from '../src/main/worktrees.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
-import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { fakeModelsJson, moreTools, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { killPi, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -40,8 +41,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const first = users[0] ?? '';
   const who: Req['who'] = first.startsWith('GRAND') ? 'grand' : first.startsWith('CHILD') ? 'child' : 'session';
-  const system = req.messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => messageText(m.content)).join('\n');
-  requests.push({ who, tools: req.tools, users, system, authorization: req.authorization });
+  requests.push({ who, tools: req.tools, users, system: req.system, authorization: req.authorization });
   const last = req.messages.at(-1);
   const lastText = messageText(last?.content);
   const toolTexts = req.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
@@ -52,6 +52,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_RO')) out.call('subagent', { prompt: 'CHILD_RO look', tools: ['read', 'grep'], background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
     else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
@@ -96,12 +97,6 @@ type Msg = { role: string; content: unknown };
 const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
 const childGot = (text: string, since: number) => requests.slice(since).some((r) => r.who === 'child' && r.users.at(-1) === text);
 
-async function killPi(sessionId: string): Promise<void> {
-  const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
-  harness.service.processOf(sessionId)!.child.kill('SIGKILL');
-  await crashed;
-}
-
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
 const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
 
@@ -139,12 +134,15 @@ test('a background subagent runs with the key, without subagent tools, and the p
   const child = requests.find((r) => r.who === 'child')!;
   assert.equal(child.authorization, 'Bearer test-key', 'the key reaches the subagent from pi\'s memory');
   assert.ok(!child.tools.some((t) => t.startsWith('subagent')), `depth 1: no subagent tools, got ${child.tools.join(',')}`);
-  const session = requests.find((r) => r.who === 'session')!;
-  assert.ok(session.tools.includes('subagent'));
-  assert.match(session.system, /- subagent: Delegate a self-contained task/);
-  assert.match(session.system, /- subagent_send: Pass new information/);
-  assert.match(session.system, /pass it with subagent_send instead of starting a new subagent/);
+  const [early, afterLoad] = requests.filter((r) => r.who === 'session');
+  assert.ok(early!.tools.includes('load_tool') && !early!.tools.some((t) => t.startsWith('subagent')), `on demand: ${early!.tools.join(',')}`);
+  assert.ok(!early!.system.includes('subagent_send'), 'no delegation rules before the tools are declared');
+  assert.ok(afterLoad!.tools.includes('subagent'));
+  assert.match(afterLoad!.system, /pass it with subagent_send instead of starting a new subagent/);
   assert.match(child.system, /You are a subagent: another agent started you/);
+  assert.ok(child.system.includes(OUTPUT_RULE), 'a subagent gets the output rule too');
+  assert.ok(!child.tools.includes('codemode'));
+  assert.deepEqual(moreTools(child.system), ['codemode'], 'the caller\'s codemode is loadable in the subagent');
   assert.ok(!child.system.includes('subagent_send'), 'depth 1: no delegation rules for the subagent');
 
   // The user writes in the main chat; the model forwards it with subagent_send.
@@ -202,7 +200,7 @@ test('the card continues a finished subagent, and a stopped one too', async () =
 });
 
 test('a subagent continues from its file after its pi process is gone, from the card and from the model', async () => {
-  await killPi(bgSession);
+  await killPi(harness, bgSession);
   assert.deepEqual(await subagents.list(bgSession), [], 'nothing in memory without pi');
 
   // The card: starts pi again, which opens the subagent's file with its stored options.
@@ -216,7 +214,7 @@ test('a subagent continues from its file after its pi process is gone, from the 
   await until(() => harness.service.status(bgSession) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('AFTER restart'))), 'the result in the session');
 
   // The model: finds the file through its own subagent tool result.
-  await killPi(bgSession);
+  await killPi(harness, bgSession);
   const before2 = requests.length;
   await harness.service.prompt(bgSession, 'UPDATE: from the model after restart', []);
   await until(() => childGot('UPDATE: from the model after restart', before2), 'the model-continued run');
@@ -247,9 +245,12 @@ test('with depth 2 a subagent can start one, whose own has no subagent tools', a
   await harness.service.prompt(opened.sessionId, 'SA_NEST go', []);
   const g = await grand;
   assert.match(g.parentId ?? '', /^sa-/);
-  const child = requests.find((r) => r.who === 'child' && r.users[0] === 'CHILD_NEST')!;
+  const [child, childAfterLoad] = requests.filter((r) => r.who === 'child' && r.users[0] === 'CHILD_NEST');
   const grandReq = requests.find((r) => r.who === 'grand')!;
-  assert.ok(child.tools.includes('subagent'), `depth 1 of 2 has the tool: ${child.tools.join(',')}`);
+  assert.ok(child!.tools.includes('load_tool') && !child!.tools.includes('subagent'), `depth 1 of 2 can load the tools: ${child!.tools.join(',')}`);
+  assert.deepEqual(moreTools(child!.system), ['subagents', 'codemode']);
+  assert.ok(childAfterLoad!.tools.includes('subagent'), `and has them once loaded: ${childAfterLoad!.tools.join(',')}`);
+  assert.deepEqual(moreTools(grandReq.system), ['codemode'], 'at the depth limit only codemode is left to load');
   assert.ok(!grandReq.tools.some((t) => t.startsWith('subagent')), `depth 2 of 2 has none: ${grandReq.tools.join(',')}`);
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the turn');
   const texts = await assistantTexts(opened.sessionId);
@@ -268,6 +269,10 @@ test('a finished subagent continues, tracked, when its own background subagent r
   await resumed;
   await childDone;
   await until(() => harness.service.status(opened.sessionId) === 'idle' && requests.some((r) => r.who === 'session' && r.users.some((u) => u.includes('child final after grand'))), 'the child reply in the session');
+  // Its session was freed after the first run: the tools it loaded come back from its file.
+  const continued = requests.findLast((r) => r.who === 'child' && r.users[0] === 'CHILD_NESTBG' && r.users.some((u) => u.includes('<subagent_result')))!;
+  assert.ok(continued.tools.includes('subagent'), continued.tools.join(','));
+  assert.deepEqual(moreTools(continued.system), ['subagents', 'codemode']);
 });
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {
@@ -345,6 +350,16 @@ test('a clone continues the subagents of its origin, found through its copied to
   await harness.service.prompt(clone.sessionId, 'UPDATE: from the clone', []);
   await until(() => childGot('UPDATE: from the clone', before), 'the continued run');
   await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
+});
+
+test('a subagent given a tools list has exactly those tools', async () => {
+  const opened = await harness.service.create(project);
+  const before = requests.length;
+  await harness.service.prompt(opened.sessionId, 'SA_RO go', []);
+  await until(() => harness.service.status(opened.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'child'), 'the subagent');
+  const child = requests.slice(before).find((r) => r.who === 'child')!;
+  assert.deepEqual(child.tools.toSorted(), ['grep', 'read']);
+  assert.equal(moreTools(child.system), null);
 });
 
 test('worktree: true runs a subagent in its own worktree from the caller\'s last commit; it goes with the session', async () => {

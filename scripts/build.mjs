@@ -9,7 +9,7 @@ export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
 export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
-export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', 'web', 'titles', 'browser'];
+export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', 'web', 'titles', 'browser', 'prompt'];
 
 /**
  * @param {string} outDir

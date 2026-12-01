@@ -15,7 +15,7 @@ const base: LaunchSpec = {
   session: null,
   sessionDir: '/u/sessions',
   trust: 'none',
-  codemode: true,
+  codemode: 'on',
   extensions: ['/app/out/pi-extensions/runtime-env.js', '/app/out/pi-extensions/checkpoints.js'],
 };
 
@@ -24,14 +24,20 @@ test('project sessions load only codemode and our extensions', () => {
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
-    '-e', 'builtin:codemode', '--tools', '+codemode',
+    '-e', 'builtin:codemode',
     '-e', '/app/out/pi-extensions/runtime-env.js',
     '-e', '/app/out/pi-extensions/checkpoints.js',
   ]);
 });
 
+test('codemode is declared from the start only in the mode that hides the other tools', () => {
+  const tools = (spec: LaunchSpec) => { const args = buildPiArgs(spec); return args.includes('--tools') ? args[args.indexOf('--tools') + 1] : null; };
+  assert.equal(tools(base), null);
+  assert.equal(tools({ ...base, codemode: 'only' }), '+codemode');
+});
+
 test('resume, fixed id, trust and codemode off', () => {
-  const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve', codemode: false });
+  const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve', codemode: 'off' });
   assert.deepEqual(resumed.slice(0, 6), ['--model', 'opencode-go/kimi-k3.1-pro:high', '--session-dir', '/u/sessions', '--session', '/s/a.jsonl']);
   assert.ok(!resumed.includes('builtin:codemode'));
   assert.equal(resumed.at(-1), '--approve');

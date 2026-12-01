@@ -9,9 +9,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { messageText as textOf } from '../../src/shared/pi-types.ts';
+import { LOAD_TOOL, TOOL_GROUPS } from '../../src/shared/more-tools.ts';
 import { TITLE_SYSTEM_PROMPT } from '../../src/shared/titles.ts';
 
-interface ChatMessage { role: string; content?: unknown; tool_calls?: unknown[] }
+interface ChatMessage { role: string; content?: unknown; tool_calls?: Array<{ id?: string }>; tool_call_id?: string }
 
 export interface FakeServer {
   url: string;
@@ -101,9 +102,25 @@ export function browserStep(origin: string, results: string[]): { call: Record<s
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
+/** Id prefix of the `load_tool` calls `ScriptReply.call` issues itself. */
+const AUTOLOAD = 'autoload_';
+
+/** The system prompt of a request as the model reads it. */
+export function systemText(messages: ChatMessage[]): string {
+  return messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => textOf(m.content)).join('\n');
+}
+
+/** The groups the `more_tools` section of a system prompt names; null without the section. */
+export function moreTools(system: string): string[] | null {
+  const body = /<more_tools>\n([\s\S]*?)\n<\/more_tools>/.exec(system)?.[1];
+  return body === undefined ? null : [...body.matchAll(/^- (\w+):/gm)].map((m) => m[1]!);
+}
+
 export interface ScriptRequest {
   model: string;
+  /** Without the `load_tool` calls `ScriptReply.call` issued itself and their results. */
   messages: ChatMessage[];
+  system: string;
   /** Names of the tools offered to the model. */
   tools: string[];
   /** The tools as declared to the model. */
@@ -114,6 +131,11 @@ export interface ScriptRequest {
 /** How a script answers: exactly one of `text` or `call`, after an optional `hold`. */
 export interface ScriptReply {
   text(text: string): void;
+  /**
+   * Calls a tool. One that is declared on demand (src/shared/more-tools.ts) and not declared in
+   * this request is loaded instead, where `load_tool` is declared: the script gets the same request
+   * again, with the tool.
+   */
   call(name: string, args: unknown): void;
   /** Waits until `release()`. */
   hold(): Promise<void>;
@@ -142,7 +164,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       return;
     }
     const raw = await readBody(req);
-    const body = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
+    const sent = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
+    const body = { ...sent, messages: sent.messages.filter((m) => !m.tool_call_id?.startsWith(AUTOLOAD) && !m.tool_calls?.some((c) => c.id?.startsWith(AUTOLOAD))) };
     const title = body.messages.some((m) => (m.role === 'system' || m.role === 'developer') && textOf(m.content) === TITLE_SYSTEM_PROMPT);
     const firstUser = body.messages.find((m) => m.role === 'user');
     if (title) titles.push(textOf(firstUser?.content));
@@ -168,10 +191,15 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       res.write(chunk({}, 'stop'));
     } else if (script) {
       await script(
-        { model: body.model, messages: body.messages, tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization },
+        { model: body.model, messages: body.messages, system: systemText(body.messages), tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization },
         {
           text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
-          call: (name, args) => { res.write(toolCall(`call_${name}_${requests.length}`, name, args)); res.write(chunk({}, 'tool_calls')); },
+          call: (name, args) => {
+            const declared = (tool: string) => (body.tools ?? []).some((t) => t.function.name === tool);
+            const group = declared(name) || !declared(LOAD_TOOL) ? undefined : TOOL_GROUPS.find((g) => g.tools.includes(name));
+            res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, LOAD_TOOL, { name: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
+            res.write(chunk({}, 'tool_calls'));
+          },
           hold: () => new Promise<void>((resolve) => holds.push(resolve)),
         },
       );

@@ -20,3 +20,6 @@
 - Extension commands run while a turn streams, and a handler's `ctx.ui.notify` line is written before the `handled` response line. nullcode's request/reply channel to its extensions rests on this (src/shared/extension-rpc.ts).
 - `fork` and `clone` copy the session name.
 - Built-in models cannot be removed through models.json: filter in the UI.
+- The declared (active) tools are recorded in the transcript, and a resumed, forked or cloned session gets back what its branch declared. Not with a tool allowlist (`--tools a,b`, SDK `tools: [...]`): there nothing is restored, and every listed tool is declared again whenever a tool registers. A list of only `+name`/`-name` entries is not an allowlist.
+- Within a run the prompt follows only the active tools (their snippets and guidelines). Sections and guidelines set in `before_agent_start` stay as that handler left them until the next run.
+- The tool declarations and the system prompt lead every request, so any change to them costs a prompt cache miss: keep both as the session first got them, except for what a tool call must add.

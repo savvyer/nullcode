@@ -107,6 +107,8 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
       return { label: L('Поиск в вебе', 'Web search'), target: str(a['query']), kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
     case 'web_fetch':
       return { label: L('Страница', 'Web page'), target: Array.isArray(a['urls']) ? a['urls'].map(str).join('  ') : '', kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
+    case 'load_tool':
+      return { label: L('Подключение инструментов', 'Loading tools'), target: str(a['name']), kind: 'code', text: t.output, lines: null, open: failed };
     case 'codemode': {
       const code = str(a['code']) || str(a['script']);
       return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
