@@ -64,7 +64,7 @@ import {
   type SubagentSnapshot,
 } from '../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
-import prompt from './prompt.ts';
+import { createPrompt } from './prompt.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
@@ -256,7 +256,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
     { name: 'nullcode-web', factory: web },
-    { name: 'nullcode-prompt', factory: prompt },
+    { name: 'nullcode-prompt', factory: createPrompt(true) },
   ];
   const onDemand = [...(config.depth < maxDepth ? SUBAGENT_TOOLS : []), ...(config.loadable ?? [])];
   if (config.tools.includes(CODEMODE_TOOL) || onDemand.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());

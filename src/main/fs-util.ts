@@ -4,13 +4,33 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+/**
+ * On Windows a rename onto a file fails while another process has it open (pi reading its
+ * settings.json or models.json as nullcode rewrites it); the reader is done within milliseconds.
+ */
+const BUSY_CODES = ['EPERM', 'EACCES', 'EBUSY'];
+const BUSY_WAITS_MS = [10, 20, 40, 80, 160, 320];
+
+/** Whether a failed rename is worth another try after waiting `BUSY_WAITS_MS[attempt]`. */
+export function isBusyRename(error: unknown, attempt: number, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && attempt < BUSY_WAITS_MS.length && BUSY_CODES.includes((error as NodeJS.ErrnoException).code ?? '');
+}
+
 /** @param mode File mode for new files (default 0o600: userData files are private). */
 export async function writeFileAtomic(file: string, data: string | Uint8Array, mode = 0o600): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(temp, data, { mode });
-    await rename(temp, file);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, file);
+        break;
+      } catch (error) {
+        if (!isBusyRename(error, attempt)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, BUSY_WAITS_MS[attempt]));
+      }
+    }
   } catch (error) {
     await rm(temp, { force: true });
     throw error;
@@ -23,7 +43,15 @@ export function writeFileAtomicSync(file: string, data: string, mode = 0o600): v
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temp, data, { mode });
-    renameSync(temp, file);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temp, file);
+        break;
+      } catch (error) {
+        if (!isBusyRename(error, attempt)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BUSY_WAITS_MS[attempt]);
+      }
+    }
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;

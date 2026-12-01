@@ -84,15 +84,18 @@ const BOTH = ['subagents', 'codemode'];
 test('load_tool declares the group in the next request; the section and the loader stay as they were', async () => {
   const [call, next] = await turn(loaded, 'LOAD subagents');
   assert.ok(declaresNone(call!, SUBAGENTS));
-  assert.deepEqual(next!.results, ['Declared: subagent, subagent_send, subagent_stop. Call subagent in your next step.']);
+  assert.match(next!.results[0]!, /^Declared: subagent, subagent_send, subagent_stop\. Call subagent in your next step\. Rules for it:\n- [\s\S]*pass it with subagent_send instead of starting a new subagent/, 'the rules arrive with the tools');
   assert.ok(declares(next!, SUBAGENTS), next!.tools.join(','));
-  assert.match(next!.system, /pass it with subagent_send instead of starting a new subagent/, 'the rules arrive with the tools');
+  // pi keeps a run's sections as its first request had them.
+  assert.equal(next!.system, call!.system);
 
   const [later] = await turn(loaded, 'again');
   assert.ok(declares(later!, SUBAGENTS) && !later!.tools.includes('codemode'));
-  // The prefix of every later request: one change per load.
-  assert.equal(later!.system, next!.system);
+  assert.match(later!.system, /<rules>\n[\s\S]*pass it with subagent_send[\s\S]*<\/rules>/, 'from the next user message the rules are in the prompt');
   assert.equal(later!.declarations, next!.declarations);
+  // The prefix of every later request: the declarations change with the load, the rules once after it.
+  const [last] = await turn(loaded, 'once more');
+  assert.deepEqual([last!.system, last!.declarations], [later!.system, later!.declarations]);
   assert.deepEqual([section(later!), later!.loadable], [BOTH, BOTH]);
 });
 
@@ -132,12 +135,12 @@ test('with every group loaded the section and the loader are still the same, als
   await turn(sessionId, 'LOAD subagents');
   const [, next] = await turn(sessionId, 'LOAD codemode');
   assert.ok(declares(next!, [...SUBAGENTS, 'codemode', 'load_tool']), next!.tools.join(','));
-  for (const restart of [false, true]) {
-    if (restart) await killPi(harness, sessionId);
-    const [later] = await turn(sessionId, 'done loading');
-    assert.equal(later!.system, next!.system, `restart=${restart}`);
-    assert.equal(later!.declarations, next!.declarations, `restart=${restart}`);
-  }
+  const [settled] = await turn(sessionId, 'done loading');
+  assert.match(settled!.system, /- Use codemode to batch/);
+  assert.equal(settled!.declarations, next!.declarations);
+  await killPi(harness, sessionId);
+  const [later] = await turn(sessionId, 'after a restart');
+  assert.deepEqual([later!.system, later!.declarations], [settled!.system, settled!.declarations]);
   await harness.settings.updateAgent({ subagentDepth: 0 });
   await until(() => harness.service.status(sessionId) === 'idle', 'the restart');
   const [, off] = await turn(sessionId, 'LOAD subagents');
@@ -159,7 +162,9 @@ test('a subagent has codemode declared when its caller loaded it', async () => {
 test('a repeated load_tool call in the turn that loaded the group is answered, not failed', async () => {
   const { sessionId } = await harness.service.create(project);
   const reqs = await turn(sessionId, 'TWICE codemode');
-  assert.deepEqual(reqs.at(-1)!.results, ['Declared: codemode. Call codemode in your next step.', 'Already declared: codemode. Call codemode in your next step.']);
+  const [first, second] = reqs.at(-1)!.results;
+  assert.match(first!, /^Declared: codemode\. Call codemode in your next step\. Rules for it:\n- Use codemode to batch/);
+  assert.equal(second, 'Already declared: codemode. Call codemode in your next step.');
 });
 
 test('codemode off and subagent depth 0 leave nothing to load; the rule stays', async () => {

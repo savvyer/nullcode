@@ -157,6 +157,33 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
+/** Statuses of a server that may answer the next request: release downloads now and then fail once in CI. */
+const RETRY_STATUS = (/** @type {number} */ status) => status === 408 || status === 429 || status >= 500;
+const DOWNLOAD_ATTEMPTS = 3;
+
+/**
+ * @param {string} url
+ * @param {number} timeoutMs
+ * @returns {Promise<Buffer>}
+ */
+async function download(url, timeoutMs) {
+  for (let attempt = 1; ; attempt++) {
+    /** @type {unknown} */
+    let failure;
+    try {
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      failure = new Error(`GET ${url}: HTTP ${response.status}`);
+      if (!RETRY_STATUS(response.status)) throw failure;
+    } catch (error) {
+      if (error === failure) throw error;
+      failure = error;
+    }
+    if (attempt === DOWNLOAD_ATTEMPTS) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+  }
+}
+
 /**
  * @param {string} url
  * @param {string} sha256
@@ -164,9 +191,7 @@ export function sha256Hex(data) {
  * @returns {Promise<Buffer>}
  */
 export async function downloadVerified(url, sha256, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
-  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
-  if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
-  const data = Buffer.from(await response.arrayBuffer());
+  const data = await download(url, timeoutMs);
   const actual = sha256Hex(data);
   if (actual !== sha256) throw new Error(`SHA256 mismatch for ${url}: expected ${sha256}, got ${actual}`);
   return data;

@@ -39,7 +39,8 @@ const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   web: { tools: /^web_/, max: 1300 },
   loader: { tools: /^load_tool$/, max: 400 },
 };
-const SYSTEM_PROMPT_MAX = 3750;
+/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools`; 1,960 when measured. */
+const SYSTEM_PROMPT_MAX = 2050;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');
