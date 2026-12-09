@@ -22,19 +22,17 @@ export function utilityLauncher(bridge: string): PiLauncher {
     });
     // Held until the process runs, and dropped once it is gone (a message to an exited process
     // has crashed the main process in older Electron versions).
-    let queue: Array<string | null> | null = [];
-    let gone = false;
+    let state: Array<string | null> | 'running' | 'gone' = [];
     const send = (message: string | null) => {
-      if (gone) return;
-      if (queue) queue.push(message);
-      else child.postMessage(message);
+      if (state === 'running') child.postMessage(message);
+      else if (state !== 'gone') state.push(message);
     };
     child.once('spawn', () => {
-      const pending = queue ?? [];
-      queue = null;
-      for (const message of pending) child.postMessage(message);
+      const pending = state;
+      state = 'running';
+      if (Array.isArray(pending)) for (const message of pending) child.postMessage(message);
     });
-    child.once('exit', () => { gone = true; });
+    child.once('exit', () => { state = 'gone'; });
     const stdin = new Writable({
       decodeStrings: false,
       write(chunk: string | Buffer, _encoding, callback) {
@@ -46,8 +44,20 @@ export function utilityLauncher(bridge: string): PiLauncher {
         callback();
       },
     });
+    // On Windows process.kill() is TerminateProcess, whatever the signal.
+    const killNow = () => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(child.pid, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    };
     const { stdout, stderr } = child;
-    if (!stdout || !stderr) throw new Error('utility process without piped stdout/stderr');
+    if (!stdout || !stderr) {
+      child.once('spawn', killNow);
+      throw new Error('utility process without piped stdout/stderr');
+    }
     return {
       get pid() { return child.pid; },
       stdin,
@@ -56,14 +66,9 @@ export function utilityLauncher(bridge: string): PiLauncher {
       // Electron 45 sends SIGKILL 2 s after SIGTERM itself; on Windows kill() is immediate.
       terminate: () => { child.kill(); },
       kill: () => {
-        const { pid } = child;
-        if (process.platform !== 'win32' && pid !== undefined) {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {
-            // Already gone.
-          }
-        } else child.kill();
+        // Before 'spawn' there is no pid to signal yet.
+        if (child.pid === undefined) child.once('spawn', killNow);
+        else killNow();
       },
       onExit: (listener) => { child.once('exit', (code) => listener(code, null)); },
       onError: (listener) => { child.once('error', (type, location) => listener(new Error(`${type} at ${location}`))); },

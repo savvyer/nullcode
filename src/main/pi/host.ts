@@ -5,7 +5,6 @@
  * Replies of nullcode's extension commands (src/shared/extension-rpc.ts) are taken out of the
  * event stream here and never forwarded.
  */
-import { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
@@ -34,9 +33,9 @@ export interface PiChild {
   readonly stdin: Writable;
   readonly stdout: NodeJS.ReadableStream;
   readonly stderr: NodeJS.ReadableStream;
-  /** SIGTERM (pi stops its commands and exits). */
+  /** Asks the process to exit: pi stops its commands first. */
   terminate(): void;
-  /** SIGKILL. */
+  /** Ends the process at once; it cannot ignore this. */
   kill(): void;
   onExit(listener: (code: number | null, signal: string | null) => void): void;
   /** The process could not start or failed fatally. */
@@ -44,28 +43,6 @@ export interface PiChild {
 }
 
 export type PiLauncher = (options: StartOptions) => PiChild;
-
-/** pi as a plain Node child process (`node <entry> <args>`), as tests run it. */
-export function nodeLauncher(nodePath: string): PiLauncher {
-  return (options) => {
-    const child = spawn(nodePath, [options.entry, ...options.args], {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    return {
-      get pid() { return child.pid; },
-      stdin: child.stdin,
-      stdout: child.stdout,
-      stderr: child.stderr,
-      terminate: () => { child.kill('SIGTERM'); },
-      kill: () => { child.kill('SIGKILL'); },
-      onExit: (listener) => { child.once('exit', (code, signal) => listener(code, signal)); },
-      onError: (listener) => { child.once('error', listener); },
-    };
-  };
-}
 
 export interface HostEvents {
   /** A pi record other than a response or a nullcode reply. `agent_end.messages` is replaced by `messageCount`. */
@@ -242,7 +219,12 @@ export class PiHost extends Emitter<HostEvents> {
     if (proc.phase === 'exited') return;
     proc.stopping = true;
     if (proc.child.pid === undefined) {
-      // Spawn failed: there is no process and 'exit' may never fire.
+      // Not started (yet): a utility process gets its pid only at 'spawn', which may still come,
+      // and a failed spawn may never fire 'exit'.
+      try {
+        proc.child.kill();
+      } catch {
+      }
       proc.phase = 'exited';
       this.#processes.delete(proc);
       return;
