@@ -173,7 +173,7 @@ test('a turn with tools writes files and records checkpoints', async () => {
   assert.deepEqual(before, { text: 'hello world\n', binary: false, size: 12, existed: true });
 });
 
-test('tool subprocesses get the bundled tools first on PATH and no Electron switch', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
+test('tool subprocesses get the bundled tools first on PATH', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
   const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const done = waitForEvent(opened.sessionId, 'tool_execution_end');
   const settled = waitForEvent(opened.sessionId, 'agent_settled');
@@ -181,7 +181,6 @@ test('tool subprocesses get the bundled tools first on PATH and no Electron swit
   const end = (await done) as { result: { content: Array<{ text?: string }> } };
   await settled;
   const output = end.result.content.map((c) => c.text ?? '').join('');
-  assert.match(output, /E=unset/);
   if (existsSync(BIN)) {
     // pi itself puts <agent dir>/bin (empty: no downloads offline) in front of the inherited PATH.
     const entries = (/P=(.*)/.exec(output)?.[1] ?? '').trim().split(':');

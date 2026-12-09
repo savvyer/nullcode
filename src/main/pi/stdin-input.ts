@@ -1,4 +1,4 @@
-import { PassThrough, Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 
 /**
  * Makes `target.stdin` a stream fed through the returned function: a chunk, or `null` for the end.
@@ -7,15 +7,13 @@ import { PassThrough, Readable } from 'node:stream';
  * documented way to initialize a Readable on an existing object). Elsewhere it is replaced.
  */
 export function feedStdin(target: { readonly stdin: unknown }): (chunk: string | null) => void {
+  let stream: Readable;
   if (Object.getOwnPropertyDescriptor(target, 'stdin')?.configurable === false) {
-    const stream = target.stdin as Readable;
+    stream = target.stdin as Readable;
     Readable.call(stream, { read() {} });
-    return (chunk) => { stream.push(chunk); };
+  } else {
+    stream = new Readable({ read() {} });
+    Object.defineProperty(target, 'stdin', { value: stream, configurable: true, enumerable: true });
   }
-  const input = new PassThrough();
-  Object.defineProperty(target, 'stdin', { value: input, configurable: true, enumerable: true });
-  return (chunk) => {
-    if (chunk === null) input.end();
-    else input.write(chunk);
-  };
+  return (chunk) => { stream.push(chunk); };
 }

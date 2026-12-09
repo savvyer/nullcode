@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileIntegrity, writeAsar } from '../scripts/asar.mjs';
-import { FUSES, readFuseWire, setFuseWire } from '../scripts/fuses.mjs';
+import { BLOCK_SIZE, fileIntegrity, writeAsar } from '../scripts/asar.mjs';
+import { sha256Hex as sha256 } from '../scripts/fetch-tools.mjs';
+import { fuseBinary, FUSES, readFuseWire, SENTINEL, setFuseWire, WIRE_VERSION } from '../scripts/fuses.mjs';
 import { tempDir } from './helpers/temp.ts';
 
 const dir = await tempDir('nullcode-packaging-test-');
 const electron = createRequire(import.meta.url)('electron') as string;
-const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
 test('Electron reads files and folders back from the archive', async () => {
   const src = path.join(dir, 'src');
@@ -45,7 +44,7 @@ test('the header hash covers the header string, and the archive is the same for 
 });
 
 test('file integrity has a hash per 4 MiB block and always a last block', () => {
-  const block = 4 * 1024 * 1024;
+  const block = BLOCK_SIZE;
   const empty = Buffer.alloc(0);
   assert.deepEqual(fileIntegrity(empty).blocks, [sha256(empty)]);
   const data = Buffer.alloc(block + 10, 7);
@@ -59,7 +58,7 @@ test('file integrity has a hash per 4 MiB block and always a last block', () => 
 
 /** A fuse wire as Electron lays it out: sentinel, version 1, count, one byte per fuse. */
 function wire(values: string): Buffer {
-  return Buffer.concat([Buffer.from('padding'), Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'), Buffer.from([1, values.length]), Buffer.from(values), Buffer.from('tail')]);
+  return Buffer.concat([Buffer.from('padding'), SENTINEL, Buffer.from([WIRE_VERSION, values.length]), Buffer.from(values), Buffer.from('tail')]);
 }
 
 test('fuses are set in place and read back by name', () => {
@@ -87,9 +86,7 @@ test('a fuse this Electron lacks or removed is an error, not a silent no-op', ()
 });
 
 test('the installed Electron has the fuses in the order scripts/fuses.mjs names them', async () => {
-  const binary = process.platform === 'darwin'
-    ? path.join(path.dirname(electron), '..', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework')
-    : electron;
+  const binary = fuseBinary(electron, process.platform);
   // Electron's defaults (build/fuses/fuses.json5): a shifted order would read differently.
   assert.deepEqual(readFuseWire(await readFile(binary)), {
     RunAsNode: true,

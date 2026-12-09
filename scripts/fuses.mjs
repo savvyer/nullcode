@@ -4,9 +4,10 @@
  * build/fuses/fuses.json5 (checked on 45.6.1); a fuse is never reordered there, only appended.
  */
 import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
-const SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
-const WIRE_VERSION = 1;
+export const SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii');
+export const WIRE_VERSION = 1;
 
 export const FUSES = /** @type {const} */ ([
   'RunAsNode',
@@ -22,14 +23,15 @@ export const FUSES = /** @type {const} */ ([
 
 /** @typedef {typeof FUSES[number]} FuseName */
 
-/** @param {Buffer} binary @returns {number} Offset of the first fuse byte. */
-function wireStart(binary) {
+/** @param {Buffer} binary @returns {{ start: number, count: number }} Offset of the first fuse byte, and the fuse count. */
+function wire(binary) {
   const at = binary.indexOf(SENTINEL);
   if (at < 0) throw new Error('fuses: no fuse sentinel in the binary');
   if (binary.indexOf(SENTINEL, at + 1) >= 0) throw new Error('fuses: more than one fuse sentinel in the binary');
   const version = binary[at + SENTINEL.length];
   if (version !== WIRE_VERSION) throw new Error(`fuses: wire version ${version}, expected ${WIRE_VERSION}`);
-  return at + SENTINEL.length + 2;
+  const start = at + SENTINEL.length + 2;
+  return { start, count: binary[start - 1] ?? 0 };
 }
 
 /**
@@ -37,8 +39,7 @@ function wireStart(binary) {
  * @returns {Partial<Record<FuseName, boolean>>} Removed fuses and ones this list does not know are left out.
  */
 export function readFuseWire(binary) {
-  const start = wireStart(binary);
-  const count = binary[start - 1] ?? 0;
+  const { start, count } = wire(binary);
   /** @type {Partial<Record<FuseName, boolean>>} */
   const fuses = {};
   FUSES.forEach((name, i) => {
@@ -54,8 +55,7 @@ export function readFuseWire(binary) {
  * @param {Partial<Record<FuseName, boolean>>} wanted
  */
 export function setFuseWire(binary, wanted) {
-  const start = wireStart(binary);
-  const count = binary[start - 1] ?? 0;
+  const { start, count } = wire(binary);
   for (const [name, on] of Object.entries(wanted)) {
     const i = FUSES.indexOf(/** @type {FuseName} */ (name));
     if (i < 0 || i >= count) throw new Error(`fuses: this Electron has no fuse ${name}`);
@@ -66,14 +66,21 @@ export function setFuseWire(binary, wanted) {
 }
 
 /**
- * @param {string} file The binary that holds the fuses: the executable on Windows and Linux, the
- *   Electron Framework on macOS.
+ * @param {string} executable The app's executable (`Contents/MacOS/<name>` on macOS).
+ * @param {string} platform
+ * @returns {string} The binary that holds the fuses: the executable, or the Electron Framework on macOS.
+ */
+export function fuseBinary(executable, platform) {
+  if (platform !== 'darwin') return executable;
+  return path.join(path.dirname(executable), '..', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
+}
+
+/**
+ * @param {string} file See `fuseBinary`.
  * @param {Partial<Record<FuseName, boolean>>} wanted
- * @returns {Promise<Partial<Record<FuseName, boolean>>>} The fuses as written.
  */
 export async function setFuses(file, wanted) {
   const binary = await readFile(file);
   setFuseWire(binary, wanted);
   await writeFile(file, binary);
-  return readFuseWire(await readFile(file));
 }

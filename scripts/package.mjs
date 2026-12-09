@@ -25,7 +25,7 @@ import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 import { writeAsar } from './asar.mjs';
-import { setFuses } from './fuses.mjs';
+import { fuseBinary, setFuses } from './fuses.mjs';
 import { findPackageFile } from '../src/main/paths.ts';
 
 export const TARGETS = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64'];
@@ -126,7 +126,7 @@ async function stageApp() {
   const piDir = await realpath(path.join(ROOT, 'node_modules', '@earendil-works', 'pi-coding-agent'));
   for (const [pkg, paths] of PI_RUNTIME) {
     // pi's dependencies, as pi itself resolves them (pnpm keeps them next to it).
-    const manifestFile = pkg === '@earendil-works/pi-coding-agent' ? path.join(piDir, 'package.json') : findPackageFile(piDir, pkg, 'package.json');
+    const manifestFile = findPackageFile(piDir, pkg, 'package.json');
     if (!manifestFile) throw new Error(`${pkg} is not installed next to pi`);
     const from = path.dirname(manifestFile);
     const to = path.join(modules, ...pkg.split('/'));
@@ -321,17 +321,13 @@ export async function packageTarget(target, app, { strict }) {
   }
   await rm(path.join(resources, 'default_app.asar'), { force: true });
   const { headerHash } = await writeAsar(app, path.join(resources, 'app.asar'));
-  const fuses = fusesFor(platform);
   if (platform === 'darwin') {
     await setAsarIntegrity(path.join(dir, `${NAME}.app`, 'Contents', 'Info.plist'), headerHash);
   }
-  const fuseBinary = platform === 'darwin'
-    ? path.join(dir, `${NAME}.app`, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework')
+  const executable = platform === 'darwin'
+    ? path.join(dir, `${NAME}.app`, 'Contents', 'MacOS', NAME)
     : path.join(dir, `${NAME}${platform === 'win32' ? '.exe' : ''}`);
-  const written = await setFuses(fuseBinary, fuses);
-  for (const [fuse, on] of Object.entries(fuses)) {
-    if (written[/** @type {keyof typeof written} */ (fuse)] !== on) throw new Error(`fuse ${fuse} reads ${written[/** @type {keyof typeof written} */ (fuse)]} after writing ${on}`);
-  }
+  await setFuses(fuseBinary(executable, platform), fusesFor(platform));
   await fetchTarget(target);
   await cp(path.join(BIN_ROOT, target), path.join(resources, 'bin', target), { recursive: true, filter: (src) => path.basename(src) !== '.tools.json' });
 

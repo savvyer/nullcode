@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,7 @@ import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
 import { CheckpointService } from '../../src/main/checkpoints.ts';
 import { FileService } from '../../src/main/files.ts';
 import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts';
-import { nodeLauncher, PiHost } from '../../src/main/pi/host.ts';
+import { PiHost, type PiLauncher } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
 import { WorktreeStore } from '../../src/main/worktrees.ts';
@@ -37,6 +38,28 @@ export interface Harness {
   service: SessionService;
   checkpoints: CheckpointService;
   close(): Promise<void>;
+}
+
+/** pi as a plain Node child process (`node <entry> <args>`), in place of the app's utility process. */
+function nodeLauncher(nodePath: string): PiLauncher {
+  return (options) => {
+    const child = spawn(nodePath, [options.entry, ...options.args], {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    return {
+      get pid() { return child.pid; },
+      stdin: child.stdin,
+      stdout: child.stdout,
+      stderr: child.stderr,
+      terminate: () => { child.kill('SIGTERM'); },
+      kill: () => { child.kill('SIGKILL'); },
+      onExit: (listener) => { child.once('exit', (code, signal) => listener(code, signal)); },
+      onError: (listener) => { child.once('error', listener); },
+    };
+  };
 }
 
 /** Kills a session's pi process, as a crash would. */

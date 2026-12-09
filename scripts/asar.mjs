@@ -6,11 +6,11 @@
  * @electron/asar does (src/integrity.ts): SHA-256 of the file and of each 4 MiB block, the last,
  * possibly empty, block always included.
  */
-import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sha256Hex } from './fetch-tools.mjs';
 
-const BLOCK_SIZE = 4 * 1024 * 1024;
+export const BLOCK_SIZE = 4 * 1024 * 1024;
 
 /**
  * @typedef {{ size: number, offset: string, integrity: { algorithm: 'SHA256', hash: string, blockSize: number, blocks: string[] } }} FileEntry
@@ -18,17 +18,12 @@ const BLOCK_SIZE = 4 * 1024 * 1024;
  */
 
 /** @param {Buffer} data */
-function sha256(data) {
-  return createHash('sha256').update(data).digest('hex');
-}
-
-/** @param {Buffer} data */
 export function fileIntegrity(data) {
   const blocks = [];
   let start = 0;
-  for (; start + BLOCK_SIZE <= data.length; start += BLOCK_SIZE) blocks.push(sha256(data.subarray(start, start + BLOCK_SIZE)));
-  blocks.push(sha256(data.subarray(start)));
-  return { algorithm: /** @type {const} */ ('SHA256'), hash: sha256(data), blockSize: BLOCK_SIZE, blocks };
+  for (; start + BLOCK_SIZE <= data.length; start += BLOCK_SIZE) blocks.push(sha256Hex(data.subarray(start, start + BLOCK_SIZE)));
+  blocks.push(sha256Hex(data.subarray(start)));
+  return { algorithm: /** @type {const} */ ('SHA256'), hash: sha256Hex(data), blockSize: BLOCK_SIZE, blocks };
 }
 
 /**
@@ -71,5 +66,5 @@ export async function writeAsar(srcDir, file) {
   sizePickle.writeUInt32LE(4, 0);
   sizePickle.writeUInt32LE(headerPickle.length, 4);
   await writeFile(file, Buffer.concat([sizePickle, headerPickle, ...contents]));
-  return { headerHash: sha256(headerBytes) };
+  return { headerHash: sha256Hex(headerBytes) };
 }

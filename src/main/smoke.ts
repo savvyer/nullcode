@@ -132,7 +132,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!ui.sidebar || !ui.newSession || !ui.search || !ui.settingsLink) failures.push(`sidebar incomplete: ${JSON.stringify(ui)}`);
   if (!ui.composer || !ui.send || ui.pickers < 4) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
   if (!options.keyConfigured && !ui.firstRun) failures.push('no first-run key prompt without a key');
-  // The chat's pi is still running.
+  // pi runs as a utility process named pi, not as a copy of the main executable.
   if (calls.chat.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');
   if (failures.length > 0) throw new Error(failures.join('; '));
   return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi chat ${calls.chat.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
