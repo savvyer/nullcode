@@ -9,7 +9,7 @@
  * - `NULLCODE_DEV=1`: set by scripts/dev.mjs; a `reload` line on stdin reloads the window.
  * - `NULLCODE_USER_DATA=<dir>`: development and test override of `app.getPath('userData')`.
  */
-import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -22,7 +22,9 @@ import { startBackend, type Backend } from './backend.ts';
 import { isBrowserContents } from './browser/service.ts';
 import { DIALOG_SCHEME, isOpenableUrl } from '../shared/browser.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
-import { dataPaths } from './paths.ts';
+import { appResources, dataPaths } from './paths.ts';
+import { checkLaunchLifecycle } from './pi/lifecycle-check.ts';
+import { utilityLauncher } from './pi/utility.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
 import { loadWindowState, MIN_SIZE, restoreState, saveWindowState } from './window-state.ts';
 import { HARDENED_PREFERENCES, lockDownSession } from './web-security.ts';
@@ -109,7 +111,14 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
         deadlineMs: SMOKE_TIMEOUT_MS,
         deadlineMessage: `renderer not ready after ${SMOKE_TIMEOUT_MS} ms`,
         echoErrorsAfterReady: false,
-        run: async (contents, payload) => runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard }),
+        run: async (contents, payload) => {
+          const launcher = utilityLauncher(appResources({ outDir: OUT_DIR, resourcesDir: process.resourcesPath }).piBridge);
+          const [page, launch] = await Promise.all([
+            runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard, piProcesses: () => app.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'pi').length }),
+            checkLaunchLifecycle(launcher, app.getPath('userData')),
+          ]);
+          return `${page}; ${launch}`;
+        },
       },
     };
   }
@@ -267,6 +276,8 @@ function createWindow(): void {
     webPreferences: {
       ...HARDENED_PREFERENCES,
       preload: PRELOAD_FILE,
+      // The built-in browser's tabs keep theirs: inspecting a page is one of its features.
+      devTools: !app.isPackaged,
       // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
       backgroundThrottling: !MODE.check,
     },
@@ -300,6 +311,16 @@ function createWindow(): void {
     });
   }
   void win.loadURL(APP_ENTRY_URL);
+}
+
+/**
+ * A packaged app has no reload, DevTools, zoom or View menu; development keeps Electron's default
+ * menu for them. macOS keeps the app, Edit and Window menus: without the Edit menu's roles, Cmd+C,
+ * Cmd+V and the like do nothing there. Windows and Linux edit text without a menu.
+ */
+function installMenu(): void {
+  if (!app.isPackaged) return;
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
 }
 
 /** Dev loop: scripts/dev.mjs writes `reload` to stdin after a renderer rebuild. */
@@ -343,6 +364,7 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
     // (version 45.x); package.json's version is the app's.
     app.setAboutPanelOptions({ applicationName: 'nullcode', applicationVersion: app.getVersion(), version: app.getVersion() });
     registerReady();
+    installMenu();
     if (MODE.devReload) listenForDevReload();
     const check = MODE.check;
     if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();

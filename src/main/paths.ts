@@ -37,6 +37,8 @@ export function dataPaths(userData: string): DataPaths {
 export interface AppResources {
   /** pi's `dist/bundle/rpc-entry.js`. */
   piEntry: string;
+  /** Entry of pi's utility process, which runs `piEntry` (src/main/pi/stdin-bridge.ts). */
+  piBridge: string;
   /** Directory of pi-coding-agent's package (for its bundled data files). */
   piPackageDir: string;
   /** Our built pi extensions (absolute .js paths) in load order; prompt.js last, since it renders the rules the others add. */
@@ -62,6 +64,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
   const binDir = path.join(options.resourcesDir, 'bin', `${options.platform ?? process.platform}-${options.arch ?? process.arch}`);
   return {
     piEntry,
+    piBridge: path.join(options.outDir, 'main', 'pi-bridge.js'),
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
     extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'titles.js', 'browser.js', 'prompt.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
     binDir: existsSync(binDir) ? binDir : null,

@@ -1,11 +1,11 @@
 /**
  * Lifecycle of a `PiProcess`: `starting` (spawned, waiting for the first `get_state`) → `ready`
- * → `exited`. A process that exits without `stop()` emits `crashed`. Children get their stdin as a
- * pipe, so they also exit when the main process dies without cleanup (pi exits on stdin EOF).
+ * → `exited`. A process that exits without `stop()` emits `crashed`. How a process starts is the
+ * launcher's business: a utility process in the app (src/main/pi/utility.ts), plain Node in tests.
  * Replies of nullcode's extension commands (src/shared/extension-rpc.ts) are taken out of the
  * event stream here and never forwarded.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
@@ -18,14 +18,31 @@ import { LineDecoder } from './jsonl.ts';
 import { isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc-client.ts';
 
 export interface StartOptions {
-  /** Node runtime: Electron with ELECTRON_RUN_AS_NODE=1 (`piRuntime`), or node in tests. */
-  nodePath: string;
   /** Absolute path of pi's `dist/bundle/rpc-entry.js`. */
   entry: string;
   args: string[];
   env: Record<string, string>;
   cwd: string;
 }
+
+/** A started pi process: its RPC streams, and how to end it. */
+export interface PiChild {
+  /** Undefined until the process runs, and for good when it never started. */
+  readonly pid: number | undefined;
+  /** Ending it is pi's end of input: pi shuts down cleanly. */
+  readonly stdin: Writable;
+  readonly stdout: NodeJS.ReadableStream;
+  readonly stderr: NodeJS.ReadableStream;
+  /** Asks the process to exit: pi stops its commands first. */
+  terminate(): void;
+  /** Ends the process at once; it cannot ignore this. */
+  kill(): void;
+  onExit(listener: (code: number | null, signal: string | null) => void): void;
+  /** The process could not start or failed fatally. */
+  onError(listener: (error: Error) => void): void;
+}
+
+export type PiLauncher = (options: StartOptions) => PiChild;
 
 export interface HostEvents {
   /** A pi record other than a response or a nullcode reply. `agent_end.messages` is replaced by `messageCount`. */
@@ -41,6 +58,7 @@ export interface HostEvents {
 }
 
 export interface HostOptions {
+  launch: PiLauncher;
   /** After closing stdin, wait this long before SIGTERM (default 3 s), then as long again before SIGKILL. */
   stopGraceMs?: number;
 }
@@ -54,7 +72,7 @@ export class PiProcess {
   readonly handle: string;
   readonly options: StartOptions;
   readonly client: RpcClient;
-  readonly child: ChildProcessWithoutNullStreams;
+  readonly child: PiChild;
   /** True between `agent_start` and `agent_settled`. */
   streaming = false;
   readonly subagents = new Map<string, SubagentStatus>();
@@ -67,13 +85,13 @@ export class PiProcess {
   #state: PiState | null = null;
   readonly #onState: (proc: PiProcess) => void;
 
-  constructor(options: StartOptions, child: ChildProcessWithoutNullStreams, onState: (proc: PiProcess) => void) {
+  constructor(options: StartOptions, child: PiChild, onState: (proc: PiProcess) => void) {
     this.handle = `pi${nextHandle++}`;
     this.options = options;
     this.child = child;
     this.#onState = onState;
     this.client = new RpcClient(child.stdin, `${this.handle}-`);
-    this.exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+    this.exited = new Promise((resolve) => child.onExit((code, signal) => resolve({ code, signal })));
   }
 
   /** The latest `get_state` answer, patched on the effort and name events pi announces. */
@@ -152,9 +170,11 @@ export class PiProcess {
 export class PiHost extends Emitter<HostEvents> {
   #processes = new Set<PiProcess>();
   readonly #stopGraceMs: number;
+  readonly #launch: PiLauncher;
 
-  constructor(options: HostOptions = {}) {
+  constructor(options: HostOptions) {
     super();
+    this.#launch = options.launch;
     this.#stopGraceMs = options.stopGraceMs ?? 3_000;
   }
 
@@ -164,21 +184,16 @@ export class PiHost extends Emitter<HostEvents> {
 
   /** @returns The process once it answered `get_state`, or `pi-start-failed` with pi's stderr when it exits or stalls first. */
   async start(options: StartOptions): Promise<Result<PiProcess>> {
-    let child: ChildProcessWithoutNullStreams;
+    let child: PiChild;
     try {
-      child = spawn(options.nodePath, [options.entry, ...options.args], {
-        cwd: options.cwd,
-        env: options.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+      child = this.#launch(options);
     } catch (error) {
       return { ok: false, error: { code: 'pi-start-failed', message: `spawn failed: ${errorMessage(error)}` } };
     }
     const proc = new PiProcess(options, child, (p) => this.emit('state', { process: p }));
     this.#processes.add(proc);
     this.#wire(proc);
-    const spawnError = new Promise<AppError>((resolve) => child.once('error', (error) => resolve({ code: 'pi-start-failed', message: `spawn failed: ${error.message}` })));
+    const spawnError = new Promise<AppError>((resolve) => child.onError((error) => resolve({ code: 'pi-start-failed', message: `spawn failed: ${error.message}` })));
     const exitedEarly = proc.exited.then(async ({ code, signal }): Promise<AppError> => {
       // 'exit' can precede the last stderr chunk; give the pipe a moment to drain.
       await delay(50);
@@ -199,12 +214,17 @@ export class PiHost extends Emitter<HostEvents> {
     return { ok: true, value: proc };
   }
 
-  /** Closes stdin (pi shuts down cleanly), then SIGTERM, then SIGKILL. */
+  /** Ends pi's input (pi shuts down cleanly), then SIGTERM, then SIGKILL. */
   async stop(proc: PiProcess): Promise<void> {
     if (proc.phase === 'exited') return;
     proc.stopping = true;
     if (proc.child.pid === undefined) {
-      // Spawn failed: there is no process and 'exit' may never fire.
+      // Not started (yet): a utility process gets its pid only at 'spawn', which may still come,
+      // and a failed spawn may never fire 'exit'.
+      try {
+        proc.child.kill();
+      } catch {
+      }
       proc.phase = 'exited';
       this.#processes.delete(proc);
       return;
@@ -212,8 +232,8 @@ export class PiHost extends Emitter<HostEvents> {
     proc.child.stdin.end();
     const grace = () => delay(this.#stopGraceMs, 'timeout' as const, { ref: false });
     if ((await Promise.race([proc.exited, grace()])) === 'timeout') {
-      proc.child.kill('SIGTERM');
-      if ((await Promise.race([proc.exited, grace()])) === 'timeout') proc.child.kill('SIGKILL');
+      proc.child.terminate();
+      if ((await Promise.race([proc.exited, grace()])) === 'timeout') proc.child.kill();
     }
     await proc.exited;
   }
@@ -227,7 +247,7 @@ export class PiHost extends Emitter<HostEvents> {
     for (const proc of this.#processes) {
       proc.stopping = true;
       try {
-        proc.child.kill('SIGKILL');
+        proc.child.kill();
       } catch {
       }
     }
@@ -252,7 +272,7 @@ export class PiHost extends Emitter<HostEvents> {
     // EPIPE on stdin after the child died: the exit handler reports it.
     child.stdin.on('error', () => {});
     proc.client.onEvent((event) => this.#onEvent(proc, event));
-    child.once('exit', (code, signal) => {
+    child.onExit((code, signal) => {
       proc.phase = 'exited';
       proc.streaming = false;
       proc.client.close({ code: 'pi-exited', message: `pi exited (${signal ?? code})` });

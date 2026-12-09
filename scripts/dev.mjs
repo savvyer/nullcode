@@ -105,12 +105,14 @@ await rm(outDir, { recursive: true, force: true });
 const options = bundleOptions(outDir);
 const watchers = {
   main: notify('main', scheduleRestart),
+  piBridge: notify('pi-bridge', scheduleRestart),
   preload: notify('preload', scheduleRestart),
   extensions: notify('pi-extensions', scheduleRestart),
   renderer: notify('renderer', async () => { await copyRendererStatic(rendererDir); reloadWindow(); }),
 };
 const contexts = await Promise.all([
   esbuild.context({ ...options.main, plugins: [watchers.main.plugin] }),
+  esbuild.context({ ...options.piBridge, plugins: [watchers.piBridge.plugin] }),
   esbuild.context({ ...options.preload, plugins: [watchers.preload.plugin] }),
   esbuild.context({ ...options.renderer, plugins: [watchers.renderer.plugin] }),
   esbuild.context({ ...options.extensions, plugins: [watchers.extensions.plugin] }),

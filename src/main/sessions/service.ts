@@ -55,8 +55,6 @@ export interface SessionServiceDeps {
   resources: { piEntry: string; extensions: string[]; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
-  /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
-  nodePath: string;
   baseEnv: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   /** Time source and timer of the idle policy (tests pass a fake clock). */
@@ -588,7 +586,7 @@ export class SessionService extends Emitter<EventMap> {
       // The browser belongs to project sessions (a chat's tool allowlist leaves it out anyway).
       browser: spec.kind === 'project' && this.#d.settings.agent().browserTools,
     });
-    const proc = unwrap(await this.#d.host.start({ nodePath: this.#d.nodePath, entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
+    const proc = unwrap(await this.#d.host.start({ entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
     this.#procs.set(proc, { spec, lastActive: this.#clock.now(), restartPending: false });
     this.armIdle();

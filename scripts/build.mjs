@@ -13,14 +13,15 @@ export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', '
 
 /**
  * @param {string} outDir
- * @returns {{ main: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
+ * @param {{ sourcemap?: boolean }} [options] Off for the package: nothing there reads the maps.
+ * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
-export function bundleOptions(outDir) {
+export function bundleOptions(outDir, { sourcemap = true } = {}) {
   /** @type {esbuild.BuildOptions} */
   const common = {
     absWorkingDir: ROOT,
     bundle: true,
-    sourcemap: 'linked',
+    sourcemap: sourcemap ? 'linked' : false,
     logLevel: 'warning',
     legalComments: 'none',
   };
@@ -33,6 +34,14 @@ export function bundleOptions(outDir) {
       format: 'esm',
       target: 'node24',
       external: ['electron'],
+    },
+    piBridge: {
+      ...common,
+      entryPoints: ['src/main/pi/stdin-bridge.ts'],
+      outfile: path.join(outDir, 'main', 'pi-bridge.js'),
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
     },
     preload: {
       ...common,
@@ -83,14 +92,15 @@ export async function copyIcon(outDir) {
 }
 
 /**
- * @param {{ outDir?: string }} [options]
+ * @param {{ outDir?: string, sourcemap?: boolean }} [options]
  * @returns {Promise<string>}
  */
-export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
+export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true } = {}) {
   await rm(outDir, { recursive: true, force: true });
-  const options = bundleOptions(outDir);
+  const options = bundleOptions(outDir, { sourcemap });
   await Promise.all([
     esbuild.build(options.main),
+    esbuild.build(options.piBridge),
     esbuild.build(options.preload),
     esbuild.build(options.renderer),
     esbuild.build(options.extensions),
