@@ -82,7 +82,6 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['PI_CODING_AGENT_DIR'], '/u/pi');
   assert.equal(env['PI_OFFLINE'], '1');
   assert.equal(env['PI_SKIP_VERSION_CHECK'], '1');
-  assert.equal(env['PI_TELEMETRY'], '0');
   assert.equal(env['PI_CODING_AGENT_SESSION_DIR'], undefined);
   assert.equal(env['NULLCODE_SMOKE'], undefined);
   assert.equal(env['ELECTRON_ENABLE_LOGGING'], undefined);

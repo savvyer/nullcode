@@ -299,7 +299,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
 /**
  * pi's `tools` and `excludeTools` for a subagent that has exactly `tools` and may load `onDemand`.
  * A plain `tools` list is an allowlist, and pi declares every tool on one whenever its registry
- * changes and does not restore what the transcript declared (pi 1.6.0), so nothing could wait
+ * changes and does not restore what the transcript declared (pi 1.8.0), so nothing could wait
  * for `load_tool` or stay loaded when the subagent is continued. `+name` entries with every other
  * tool excluded give the same tools without either. The top-level session registers every tool a
  * subagent can have.
@@ -331,7 +331,8 @@ function ensureSession(child: Child): Promise<ChildSession> {
   if (child.opening) return child.opening;
   const file = child.snapshot.file;
   if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
-  const sessionManager = child.loaded ?? SessionManager.open(file);
+  // Without the folder pi 1.8.0 puts the subagent's own subagents in the cwd's default session folder.
+  const sessionManager = child.loaded ?? SessionManager.open(file, path.dirname(file));
   child.loaded = null;
   child.opening = openSession(child.snapshot.id, child.config, child.env, sessionManager)
     .then((session) => attach(child, session))
@@ -431,7 +432,7 @@ function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child
   if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
   let sessionManager: SessionManager;
   try {
-    sessionManager = SessionManager.open(found);
+    sessionManager = SessionManager.open(found, path.dirname(found));
   } catch {
     return null;
   }

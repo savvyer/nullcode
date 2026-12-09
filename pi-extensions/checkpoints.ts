@@ -48,7 +48,7 @@ interface Pending {
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 /**
- * Resolves a tool path argument the way pi's tools do (`resolveToCwd` in pi 1.6.0
+ * Resolves a tool path argument the way pi's tools do (`resolveToCwd` in pi 1.8.0
  * core/tools/path-utils.js): Unicode spaces become spaces, a leading `@` is dropped, `~` expands,
  * `file://` URLs convert, and on Windows `/c/...` shell paths become `C:\...`.
  */

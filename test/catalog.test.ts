@@ -1,6 +1,6 @@
 /**
  * Model catalog mapping, checked on a saved copy of the live OpenCode list
- * (test/fixtures/opencode-go-models.json, fetched 2026-11-28) against pi's bundled models.
+ * (test/fixtures/opencode-go-models.json, fetched 2026-12-09) against pi's bundled models.
  */
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -80,7 +80,7 @@ test('costs and tiers match pi built-ins', () => {
 });
 
 test('derived effort maps agree with pi built-ins for completions models', () => {
-  for (const id of ['deepseek-v4.1-flash', 'glm-5.3', 'hy3', 'hy4', 'kimi-k3', 'kimi-k3.1-pro', 'minimax-m3.1-flash', 'step-5-preview', 'grok-4.7', 'gpt-6-luna', 'gemini-4-argon']) {
+  for (const id of ['deepseek-v4.1-flash', 'glm-5.3', 'hy4', 'kimi-k3', 'kimi-k3.1-pro', 'minimax-m3.1-flash', 'step-5', 'grok-4.7', 'gpt-6-luna', 'gemini-4-argon']) {
     const mapped = mapModel(list.find((m) => m.id === id)!);
     assert.deepEqual(mapped?.thinkingLevelMap, builtins.get(id)?.thinkingLevelMap, id);
   }
@@ -106,12 +106,12 @@ test('buildCatalog overrides built-ins with data only and adds new ids in full',
     assert.ok(!builtins.has(added.id), `${added.id} is built in`);
     assert.match(added.baseUrl, /^https:\/\/opencode\.ai\/inference\/go\//);
   }
-  assert.ok(provider.models.some((m) => m.id === 'longcat-2.5'), 'new id from the live list');
+  assert.ok(provider.models.some((m) => m.id === 'minimax-m4'), 'new id from the live list');
   const picked = models.find((m) => m.id === 'kimi-k3.1-pro');
   assert.deepEqual(picked?.effortLevels, ['low', 'high', 'max']);
   assert.equal(picked?.defaultEffort, 'max');
   assert.equal(picked?.contextWindow, 1048576);
-  assert.equal(models.find((m) => m.id === 'hy4-flash-free')?.free, true, 'price 0 is marked free');
+  assert.equal(models.find((m) => m.id === 'subq-savant-1.4-free')?.free, true, 'price 0 is marked free');
   assert.equal(models.length, new Set(models.map((m) => m.id)).size);
 });
 

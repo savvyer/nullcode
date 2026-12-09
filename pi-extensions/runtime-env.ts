@@ -4,7 +4,7 @@
  *
  * - `ELECTRON_RUN_AS_NODE`: the app starts pi with the Electron binary in Node mode; with the
  *   variable left in, Electron-based CLIs the user runs from the agent (editors, other Electron
- *   apps) would start as plain Node. pi 1.6.0 never re-executes `process.execPath` in RPC mode (it
+ *   apps) would start as plain Node. pi 1.8.0 never re-executes `process.execPath` in RPC mode (it
  *   does so only for `pi update`), so pi itself does not need it.
  * - The key of each provider nullcode offers: it moves into pi's memory as the provider's literal
  *   `apiKey` (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
