@@ -22,7 +22,9 @@ import { startBackend, type Backend } from './backend.ts';
 import { isBrowserContents } from './browser/service.ts';
 import { DIALOG_SCHEME, isOpenableUrl } from '../shared/browser.ts';
 import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
-import { dataPaths } from './paths.ts';
+import { appResources, dataPaths } from './paths.ts';
+import { checkLaunchLifecycle } from './pi/lifecycle-check.ts';
+import { utilityLauncher } from './pi/utility.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
 import { loadWindowState, MIN_SIZE, restoreState, saveWindowState } from './window-state.ts';
 import { HARDENED_PREFERENCES, lockDownSession } from './web-security.ts';
@@ -109,7 +111,14 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
         deadlineMs: SMOKE_TIMEOUT_MS,
         deadlineMessage: `renderer not ready after ${SMOKE_TIMEOUT_MS} ms`,
         echoErrorsAfterReady: false,
-        run: async (contents, payload) => runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard, piProcesses: () => app.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'pi').length }),
+        run: async (contents, payload) => {
+          const launcher = utilityLauncher(appResources({ outDir: OUT_DIR, resourcesDir: process.resourcesPath }).piBridge);
+          const [page, launch] = await Promise.all([
+            runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard, piProcesses: () => app.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'pi').length }),
+            checkLaunchLifecycle(launcher, app.getPath('userData')),
+          ]);
+          return `${page}; ${launch}`;
+        },
       },
     };
   }
