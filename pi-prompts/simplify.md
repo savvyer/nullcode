@@ -11,6 +11,7 @@ Arguments: `$ARGUMENTS`
 - A PR number or URL: `gh pr diff <n>`. A commit range, a branch (`git diff <default>...<branch>`) or paths: that. `branch`: the whole branch. `wip`: uncommitted and untracked changes only. Any other text is a focus to weigh, not a scope.
 - With no scope given: if an earlier `/simplify` in this conversation ended with `simplify snapshot: <sha>` and `git merge-base --is-ancestor <sha>^ HEAD` succeeds, only what changed since then: `git diff <sha>` plus untracked files it does not have. If nothing changed, say so and stop.
 - Otherwise, on a branch ahead of the default branch (`origin/HEAD`, else `main` or `master`): `git diff $(git merge-base HEAD <default>)` (committed and uncommitted) plus untracked files.
+- Otherwise, if the branch is ahead of its upstream (`git rev-list --count @{upstream}..HEAD` is above 0): the unpushed commits with uncommitted changes, `git diff @{upstream}`, plus untracked files.
 - Otherwise: uncommitted and untracked changes; with none, the last commit (`git show HEAD`).
 
 Say the scope in one line, then start.
