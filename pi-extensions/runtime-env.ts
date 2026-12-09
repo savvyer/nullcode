@@ -4,7 +4,7 @@
  *
  * - `ELECTRON_RUN_AS_NODE`: the app starts pi with the Electron binary in Node mode; with the
  *   variable left in, Electron-based CLIs the user runs from the agent (editors, other Electron
- *   apps) would start as plain Node. pi 1.6.0 never re-executes `process.execPath` in RPC mode (it
+ *   apps) would start as plain Node. pi 1.8.0 never re-executes `process.execPath` in RPC mode (it
  *   does so only for `pi update`), so pi itself does not need it.
  * - The key of each provider nullcode offers: it moves into pi's memory as the provider's literal
  *   `apiKey` (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
@@ -17,11 +17,20 @@
  *
  * pi re-imports extensions for every runtime it builds, after the variables are gone, so the keys
  * are kept on `globalThis` under a registered symbol for the life of the pi process.
+ *
+ * It also drops the headers that name pi as the client to the provider: since pi 1.7.0 they have
+ * no setting or variable that turns them off (pi 1.8.0 `getAttributionHeaders`).
  */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { PROVIDERS } from '../src/shared/api.ts';
 
 const KEYS = Symbol.for('nullcode.runtime-env.keys');
+
+const ATTRIBUTION_HEADERS: ReadonlySet<string> = new Set(['http-referer', 'x-openrouter-title', 'x-openrouter-categories', 'x-billing-invoke-origin', 'x-opencode-client']);
+
+export function dropAttributionHeaders(headers: Record<string, string | null>): void {
+  for (const name of Object.keys(headers)) if (ATTRIBUTION_HEADERS.has(name.toLowerCase())) headers[name] = null;
+}
 
 type KeyStash = { [KEYS]?: Map<string, string> };
 
@@ -45,4 +54,5 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
     const key = keys.get(provider.env);
     if (key) pi.registerProvider(provider.id, { apiKey: literalConfigValue(key) });
   }
+  pi.on('before_provider_headers', (event) => dropAttributionHeaders(event.headers));
 }

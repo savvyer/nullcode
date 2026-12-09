@@ -4,7 +4,7 @@ import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPiArgs, buildPiEnv, piRuntime, type LaunchSpec } from '../src/main/pi/launch.ts';
-import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
+import { dropAttributionHeaders, literalConfigValue } from '../pi-extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
 
@@ -66,6 +66,12 @@ test('keys handed to pi as literal config values resolve to themselves', async (
   for (const key of ['sk-abc123', '!rm -rf /', '$HOME', '${A}', 'a$$b!c$!', '$']) assert.equal(resolveConfigValue(literalConfigValue(key), env), key);
 });
 
+test('the headers that name pi as the client are dropped, others kept', () => {
+  const headers: Record<string, string | null> = { 'HTTP-Referer': 'https://pi.dev', 'X-OpenRouter-Title': 'pi', 'X-OpenRouter-Categories': 'cli', 'X-BILLING-INVOKE-ORIGIN': 'Pi', 'x-opencode-client': 'pi', 'x-opencode-session': 's1', Authorization: 'Bearer k' };
+  dropAttributionHeaders(headers);
+  assert.deepEqual(headers, { 'HTTP-Referer': null, 'X-OpenRouter-Title': null, 'X-OpenRouter-Categories': null, 'X-BILLING-INVOKE-ORIGIN': null, 'x-opencode-client': null, 'x-opencode-session': 's1', Authorization: 'Bearer k' });
+});
+
 test('the child env is private, offline and has the bundled tools first on PATH', () => {
   const env = buildPiEnv({
     base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell' },
@@ -82,7 +88,6 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['PI_CODING_AGENT_DIR'], '/u/pi');
   assert.equal(env['PI_OFFLINE'], '1');
   assert.equal(env['PI_SKIP_VERSION_CHECK'], '1');
-  assert.equal(env['PI_TELEMETRY'], '0');
   assert.equal(env['PI_CODING_AGENT_SESSION_DIR'], undefined);
   assert.equal(env['NULLCODE_SMOKE'], undefined);
   assert.equal(env['ELECTRON_ENABLE_LOGGING'], undefined);

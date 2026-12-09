@@ -141,7 +141,6 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_CODING_AGENT_DIR'] = input.agentDir;
   env['PI_OFFLINE'] = '1';
   env['PI_SKIP_VERSION_CHECK'] = '1';
-  env['PI_TELEMETRY'] = '0';
   env[SESSIONS_DIR_ENV] = input.sessionsDir;
   env[WORKTREES_DIR_ENV] = input.worktreesDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);

@@ -103,8 +103,7 @@ export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'default
     shellPath: agent.shellPath || detectedShell || undefined,
     enableSkillCommands: agent.skillCommands,
     codemode: { mode: agent.codemode === 'only' ? 'only' : 'on' },
-    // Privacy: no attribution header to OpenCode, no analytics.
-    enableInstallTelemetry: false,
+    // Privacy: no analytics.
     enableAnalytics: false,
   };
 }

@@ -100,7 +100,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     offerMoreTools(options, ctx);
 
     const declared = options.selectedTools.filter((name) => !options.hiddenTools.includes(name));
-    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.6.0
+    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.8.0
     // `buildSystemPromptSections`). A SYSTEM.md of the user's stays the preamble.
     options.customPrompt ||= preamble(declared, subagent);
     // Built once per run: pi re-renders the prompt between turns from a copy of these options, so
