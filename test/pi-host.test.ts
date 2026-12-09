@@ -129,7 +129,7 @@ test('switching models without a key restarts pi with the new --model', async ()
 test('a crashed pi is reported and the next call starts it again', async () => {
   const proc = service.processOf(keylessId)!;
   const crashed = service.waitFor('pi.crashed');
-  proc.child.kill('SIGKILL');
+  proc.child.kill();
   const report = await crashed;
   assert.equal(report.sessionId, keylessId);
   assert.equal(report.signal, 'SIGKILL');
@@ -173,7 +173,7 @@ test('a turn with tools writes files and records checkpoints', async () => {
   assert.deepEqual(before, { text: 'hello world\n', binary: false, size: 12, existed: true });
 });
 
-test('tool subprocesses get the bundled tools first on PATH and no ELECTRON_RUN_AS_NODE', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
+test('tool subprocesses get the bundled tools first on PATH and no Electron switch', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
   const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const done = waitForEvent(opened.sessionId, 'tool_execution_end');
   const settled = waitForEvent(opened.sessionId, 'agent_settled');
@@ -206,7 +206,7 @@ test('the OpenCode key authenticates model requests but never reaches tool subpr
   apiKey = 'test-key-not-real';
   const opened = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
   const proc = service.processOf(opened.sessionId)!;
-  assert.equal(proc.child.spawnargs.some((arg) => arg.includes(apiKey!)), false, 'the key is not on the command line');
+  assert.equal(proc.options.args.some((arg) => arg.includes(apiKey!)), false, 'the key is not on the command line');
   const turn = await keyEnvTurn(opened.sessionId);
   assert.match(turn.output, /K=unset/);
   assert.equal(turn.output.includes(apiKey!), false, `env shows no key: ${turn.output}`);
@@ -239,7 +239,7 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   const expectedDir = harness.paths.sessionsDir;
 
   const opened = await service.create(evil, { model: 'opencode-go/nc-test', effort: 'off' });
-  const args = service.processOf(opened.sessionId)!.child.spawnargs;
+  const args = service.processOf(opened.sessionId)!.options.args;
   assert.ok(args.includes('--no-approve'), 'trust is declined');
   assert.equal(args[args.indexOf('--session-dir') + 1], expectedDir);
   const settled = waitForEvent(opened.sessionId, 'agent_settled');
@@ -252,7 +252,7 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   // Resume from the file (restart), then clone: both stay in the same folder.
   await service.close(opened.sessionId);
   const { entries } = await service.entries(opened.sessionId);
-  const resumedArgs = service.processOf(opened.sessionId)!.child.spawnargs;
+  const resumedArgs = service.processOf(opened.sessionId)!.options.args;
   assert.deepEqual([resumedArgs[resumedArgs.indexOf('--session') + 1], resumedArgs[resumedArgs.indexOf('--session-dir') + 1]], [file, expectedDir]);
   const last = [...entries].reverse().find((e) => e.type === 'message')!;
   const clone = await service.fork(opened.sessionId, last.id);

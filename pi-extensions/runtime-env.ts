@@ -1,17 +1,12 @@
 /**
- * Removes from pi's own environment, once pi runs, the variables its tool subprocesses must not
+ * Removes from pi's own environment, once pi runs, the provider keys its tool subprocesses must not
  * inherit (pi's bash tool spawns every command with `...process.env`, `utils/shell.js getShellEnv`).
+ * The key of each provider nullcode offers moves into pi's memory as the provider's literal
+ * `apiKey` (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
+ * and dependency lifecycle scripts the agent runs never see it. Nothing is written to auth.json or
+ * any other file.
  *
- * - `ELECTRON_RUN_AS_NODE`: the app starts pi with the Electron binary in Node mode; with the
- *   variable left in, Electron-based CLIs the user runs from the agent (editors, other Electron
- *   apps) would start as plain Node. pi 1.8.0 never re-executes `process.execPath` in RPC mode (it
- *   does so only for `pi update`), so pi itself does not need it.
- * - The key of each provider nullcode offers: it moves into pi's memory as the provider's literal
- *   `apiKey` (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
- *   and dependency lifecycle scripts the agent runs never see it. Nothing is written to auth.json
- *   or any other file.
- *
- * pi's own short startup subprocesses run before extensions load and still see both.
+ * pi's own short startup subprocesses run before extensions load and still see the keys.
  * Rejected: `--api-key` (visible in `ps`), auth.json (a file), stripping per command with the bash
  * tool's `spawnHook` (misses the RPC `bash` command, codemode and pi's other spawners).
  *
@@ -34,7 +29,6 @@ export function literalConfigValue(key: string): string {
 }
 
 export default function runtimeEnv(pi: ExtensionAPI): void {
-  delete process.env['ELECTRON_RUN_AS_NODE'];
   const stash = globalThis as KeyStash;
   const keys = (stash[KEYS] ??= new Map<string, string>());
   // Keyed by variable: providers that share one (OpenCode Go and Zen) get the same key.

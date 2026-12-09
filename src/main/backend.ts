@@ -20,7 +20,7 @@ import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
-import { piRuntime } from './pi/launch.ts';
+import { utilityLauncher } from './pi/utility.ts';
 import { backendName, SecretStore } from './secrets.ts';
 import { SessionIndex } from './sessions/session-index.ts';
 import { WorktreeStore } from './worktrees.ts';
@@ -127,7 +127,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
-  const host = new PiHost();
+  const host = new PiHost({ launch: utilityLauncher(resources.piBridge) });
   const files = new FileService(fdPath);
   const browser = new BrowserService({ window: options.window, sessionsDir: paths.sessionsDir });
   const sessions = new SessionService({
@@ -142,7 +142,6 @@ async function startServices(options: BackendOptions): Promise<Services> {
     elements: browser,
     paths,
     resources,
-    nodePath: piRuntime(process.execPath, process.platform, existsSync),
     baseEnv: process.env,
     platform: process.platform,
   });

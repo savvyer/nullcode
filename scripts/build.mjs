@@ -13,7 +13,7 @@ export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', '
 
 /**
  * @param {string} outDir
- * @returns {{ main: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
+ * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
 export function bundleOptions(outDir) {
   /** @type {esbuild.BuildOptions} */
@@ -33,6 +33,14 @@ export function bundleOptions(outDir) {
       format: 'esm',
       target: 'node24',
       external: ['electron'],
+    },
+    piBridge: {
+      ...common,
+      entryPoints: ['src/main/pi/stdin-bridge.ts'],
+      outfile: path.join(outDir, 'main', 'pi-bridge.js'),
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
     },
     preload: {
       ...common,
@@ -91,6 +99,7 @@ export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
   const options = bundleOptions(outDir);
   await Promise.all([
     esbuild.build(options.main),
+    esbuild.build(options.piBridge),
     esbuild.build(options.preload),
     esbuild.build(options.renderer),
     esbuild.build(options.extensions),

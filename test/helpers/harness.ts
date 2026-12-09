@@ -8,7 +8,7 @@ import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
 import { CheckpointService } from '../../src/main/checkpoints.ts';
 import { FileService } from '../../src/main/files.ts';
 import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts';
-import { PiHost } from '../../src/main/pi/host.ts';
+import { nodeLauncher, PiHost } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
 import { WorktreeStore } from '../../src/main/worktrees.ts';
@@ -42,7 +42,7 @@ export interface Harness {
 /** Kills a session's pi process, as a crash would. */
 export async function killPi(harness: Harness, sessionId: string): Promise<void> {
   const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
-  harness.service.processOf(sessionId)!.child.kill('SIGKILL');
+  harness.service.processOf(sessionId)!.child.kill();
   await crashed;
 }
 
@@ -57,7 +57,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await settings.load();
   const worktrees = new WorktreeStore(paths.worktreesDir);
   const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
-  const host = new PiHost({ stopGraceMs: 2000 });
+  const host = new PiHost({ launch: nodeLauncher(process.execPath), stopGraceMs: 2000 });
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
     envKeys: async (): Promise<Record<string, string>> => {
       const key = options.apiKey();
@@ -78,7 +78,6 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     gitBash: () => ({ status: 'not-needed' }),
     paths,
     resources: { piEntry, extensions, binDir: options.binDir ?? null },
-    nodePath: process.execPath,
     // HOME is temporary: pi reads ~/.agents/skills.
     baseEnv: {
       PATH: process.env['PATH'] ?? '',

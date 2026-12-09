@@ -109,7 +109,7 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
         deadlineMs: SMOKE_TIMEOUT_MS,
         deadlineMessage: `renderer not ready after ${SMOKE_TIMEOUT_MS} ms`,
         echoErrorsAfterReady: false,
-        run: async (contents, payload) => runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard }),
+        run: async (contents, payload) => runSmokeChecks(contents, payload, appFacts(), { keyConfigured: (await backend?.hasKey()) ?? false, clipboard: systemClipboard, piProcesses: () => app.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'pi').length }),
       },
     };
   }
