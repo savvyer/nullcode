@@ -9,7 +9,7 @@
  * - `NULLCODE_DEV=1`: set by scripts/dev.mjs; a `reload` line on stdin reloads the window.
  * - `NULLCODE_USER_DATA=<dir>`: development and test override of `app.getPath('userData')`.
  */
-import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -267,6 +267,8 @@ function createWindow(): void {
     webPreferences: {
       ...HARDENED_PREFERENCES,
       preload: PRELOAD_FILE,
+      // The built-in browser's tabs keep theirs: inspecting a page is one of its features.
+      devTools: !app.isPackaged,
       // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
       backgroundThrottling: !MODE.check,
     },
@@ -300,6 +302,16 @@ function createWindow(): void {
     });
   }
   void win.loadURL(APP_ENTRY_URL);
+}
+
+/**
+ * A packaged app has no reload, DevTools, zoom or View menu; development keeps Electron's default
+ * menu for them. macOS keeps the app, Edit and Window menus: without the Edit menu's roles, Cmd+C,
+ * Cmd+V and the like do nothing there. Windows and Linux edit text without a menu.
+ */
+function installMenu(): void {
+  if (!app.isPackaged) return;
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
 }
 
 /** Dev loop: scripts/dev.mjs writes `reload` to stdin after a renderer rebuild. */
@@ -343,6 +355,7 @@ if (MODE.singleInstance && !app.requestSingleInstanceLock()) {
     // (version 45.x); package.json's version is the app's.
     app.setAboutPanelOptions({ applicationName: 'nullcode', applicationVersion: app.getVersion(), version: app.getVersion() });
     registerReady();
+    installMenu();
     if (MODE.devReload) listenForDevReload();
     const check = MODE.check;
     if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();

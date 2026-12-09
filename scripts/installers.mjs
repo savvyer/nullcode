@@ -165,7 +165,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\\Russian.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
-; An update replaces the app folder whole, so files the new version dropped do not linger.
+; The app folder of versions up to 0.6.0, which app.asar replaced.
 Type: filesandordirs; Name: "{app}\\resources\\app"
 
 [Files]

@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process (`pi --mode rpc`, one per open session). It works in project folders or as a plain chat without files, with any of the providers listed under [Keys](#keys). No telemetry and no background requests ([Privacy](#privacy)). Deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs in its own process (`pi --mode rpc` in an Electron utility process, one per open session). It works in project folders or as a plain chat without files, with any of the providers listed under [Keys](#keys). No telemetry and no background requests ([Privacy](#privacy)). Deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -41,7 +41,7 @@ Releases: nullcode has its own semantic version in package.json (pi's and Electr
 
 Updates: Settings → General → "Check for updates" asks GitHub for the latest release (`api.github.com/repos/savvyer/nullcode/releases/latest`, drafts and prereleases excluded) and, when it is newer, names this platform's release files and opens the release page. The app never checks on its own and downloads or installs nothing: install the new version over the old one (see below). Sessions, keys and settings live in the data folder and stay.
 
-`pnpm package` writes the unpacked app `dist/nullcode-<version>-<target>/` and the release files below. Each release file is made only where its host tool exists; `--strict` (CI) fails instead of skipping.
+`pnpm package` writes the unpacked app `dist/nullcode-<version>-<target>/` and the release files below. The app is `resources/app.asar`: the build output and only the files of pi's packages that pi loads. Electron's fuses are set: the executable cannot run as plain Node (RunAsNode), ignores `NODE_OPTIONS` and `--inspect`, encrypts cookies and loads the app only from app.asar; on macOS it also checks the archive against the hash in Info.plist at start. Each release file is made only where its host tool exists; `--strict` (CI) fails instead of skipping.
 
 | Target | Release files | Notes |
 |---|---|---|
