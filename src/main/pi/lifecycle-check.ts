@@ -4,6 +4,7 @@
  * it echoes its input lines and exits at the end of input, or, as `hang`, ignores both the end
  * and SIGTERM, so only `kill()` and Electron's SIGKILL fallback end it.
  */
+import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PiChild, PiLauncher } from './host.ts';
@@ -44,10 +45,12 @@ function launch(launcher: PiLauncher, entry: string, mode: 'echo' | 'hang'): Run
   let text = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => { text += chunk; });
-  const exited = new Promise<number | null>((resolve, reject) => {
+  const exit = new Promise<number | null>((resolve, reject) => {
     child.onExit((code) => resolve(code));
     child.onError(reject);
   });
+  // 'exit' can come before the last stdout chunk (seen on Linux arm64): wait for both.
+  const exited = Promise.all([exit, once(child.stdout, 'end')]).then(([code]) => code);
   return { child, output: () => text, exited };
 }
 
