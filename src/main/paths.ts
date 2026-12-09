@@ -41,6 +41,8 @@ export interface AppResources {
   piPackageDir: string;
   /** Our built pi extensions (absolute .js paths) in load order; prompt.js last, since it renders the rules the others add. */
   extensions: string[];
+  /** Our pi prompt templates (`pi-prompts/` copied by the build), loaded with `--prompt-template`. */
+  prompts: string;
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
 }
@@ -64,6 +66,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
     piEntry,
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
     extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'titles.js', 'browser.js', 'prompt.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
+    prompts: path.join(options.outDir, 'pi-prompts'),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }

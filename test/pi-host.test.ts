@@ -111,6 +111,7 @@ test('a new project session starts pi and answers get_state with the default mod
   assert.ok(events.some((e) => e.name === 'session.state' && (e.payload as EventMap['session.state']).sessionId === opened.sessionId), 'state is pushed');
   const commands = await service.commands(opened.sessionId);
   assert.ok(!commands.some((c) => c.name.startsWith('nc-')), 'internal commands are hidden');
+  for (const name of ['code-review', 'simplify', 'security-review', 'batch']) assert.ok(commands.some((c) => c.name === name), `${name} is offered`);
 });
 
 test('a prompt without a key yields the typed no-api-key error', async () => {

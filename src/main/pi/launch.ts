@@ -31,6 +31,8 @@ export interface LaunchSpec {
   codemode: 'off' | 'on' | 'only';
   /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
   extensions: string[];
+  /** Directory of our prompt templates (`--prompt-template`), for project sessions. */
+  prompts: string;
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
   worktree?: { root: string; branch: string; project: string };
 }
@@ -67,6 +69,8 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
     if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
   for (const extension of spec.extensions) args.push('-e', extension);
+  // The templates review and change the project's files, which a chat has none of.
+  if (spec.kind === 'project') args.push('--prompt-template', spec.prompts);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
   if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));

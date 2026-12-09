@@ -30,7 +30,7 @@ test('a session gets a worktree when asked, or when the checkout is on another b
 });
 
 test('the agent of a worktree session is told where it works', () => {
-  const spec = { kind: 'project' as const, cwd: '/data/worktrees/x1', model: { provider: 'p', id: 'm', level: 'off' as const }, session: null, sessionDir: '/s', trust: 'none' as const, codemode: 'off' as const, extensions: [] };
+  const spec = { kind: 'project' as const, cwd: '/data/worktrees/x1', model: { provider: 'p', id: 'm', level: 'off' as const }, session: null, sessionDir: '/s', trust: 'none' as const, codemode: 'off' as const, extensions: [], prompts: '/app/out/pi-prompts' };
   assert.equal(buildPiArgs(spec).includes('--append-system-prompt'), false);
   const args = buildPiArgs({ ...spec, worktree: { root: spec.cwd, branch: 'nullcode/x1', project: '/r' } });
   const text = args[args.indexOf('--append-system-prompt') + 1]!;

@@ -5,7 +5,7 @@ import { watch } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import * as esbuild from 'esbuild';
-import { bundleOptions, copyIcon, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
+import { bundleOptions, copyIcon, copyPrompts, copyRendererStatic, DEFAULT_OUT_DIR, RENDERER_STATIC, ROOT } from './build.mjs';
 import { devElectron } from './dev-app.mjs';
 
 /** Prepared while the first build runs. */
@@ -115,7 +115,7 @@ const contexts = await Promise.all([
   esbuild.context({ ...options.renderer, plugins: [watchers.renderer.plugin] }),
   esbuild.context({ ...options.extensions, plugins: [watchers.extensions.plugin] }),
 ]);
-await Promise.all([copyRendererStatic(rendererDir), copyIcon(outDir)]);
+await Promise.all([copyRendererStatic(rendererDir), copyIcon(outDir), copyPrompts(outDir)]);
 // watch() starts with a full build; Electron starts once all first builds succeed.
 await Promise.all(contexts.map((ctx) => ctx.watch()));
 const initialOk = await Promise.all(Object.values(watchers).map((w) => w.initial));

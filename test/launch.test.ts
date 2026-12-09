@@ -17,9 +17,10 @@ const base: LaunchSpec = {
   trust: 'none',
   codemode: 'on',
   extensions: ['/app/out/pi-extensions/runtime-env.js', '/app/out/pi-extensions/checkpoints.js'],
+  prompts: '/app/out/pi-prompts',
 };
 
-test('project sessions load only codemode and our extensions', () => {
+test('project sessions load only codemode, our extensions and our prompt templates', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
@@ -27,6 +28,7 @@ test('project sessions load only codemode and our extensions', () => {
     '-e', 'builtin:codemode',
     '-e', '/app/out/pi-extensions/runtime-env.js',
     '-e', '/app/out/pi-extensions/checkpoints.js',
+    '--prompt-template', '/app/out/pi-prompts',
   ]);
 });
 
@@ -53,6 +55,7 @@ test('folderless chats get no tools but the web ones, no skills, context files o
   for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('builtin:codemode'));
   assert.ok(!args.includes('--approve'));
+  assert.ok(!args.includes('--prompt-template'));
 });
 
 test('chats also pin the session dir', () => {

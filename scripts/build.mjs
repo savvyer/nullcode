@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as esbuild from 'esbuild';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { errorMessage } from '../src/shared/errors.ts';
@@ -9,6 +9,7 @@ export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
 export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
+export const PROMPTS_DIR = path.join(ROOT, 'pi-prompts');
 export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', 'web', 'titles', 'browser', 'prompt'];
 
 /**
@@ -74,6 +75,14 @@ export async function copyRendererStatic(dir) {
 }
 
 /**
+ * pi prompt templates (the review and batch slash commands), loaded with `--prompt-template`.
+ * @param {string} outDir
+ */
+export async function copyPrompts(outDir) {
+  await cp(PROMPTS_DIR, path.join(outDir, 'pi-prompts'), { recursive: true });
+}
+
+/**
  * The window icon on Linux and Windows; macOS uses the bundle's icns.
  * @param {string} outDir
  */
@@ -96,6 +105,7 @@ export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
     esbuild.build(options.extensions),
     copyRendererStatic(path.join(outDir, 'renderer')),
     copyIcon(outDir),
+    copyPrompts(outDir),
   ]);
   return outDir;
 }

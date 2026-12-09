@@ -52,7 +52,7 @@ export interface SessionServiceDeps {
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
   paths: { agentDir: string; sessionsDir: string; chatsDir: string };
   worktrees: WorktreeStore;
-  resources: { piEntry: string; extensions: string[]; binDir: string | null };
+  resources: { piEntry: string; extensions: string[]; prompts: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
   /** Runtime for pi: Electron in Node mode (`piRuntime`: the helper on macOS), or node in tests. */
@@ -566,7 +566,7 @@ export class SessionService extends Emitter<EventMap> {
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
     if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' ? agent.codemode : 'off', extensions: this.#d.resources.extensions,
+      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' ? agent.codemode : 'off', extensions: this.#d.resources.extensions, prompts: this.#d.resources.prompts,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }
