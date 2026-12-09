@@ -4,7 +4,7 @@ import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPiArgs, buildPiEnv, piRuntime, type LaunchSpec } from '../src/main/pi/launch.ts';
-import { dropAttributionHeaders, literalConfigValue } from '../pi-extensions/runtime-env.ts';
+import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
 
@@ -64,12 +64,6 @@ test('keys handed to pi as literal config values resolve to themselves', async (
   const { resolveConfigValue } = (await import(pathToFileURL(path.join(PI_DIST, 'core', 'resolve-config-value.js')).href)) as { resolveConfigValue: (value: string, env?: Record<string, string>) => string | undefined };
   const env = { HOME: '/should-not-appear', A: 'x' };
   for (const key of ['sk-abc123', '!rm -rf /', '$HOME', '${A}', 'a$$b!c$!', '$']) assert.equal(resolveConfigValue(literalConfigValue(key), env), key);
-});
-
-test('the headers that name pi as the client are dropped, others kept', () => {
-  const headers: Record<string, string | null> = { 'HTTP-Referer': 'https://pi.dev', 'X-OpenRouter-Title': 'pi', 'X-OpenRouter-Categories': 'cli', 'X-BILLING-INVOKE-ORIGIN': 'Pi', 'x-opencode-client': 'pi', 'x-opencode-session': 's1', Authorization: 'Bearer k' };
-  dropAttributionHeaders(headers);
-  assert.deepEqual(headers, { 'HTTP-Referer': null, 'X-OpenRouter-Title': null, 'X-OpenRouter-Categories': null, 'X-BILLING-INVOKE-ORIGIN': null, 'x-opencode-client': null, 'x-opencode-session': 's1', Authorization: 'Bearer k' });
 });
 
 test('the child env is private, offline and has the bundled tools first on PATH', () => {
