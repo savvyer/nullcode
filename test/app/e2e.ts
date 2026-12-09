@@ -1,7 +1,7 @@
 /**
  * End-to-end mode (`NULLCODE_E2E=<scenario>`, run by scripts/e2e.ts): drives the real window the
  * way a user does, with the real backend and real pi processes. Prints one `e2e: ok` or
- * `e2e: FAIL` line; index.ts exits 0 or 1.
+ * `e2e: FAIL` line; src/main/app.ts exits 0 or 1.
  *
  * - `keyless`: no key.
  * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
@@ -14,7 +14,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { webContents as allContents, type WebContents } from 'electron';
-import { PAGE_BG } from '../shared/api.ts';
+import { PAGE_BG } from '../../src/shared/api.ts';
 
 /** `#rrggbb` as getComputedStyle reports it. */
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** The window is reloaded by writing `reload` to Electron's stdin, handled in src/main/index.ts when NULLCODE_DEV=1. */
+/** The window is reloaded by writing `reload` to Electron's stdin, handled in src/main/app.ts when NULLCODE_DEV=1. */
 import { spawn } from 'node:child_process';
 import { watch } from 'node:fs';
 import { rm } from 'node:fs/promises';

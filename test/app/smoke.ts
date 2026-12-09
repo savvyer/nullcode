@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
-import { DEFAULT_MODEL, KEY_OWNERS } from '../shared/api.ts';
-import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
+import { DEFAULT_MODEL, KEY_OWNERS } from '../../src/shared/api.ts';
+import { APP_ORIGIN, type ReadyPayload } from '../../src/shared/ipc.ts';
 
 export interface AppFacts {
   name: string;

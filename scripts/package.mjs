@@ -8,6 +8,10 @@
  * runtime (`PI_RUNTIME`). Nothing is unpacked: pi runs from the archive in a utility process, its
  * extensions and workers load from it, and no executable lives inside it.
  *
+ * `--test` packages a test build (scripts/build.mjs `test`) into dist/test/ instead: the same
+ * package, fuses and signature, whose main process adds the smoke and e2e modes. CI checks that one
+ * and publishes the release build, which holds no check code.
+ *
  * On macOS the bundle is signed ad-hoc (`codesign --sign -`), since arm64 macOS runs no unsigned
  * code and the bundle changes invalidate Electron's signature; not notarized. With
  * `NULLCODE_SIGN_IDENTITY` (e.g. a self-signed "nullcode dev" code signing certificate) it is
@@ -112,12 +116,15 @@ async function cachedDownload(name, url, sha256, elsewhere = []) {
   return cached;
 }
 
-/** @returns {Promise<string>} */
-async function stageApp() {
+/**
+ * @param {{ test: boolean }} options
+ * @returns {Promise<string>}
+ */
+async function stageApp({ test }) {
   const manifest = await appManifest();
   const app = path.join(STAGE, 'app');
   await rm(STAGE, { recursive: true, force: true });
-  await build({ outDir: path.join(app, 'out'), sourcemap: false });
+  await build({ outDir: path.join(app, 'out'), sourcemap: false, test });
   const { name, productName, version, description, license, author } = manifest;
   await writeFile(path.join(app, 'package.json'), `${JSON.stringify({ name, productName, version, description, license, author, type: 'module', main: 'out/main/index.js' }, null, 2)}\n`);
   await cp(path.join(ROOT, 'LICENSE'), path.join(app, 'LICENSE'));
@@ -297,16 +304,16 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
 /**
  * @param {string} target
  * @param {string} app
- * @param {{ strict: boolean }} options
+ * @param {{ strict: boolean, dist?: string }} options `dist`: where the package and its release files go.
  * @returns {Promise<{ dir: string, files: string[] }>}
  */
-export async function packageTarget(target, app, { strict }) {
+export async function packageTarget(target, app, { strict, dist = DIST }) {
   if (!TARGETS.includes(target)) throw new Error(`unsupported target ${target}; known: ${TARGETS.join(', ')}`);
   const manifest = await appManifest();
   const { version } = manifest;
   const zip = await electronZip(await electronVersion(), target);
   const base = `${NAME}-${version}-${target}`;
-  const dir = path.join(DIST, base);
+  const dir = path.join(dist, base);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
   unzip(zip, dir);
@@ -336,7 +343,7 @@ export async function packageTarget(target, app, { strict }) {
   }
   const files = await buildReleaseFiles({
     dir,
-    distDir: DIST,
+    distDir: dist,
     platform,
     arch,
     manifest,
@@ -344,20 +351,21 @@ export async function packageTarget(target, app, { strict }) {
     // Owner root in the headers (not the builder's user name); no AppleDouble files from macOS tar.
     tarGz: (folder, out) => {
       const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'];
-      run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', out, '-C', DIST, folder], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+      run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', out, '-C', dist, folder], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     },
   }, { strict });
   return { dir, files };
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { target: { type: 'string', multiple: true }, all: { type: 'boolean' }, strict: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { target: { type: 'string', multiple: true }, all: { type: 'boolean' }, strict: { type: 'boolean' }, test: { type: 'boolean' } } });
   const wanted = values.all ? TARGETS : (values.target ?? [currentTarget()]);
+  const test = values.test === true;
   try {
-    const app = await stageApp();
+    const app = await stageApp({ test });
     console.log(`package: app ${(await sizeOf(app) / 1048576).toFixed(1)} MB (out/ + pi's runtime files)`);
     for (const target of wanted) {
-      const { dir, files } = await packageTarget(target, app, { strict: values.strict === true });
+      const { dir, files } = await packageTarget(target, app, { strict: values.strict === true, dist: test ? path.join(DIST, 'test') : DIST });
       const sizes = await Promise.all(files.map(async (file) => `, ${path.relative(ROOT, file)} ${(await sizeOf(file) / 1048576).toFixed(0)} MB`));
       console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${sizes.join('')}`);
     }

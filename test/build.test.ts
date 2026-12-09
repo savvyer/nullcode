@@ -4,7 +4,8 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { build } from '../scripts/build.mjs';
+import * as esbuild from 'esbuild';
+import { build, bundleOptions } from '../scripts/build.mjs';
 import { downloadVerified, sha256Hex } from '../scripts/fetch-tools.mjs';
 import { tempDir } from './helpers/temp.ts';
 
@@ -20,6 +21,16 @@ test('build writes the bundles, the pi extensions and the renderer static files'
   const files = (await readdir(outDir, { recursive: true })).map((f) => f.split(path.sep).join('/')).sort();
   for (const file of ['main/index.js', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js', 'renderer/styles.css', 'pi-extensions/checkpoints.js', 'pi-extensions/runtime-env.js', 'pi-extensions/tasks.js']) {
     assert.ok(files.includes(file), `missing ${file}; got ${files.join(', ')}`);
+  }
+});
+
+test('only a test build holds the smoke and e2e modes', async () => {
+  const marks = ['NULLCODE_SMOKE', 'NULLCODE_E2E', 'runSmokeChecks', 'runE2e', 'checkLaunchLifecycle'];
+  const release = await read('main/index.js');
+  const tested = (await esbuild.build({ ...bundleOptions(outDir, { test: true }).main, write: false })).outputFiles?.find((f) => f.path.endsWith('.js'))?.text ?? '';
+  for (const mark of marks) {
+    assert.ok(!release.includes(mark), `the release main bundle contains ${mark}`);
+    assert.ok(tested.includes(mark), `the test main bundle lacks ${mark}`);
   }
 });
 
