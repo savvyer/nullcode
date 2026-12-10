@@ -41,6 +41,7 @@ export class CheckpointService {
   /** Active branch only, oldest first. */
   async list(sessionId: string): Promise<CheckpointInfo[]> {
     const proc = await this.#processOf(sessionId);
+    if (!(await proc.hasCommand(LIST_COMMAND))) return [];
     const { checkpoints } = parseReply<Extract<ListReply, { ok: true }>>(unwrap(await proc.callExtension(`/${LIST_COMMAND}`)));
     this.#listings.delete(sessionId);
     this.#listings.set(sessionId, checkpoints);

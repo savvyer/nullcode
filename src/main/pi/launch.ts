@@ -31,7 +31,7 @@ export interface LaunchSpec {
   codemode: 'off' | 'on' | 'only';
   /** Our pi package (src/main/paths.ts), loaded with `-e` after `--no-extensions` in project sessions. */
   piPackage: string;
-  /** Its extensions (absolute .js paths), which a chat loads one by one. */
+  /** Its extensions (absolute .js paths) in load order; a chat loads those in `CHAT_EXTENSIONS`. */
   extensions: string[];
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
   worktree?: { root: string; branch: string; project: string };
@@ -49,6 +49,12 @@ export function worktreePrompt(worktree: { branch: string; project: string }, cw
   ].join(' ');
 }
 
+/**
+ * What a folderless chat loads of our pi package, in the manifest's order: the keys, the web tools,
+ * titles and the system prompt. Everything else works on project files, which a chat has none of.
+ */
+export const CHAT_EXTENSIONS = ['runtime-env.js', 'web.js', 'titles.js', 'prompt.js'];
+
 export function buildPiArgs(spec: LaunchSpec): string[] {
   // Always --model: OPENCODE_API_KEY also authorizes OpenCode Zen, and pi otherwise picks a Zen
   // model. Always --session-dir: pi reads `sessionDir` from the project's .pi/settings.json before
@@ -62,16 +68,16 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   if (spec.kind === 'chat') {
     // An allowlist: no built-in tools and none of our other extensions' tools. The web tools exist
     // only while `NULLCODE_WEB` is 1; pi skips listed names that no tool has.
-    args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-context-files');
+    args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-prompt-templates', '--no-context-files');
   } else if (spec.codemode !== 'off') {
     // The extension registers its tool inactive, and adds nothing to other tools' descriptions until it is active.
     args.push('-e', 'builtin:codemode');
     if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
-  // The package's prompt templates review and change the project's files, which a chat has none
-  // of, and `--no-prompt-templates` does not drop a package's templates (pi 1.8.0).
+  // A chat loads extension files, not the package: `--no-prompt-templates` does not drop a
+  // package's templates (pi 1.8.0).
   if (spec.kind === 'project') args.push('-e', spec.piPackage);
-  else for (const extension of spec.extensions) args.push('-e', extension);
+  else for (const extension of spec.extensions) if (CHAT_EXTENSIONS.includes(path.basename(extension))) args.push('-e', extension);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
   if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));

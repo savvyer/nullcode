@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPiArgs, buildPiEnv, type LaunchSpec } from '../src/main/pi/launch.ts';
+import { buildPiArgs, buildPiEnv, CHAT_EXTENSIONS, type LaunchSpec } from '../src/main/pi/launch.ts';
 import { literalConfigValue } from '../pi-package/extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
@@ -47,13 +48,20 @@ test('resume, fixed id, trust and codemode off', () => {
   assert.deepEqual(routed.slice(0, 2), ['--model', 'openrouter/moonshotai/kimi-k2.7-code:low'], 'pi matches the provider prefix and takes the effort after the last colon');
 });
 
-test('folderless chats get no tools but the web ones, no skills, context files or codemode', () => {
+test('folderless chats get only the web tools and the allowed extensions: no skills, prompt templates, context files or codemode', () => {
   const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve' });
   assert.equal(args[args.indexOf('--tools') + 1], 'web_search,web_fetch');
   for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('builtin:codemode'));
   assert.ok(!args.includes('--approve'));
-  assert.deepEqual(args.filter((_, i) => args[i - 1] === '-e'), base.extensions, "our extensions without the package's prompt templates");
+  for (const flag of ['--no-prompt-templates']) assert.ok(args.includes(flag), flag);
+  assert.deepEqual(args.filter((_, i) => args[i - 1] === '-e'), ['/app/out/pi-package/extensions/runtime-env.js'], 'only the allowed extensions, without the package');
+});
+
+test('every extension a chat may load is in the pi package', async () => {
+  const manifest = JSON.parse(await readFile(path.resolve(import.meta.dirname, '..', 'pi-package', 'package.json'), 'utf8')) as { pi: { extensions: string[] } };
+  const files = manifest.pi.extensions.map((file) => path.posix.basename(file));
+  for (const name of CHAT_EXTENSIONS) assert.ok(files.includes(name), name);
 });
 
 test('chats also pin the session dir', () => {
