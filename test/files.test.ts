@@ -150,9 +150,10 @@ test('handlers validate before touching services and only accept known projects'
   const touched: string[] = [];
   const stub = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : (...args: unknown[]) => { touched.push(String(prop)); return Promise.resolve(args); }) });
   const worktreeCwd = path.join(tmp, 'worktrees', 'x');
+  const noFolderCwd = path.join(tmp, 'nofolder', 'y');
   const handlers = createHandlers({
     // Lookups only: the session list says which worktree folders are known.
-    sessions: { list: () => [{ cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }] } as never,
+    sessions: { list: () => [{ kind: 'project', cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }, { kind: 'nofolder', cwd: noFolderCwd, worktree: null }] } as never,
     index: { list: () => [{ kind: 'project', cwd: project, project, worktree: null }] } as never,
     worktrees: { projectOf: (p: string) => p } as never,
     settings: { trustOf: () => undefined } as never,
@@ -182,6 +183,9 @@ test('handlers validate before touching services and only accept known projects'
   assert.equal(listed.ok, true);
   assert.deepEqual(touched, ['list']);
   assert.equal((await dispatch(handlers['files.list'], { projectPath: worktreeCwd })).ok, true, 'a worktree session folder is known too');
+  assert.equal((await dispatch(handlers['files.list'], { projectPath: noFolderCwd })).ok, true, 'so is the own folder of a session without a project folder');
+  const parent = await dispatch(handlers['files.list'], { projectPath: path.dirname(noFolderCwd) });
+  assert.equal(!parent.ok && parent.error.code, 'not-found', 'not the folder that holds such folders');
   const picked = await dispatch(handlers['projects.pick'], undefined);
   assert.deepEqual(picked, { ok: true, value: null });
 });
