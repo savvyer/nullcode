@@ -10,7 +10,7 @@ import type { ThinkingLevel } from '../../shared/pi-types.ts';
 export interface LaunchModel { provider: string; id: string; level: ThinkingLevel }
 
 export interface LaunchSpec {
-  /** The project folder, or the session's own empty folder when it has none (src/main/paths.ts `noFolderDir`). */
+  /** The project folder, or the session's own empty folder when it has none (src/main/paths.ts `isNoFolder`). */
   cwd: string;
   model: LaunchModel;
   /** Resume this file (`--session`), or start a new session with a fixed id (`--session-id`, used to restart an unsaved session), or a fresh one. */

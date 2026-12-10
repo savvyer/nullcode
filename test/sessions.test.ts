@@ -12,7 +12,7 @@ import { tempDir } from './helpers/temp.ts';
 
 const tmp = await tempDir('nullcode-sessions-');
 let sessionsDir = '';
-let noFolderDirs: [string, string] = ['', ''];
+let noFolder = { noFolderDir: '', legacyNoFolderDir: '' };
 
 const ID_A = '01a220c8-44c3-77b4-bf2f-af9327bb033c';
 const ID_B = '01a220ca-6b38-72bf-ab80-911645047366';
@@ -23,7 +23,7 @@ const msg = (id: string, parentId: string | null, role: string, content: unknown
 
 before(async () => {
   sessionsDir = path.join(tmp, 'sessions');
-  noFolderDirs = [path.join(tmp, 'nofolder'), path.join(tmp, 'justchats')];
+  noFolder = { noFolderDir: path.join(tmp, 'nofolder'), legacyNoFolderDir: path.join(tmp, 'justchats') };
   // Flat: every transcript next to the others, each session's data folder beside it.
   const projDir = sessionsDir;
   const chatDir = sessionsDir;
@@ -45,7 +45,7 @@ before(async () => {
     line(msg('bbbbbbb2', 'bbbbbbb1', 'user', 'hello')),
   ].join(''));
   await writeFile(path.join(chatDir, `x_${ID_C}.jsonl`), [
-    line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: path.join(noFolderDirs[1], 'abc') }),
+    line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: path.join(noFolder.legacyNoFolderDir, 'abc') }),
     line(msg('ccccccc1', null, 'user', 'folderless question')),
   ].join(''));
   await writeFile(path.join(chatDir, 'not-a-session.jsonl'), line({ type: 'other' }));
@@ -120,7 +120,7 @@ test('an appended file is parsed from where the last parse ended; a rewritten on
 });
 
 test('the index groups projects and sessions without a folder (in the old justchats/ too), links branches and searches', async () => {
-  const index = new SessionIndex(sessionsDir, noFolderDirs, { perSession: 1000, total: 10_000 });
+  const index = new SessionIndex(sessionsDir, noFolder, { perSession: 1000, total: 10_000 });
   const changes: number[] = [];
   index.on('changed', () => changes.push(1));
   assert.equal(await index.refresh(), true);

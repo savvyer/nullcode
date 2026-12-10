@@ -10,12 +10,10 @@ export interface DataPaths {
   agentDir: string;
   /** Every session, flat: its transcript `<timestamp>_<id>.jsonl` and its data folder `<id>/` (src/shared/session-data.ts). */
   sessionsDir: string;
-  /**
-   * Parents of the empty folders of sessions without a project folder. New ones go in the first,
-   * `nofolder/`; the second, `justchats/`, holds those of nullcode 0.7 and older, whose sessions
-   * keep that cwd (pi cannot change it).
-   */
-  noFolderDirs: readonly [string, string];
+  /** Parent of the empty folders of sessions without a project folder. */
+  noFolderDir: string;
+  /** `justchats/`: where nullcode 0.7 and older put them; those sessions keep that cwd (pi cannot change it). */
+  legacyNoFolderDir: string;
   /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
   worktreesDir: string;
   appSettingsFile: string;
@@ -30,7 +28,8 @@ export function dataPaths(userData: string): DataPaths {
     userData,
     agentDir,
     sessionsDir: path.join(userData, 'sessions'),
-    noFolderDirs: [path.join(userData, 'nofolder'), path.join(userData, 'justchats')],
+    noFolderDir: path.join(userData, 'nofolder'),
+    legacyNoFolderDir: path.join(userData, 'justchats'),
     worktreesDir: path.join(userData, 'worktrees'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
@@ -96,7 +95,14 @@ export function findPackageFile(fromDir: string, pkg: string, file: string): str
   }
 }
 
-/** Whether `cwd` is a session's own folder in one of `noFolderDirs`: strictly inside, never one of them. */
-export function isNoFolder(noFolderDirs: readonly string[], cwd: string): boolean {
-  return noFolderDirs.some((dir) => isPathInside(dir, cwd) && !samePath(dir, cwd));
+export type NoFolderPaths = Pick<DataPaths, 'noFolderDir' | 'legacyNoFolderDir'>;
+
+/** Whether `p` is a parent of sessions' own folders or lies inside one. */
+export function inNoFolderDirs(paths: NoFolderPaths, p: string): boolean {
+  return isPathInside(paths.noFolderDir, p) || isPathInside(paths.legacyNoFolderDir, p);
+}
+
+/** Whether `cwd` is a session's own folder: inside a parent of them, never the parent itself. */
+export function isNoFolder(paths: NoFolderPaths, cwd: string): boolean {
+  return inNoFolderDirs(paths, cwd) && !samePath(paths.noFolderDir, cwd) && !samePath(paths.legacyNoFolderDir, cwd);
 }

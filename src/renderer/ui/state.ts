@@ -29,7 +29,7 @@ export const settingsOpen = signal<string | null>(null);
 export const searchOpen = signal(false);
 /** Session ids whose branches the user collapsed. */
 export const collapsed = signal<Set<string>>(new Set(store.get<string[]>('nc.collapsed', [])));
-/** Sidebar group keys (project folder or `chat`) whose sessions the user hid. */
+/** Sidebar group keys (project folder or `nofolder`) whose sessions the user hid. */
 export const collapsedGroups = signal<Set<string>>(new Set(store.get<string[]>('nc.collapsedGroups', [])));
 export const toasts = signal<Array<{ id: number; text: string | AppError }>>([]);
 

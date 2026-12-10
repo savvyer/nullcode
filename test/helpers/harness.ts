@@ -74,12 +74,12 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await build({ outDir });
   // As in backend.ts: data paths in realpath form, as pi reports them.
   const paths = dataPaths(path.join(await realpath(options.root), 'userData'));
-  for (const dir of [paths.agentDir, paths.sessionsDir, paths.noFolderDirs[0], paths.worktreesDir]) await mkdir(dir, { recursive: true });
+  for (const dir of [paths.agentDir, paths.sessionsDir, paths.noFolderDir, paths.worktreesDir]) await mkdir(dir, { recursive: true });
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
   const worktrees = new WorktreeStore(paths.worktreesDir);
-  const index = new SessionIndex(paths.sessionsDir, paths.noFolderDirs, {}, worktrees);
+  const index = new SessionIndex(paths.sessionsDir, paths, {}, worktrees);
   const host = new PiHost({ launch: nodeLauncher(process.execPath), stopGraceMs: 2000 });
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
     envKeys: async (): Promise<Record<string, string>> => {

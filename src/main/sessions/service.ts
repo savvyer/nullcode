@@ -20,7 +20,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
-import { isNoFolder } from '../paths.ts';
+import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
@@ -51,7 +51,7 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; noFolderDirs: readonly [string, string] };
+  paths: { agentDir: string; sessionsDir: string } & NoFolderPaths;
   worktrees: WorktreeStore;
   resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
@@ -195,7 +195,7 @@ export class SessionService extends Emitter<EventMap> {
     const unsaved = (id: string, name: string | null, spec: LaunchSpec, model: SessionSummary['model'], thinkingLevel: ThinkingLevel | null) => {
       const now = new Date().toISOString();
       listed.add(id);
-      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, project: spec.worktree?.project ?? spec.cwd, worktree: spec.worktree ? { root: spec.worktree.root, branch: spec.worktree.branch } : null, kind: isNoFolder(this.#d.paths.noFolderDirs, spec.cwd) ? 'nofolder' : 'project', parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
+      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, project: spec.worktree?.project ?? spec.cwd, worktree: spec.worktree ? { root: spec.worktree.root, branch: spec.worktree.branch } : null, kind: isNoFolder(this.#d.paths, spec.cwd) ? 'nofolder' : 'project', parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
     };
     for (const [proc, rec] of this.#procs) {
       const state = proc.state;
@@ -222,7 +222,7 @@ export class SessionService extends Emitter<EventMap> {
 
   /** Starts a session without a project folder, in a new empty folder of its own under userData. */
   async createNoFolder(model: ModelChoice = {}): Promise<OpenedSession> {
-    const cwd = path.join(this.#d.paths.noFolderDirs[0], randomUUID());
+    const cwd = path.join(this.#d.paths.noFolderDir, randomUUID());
     await mkdir(cwd, { recursive: true });
     const proc = await this.#spawn(this.#spec(cwd, this.#model(model), null));
     return this.#opened(proc);
@@ -293,8 +293,8 @@ export class SessionService extends Emitter<EventMap> {
       await this.#d.host.stop(proc);
     }
     const cwd = saved?.cwd ?? spec?.cwd;
-    const ownDir = cwd && isNoFolder(this.#d.paths.noFolderDirs, cwd) ? cwd : null;
-    const worktree = cwd && !ownDir ? (this.#d.worktrees.of(cwd)?.root ?? null) : null;
+    const ownDir = cwd && isNoFolder(this.#d.paths, cwd) ? cwd : null;
+    const worktree = cwd ? (this.#d.worktrees.of(cwd)?.root ?? null) : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
     await rm(sessionDataDir(this.#d.paths.sessionsDir, sessionId), { recursive: true, force: true });
     if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, ownDir, worktree };
@@ -497,7 +497,8 @@ export class SessionService extends Emitter<EventMap> {
   #maybeWorktree(proc: PiProcess, text: string, requested: boolean): Promise<PiProcess> {
     const { spec } = this.#record(proc);
     const state = proc.state;
-    if (isNoFolder(this.#d.paths.noFolderDirs, spec.cwd) || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
+    // userData may lie inside a git repository (`NULLCODE_USER_DATA` in development).
+    if (isNoFolder(this.#d.paths, spec.cwd) || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
     // Another prompt's decision or a restart in flight: decide again on the process it yields
     // (after a move into a worktree that is a no-op).
     const pending = this.#starting.get(state.sessionId);
@@ -551,7 +552,7 @@ export class SessionService extends Emitter<EventMap> {
       throw new AppFailure('not-found', `folder ${projectPath} does not exist`);
     }
     if (!(await stat(resolved)).isDirectory()) throw new AppFailure('invalid-argument', `${projectPath} is not a folder`);
-    if (this.#d.paths.noFolderDirs.some((dir) => isPathInside(dir, resolved))) throw new AppFailure('invalid-argument', 'folders of sessions without a project folder are not projects');
+    if (inNoFolderDirs(this.#d.paths, resolved)) throw new AppFailure('invalid-argument', 'folders of sessions without a project folder are not projects');
     return resolved;
   }
 

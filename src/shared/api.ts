@@ -140,7 +140,7 @@ export interface SessionSummary {
   /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
   project: string;
   worktree: SessionWorktree | null;
-  /** `project`: cwd is a project folder; `nofolder`: the session's own empty folder under userData (src/main/paths.ts `noFolderDirs`). */
+  /** `project`: cwd is a project folder; `nofolder`: the session's own empty folder under userData (src/main/paths.ts `isNoFolder`). */
   kind: 'project' | 'nofolder';
   /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
   parentId: string | null;

@@ -6,7 +6,7 @@ import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
-import { buildTree, chainOf, crumbs, type TreeGroup, type TreeNode } from '../logic/tree.ts';
+import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Composer } from './composer.ts';
 import { I, IC } from './icons.ts';
@@ -182,10 +182,10 @@ function Sidebar(): VNode {
     const project = g.kind === 'nofolder' ? null : g.key;
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
-      const ids = sessions.list.value.filter((x) => (g.kind === 'nofolder' ? x.kind === 'nofolder' : x.kind === 'project' && x.project === g.key)).map((x) => x.id);
+      const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
       removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
         ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
-        : L(`Чатов: ${ids.length}. Их файлы будут удалены с диска. Это нельзя отменить.`, `Chats: ${ids.length}. Their files will be deleted from disk. This cannot be undone.`));
+        : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk. This cannot be undone.`));
     };
     const groupMenu = (e: MouseEvent) => openMenu(e, name, [
       { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },

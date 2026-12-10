@@ -31,7 +31,7 @@ export const SUBAGENT_PREAMBLE = `${ROLE} Be concise and show file paths clearly
  * dropped useful warnings, searches came without links): change the wording only with a new
  * measurement.
  */
-export const CHAT_PREAMBLE = [
+export const WEB_PREAMBLE = [
   'You are an assistant in nullcode, a desktop app.',
   'Give the shortest reply that fully answers the question.',
   'If there is something important the user did not ask about but needs to know, add it in one sentence.',
@@ -47,8 +47,8 @@ export const RULES_SECTION = 'rules';
 export const ENV_SECTION = 'env';
 
 export function preamble(declared: readonly string[], subagent: boolean): string {
-  if (declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name))) return CHAT_PREAMBLE;
-  return subagent ? SUBAGENT_PREAMBLE : PREAMBLE;
+  if (!subagent) return PREAMBLE;
+  return declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name)) ? WEB_PREAMBLE : SUBAGENT_PREAMBLE;
 }
 
 /**

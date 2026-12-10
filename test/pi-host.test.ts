@@ -406,41 +406,41 @@ test('an Agent settings change restarts running pi processes; calls wait for the
 
 test('delete stops sessions and removes their files; a folder of a session without one goes with its last session; unsaved ones just vanish', async () => {
   apiKey = 'test-key-not-real';
-  const chat = await service.createNoFolder({ model: 'opencode-go/nc-test', effort: 'off' });
-  const chatId = chat.sessionId;
-  const chatCommands = await service.commands(chatId);
-  for (const name of ['code-review', 'simplify', 'security-review', 'batch']) assert.ok(chatCommands.some((c) => c.name === name), `${name} is offered without a folder too`);
-  const settled = waitForEvent(chatId, 'agent_settled');
-  await service.prompt(chatId, 'hello', []);
+  const noFolder = await service.createNoFolder({ model: 'opencode-go/nc-test', effort: 'off' });
+  const noFolderId = noFolder.sessionId;
+  const noFolderCommands = await service.commands(noFolderId);
+  for (const name of ['code-review', 'simplify', 'security-review', 'batch']) assert.ok(noFolderCommands.some((c) => c.name === name), `${name} is offered without a folder too`);
+  const settled = waitForEvent(noFolderId, 'agent_settled');
+  await service.prompt(noFolderId, 'hello', []);
   await settled;
   await index.refresh();
-  const saved = index.get(chatId);
-  assert.ok(saved && existsSync(saved.file), 'chat saved');
-  // A branch of the chat runs in the chat's folder.
-  const { entries } = await service.entries(chatId);
+  const saved = index.get(noFolderId);
+  assert.ok(saved && existsSync(saved.file), 'the session is saved');
+  // A branch runs in the session's own folder.
+  const { entries } = await service.entries(noFolderId);
   const reply = [...entries].reverse().find((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant')!;
-  const branchId = (await service.fork(chatId, reply.id)).sessionId;
+  const branchId = (await service.fork(noFolderId, reply.id)).sessionId;
   await index.refresh();
   const branch = index.get(branchId);
-  assert.ok(branch && samePath(branch.cwd, saved.cwd), 'the branch shares the chat folder');
+  assert.ok(branch && samePath(branch.cwd, saved.cwd), 'the branch shares the folder');
   const branchFile = branch.file;
   const pid = service.processOf(branchId)?.child.pid;
   await service.delete([branchId]);
   assert.equal(existsSync(branchFile), false, 'branch file deleted');
-  assert.equal(existsSync(saved.cwd), true, 'the folder stays while the chat still uses it');
+  assert.equal(existsSync(saved.cwd), true, 'the folder stays while a session still uses it');
   assert.equal(alive(pid), false, 'pi stopped');
 
-  const dataDir = sessionDataDir(harness.paths.sessionsDir, chatId);
+  const dataDir = sessionDataDir(harness.paths.sessionsDir, noFolderId);
   await mkdir(path.join(dataDir, 'subagents'), { recursive: true });
   await writeFile(path.join(dataDir, 'tasks.json'), '{}');
   const unsaved = (await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' })).sessionId;
   assert.ok(service.list().some((s) => s.id === unsaved && !s.persisted));
-  await service.delete([chatId, unsaved, 'not-a-session']);
+  await service.delete([noFolderId, unsaved, 'not-a-session']);
   assert.equal(existsSync(saved.file), false, 'session file deleted');
   assert.equal(existsSync(dataDir), false, 'its data folder too');
-  assert.equal(existsSync(saved.cwd), false, 'chat folder deleted with its last session');
-  assert.equal(index.get(chatId), undefined);
-  assert.deepEqual(service.list().filter((s) => s.id === chatId || s.id === unsaved || s.id === branchId), []);
+  assert.equal(existsSync(saved.cwd), false, 'the folder is deleted with its last session');
+  assert.equal(index.get(noFolderId), undefined);
+  assert.deepEqual(service.list().filter((s) => s.id === noFolderId || s.id === unsaved || s.id === branchId), []);
   assert.ok(existsSync(project), 'a project folder is never touched');
 });
 

@@ -12,8 +12,10 @@ export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
 /** Our pi package: `extensions/` (bundled to .js), `prompts/` (the slash commands) and the manifest. */
 export const PI_PACKAGE_DIR = path.join(ROOT, 'pi-package');
+/** @type {{ pi: { extensions: string[], prompts: string[] } }} */
+const MANIFEST = JSON.parse(readFileSync(path.join(PI_PACKAGE_DIR, 'package.json'), 'utf8'));
 /** The manifest names the bundles, so each entry is the .ts of the same name. */
-const EXTENSION_ENTRIES = JSON.parse(readFileSync(path.join(PI_PACKAGE_DIR, 'package.json'), 'utf8')).pi.extensions.map((/** @type {string} */ file) => path.join('pi-package', file.replace(/\.js$/, '.ts')));
+const EXTENSION_ENTRIES = MANIFEST.pi.extensions.map((file) => path.join('pi-package', file.replace(/\.js$/, '.ts')));
 
 /**
  * @param {string} outDir
@@ -97,7 +99,7 @@ export async function copyPiPackage(outDir) {
   await mkdir(dir, { recursive: true });
   await Promise.all([
     copyFile(path.join(PI_PACKAGE_DIR, 'package.json'), path.join(dir, 'package.json')),
-    cp(path.join(PI_PACKAGE_DIR, 'prompts'), path.join(dir, 'prompts'), { recursive: true }),
+    ...MANIFEST.pi.prompts.map((entry) => cp(path.join(PI_PACKAGE_DIR, entry), path.join(dir, entry), { recursive: true })),
   ]);
 }
 

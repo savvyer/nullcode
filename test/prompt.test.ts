@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { worktreePrompt } from '../src/main/pi/launch.ts';
 import { OUTPUT_RULE } from '../src/shared/more-tools.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { CHAT_PREAMBLE, envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE } from '../src/shared/prompt.ts';
+import { envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE, WEB_PREAMBLE } from '../src/shared/prompt.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
 import { killPi, startHarness, type Harness } from './helpers/harness.ts';
@@ -51,19 +51,19 @@ async function turn(sessionId: string, text: string, worktree = false): Promise<
 
 const ENV = /<env>\nDate: \d{4}-\d{2}-\d{2}\nSystem: (macOS|Windows|Linux) \(\w+\)\nShell: [^\n]+\n<\/env>$/;
 
-test('the texts: a chat preamble for web-only tools, rules without pi\'s own, the shell by platform', () => {
+test('the texts: a web preamble for web-only subagents, rules without pi\'s own, the shell by platform', () => {
   assert.equal(preamble(['read', 'bash'], false), PREAMBLE);
   assert.equal(preamble(['read', 'bash'], true), SUBAGENT_PREAMBLE);
-  assert.equal(preamble(['web_search', 'web_fetch'], false), CHAT_PREAMBLE);
-  assert.equal(preamble(['web_search'], true), CHAT_PREAMBLE);
-  assert.equal(preamble([], false), CHAT_PREAMBLE);
+  assert.equal(preamble(['web_search', 'web_fetch'], true), WEB_PREAMBLE);
+  assert.equal(preamble([], true), WEB_PREAMBLE);
+  assert.equal(preamble(['web_search'], false), PREAMBLE);
   assert.match(PREAMBLE, /^You are a coding agent in nullcode, a desktop app\. .* stay under about 120 words: that is a ceiling, not a target\. .* not how much you read, run or check\.$/);
   assert.equal(PREAMBLE.length, 910);
   // The word ceiling is for replies to the user; a subagent's reply is all its caller sees.
   assert.ok(!SUBAGENT_PREAMBLE.includes('120 words') && SUBAGENT_PREAMBLE.endsWith('Be concise and show file paths clearly.'));
   // Only a session whose answers come from the web is asked for links.
-  assert.match(CHAT_PREAMBLE, /^You are an assistant in nullcode, a desktop app\. Give the shortest reply that fully answers the question\. .* stay under about 200 words: that is a ceiling, not a target\. .* When you used the web, give the links to your sources\.$/);
-  assert.equal(CHAT_PREAMBLE.length, 802);
+  assert.match(WEB_PREAMBLE, /^You are an assistant in nullcode, a desktop app\. Give the shortest reply that fully answers the question\. .* stay under about 200 words: that is a ceiling, not a target\. .* When you used the web, give the links to your sources\.$/);
+  assert.equal(WEB_PREAMBLE.length, 802);
   assert.ok(!PREAMBLE.includes('sources'));
 
   const guidelines = { bash: ['You can inspect PI_* environment variables for current model and session details.', ' Rule A '], edit: ['Rule B', 'Rule A'], grep: ['Not declared'] };
