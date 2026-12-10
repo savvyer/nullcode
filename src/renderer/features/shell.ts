@@ -91,7 +91,7 @@ export function commands(ctx: Context): void {
   };
   ctx.register('ui.completers', '/', completer);
   ctx.register('commands', '/new', { desc: T('Новая сессия в другой папке', 'New session in another folder'), run: () => sessions.newSession() });
-  ctx.register('commands', '/chat', { desc: T('Новый «Просто чат» без файлов и команд', 'New "Just chat" without files or commands'), run: async () => { await sessions.startIn(null); } });
+  ctx.register('commands', '/nofolder', { desc: T('Новая сессия без папки', 'New session without a folder'), run: async () => { await sessions.startIn(null); } });
   ctx.register('commands', '/name', {
     desc: T('Переименовать сессию: /name <название>', 'Rename the session: /name <title>'),
     async run(s, args) {

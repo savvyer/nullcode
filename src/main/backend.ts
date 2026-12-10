@@ -91,7 +91,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
   const paths = dataPaths(await realpath(app.getPath('userData')));
-  await Promise.all([paths.agentDir, paths.sessionsDir, paths.chatsDir, paths.worktreesDir].map((dir) => mkdir(dir, { recursive: true })));
+  await Promise.all([paths.agentDir, paths.sessionsDir, paths.noFolderDirs[0], paths.worktreesDir].map((dir) => mkdir(dir, { recursive: true })));
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });
   const exe = process.platform === 'win32' ? '.exe' : '';
@@ -118,7 +118,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
   });
   const worktrees = new WorktreeStore(paths.worktreesDir);
-  const index = new SessionIndex(paths.sessionsDir, paths.chatsDir, {}, worktrees);
+  const index = new SessionIndex(paths.sessionsDir, paths.noFolderDirs, {}, worktrees);
   // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme
   // follow it; applied as soon as the settings load, so the open window switches early.
   const applyTheme = () => { nativeTheme.themeSource = settings.get().theme; };

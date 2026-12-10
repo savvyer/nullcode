@@ -39,7 +39,7 @@ export function attachments(ctx: Context): void {
       if (!dir) {
         const now = Date.now();
         const chats = sessions.list.value
-          .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.project === project : x.kind === 'chat') && sessions.title(x.id).toLowerCase().includes(rest.toLowerCase()))
+          .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.project === project : x.kind === 'nofolder') && sessions.title(x.id).toLowerCase().includes(rest.toLowerCase()))
           .slice(0, 6);
         for (const c of chats) {
           const title = sessions.title(c.id);

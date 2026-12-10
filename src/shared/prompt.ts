@@ -26,10 +26,10 @@ export const PREAMBLE = [
 /** A subagent's final reply is all its caller sees of the work, and the word ceiling above was not measured for it. */
 export const SUBAGENT_PREAMBLE = `${ROLE} Be concise and show file paths clearly.`;
 /**
- * For a session that can at most search and read the web: a "Just chat", or a subagent given only
- * those tools. Each sentence fixes a failure measured on chat sessions (a bare word limit was taken
- * as a target, "add nothing that was not asked" dropped useful warnings, searches came without
- * links): change the wording only with a new measurement.
+ * For a subagent given at most the web tools. Each sentence fixes a failure measured on sessions
+ * with only those tools (a bare word limit was taken as a target, "add nothing that was not asked"
+ * dropped useful warnings, searches came without links): change the wording only with a new
+ * measurement.
  */
 export const CHAT_PREAMBLE = [
   'You are an assistant in nullcode, a desktop app.',

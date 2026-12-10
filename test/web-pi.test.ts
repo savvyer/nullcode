@@ -37,29 +37,29 @@ before(async () => {
   await mkdir(project);
 });
 
-async function turn(kind: 'project' | 'chat', prompt: string): Promise<typeof requests> {
-  const { sessionId } = kind === 'project' ? await harness.service.create(project) : await harness.service.createChat();
+async function turn(kind: 'project' | 'nofolder', prompt: string): Promise<typeof requests> {
+  const { sessionId } = kind === 'project' ? await harness.service.create(project) : await harness.service.createNoFolder();
   const since = requests.length;
   await harness.service.prompt(sessionId, prompt, []);
   await until(() => requests.slice(since).some((r) => r.first === prompt) && harness.service.status(sessionId) === 'idle', prompt);
   return requests.slice(since);
 }
 
-test('projects, subagents and chats get the web tools; a chat gets nothing else', async () => {
+test('projects, sessions without a folder and subagents get the web tools', async () => {
   const sub = await turn('project', 'WEB_SUB go');
   for (const tool of ['web_search', 'web_fetch', 'bash']) assert.ok(sub[0]!.tools.includes(tool), tool);
   assert.ok(sub.find((r) => r.first === 'CHILD hi')!.tools.includes('web_search'), 'the subagent');
-  const chat = await turn('chat', 'WEB_CHAT hi');
-  assert.deepEqual(chat[0]!.tools.sort(), ['web_fetch', 'web_search']);
+  const noFolder = await turn('nofolder', 'WEB_CHAT hi');
+  for (const tool of ['web_search', 'web_fetch', 'bash']) assert.ok(noFolder[0]!.tools.includes(tool), tool);
 });
 
 test('a local URL is refused inside pi, before any request', async () => {
-  const calls = await turn('chat', 'WEB_LOCAL go');
+  const calls = await turn('nofolder', 'WEB_LOCAL go');
   assert.match(calls.at(-1)!.toolResults[0]!, /localhost is local or private; web_fetch cannot reach it/);
 });
 
 test('with the setting off no session has them', async () => {
   await harness.settings.updateAgent({ webTools: false });
-  assert.deepEqual((await turn('chat', 'WEB_OFF chat'))[0]!.tools, []);
+  assert.ok(!(await turn('nofolder', 'WEB_OFF nofolder'))[0]!.tools.some((t) => t.startsWith('web_')));
   assert.ok(!(await turn('project', 'WEB_OFF project'))[0]!.tools.some((t) => t.startsWith('web_')));
 });

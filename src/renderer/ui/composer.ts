@@ -226,11 +226,11 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
   const options: PickOption[] = [
     ...paths.slice(0, 12).map((p): PickOption => [p, baseOf(p)]),
-    ['__chat', L('Просто чат', 'Just chat')],
+    ['__nofolder', L('Без папки', 'No folder')],
     ['__pick', L('Другая папка…', 'Another folder…')],
   ];
   async function change(v: string) {
-    if (v === (cur ?? '__chat')) return;
+    if (v === (cur ?? '__nofolder')) return;
     if (s.id === null) {
       if (v === '__pick') {
         const r = await call('projects.pick');
@@ -239,14 +239,14 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
           s.project.value = r.value.path;
           await sessions.refresh();
         }
-      } else s.project.value = v === '__chat' ? null : v;
+      } else s.project.value = v === '__nofolder' ? null : v;
       return;
     }
     if (v === '__pick') await sessions.newSession();
-    else await sessions.startIn(v === '__chat' ? null : v);
+    else await sessions.startIn(v === '__nofolder' ? null : v);
   }
-  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Просто чат: без файлов и команд', 'Just chat: no files or commands')} icon=${cur ? IC.folder : IC.chat}
-    value=${cur ?? '__chat'} text=${cur ? baseOf(cur) : L('Просто чат', 'Just chat')} options=${options} onChange=${(v: string) => void change(v)} />`;
+  return html`<${Pick} id="project" label=${L('Проект', 'Project')} title=${cur ?? L('Без папки: своя пустая папка, удаляется вместе с сессией', 'No folder: an empty folder of its own, deleted with the session')} icon=${cur ? IC.folder : IC.chat}
+    value=${cur ?? '__nofolder'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
 /** The choice also becomes the default. */

@@ -7,7 +7,7 @@
  * - The only host contacted is `EXA_ENDPOINT`: no redirects, no cookies, no key, no local
  *   fetching, so no request ever reaches the user's machine or network. Exa fetches pages from its
  *   own servers; URLs of local or private hosts are refused before they leave (they would only
- *   tell Exa about the user's network). No text names another tool: a chat has only these two.
+ *   tell Exa about the user's network). No text names another tool: a subagent may have only these two.
  * - Everything Exa returns is untrusted: it is capped (`MAX_BODY_BYTES`, `MAX_OUTPUT_CHARS`) and
  *   wrapped in a tag with a random nonce, so a page cannot close the wrapper and pass as the
  *   tool's own words.

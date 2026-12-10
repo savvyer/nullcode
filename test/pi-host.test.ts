@@ -404,13 +404,12 @@ test('an Agent settings change restarts running pi processes; calls wait for the
   await service.state(id);
 });
 
-test('delete stops sessions and removes their files; a chat folder goes with its last session; unsaved ones just vanish', async () => {
+test('delete stops sessions and removes their files; a folder of a session without one goes with its last session; unsaved ones just vanish', async () => {
   apiKey = 'test-key-not-real';
-  const chat = await service.createChat({ model: 'opencode-go/nc-test', effort: 'off' });
+  const chat = await service.createNoFolder({ model: 'opencode-go/nc-test', effort: 'off' });
   const chatId = chat.sessionId;
   const chatCommands = await service.commands(chatId);
-  for (const name of ['code-review', 'simplify', 'security-review', 'batch', 'nc-checkpoints', 'nc-subagents']) assert.ok(!chatCommands.some((c) => c.name === name), `a chat has no ${name}`);
-  assert.deepEqual(await checkpoints.list(chatId), [], 'a chat has no checkpoints, and no command reaches its model');
+  for (const name of ['code-review', 'simplify', 'security-review', 'batch']) assert.ok(chatCommands.some((c) => c.name === name), `${name} is offered without a folder too`);
   const settled = waitForEvent(chatId, 'agent_settled');
   await service.prompt(chatId, 'hello', []);
   await settled;

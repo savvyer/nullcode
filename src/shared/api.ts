@@ -140,8 +140,8 @@ export interface SessionSummary {
   /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
   project: string;
   worktree: SessionWorktree | null;
-  /** `project`: cwd is a project folder; `chat`: a folderless chat (cwd under userData/justchats). */
-  kind: 'project' | 'chat';
+  /** `project`: cwd is a project folder; `nofolder`: the session's own empty folder under userData (src/main/paths.ts `noFolderDirs`). */
+  kind: 'project' | 'nofolder';
   /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
   parentId: string | null;
   createdAt: string;
@@ -256,9 +256,9 @@ export interface AgentSettings {
   codemode: (typeof CODEMODES)[number];
   /** nullcode's own: how deep subagents may nest (`NULLCODE_SUBAGENT_DEPTH`); 0 = no subagents, 1 = subagents cannot start their own. */
   subagentDepth: number;
-  /** nullcode's own: the tools `web_search` and `web_fetch` (pi-package/extensions/web.ts, `NULLCODE_WEB`), in projects and chats. */
+  /** nullcode's own: the tools `web_search` and `web_fetch` (pi-package/extensions/web.ts, `NULLCODE_WEB`). */
   webTools: boolean;
-  /** nullcode's own: the `browser` tool of the built-in browser (pi-package/extensions/browser.ts, `NULLCODE_BROWSER`), in projects. */
+  /** nullcode's own: the `browser` tool of the built-in browser (pi-package/extensions/browser.ts, `NULLCODE_BROWSER`), not in subagents. */
   browserTools: boolean;
 }
 
@@ -345,10 +345,10 @@ export interface CallMap {
   'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
   'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
   'sessions.create': { arg: { projectPath: string; model?: string; effort?: ThinkingLevel }; result: OpenedSession };
-  'sessions.createChat': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.createNoFolder': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
-  /** Stops the sessions and deletes their files (and a folderless chat's folder) for good. */
+  /** Stops the sessions and deletes their files (and the own folder of a session without a project folder) for good. */
   'sessions.delete': { arg: { sessionIds: string[] }; result: null };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };

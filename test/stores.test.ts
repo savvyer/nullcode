@@ -181,7 +181,7 @@ test('projects: picked folders are kept as their realpath, before session folder
   const store = new AppSettingsStore(path.join(tmp, 'settings-link.json'), 'en');
   await store.load();
   const sessionDir = path.resolve('/session-project');
-  const projects = new ProjectRegistry(store, { list: () => [{ kind: 'project', cwd: sessionDir, project: sessionDir }, { kind: 'chat', cwd: '/chat', project: '/chat' }] as never }, { projectOf: (p) => p });
+  const projects = new ProjectRegistry(store, { list: () => [{ kind: 'project', cwd: sessionDir, project: sessionDir }, { kind: 'nofolder', cwd: '/nofolder', project: '/nofolder' }] as never }, { projectOf: (p) => p });
   assert.deepEqual(projects.list(), [sessionDir], 'only session folders before a pick');
   const stored = await projects.remember(link);
   assert.equal(stored, await realpath(real));

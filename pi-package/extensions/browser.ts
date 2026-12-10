@@ -3,7 +3,7 @@
  * live in the main process; this extension only carries calls there and replies back.
  *
  * - Registers nothing unless the app set `NULLCODE_BROWSER=1` (Agent setting `browserTools`).
- *   Project sessions only: chats have an allowlist of tools, and subagents do not load it.
+ *   Subagents do not load it.
  * - One tool with an `action`, not a tool per action: the declarations of 18 tools were 40% of a
  *   session's first request. The description gives each action one usage line; the long texts are
  *   what `help` returns, and a failed action's error repeats its usage line.

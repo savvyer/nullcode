@@ -42,7 +42,7 @@ export interface SessionView {
   /** Composer text and attachments, kept per session. */
   draft: Signal<string>;
   attachments: Signal<ComposerAttachment[]>;
-  /** Project folder, or null for a folderless chat. */
+  /** Project folder, or null for a session without one. */
   project: Signal<string | null>;
 }
 
@@ -94,12 +94,12 @@ export interface SessionsService {
   /** Loads app data and the session list (startup). */
   init(): Promise<void>;
   newSession(): Promise<void>;
-  /** Opens the empty draft in a project folder, or as a folderless chat for null. */
+  /** Opens the empty draft in a project folder, or without a folder for null. */
   newDraft(project: string | null): void;
   rename(id: string, name: string): Promise<void>;
   /** Deletes sessions and their files for good (the caller asks first); failures show as a toast. */
   remove(ids: readonly string[]): Promise<void>;
-  /** Starts a session in a project, or a folderless chat for null; it becomes active. */
+  /** Starts a session in a project, or without a folder for null; it becomes active. */
   startIn(project: string | null): Promise<LiveView | null>;
   /** Fills the view of an opened session (open, start, fork): entries, state, status, commands and stats. */
   adopt(opened: OpenedSession, options: AdoptOptions): LiveView;

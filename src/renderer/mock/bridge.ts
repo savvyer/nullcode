@@ -101,7 +101,7 @@ const textEntry = (parentId: string | null, role: 'user' | 'assistant', text: st
     : { role, content: [{ type: 'text', text }], stopReason: 'stop', timestamp: Date.now() - minutesAgo * 60_000 };
   return { type: 'message', id: entryId(), parentId, timestamp: iso(minutesAgo), message };
 };
-function addSession(o: { id?: string; title: string; cwd: string; kind?: 'project' | 'chat'; parentId?: string | null; minutesAgo: number; base?: SessionEntry[]; turns?: Array<[string, string]>; checkpoints?: CheckpointInfo[]; worktree?: string }): MockSession {
+function addSession(o: { id?: string; title: string; cwd: string; kind?: 'project' | 'nofolder'; parentId?: string | null; minutesAgo: number; base?: SessionEntry[]; turns?: Array<[string, string]>; checkpoints?: CheckpointInfo[]; worktree?: string }): MockSession {
   const entries = [...(o.base ?? [])];
   let leaf = entries.length ? entries[entries.length - 1]!.id : null;
   for (const [u, a] of o.turns ?? []) {
@@ -180,7 +180,7 @@ if (!params.has('empty')) {
   addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
   addSession({ title: 'Форма обратной связи', cwd: SITE, minutesAgo: 60 * 2, worktree: 'feedback-form-3fa9c1', turns: [['Добавь форму обратной связи на страницу контактов.', 'Добавил форму в `contact.html` и закоммитил в ветку `nullcode/feedback-form-3fa9c1`.']] });
   addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
-  addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/justchats/7c1e', kind: 'chat', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
+  addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/nofolder/7c1e', kind: 'nofolder', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
     ;
 }
 
@@ -315,7 +315,7 @@ async function replay(s: MockSession, text: string): Promise<void> {
   emit('sessions.changed', {});
 }
 
-function create(cwd: string, kind: 'project' | 'chat'): MockSession {
+function create(cwd: string, kind: 'project' | 'nofolder'): MockSession {
   const s = addSession({ title: '', cwd, kind, minutesAgo: 0 });
   s.summary = { ...s.summary, persisted: false, firstMessage: null, status: 'idle' };
   s.model = settings.defaultModel;
@@ -396,9 +396,9 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(200);
     return ok(opened(create(projectPath, 'project')));
   },
-  'sessions.createChat': async () => {
+  'sessions.createNoFolder': async () => {
     await sleep(200);
-    return ok(opened(create(`/home/demo/.nullcode/justchats/${uuid().slice(-8)}`, 'chat')));
+    return ok(opened(create(`/home/demo/.nullcode/nofolder/${uuid().slice(-8)}`, 'nofolder')));
   },
   'sessions.close': ({ sessionId }) => {
     const s = need(sessionId);

@@ -138,7 +138,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.search': on(obj({ query: str({ max: 500 }), limit: optional(int(1, 200)) }), async (a) => d.index.search(a.query, a.limit ?? 50)),
     'sessions.open': on(session, async (a) => d.sessions.open(a.sessionId)),
     'sessions.create': on(obj({ projectPath: knownProject, ...modelChoice }), async ({ projectPath, ...model }) => d.sessions.create(projectPath, model)),
-    'sessions.createChat': on((value, name) => obj(modelChoice)(value ?? {}, name), async (model) => d.sessions.createChat(model)),
+    'sessions.createNoFolder': on((value, name) => obj(modelChoice)(value ?? {}, name), async (model) => d.sessions.createNoFolder(model)),
     'sessions.close': on(session, async (a) => {
       await d.sessions.close(a.sessionId);
       return null;

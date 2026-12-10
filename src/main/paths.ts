@@ -1,7 +1,8 @@
 /** All data lives under Electron's userData (not user-configurable); pi's agent dir is `<userData>/pi`. */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPathInside, samePath } from './fs-util.ts';
 
 export interface DataPaths {
   userData: string;
@@ -9,8 +10,12 @@ export interface DataPaths {
   agentDir: string;
   /** Every session, flat: its transcript `<timestamp>_<id>.jsonl` and its data folder `<id>/` (src/shared/session-data.ts). */
   sessionsDir: string;
-  /** Parent of the per-chat empty working folders of "Just chat" sessions. */
-  chatsDir: string;
+  /**
+   * Parents of the empty folders of sessions without a project folder. New ones go in the first,
+   * `nofolder/`; the second, `justchats/`, holds those of nullcode 0.7 and older, whose sessions
+   * keep that cwd (pi cannot change it).
+   */
+  noFolderDirs: readonly [string, string];
   /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
   worktreesDir: string;
   appSettingsFile: string;
@@ -25,7 +30,7 @@ export function dataPaths(userData: string): DataPaths {
     userData,
     agentDir,
     sessionsDir: path.join(userData, 'sessions'),
-    chatsDir: path.join(userData, 'justchats'),
+    noFolderDirs: [path.join(userData, 'nofolder'), path.join(userData, 'justchats')],
     worktreesDir: path.join(userData, 'worktrees'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
@@ -41,10 +46,11 @@ export interface AppResources {
   piBridge: string;
   /** Directory of pi-coding-agent's package (for its bundled data files). */
   piPackageDir: string;
-  /** Our built pi package (`pi-package/`), loaded with `-e` in project sessions. */
+  /**
+   * Our built pi package (`pi-package/`), loaded with `-e`. Its manifest lists the extensions in
+   * load order: prompt.js last, since it renders the rules the others add.
+   */
   piPackage: string;
-  /** Its extensions (absolute .js paths) in the manifest's load order; prompt.js last, since it renders the rules the others add. */
-  extensions: string[];
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
 }
@@ -64,14 +70,11 @@ export function resolvePiEntry(): string {
 export function appResources(options: { outDir: string; resourcesDir: string; platform?: NodeJS.Platform; arch?: string }): AppResources {
   const piEntry = resolvePiEntry();
   const binDir = path.join(options.resourcesDir, 'bin', `${options.platform ?? process.platform}-${options.arch ?? process.arch}`);
-  const piPackage = path.join(options.outDir, 'pi-package');
-  const manifest = JSON.parse(readFileSync(path.join(piPackage, 'package.json'), 'utf8')) as { pi: { extensions: string[] } };
   return {
     piEntry,
     piBridge: path.join(options.outDir, 'main', 'pi-bridge.js'),
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    piPackage,
-    extensions: manifest.pi.extensions.map((file) => path.join(piPackage, file)),
+    piPackage: path.join(options.outDir, 'pi-package'),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }
@@ -91,4 +94,9 @@ export function findPackageFile(fromDir: string, pkg: string, file: string): str
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+/** Whether `cwd` is a session's own folder in one of `noFolderDirs`: strictly inside, never one of them. */
+export function isNoFolder(noFolderDirs: readonly string[], cwd: string): boolean {
+  return noFolderDirs.some((dir) => isPathInside(dir, cwd) && !samePath(dir, cwd));
 }

@@ -82,8 +82,6 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     const groups = TOOL_GROUPS.filter((group) => before.includes(group) || toLoad.includes(group));
     if (groups.length === 0) return;
     if (groups.map((group) => group.name).join() !== offered) register(groups);
-    // Not registered where the session's tool allowlist leaves the tool out (a chat).
-    if (!pi.getAllTools().some((tool) => tool.name === LOAD_TOOL)) return;
     if (!active.includes(LOAD_TOOL)) {
       options.selectedTools = [...pi.getActiveTools(), LOAD_TOOL];
       pi.setActiveTools(options.selectedTools);
@@ -95,7 +93,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
   // other extensions' handlers added.
   pi.on('before_agent_start', (event, ctx) => {
     const options = event.systemPromptOptions;
-    // A chat has neither tool, and nothing to keep out.
+    // A subagent given only the web tools has neither, and nothing to keep out.
     if (options.selectedTools.includes('bash') || options.selectedTools.includes('read')) options.promptGuidelines.push(OUTPUT_RULE);
     offerMoreTools(options, ctx);
 

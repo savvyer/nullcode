@@ -82,7 +82,6 @@ export class PiProcess {
   stderr = '';
   readonly exited: Promise<{ code: number | null; signal: string | null }>;
   #replyWaiters = new Map<string, (text: string) => void>();
-  #commands: Set<string> | null = null;
   #state: PiState | null = null;
   readonly #onState: (proc: PiProcess) => void;
 
@@ -134,24 +133,12 @@ export class PiProcess {
     return result;
   }
 
-  /** Whether this process registered the command; the set is the same for every runtime it builds. */
-  async hasCommand(name: string): Promise<boolean> {
-    if (!this.#commands) {
-      const result = await this.request('get_commands', {});
-      if (!result.ok) return false;
-      this.#commands = new Set(result.value.commands.map((c) => c.name));
-    }
-    return this.#commands.has(name);
-  }
-
   /**
    * Runs a nullcode extension command and returns its notify reply (src/shared/extension-rpc.ts).
    * @param command Command line without the nonce, e.g. `/nc-checkpoints`.
    * @returns The reply JSON text, or a failure when pi answered without a reply.
    */
   async callExtension(command: string, args: string[] = []): Promise<Result<string>> {
-    // pi hands an unknown `/command` to the model as text, and a chat lacks most of our extensions.
-    if (!(await this.hasCommand(command.slice(1)))) return { ok: false, error: { code: 'invalid-argument', message: `${command} is not loaded in this session` } };
     const nonce = `${this.handle}x${Math.random().toString(36).slice(2, 10)}`;
     let reply: string | null = null;
     this.#replyWaiters.set(nonce, (text) => { reply = text; });

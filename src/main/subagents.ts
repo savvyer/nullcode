@@ -55,7 +55,7 @@ export class SubagentService {
   /** All depths. */
   async list(sessionId: string): Promise<SubagentSnapshot[]> {
     const proc = this.#processOf(sessionId);
-    return proc && (await proc.hasCommand(LIST_COMMAND)) ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents : [];
+    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents : [];
   }
 
   /** Stops a subagent's current run; it can be continued with `send`. */

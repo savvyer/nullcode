@@ -61,11 +61,11 @@ function Empty({ s }: ViewProps): VNode {
     <h2>${L('С чего начнём?', 'Where do we start?')}</h2>
     <p>${s.project.value
       ? L(`Агент работает в папке ${baseOf(s.project.value)}: читает и правит файлы, запускает команды.`, `The agent works in ${baseOf(s.project.value)}: it reads and edits files and runs commands.`)
-      : L('Просто чат: модель отвечает без доступа к файлам и командам.', 'Just chat: the model answers without access to files or commands.')}</p>
+      : L('Без папки: агент работает в своей пустой папке, она удаляется вместе с сессией.', 'No folder: the agent works in an empty folder of its own, deleted with the session.')}</p>
     ${cards.map(([k, c]) => html`<${c.component} key=${k} s=${s} />`)}
     ${sessions && html`<div class="chips">
       <button class="btn" onClick=${() => void sessions.newSession()}><${I} d=${IC.folder} />${L('Открыть папку…', 'Open a folder…')}</button>
-      ${s.project.value && html`<button class="btn" onClick=${() => void sessions.startIn(null)}><${I} d=${IC.chat} />${L('Просто чат', 'Just chat')}</button>`}
+      ${s.project.value && html`<button class="btn" onClick=${() => void sessions.startIn(null)}><${I} d=${IC.chat} />${L('Без папки', 'No folder')}</button>`}
     </div>`}
   </div>`;
 }
@@ -178,11 +178,11 @@ function Sidebar(): VNode {
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
   const group = (g: TreeGroup) => {
-    const name = g.kind === 'chat' ? L('Просто чат', 'Just chat') : baseOf(g.key);
-    const project = g.kind === 'chat' ? null : g.key;
+    const name = g.kind === 'nofolder' ? L('Без папки', 'No folder') : baseOf(g.key);
+    const project = g.kind === 'nofolder' ? null : g.key;
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
-      const ids = sessions.list.value.filter((x) => (g.kind === 'chat' ? x.kind === 'chat' : x.kind === 'project' && x.project === g.key)).map((x) => x.id);
+      const ids = sessions.list.value.filter((x) => (g.kind === 'nofolder' ? x.kind === 'nofolder' : x.kind === 'project' && x.project === g.key)).map((x) => x.id);
       removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
         ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
         : L(`Чатов: ${ids.length}. Их файлы будут удалены с диска. Это нельзя отменить.`, `Chats: ${ids.length}. Their files will be deleted from disk. This cannot be undone.`));

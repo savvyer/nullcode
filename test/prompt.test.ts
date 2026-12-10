@@ -126,12 +126,12 @@ test('a session resumed on another day is told the new date, in a patch of the e
   assert.ok(patches.length > 1 && patches[0]!.includes('rules'));
 });
 
-test('a chat gets the chat preamble, the date and the system, and no rules or shell', async () => {
-  const { sessionId } = await harness.service.createChat();
+test('a session without a folder gets the same preamble, rules and env as a project', async () => {
+  const { sessionId } = await harness.service.createNoFolder();
   const [first] = await turn(sessionId, 'hi');
-  assert.ok(first!.system.startsWith(`${CHAT_PREAMBLE}\n\n<cwd>\n`), first!.system);
-  assert.ok(!/<rules>|<docs>|<tools>|Shell:|\bpi\b/.test(first!.system.replace(/<cwd>[\s\S]*<\/cwd>/, '')), first!.system);
-  assert.match(first!.system, /<env>\nDate: \d{4}-\d{2}-\d{2}\nSystem: \w+ \(\w+\)\n<\/env>$/);
+  assert.ok(first!.system.startsWith(PREAMBLE), first!.system.slice(0, 300));
+  assert.match(first!.system, /<rules>/);
+  assert.match(first!.system, ENV);
 });
 
 test('a worktree session is still told where it works', async () => {
