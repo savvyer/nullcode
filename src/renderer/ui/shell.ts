@@ -30,7 +30,7 @@ function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, Message
 export function itemView(it: Item): ComponentType<ItemProps> | undefined {
   const items = reg('ui.items');
   const specific = it.kind === 'tool' ? `tool:${it.name}` : it.kind === 'custom' ? `custom:${it.customType}` : null;
-  return (specific ? items?.get(specific) : undefined) ?? items?.get(it.kind);
+  return (specific ? items.get(specific) : undefined) ?? items.get(it.kind);
 }
 
 export function ItemBody({ it, s }: ItemProps): VNode {
@@ -38,12 +38,12 @@ export function ItemBody({ it, s }: ItemProps): VNode {
   return C ? html`<${C} it=${it} s=${s} />` : html`<${FallbackItemView} it=${it} />`;
 }
 
-/** Renders one item only when the item object, the session or a registry changes. */
-interface RowProps { it: Item; s: SessionView; items: unknown; acts: unknown }
+/** Renders one item only when the item object or the session changes. */
+interface RowProps { it: Item; s: SessionView }
 class ItemRow extends Component<RowProps> {
   override shouldComponentUpdate(next: RowProps): boolean {
     const p = this.props;
-    return next.it !== p.it || next.s !== p.s || next.items !== p.items || next.acts !== p.acts;
+    return next.it !== p.it || next.s !== p.s;
   }
   override render(): VNode {
     const { it, s } = this.props;
@@ -88,13 +88,11 @@ function Transcript({ s }: ViewProps): VNode {
   }, [s]);
   const t = s.t.value;
   const busy = s.busy.value;
-  const itemsReg = reg('ui.items')?.entries.value;
-  const actsReg = reg('ui.messageActions')?.entries.value;
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
   return html`<div class="scroll" ref=${ref}><div class="col">
     ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
     ${loading && html`<div class="working"><span class="spin"></span>${L('Открываю сессию…', 'Opening the session…')}</div>`}
-    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} items=${itemsReg} acts=${actsReg} />`)}
+    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} />`)}
     ${!loading && !busy && s.status.value === 'starting' && html`<div class="working"><span class="spin"></span>${L('Запускаю pi…', 'Starting pi…')}</div>`}
     ${busy && html`<div class="working"><span class="spin"></span> ${L('Работаю…', 'Working…')} <kbd>Esc</kbd> ${L('— остановить', 'to stop')}</div>`}
   </div></div>`;
@@ -114,7 +112,7 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     finished.current = true;
     const name = ref.current?.value.trim() ?? '';
     done();
-    if (save && name && name !== title) void sessions?.rename(id, name);
+    if (save && name && name !== title) void sessions.rename(id, name);
   };
   return html`<input class="sess-rename" ref=${ref} value=${title} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
     onKeyDown=${(e: KeyboardEvent) => {
@@ -129,9 +127,8 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
 
 function Sidebar(): VNode {
   const sessions = svc('sessions');
-  const tree = useComputed(() => (sessions ? buildTree(sessions.list.value, sessions.activeId.value, collapsed.value, collapsedGroups.value) : []));
+  const tree = useComputed(() => buildTree(sessions.list.value, sessions.activeId.value, collapsed.value, collapsedGroups.value));
   const [renaming, setRenaming] = useState<string | null>(null);
-  if (!sessions) return html`<aside class="side"></aside>`;
   const byId = sessions.byId.value;
   const activeId = sessions.activeId.value;
   const unread = svc('unread');
@@ -160,7 +157,7 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread?.has(n.id) ? 'unread' : '';
+    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : '';
     const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
@@ -224,7 +221,6 @@ function Crumbs({ s }: ViewProps): VNode {
   const sessions = svc('sessions');
   const [full, setFull] = useState(false);
   useEffect(() => setFull(false), [s.id]);
-  if (!sessions) return html`<div class="tt"></div>`;
   const chain = chainOf(s.id, sessions.byId.value);
   const title = sessions.title(s.id);
   if (chain.length < 2) return html`<h1 class="tt">${title}</h1>`;
@@ -253,7 +249,7 @@ function TopBar({ s }: ViewProps): VNode {
 }
 
 function Panel({ s }: ViewProps): VNode | null {
-  const p = reg('ui.panels')?.get(panel.value);
+  const p = reg('ui.panels').get(panel.value);
   if (!p) return null;
   const max = panelMax.value;
   const maxLabel = max ? L('Свернуть в боковую панель (Esc)', 'Collapse to side panel (Esc)') : L('Развернуть на весь экран', 'Expand to full screen');
@@ -268,9 +264,8 @@ function Panel({ s }: ViewProps): VNode | null {
 
 export function App(): VNode {
   const sessions = svc('sessions');
-  if (!sessions || !reg('ui.items')) return html`<div class="p-empty">${L('Ядро не загрузилось.', 'The kernel failed to load.')}</div>`;
   const s = sessions.active.value;
-  const showPanel = panelOpen.value && !!reg('ui.panels')?.get(panel.value);
+  const showPanel = panelOpen.value && !!reg('ui.panels').get(panel.value);
   return html`<div class=${'shell' + (showPanel ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
     <${Sidebar} />
     <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>

@@ -73,14 +73,14 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (cps && isLive(s) && s.loaded.value) void cps.refresh(s);
-  }, [s, s.id, s.loaded.value, !!cps]);
-  const changes = changesOf(toolsById(s.t.value), cps?.list(s).value ?? null);
+    if (isLive(s) && s.loaded.value) void cps.refresh(s);
+  }, [s, s.id, s.loaded.value]);
+  const changes = changesOf(toolsById(s.t.value), cps.list(s).value);
   const cur = changes.find((c) => c.path === selected) ?? changes[0];
   const cp = cur?.checkpoint ?? null;
   useEffect(() => {
     setConflict(false);
-    if (!cps || !cp || !isLive(s) || cp.tool !== 'write' || !cp.existed || old?.id === cp.id) return;
+    if (!cp || !isLive(s) || cp.tool !== 'write' || !cp.existed || old?.id === cp.id) return;
     void cps.content(s, cp.id).then((r) => { if (r.ok) setOld({ id: cp.id, content: r.value }); });
   }, [cp?.id]);
   if (!cur) return html`<div class="p-empty">${L('Правок в этой сессии пока нет.', 'No edits in this session yet.')}</div>`;
@@ -93,9 +93,9 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     return c === cur && cp && old?.id === cp.id ? rewritten(c.tool, old.content) : null;
   };
   const lines = linesOf(cur);
-  const canRevert = !!cps && !!cp && cp.latest && !cp.reverted && !cp.skipped;
+  const canRevert = !!cp && cp.latest && !cp.reverted && !cp.skipped;
   async function revert(force: boolean) {
-    if (!cps || !cp || !isLive(s)) return;
+    if (!cp || !isLive(s)) return;
     setBusy(true);
     const r = await cps.revert(s, cp.path, force);
     setBusy(false);
@@ -106,15 +106,13 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     else if (r.error.code === 'busy') toast(L('Агент работает: откатить правку можно после конца хода.', 'The agent is working: revert the change once the turn ends.'));
     else toast(r.error);
   }
-  const note = !cps
-    ? L('Функция «Снимки файлов» выключена — откат недоступен.', 'The File checkpoints feature is off — revert is unavailable.')
-    : !cp
-      ? L('Снимка этой правки нет.', 'There is no checkpoint for this edit.')
-      : cp.skipped
-        ? L('Снимок не сохранён (файл слишком большой или нечитаемый).', 'No snapshot was stored (the file was too large or unreadable).')
-        : cur.reverted
-          ? L('Изменения файла откачены.', 'The changes to this file were reverted.')
-          : L('Снимок сделан перед правкой, git не нужен. Откат отменяет последнюю правку файла.', 'Snapshot taken before the edit; no git needed. Revert undoes the last change of the file.');
+  const note = !cp
+    ? L('Снимка этой правки нет.', 'There is no checkpoint for this edit.')
+    : cp.skipped
+      ? L('Снимок не сохранён (файл слишком большой или нечитаемый).', 'No snapshot was stored (the file was too large or unreadable).')
+      : cur.reverted
+        ? L('Изменения файла откачены.', 'The changes to this file were reverted.')
+        : L('Снимок сделан перед правкой, git не нужен. Откат отменяет последнюю правку файла.', 'Snapshot taken before the edit; no git needed. Revert undoes the last change of the file.');
   return html`
     ${changes.length > 1 && html`<div class="chg-list">${changes.map((c) => {
       const l = linesOf(c);

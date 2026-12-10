@@ -10,12 +10,13 @@ import { L } from '../i18n.ts';
 import { store } from '../store.ts';
 import type { ComposerSlotProps } from '../types.ts';
 import { I, IC } from './icons.ts';
+import { persist } from './state.ts';
 
-/** Storage key of the checkbox (`persist` in the feature). */
-export const WORKTREE_PREF_KEY = 'nc.worktree';
+const PREF_KEY = 'nc.worktree';
 
 /** The checkbox, kept across sessions and launches as Claude Code keeps it. */
-export const worktreePref = signal<boolean>(store.get(WORKTREE_PREF_KEY, false));
+export const worktreePref = signal<boolean>(store.get(PREF_KEY, false));
+persist(worktreePref, PREF_KEY);
 
 const gitInfos = signal<ReadonlyMap<string, GitInfo>>(new Map());
 const loading = new Set<string>();
@@ -33,7 +34,7 @@ async function loadGit(project: string): Promise<void> {
 
 export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
   const project = s.project.value;
-  const summary = s.id ? svc('sessions')?.summary(s.id) : undefined;
+  const summary = s.id ? svc('sessions').summary(s.id) : undefined;
   const tree = summary?.worktree;
   // A session that has a message can no longer move.
   const fresh = !summary?.persisted && !s.t.value.items.some((i) => i.kind === 'user');

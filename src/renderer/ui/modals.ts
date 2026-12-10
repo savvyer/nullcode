@@ -95,7 +95,7 @@ export function SearchModal(): VNode | null {
   }, [q, open]);
   useEffect(() => { listRef.current?.querySelector('.m-item.on')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
   useEscape(open, close);
-  if (!open || !sessions) return null;
+  if (!open) return null;
   const all = sessions.list.value;
   const byId = sessions.byId.value;
   const results: Array<{ id: string; snippet: string | null }> = q.trim()
@@ -156,7 +156,7 @@ export function TrustModal(): VNode | null {
     setBusy(false);
     trustAsk.value = null;
     if (!r.ok) toast(r.error);
-    await sessions?.refresh();
+    await sessions.refresh();
   }
   return html`<div class="modal-scrim">
     <div class="modal trust" role="alertdialog" aria-modal="true" aria-labelledby="trust-h">
