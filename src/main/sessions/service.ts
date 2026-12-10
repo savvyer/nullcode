@@ -10,7 +10,7 @@
  * so the session file is written with the worktree as its cwd. Deleting the last session of a
  * worktree removes it with its branch, in any state (`WorktreeStore.remove`); `sweepWorktrees` does
  * the same at startup for worktrees no session holds (`unusedWorktrees`). A subagent's worktree
- * (pi-extensions/subagents.ts) belongs to its top-level session and goes with it.
+ * (pi-package/extensions/subagents.ts) belongs to its top-level session and goes with it.
  *
  * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
  * session wait for it rather than reach a process that is stopping.
@@ -52,7 +52,7 @@ export interface SessionServiceDeps {
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
   paths: { agentDir: string; sessionsDir: string; chatsDir: string };
   worktrees: WorktreeStore;
-  resources: { piEntry: string; extensions: string[]; prompts: string; binDir: string | null };
+  resources: { piEntry: string; piPackage: string; extensions: string[]; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
   baseEnv: NodeJS.ProcessEnv;
@@ -564,7 +564,7 @@ export class SessionService extends Emitter<EventMap> {
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
     if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' ? agent.codemode : 'off', extensions: this.#d.resources.extensions, prompts: this.#d.resources.prompts,
+      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' ? agent.codemode : 'off', piPackage: this.#d.resources.piPackage, extensions: this.#d.resources.extensions,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }

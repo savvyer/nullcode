@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import * as esbuild from 'esbuild';
+import { readFileSync } from 'node:fs';
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -9,8 +10,10 @@ export const ROOT = path.resolve(import.meta.dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT, 'out');
 export const ICON_DIR = path.join(ROOT, 'resources', 'icon');
 export const RENDERER_STATIC = ['index.html', 'styles.css'];
-export const PROMPTS_DIR = path.join(ROOT, 'pi-prompts');
-export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', 'web', 'titles', 'browser', 'prompt'];
+/** Our pi package: `extensions/` (bundled to .js), `prompts/` (the slash commands) and the manifest. */
+export const PI_PACKAGE_DIR = path.join(ROOT, 'pi-package');
+/** The manifest names the bundles, so each entry is the .ts of the same name. */
+const EXTENSION_ENTRIES = JSON.parse(readFileSync(path.join(PI_PACKAGE_DIR, 'package.json'), 'utf8')).pi.extensions.map((/** @type {string} */ file) => path.join('pi-package', file.replace(/\.js$/, '.ts')));
 
 /**
  * @param {string} outDir
@@ -67,8 +70,8 @@ export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
     },
     extensions: {
       ...common,
-      entryPoints: EXTENSIONS.map((name) => `pi-extensions/${name}.ts`),
-      outdir: path.join(outDir, 'pi-extensions'),
+      entryPoints: EXTENSION_ENTRIES,
+      outdir: path.join(outDir, 'pi-package', 'extensions'),
       platform: 'node',
       format: 'esm',
       // pi requires Node >= 22.19; the extensions run inside pi's process.
@@ -86,11 +89,16 @@ export async function copyRendererStatic(dir) {
 }
 
 /**
- * pi prompt templates (the review and batch slash commands), loaded with `--prompt-template`.
+ * The rest of the pi package next to the bundled extensions.
  * @param {string} outDir
  */
-export async function copyPrompts(outDir) {
-  await cp(PROMPTS_DIR, path.join(outDir, 'pi-prompts'), { recursive: true });
+export async function copyPiPackage(outDir) {
+  const dir = path.join(outDir, 'pi-package');
+  await mkdir(dir, { recursive: true });
+  await Promise.all([
+    copyFile(path.join(PI_PACKAGE_DIR, 'package.json'), path.join(dir, 'package.json')),
+    cp(path.join(PI_PACKAGE_DIR, 'prompts'), path.join(dir, 'prompts'), { recursive: true }),
+  ]);
 }
 
 /**
@@ -117,7 +125,7 @@ export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true, test =
     esbuild.build(options.extensions),
     copyRendererStatic(path.join(outDir, 'renderer')),
     copyIcon(outDir),
-    copyPrompts(outDir),
+    copyPiPackage(outDir),
   ]);
   return outDir;
 }

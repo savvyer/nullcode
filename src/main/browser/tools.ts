@@ -1,7 +1,7 @@
 /**
  * The pages and tabs come from a `ToolHost` (src/main/browser/service.ts in the app), so this
  * module has no `electron` import. Arguments come from the model and are checked only here: the
- * `browser` tool's schema leaves `args` open (pi-extensions/browser.ts).
+ * `browser` tool's schema leaves `args` open (pi-package/extensions/browser.ts).
  */
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';

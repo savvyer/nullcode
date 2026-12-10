@@ -29,10 +29,10 @@ export interface LaunchSpec {
    * left for `load_tool` to declare (src/shared/more-tools.ts), or declared from the start.
    */
   codemode: 'off' | 'on' | 'only';
-  /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
+  /** Our pi package (src/main/paths.ts), loaded with `-e` after `--no-extensions` in project sessions. */
+  piPackage: string;
+  /** Its extensions (absolute .js paths), which a chat loads one by one. */
   extensions: string[];
-  /** Directory of our prompt templates (`--prompt-template`), for project sessions. */
-  prompts: string;
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
   worktree?: { root: string; branch: string; project: string };
 }
@@ -68,9 +68,10 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
     args.push('-e', 'builtin:codemode');
     if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
-  for (const extension of spec.extensions) args.push('-e', extension);
-  // The templates review and change the project's files, which a chat has none of.
-  if (spec.kind === 'project') args.push('--prompt-template', spec.prompts);
+  // The package's prompt templates review and change the project's files, which a chat has none
+  // of, and `--no-prompt-templates` does not drop a package's templates (pi 1.8.0).
+  if (spec.kind === 'project') args.push('-e', spec.piPackage);
+  else for (const extension of spec.extensions) args.push('-e', extension);
   if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
   if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
@@ -114,7 +115,7 @@ export function isDroppedEnvKey(key: string): boolean {
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags),
  * `ELECTRON_*` (Electron's switches, e.g. `ELECTRON_RUN_AS_NODE` from a terminal, would reach the
  * Electron-based programs the agent runs) and the providers' key variables (keys reach pi only from
- * the secret store). pi-extensions/runtime-env.ts removes the keys from pi's own environment once
+ * the secret store). pi-package/extensions/runtime-env.ts removes the keys from pi's own environment once
  * pi runs, so tool subprocesses do not inherit them.
  */
 export function buildPiEnv(input: EnvInput): Record<string, string> {

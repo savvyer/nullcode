@@ -15,9 +15,9 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
-import { errorMessage } from '../src/shared/errors.ts';
-import { messageText } from '../src/shared/pi-types.ts';
-import { cleanTitle, TITLE_SYSTEM_PROMPT, titleInput } from '../src/shared/titles.ts';
+import { errorMessage } from '../../src/shared/errors.ts';
+import { messageText } from '../../src/shared/pi-types.ts';
+import { cleanTitle, TITLE_SYSTEM_PROMPT, titleInput } from '../../src/shared/titles.ts';
 
 const TIMEOUT_MS = 60_000;
 /** Output budget: the title is a few tokens, the rest is room for a model that cannot turn reasoning off. */

@@ -17,8 +17,8 @@
  */
 import type { AgentToolResult, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { isIP } from 'node:net';
-import { isRecord } from '../src/shared/guards.ts';
-import { WEB_ENV, wrapUntrusted } from '../src/shared/web.ts';
+import { isRecord } from '../../src/shared/guards.ts';
+import { WEB_ENV, wrapUntrusted } from '../../src/shared/web.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
 const TIMEOUT_MS = 30_000;

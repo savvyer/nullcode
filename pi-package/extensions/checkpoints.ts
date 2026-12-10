@@ -12,8 +12,8 @@ import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pathKey, writeFileAtomic } from '../src/main/fs-util.ts';
-import { blobFile, blobPath } from '../src/main/session-paths.ts';
+import { pathKey, writeFileAtomic } from '../../src/main/fs-util.ts';
+import { blobFile, blobPath } from '../../src/main/session-paths.ts';
 import {
   CHECKPOINT_ENTRY,
   LIST_COMMAND,
@@ -26,10 +26,10 @@ import {
   type ListReply,
   type RevertRecord,
   type RevertReply,
-} from '../src/shared/checkpoints.ts';
-import { errorMessage } from '../src/shared/errors.ts';
-import { decodeArg, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
-import { SESSIONS_DIR_ENV } from '../src/shared/session-data.ts';
+} from '../../src/shared/checkpoints.ts';
+import { errorMessage } from '../../src/shared/errors.ts';
+import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
+import { SESSIONS_DIR_ENV } from '../../src/shared/session-data.ts';
 
 /** Snapshot taken in `tool_call`, completed into a record in `tool_result`. */
 interface Pending {

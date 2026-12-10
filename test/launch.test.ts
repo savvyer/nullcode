@@ -4,7 +4,7 @@ import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPiArgs, buildPiEnv, type LaunchSpec } from '../src/main/pi/launch.ts';
-import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
+import { literalConfigValue } from '../pi-package/extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
 
@@ -16,19 +16,17 @@ const base: LaunchSpec = {
   sessionDir: '/u/sessions',
   trust: 'none',
   codemode: 'on',
-  extensions: ['/app/out/pi-extensions/runtime-env.js', '/app/out/pi-extensions/checkpoints.js'],
-  prompts: '/app/out/pi-prompts',
+  piPackage: '/app/out/pi-package',
+  extensions: ['/app/out/pi-package/extensions/runtime-env.js', '/app/out/pi-package/extensions/checkpoints.js'],
 };
 
-test('project sessions load only codemode, our extensions and our prompt templates', () => {
+test('project sessions load only codemode and our pi package', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
     '-e', 'builtin:codemode',
-    '-e', '/app/out/pi-extensions/runtime-env.js',
-    '-e', '/app/out/pi-extensions/checkpoints.js',
-    '--prompt-template', '/app/out/pi-prompts',
+    '-e', '/app/out/pi-package',
   ]);
 });
 
@@ -55,7 +53,7 @@ test('folderless chats get no tools but the web ones, no skills, context files o
   for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
   assert.ok(!args.includes('builtin:codemode'));
   assert.ok(!args.includes('--approve'));
-  assert.ok(!args.includes('--prompt-template'));
+  assert.deepEqual(args.filter((_, i) => args[i - 1] === '-e'), base.extensions, "our extensions without the package's prompt templates");
 });
 
 test('chats also pin the session dir', () => {

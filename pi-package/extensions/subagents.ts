@@ -32,17 +32,17 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, Ses
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { isSubagentFile } from '../src/main/fs-util.ts';
-import { modelRef, parseModelRef } from '../src/shared/api.ts';
-import { errorMessage } from '../src/shared/errors.ts';
-import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
-import { isRecord } from '../src/shared/guards.ts';
-import { subagentsDir } from '../src/main/session-paths.ts';
+import { isSubagentFile } from '../../src/main/fs-util.ts';
+import { modelRef, parseModelRef } from '../../src/shared/api.ts';
+import { errorMessage } from '../../src/shared/errors.ts';
+import { decodeArg, eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
+import { isRecord } from '../../src/shared/guards.ts';
+import { subagentsDir } from '../../src/main/session-paths.ts';
 import { requireEnv, sessionsDirFromEnv, worktreesDirFromEnv } from './env.ts';
-import { gitInfo, newWorktreeName, WorktreeStore } from '../src/main/worktrees.ts';
-import { canWorktree } from '../src/shared/worktrees.ts';
-import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL } from '../src/shared/more-tools.ts';
-import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../src/shared/pi-types.ts';
+import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktrees.ts';
+import { canWorktree } from '../../src/shared/worktrees.ts';
+import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL } from '../../src/shared/more-tools.ts';
+import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
   depthFromEnv,
   LIST_COMMAND,
@@ -62,7 +62,7 @@ import {
   type ListReply,
   type SubagentErrorReply,
   type SubagentSnapshot,
-} from '../src/shared/subagents.ts';
+} from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
 import { createPrompt } from './prompt.ts';
 import runtimeEnv from './runtime-env.ts';

@@ -1,16 +1,16 @@
 # pi integration
 
-- Extend pi with extensions (`pi-extensions/`); never reimplement what it does.
+- Extend pi with extensions (`pi-package/extensions/`); never reimplement what it does.
 - The reference is pi's own docs in `node_modules/@earendil-works/pi-coding-agent/docs/`. They change with pi's version, so nothing they state is repeated here.
 - Below is what they omit and more than one place in the code depends on, checked on pi 1.8.0 (test/pi*.test.ts). The reason for one place is a comment at that place.
-- On a pi update re-check the list below and the comments that name a pi version (`grep -rn "pi 1\." src pi-extensions`). A network connection to anything but the model server fails test/pi-host.test.ts.
+- On a pi update re-check the list below and the comments that name a pi version (`grep -rn "pi 1\." src pi-package`). A network connection to anything but the model server fails test/pi-host.test.ts.
 
 ## What pi's docs omit
 
 - There is no cwd flag. A new session takes the process cwd; a resumed one runs in the cwd of its file header, which cannot change once the file exists. The file is written only after the first user or assistant message; until then `get_state.sessionFile` names the future path.
 - pi reports realpaths (its cwd is `process.cwd()`: `/private/var/…` for `/var/…` on macOS) in `get_state`, session headers and tool paths: keep userData, project folders and worktrees as realpaths.
 - RPC has no trust prompt: without `--approve` a project's `.pi/` resources are silently ignored.
-- Tool subprocesses inherit pi's environment at spawn, so keys leave `process.env` once pi runs (pi-extensions/runtime-env.ts).
+- Tool subprocesses inherit pi's environment at spawn, so keys leave `process.env` once pi runs (pi-package/extensions/runtime-env.ts).
 - pi re-imports extensions for every runtime it builds (`new_session`, `switch_session`, `fork`, `clone`): state that must live as long as the process goes on `globalThis`.
 - No event announces that those four commands replaced the session: call `get_state` after each.
 - settings.json and models.json are read only when a runtime is created (startup and those four commands). `set_steering_mode`, `set_follow_up_mode`, `set_auto_compaction` and `set_auto_retry` write the global settings.json themselves, merging keys.
@@ -20,7 +20,7 @@
 - Extension commands run while a turn streams, and a handler's `ctx.ui.notify` line is written before the `handled` response line. nullcode's request/reply channel to its extensions rests on this (src/shared/extension-rpc.ts).
 - `fork` and `clone` copy the session name.
 - Built-in models cannot be removed through models.json: filter in the UI.
-- nullcode replaces pi's default system prompt (pi-extensions/prompt.ts): with a `customPrompt` pi renders no `tools`, `rules` or `docs` section, and the `rules` section is rebuilt from the tools' guidelines. Compare with pi's `buildSystemPromptSections` and `buildRules`: a section or rule pi adds there is otherwise lost.
+- nullcode replaces pi's default system prompt (pi-package/extensions/prompt.ts): with a `customPrompt` pi renders no `tools`, `rules` or `docs` section, and the `rules` section is rebuilt from the tools' guidelines. Compare with pi's `buildSystemPromptSections` and `buildRules`: a section or rule pi adds there is otherwise lost.
 - The declared (active) tools are recorded in the transcript, and a resumed, forked or cloned session gets back what its branch declared. Not with a tool allowlist (`--tools a,b`, SDK `tools: [...]`): there nothing is restored, and every listed tool is declared again whenever a tool registers. A list of only `+name`/`-name` entries is not an allowlist.
 - Within a run the prompt follows only the active tools (their snippets and guidelines). Sections and guidelines set in `before_agent_start` stay as that handler left them until the next run.
 - The tool declarations and the system prompt lead every request, so any change to them costs a prompt cache miss: keep both as the session first got them, except for what a tool call must add.

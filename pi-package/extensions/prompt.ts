@@ -17,8 +17,8 @@
  * never told about, and codemode scripts could call a deferred tool that was not loaded.
  */
 import type { ExtensionAPI, ExtensionContext, NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent';
-import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../src/shared/prompt.ts';
-import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, type ToolGroup } from '../src/shared/more-tools.ts';
+import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../../src/shared/prompt.ts';
+import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, type ToolGroup } from '../../src/shared/more-tools.ts';
 
 /** The groups the session's `more_tools` section names, as its transcript has it. */
 function offeredBefore(ctx: ExtensionContext): ToolGroup[] {

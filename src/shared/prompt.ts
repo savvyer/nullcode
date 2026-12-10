@@ -1,5 +1,5 @@
 /**
- * nullcode's system prompt, in place of pi's default one (pi-extensions/prompt.ts applies it).
+ * nullcode's system prompt, in place of pi's default one (pi-package/extensions/prompt.ts applies it).
  * Every request of every session carries it, so each text here is as short as the weaker models
  * were measured to need.
  */

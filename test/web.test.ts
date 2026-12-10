@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
-import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS } from '../pi-extensions/web.ts';
+import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS } from '../pi-package/extensions/web.ts';
 import { unwrapWeb, wrapUntrusted } from '../src/shared/web.ts';
 
 type Tool = { name: string; execute: (id: string, args: unknown, signal?: AbortSignal) => Promise<{ content: Array<{ text: string }> }> };

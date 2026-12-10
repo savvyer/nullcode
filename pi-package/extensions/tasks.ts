@@ -3,7 +3,7 @@
  * composer. Protocol, file format and list operations: src/shared/tasks.ts.
  *
  * - The session's own instance (the default export) names the list after its session; each
- *   subagent loads its own instance (pi-extensions/subagents.ts) on the same list. Every instance
+ *   subagent loads its own instance (pi-package/extensions/subagents.ts) on the same list. Every instance
  *   is a separate copy of this module, so they share only the file and `globalThis`. Reads and
  *   writes are synchronous: one pi process holds them all, and a synchronous read-modify-write
  *   cannot interleave with another one.
@@ -14,10 +14,10 @@
  */
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { readFileSync } from 'node:fs';
-import { writeFileAtomicSync } from '../src/main/fs-util.ts';
-import { eventMessage } from '../src/shared/extension-rpc.ts';
+import { writeFileAtomicSync } from '../../src/main/fs-util.ts';
+import { eventMessage } from '../../src/shared/extension-rpc.ts';
 import { sessionsDirFromEnv } from './env.ts';
-import { taskListFile } from '../src/main/session-paths.ts';
+import { taskListFile } from '../../src/main/session-paths.ts';
 import {
   addTasks,
   allDone,
@@ -38,7 +38,7 @@ import {
   type Task,
   type TaskList,
   type TaskUpdate,
-} from '../src/shared/tasks.ts';
+} from '../../src/shared/tasks.ts';
 
 /** Turns without a task tool after which open tasks are shown to the model again. */
 export const REMIND_AFTER_TURNS = 10;

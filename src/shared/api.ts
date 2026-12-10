@@ -256,9 +256,9 @@ export interface AgentSettings {
   codemode: (typeof CODEMODES)[number];
   /** nullcode's own: how deep subagents may nest (`NULLCODE_SUBAGENT_DEPTH`); 0 = no subagents, 1 = subagents cannot start their own. */
   subagentDepth: number;
-  /** nullcode's own: the tools `web_search` and `web_fetch` (pi-extensions/web.ts, `NULLCODE_WEB`), in projects and chats. */
+  /** nullcode's own: the tools `web_search` and `web_fetch` (pi-package/extensions/web.ts, `NULLCODE_WEB`), in projects and chats. */
   webTools: boolean;
-  /** nullcode's own: the `browser` tool of the built-in browser (pi-extensions/browser.ts, `NULLCODE_BROWSER`), in projects. */
+  /** nullcode's own: the `browser` tool of the built-in browser (pi-package/extensions/browser.ts, `NULLCODE_BROWSER`), in projects. */
   browserTools: boolean;
 }
 

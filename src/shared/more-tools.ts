@@ -1,5 +1,5 @@
 /**
- * Tools the model gets on demand (pi-extensions/prompt.ts): a group's declarations cost every
+ * Tools the model gets on demand (pi-package/extensions/prompt.ts): a group's declarations cost every
  * request of every session, so they are declared only after the model asks for the group by name.
  */
 import { SUBAGENT_TOOLS } from './subagents.ts';

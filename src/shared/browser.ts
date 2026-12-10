@@ -1,5 +1,5 @@
 /**
- * The built-in browser: protocol between the browser pi extension (pi-extensions/browser.ts), the
+ * The built-in browser: protocol between the browser pi extension (pi-package/extensions/browser.ts), the
  * main process (src/main/browser/) and the renderer, and the pure helpers all three share.
  *
  * - Pages run in the main process, in `WebContentsView`s of a separate in-memory Electron session

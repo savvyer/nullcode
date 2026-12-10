@@ -89,7 +89,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     hasKey: () => options.apiKey() !== null,
   });
   const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
-  const { piEntry, extensions, prompts } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
+  const { piEntry, piPackage, extensions } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
   const service = new SessionService({
     host,
     index,
@@ -100,7 +100,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     catalog,
     gitBash: () => ({ status: 'not-needed' }),
     paths,
-    resources: { piEntry, extensions, prompts, binDir: options.binDir ?? null },
+    resources: { piEntry, piPackage, extensions, binDir: options.binDir ?? null },
     // HOME is temporary: pi reads ~/.agents/skills.
     baseEnv: {
       PATH: process.env['PATH'] ?? '',

@@ -15,11 +15,11 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
-import { BROWSER_ACTIONS, BROWSER_CHANNEL, BROWSER_ENV, BROWSER_REPLY_COMMAND, isBrowserReply, type BrowserAction, type BrowserReply } from '../src/shared/browser.ts';
-import { ACTION_DEFS, actionDef, help, usage, type ActionDef } from '../src/shared/browser-actions.ts';
-import { decodeArg, eventMessage, NONCE, replyMessage } from '../src/shared/extension-rpc.ts';
-import { isRecord } from '../src/shared/guards.ts';
-import { wrapUntrusted } from '../src/shared/web.ts';
+import { BROWSER_ACTIONS, BROWSER_CHANNEL, BROWSER_ENV, BROWSER_REPLY_COMMAND, isBrowserReply, type BrowserAction, type BrowserReply } from '../../src/shared/browser.ts';
+import { ACTION_DEFS, actionDef, help, usage, type ActionDef } from '../../src/shared/browser-actions.ts';
+import { decodeArg, eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
+import { isRecord } from '../../src/shared/guards.ts';
+import { wrapUntrusted } from '../../src/shared/web.ts';
 
 /** A call waits this long for the main process (wait and navigation have their own shorter limits there). */
 const REQUEST_TIMEOUT_MS = 120_000;

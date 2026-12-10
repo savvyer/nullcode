@@ -408,6 +408,8 @@ test('delete stops sessions and removes their files; a chat folder goes with its
   apiKey = 'test-key-not-real';
   const chat = await service.createChat({ model: 'opencode-go/nc-test', effort: 'off' });
   const chatId = chat.sessionId;
+  const chatCommands = await service.commands(chatId);
+  for (const name of ['code-review', 'simplify', 'security-review', 'batch']) assert.ok(!chatCommands.some((c) => c.name === name), `a chat has no ${name}`);
   const settled = waitForEvent(chatId, 'agent_settled');
   await service.prompt(chatId, 'hello', []);
   await settled;

@@ -14,7 +14,7 @@
  * are kept on `globalThis` under a registered symbol for the life of the pi process.
  */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { PROVIDERS } from '../src/shared/api.ts';
+import { PROVIDERS } from '../../src/shared/api.ts';
 
 const KEYS = Symbol.for('nullcode.runtime-env.keys');
 

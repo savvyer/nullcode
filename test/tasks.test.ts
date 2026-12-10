@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { REMIND_AFTER_TURNS } from '../pi-extensions/tasks.ts';
+import { REMIND_AFTER_TURNS } from '../pi-package/extensions/tasks.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { taskListFile } from '../src/main/session-paths.ts';
 import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, updateTask, type Task, type TaskList } from '../src/shared/tasks.ts';

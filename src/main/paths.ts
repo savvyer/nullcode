@@ -1,5 +1,5 @@
 /** All data lives under Electron's userData (not user-configurable); pi's agent dir is `<userData>/pi`. */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,10 +41,10 @@ export interface AppResources {
   piBridge: string;
   /** Directory of pi-coding-agent's package (for its bundled data files). */
   piPackageDir: string;
-  /** Our built pi extensions (absolute .js paths) in load order; prompt.js last, since it renders the rules the others add. */
+  /** Our built pi package (`pi-package/`), loaded with `-e` in project sessions. */
+  piPackage: string;
+  /** Its extensions (absolute .js paths) in the manifest's load order; prompt.js last, since it renders the rules the others add. */
   extensions: string[];
-  /** Our pi prompt templates (`pi-prompts/` copied by the build), loaded with `--prompt-template`. */
-  prompts: string;
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
 }
@@ -64,12 +64,14 @@ export function resolvePiEntry(): string {
 export function appResources(options: { outDir: string; resourcesDir: string; platform?: NodeJS.Platform; arch?: string }): AppResources {
   const piEntry = resolvePiEntry();
   const binDir = path.join(options.resourcesDir, 'bin', `${options.platform ?? process.platform}-${options.arch ?? process.arch}`);
+  const piPackage = path.join(options.outDir, 'pi-package');
+  const manifest = JSON.parse(readFileSync(path.join(piPackage, 'package.json'), 'utf8')) as { pi: { extensions: string[] } };
   return {
     piEntry,
     piBridge: path.join(options.outDir, 'main', 'pi-bridge.js'),
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'titles.js', 'browser.js', 'prompt.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
-    prompts: path.join(options.outDir, 'pi-prompts'),
+    piPackage,
+    extensions: manifest.pi.extensions.map((file) => path.join(piPackage, file)),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }
