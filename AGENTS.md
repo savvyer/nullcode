@@ -15,7 +15,7 @@
   - External programs in tests read no machine config: test/helpers/git.ts does it for git; isolate a new one the same way.
 - **Code.** Erasable TypeScript only, so Node runs tests without a compiler. Tests use `node:test` only. A comment answers "why": a reason or constraint the code cannot show, written at the place it applies to. Never restate what names, types or the code already say; delete such comments on sight.
 - **Docs.** AGENTS.md files hold only rules and facts that cannot be read from the code and apply to more than one place; no overviews. Update them and README together with the code they describe.
-- **Gate.** `pnpm gate` must pass before a push (CI runs it too); for packaging changes also `pnpm package` and the packaged app's smoke. Report only checks you actually ran.
+- **Gate.** `pnpm gate` must pass before a push (CI runs it too); for packaging changes also `node scripts/package.mjs --test` and that package's smoke (a release build has no smoke mode). Report only checks you actually ran.
 
 ## Git
 

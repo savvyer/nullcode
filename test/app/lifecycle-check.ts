@@ -7,7 +7,7 @@
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { PiChild, PiLauncher } from './host.ts';
+import type { PiChild, PiLauncher } from '../../src/main/pi/host.ts';
 
 const STAND_IN = `const mode = process.argv[2];
 let buffered = '';

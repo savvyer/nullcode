@@ -13,10 +13,12 @@ export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', '
 
 /**
  * @param {string} outDir
- * @param {{ sourcemap?: boolean }} [options] Off for the package: nothing there reads the maps.
+ * @param {{ sourcemap?: boolean, test?: boolean }} [options] `sourcemap`: off for the package, nothing
+ *   there reads the maps. `test`: the main process starts from test/app/main.ts, which adds the smoke
+ *   and e2e modes; a release build (the default) holds none of their code.
  * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
-export function bundleOptions(outDir, { sourcemap = true } = {}) {
+export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
   /** @type {esbuild.BuildOptions} */
   const common = {
     absWorkingDir: ROOT,
@@ -28,7 +30,7 @@ export function bundleOptions(outDir, { sourcemap = true } = {}) {
   return {
     main: {
       ...common,
-      entryPoints: ['src/main/index.ts'],
+      entryPoints: [test ? 'test/app/main.ts' : 'src/main/index.ts'],
       outfile: path.join(outDir, 'main', 'index.js'),
       platform: 'node',
       format: 'esm',
@@ -92,12 +94,12 @@ export async function copyIcon(outDir) {
 }
 
 /**
- * @param {{ outDir?: string, sourcemap?: boolean }} [options]
+ * @param {{ outDir?: string, sourcemap?: boolean, test?: boolean }} [options] See `bundleOptions`.
  * @returns {Promise<string>}
  */
-export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true } = {}) {
+export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true, test = false } = {}) {
   await rm(outDir, { recursive: true, force: true });
-  const options = bundleOptions(outDir, { sourcemap });
+  const options = bundleOptions(outDir, { sourcemap, test });
   await Promise.all([
     esbuild.build(options.main),
     esbuild.build(options.piBridge),
@@ -111,12 +113,13 @@ export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true } = {})
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { out: { type: 'string' } } });
+  const { values } = parseArgs({ options: { out: { type: 'string' }, test: { type: 'boolean' } } });
   const outDir = values.out ? path.resolve(values.out) : DEFAULT_OUT_DIR;
+  const test = values.test === true;
   const started = performance.now();
   try {
-    await build({ outDir });
-    console.log(`built ${path.relative(ROOT, outDir) || outDir} in ${Math.round(performance.now() - started)} ms`);
+    await build({ outDir, test });
+    console.log(`built ${test ? 'test build ' : ''}${path.relative(ROOT, outDir) || outDir} in ${Math.round(performance.now() - started)} ms`);
   } catch (error) {
     // esbuild already printed the diagnostics.
     console.error(errorMessage(error));

@@ -13,12 +13,12 @@ pnpm dev              # esbuild watch + Electron; renderer edits reload the wind
                       # (on macOS both dev and start run a copy of Electron.app named nullcode in dist/dev/, so the menu bar and Cmd+Tab say nullcode;
                       #  it is signed with NULLCODE_SIGN_IDENTITY when set, else ad-hoc, which makes the Keychain ask again after each rebuild of the copy)
 pnpm start            # build once and launch
-pnpm build            # bundle into out/
+pnpm build            # bundle a release build into out/; --test for a test build (adds the smoke and e2e modes)
 pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
 pnpm test             # node --test over test/**/*.test.ts (includes the real pi against a local fake model server)
-NULLCODE_SMOKE=1 pnpm start   # open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
+node scripts/build.mjs --test && NULLCODE_SMOKE=1 pnpm exec electron .   # test build: open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
 pnpm e2e              # drive the real app end to end (see below)
-pnpm gate             # everything above in order (Node versions, build, typecheck, test, smoke, e2e); CI runs it too
+pnpm gate             # everything above in order (Node versions, test build, typecheck, test, smoke, e2e); CI runs it too
 pnpm mock             # the renderer in a normal browser at http://localhost:8766 with a mock bridge (no Electron, no pi)
 node scripts/icons.mjs  # macOS: render resources/icon/icon.svg (+ icon-small.svg for 16–32 px) into the committed icon.icns, icon.ico, icon.png
 pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recorded-session.json) against a local fake model server
@@ -26,7 +26,7 @@ pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recor
 
 The first Electron launch downloads the Electron binary into `node_modules/electron/dist` (the `electron` package verifies it against its bundled checksums).
 
-`pnpm e2e` launches the real app with a temporary profile and lets it drive its own window (scripts/e2e.ts, src/main/e2e.ts). `--scenario <name>` picks one scenario; `--app <executable>` runs a packaged app instead of the checkout. The `real` scenario runs only with `OPENCODE_API_KEY` in the environment.
+Smoke and e2e run only in a test build: its main process starts from test/app/main.ts, which adds those modes to the app (src/main/app.ts); a release build starts from src/main/index.ts and holds none of their code. `pnpm e2e` builds one, launches it with a temporary profile and lets it drive its own window (scripts/e2e.ts, test/app/e2e.ts). `--scenario <name>` picks one scenario; `--app <executable>` runs a packaged test build instead of the checkout. The `real` scenario runs only with `OPENCODE_API_KEY` in the environment.
 
 `pnpm mock` serves the renderer with demo data and a recorded pi turn; its URL switches are listed at the top of src/renderer/mock/bridge.ts.
 
@@ -50,7 +50,7 @@ Updates: Settings → General → "Check for updates" asks GitHub for the latest
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.deb`, `.rpm` | `sudo apt install ./nullcode-….deb` or `sudo dnf install ./nullcode-….rpm`: the app in `/opt/nullcode`, `nullcode` on PATH, a menu entry, and `chrome-sandbox` setuid root, which Chromium's sandbox needs where unprivileged user namespaces are restricted (Ubuntu 24.04). Built on Linux with `dpkg-deb` and `rpmbuild`. |
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.tar.gz` | Other distributions: unpack and run `./nullcode`; where user namespaces are restricted, give the sandbox helper its setuid bit: `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. |
 
-A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. CI ([build.yml](.github/workflows/build.yml)) runs them on every target for ready pull requests into main and for tags `v*`.
+`--test` packages a test build into `dist/test/` instead: the same package, fuses and signature, plus the smoke and e2e modes. It passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. CI ([build.yml](.github/workflows/build.yml)) runs them on every target for ready pull requests into main and for tags `v*`, on the test build and its installed release files, then packages the release build and publishes that one.
 
 ## Data
 

@@ -96,20 +96,16 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "NULLCODE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-      - name: Package
-        run: node scripts/package.mjs --target ${{ matrix.target }} --strict
-      - name: The Windows executable carries nullcode's version strings
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $info = (Get-Item "dist/nullcode-$(node -p "require('./package.json').version")-win32-x64/nullcode.exe").VersionInfo
-          $info | Format-List ProductName, FileDescription, CompanyName, LegalCopyright, OriginalFilename, ProductVersion, FileVersion
-          if ($info.ProductName -ne 'nullcode' -or $info.FileDescription -ne 'nullcode') { Write-Error 'nullcode.exe still has Electron version strings'; exit 1 }
+      # The test build: the release package whose main process adds the smoke and e2e modes
+      # (scripts/package.mjs --test, in dist/test/). Every check below runs on it; the release build
+      # is packaged last and published unrun.
+      - name: Package the test build
+        run: node scripts/package.mjs --target ${{ matrix.target }} --strict --test
       - name: Locate the packaged app
         id: app
         run: |
           version=$(node -p "require('./package.json').version")
-          dir="dist/nullcode-$version-${{ matrix.target }}"
+          dir="dist/test/nullcode-$version-${{ matrix.target }}"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "exe=$dir/${{ matrix.exe }}" >> "$GITHUB_OUTPUT"
       - name: Chromium SUID sandbox helper (unprivileged user namespaces are restricted on Ubuntu 24.04)
@@ -125,13 +121,13 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
           $run node scripts/e2e.ts --app "${{ steps.app.outputs.exe }}"
-      # The release files themselves (only this target's are in dist/), installed as a user would,
-      # then smoke-tested and removed.
+      # The test build's release files (only this target's are in dist/test/), installed as a user
+      # would, then smoke-tested and removed.
       - name: Install the .dmg's app and smoke it
         if: runner.os == 'macOS'
         run: |
           mnt="$RUNNER_TEMP/dmg"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/nullcode-*.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/test/nullcode-*.dmg
           test -L "$mnt/Applications"
           codesign --verify --deep "$mnt/nullcode.app"
           NULLCODE_SMOKE=1 "$mnt/nullcode.app/Contents/MacOS/nullcode"
@@ -139,25 +135,37 @@ jobs:
       - name: Install the .deb, smoke it, remove it; check the .rpm
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y ./dist/nullcode-*.deb
+          sudo apt-get install -y ./dist/test/nullcode-*.deb
           ls -l /opt/nullcode/chrome-sandbox | grep -q '^-rwsr-xr-x.* root root '
           NULLCODE_SMOKE=1 xvfb-run -a nullcode
           sudo apt-get remove -y nullcode
           test ! -e /opt/nullcode
-          rpm -qplv dist/nullcode-*.rpm | grep -q '^-rwsr-xr-x .* root *root .*/opt/nullcode/chrome-sandbox$'
+          rpm -qplv dist/test/nullcode-*.rpm | grep -q '^-rwsr-xr-x .* root *root .*/opt/nullcode/chrome-sandbox$'
       - name: Install with the .exe, smoke it, uninstall it
         if: runner.os == 'Windows'
         # Git Bash would turn the installer's /SWITCHES into paths.
         env:
           MSYS_NO_PATHCONV: '1'
         run: |
-          dist/nullcode-*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+          dist/test/nullcode-*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
           app="$LOCALAPPDATA/Programs/nullcode"
           NULLCODE_SMOKE=1 "$app/nullcode.exe"
           "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           # The uninstaller re-runs itself from a temp copy and returns at once.
           for _ in $(seq 30); do [ -e "$app/nullcode.exe" ] || exit 0; sleep 2; done
           echo "nullcode.exe is still there after uninstall"; exit 1
+      - name: Package the release build
+        run: node scripts/package.mjs --target ${{ matrix.target }} --strict
+      - name: The Windows executable carries nullcode's version strings
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item "dist/nullcode-$(node -p "require('./package.json').version")-win32-x64/nullcode.exe").VersionInfo
+          $info | Format-List ProductName, FileDescription, CompanyName, LegalCopyright, OriginalFilename, ProductVersion, FileVersion
+          if ($info.ProductName -ne 'nullcode' -or $info.FileDescription -ne 'nullcode') { Write-Error 'nullcode.exe still has Electron version strings'; exit 1 }
+      - name: The release app is signed
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep dist/nullcode-*-darwin-arm64/nullcode.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nullcode-${{ matrix.target }}
