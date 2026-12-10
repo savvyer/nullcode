@@ -17,8 +17,8 @@
  * never told about, and codemode scripts could call a deferred tool that was not loaded.
  */
 import type { ExtensionAPI, ExtensionContext, NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent';
-import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../src/shared/prompt.ts';
-import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, type ToolGroup } from '../src/shared/more-tools.ts';
+import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../../src/shared/prompt.ts';
+import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, type ToolGroup } from '../../src/shared/more-tools.ts';
 
 /** The groups the session's `more_tools` section names, as its transcript has it. */
 function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
@@ -82,8 +82,6 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     const groups = TOOL_GROUPS.filter((group) => before.includes(group) || toLoad.includes(group));
     if (groups.length === 0) return;
     if (groups.map((group) => group.name).join() !== offered) register(groups);
-    // Not registered where the session's tool allowlist leaves the tool out (a chat).
-    if (!pi.getAllTools().some((tool) => tool.name === LOAD_TOOL)) return;
     if (!active.includes(LOAD_TOOL)) {
       options.selectedTools = [...pi.getActiveTools(), LOAD_TOOL];
       pi.setActiveTools(options.selectedTools);
@@ -91,11 +89,11 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     options.sections[MORE_TOOLS_SECTION] = moreToolsSection(groups);
   }
 
-  // This extension loads last (`appResources`, src/main/paths.ts), so the rules include what the
-  // other extensions' handlers added.
+  // This extension loads last (`pi.extensions` in pi-package/package.json), so the rules include
+  // what the other extensions' handlers added.
   pi.on('before_agent_start', (event, ctx) => {
     const options = event.systemPromptOptions;
-    // A chat has neither tool, and nothing to keep out.
+    // A subagent given only the web tools has neither, and nothing to keep out.
     if (options.selectedTools.includes('bash') || options.selectedTools.includes('read')) options.promptGuidelines.push(OUTPUT_RULE);
     offerMoreTools(options, ctx);
 

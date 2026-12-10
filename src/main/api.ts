@@ -109,10 +109,10 @@ export function createHandlers(d: ApiDeps): Handlers {
   const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
   /** A project folder the user picked or that has sessions. */
   const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
-  /** A project folder, or the folder a worktree session works in (saved or not). */
+  /** A project folder, or the folder a worktree session or a session without a project folder works in (saved or not). */
   const workFolder: Check<string> = (value, name) => {
     const folder = absPath(value, name);
-    const own = d.sessions.list().find((s) => s.worktree && samePath(s.cwd, folder));
+    const own = d.sessions.list().find((s) => (s.worktree || s.kind === 'nofolder') && samePath(s.cwd, folder));
     return own ? own.cwd : projects.resolve(folder);
   };
   const session = obj({ sessionId });
@@ -138,7 +138,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.search': on(obj({ query: str({ max: 500 }), limit: optional(int(1, 200)) }), async (a) => d.index.search(a.query, a.limit ?? 50)),
     'sessions.open': on(session, async (a) => d.sessions.open(a.sessionId)),
     'sessions.create': on(obj({ projectPath: knownProject, ...modelChoice }), async ({ projectPath, ...model }) => d.sessions.create(projectPath, model)),
-    'sessions.createChat': on((value, name) => obj(modelChoice)(value ?? {}, name), async (model) => d.sessions.createChat(model)),
+    'sessions.createNoFolder': on((value, name) => obj(modelChoice)(value ?? {}, name), async (model) => d.sessions.createNoFolder(model)),
     'sessions.close': on(session, async (a) => {
       await d.sessions.close(a.sessionId);
       return null;

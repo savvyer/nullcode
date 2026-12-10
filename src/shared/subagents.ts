@@ -1,5 +1,5 @@
 /**
- * Protocol between the subagents pi extension (pi-extensions/subagents.ts) and the main process.
+ * Protocol between the subagents pi extension (pi-package/extensions/subagents.ts) and the main process.
  *
  * - A subagent is a pi `AgentSession` created inside the pi process of the session that started
  *   it, with a fresh context; between runs only its session file is kept. The file lives in the

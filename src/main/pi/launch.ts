@@ -3,16 +3,14 @@ import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
-import { WEB_ENV, WEB_TOOLS } from '../../shared/web.ts';
+import { WEB_ENV } from '../../shared/web.ts';
 import { BROWSER_ENV } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 export interface LaunchModel { provider: string; id: string; level: ThinkingLevel }
 
 export interface LaunchSpec {
-  /** `project`: tools, skills, context files, codemode. `chat`: folderless, only the web tools. */
-  kind: 'project' | 'chat';
-  /** The project folder or the chat's empty folder. */
+  /** The project folder, or the session's own empty folder when it has none (src/main/paths.ts `isNoFolder`). */
   cwd: string;
   model: LaunchModel;
   /** Resume this file (`--session`), or start a new session with a fixed id (`--session-id`, used to restart an unsaved session), or a fresh one. */
@@ -25,12 +23,12 @@ export interface LaunchSpec {
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
   trust: 'approve' | 'deny' | 'none';
   /**
-   * pi's built-in codemode extension (project sessions only): not loaded, loaded with its tool
-   * left for `load_tool` to declare (src/shared/more-tools.ts), or declared from the start.
+   * pi's built-in codemode extension: not loaded, loaded with its tool left for `load_tool` to
+   * declare (src/shared/more-tools.ts), or declared from the start.
    */
   codemode: 'off' | 'on' | 'only';
-  /** Our extensions (absolute .js paths), loaded with `-e` after `--no-extensions`. */
-  extensions: string[];
+  /** Our pi package (src/main/paths.ts), loaded with `-e` after `--no-extensions`. */
+  piPackage: string;
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
   worktree?: { root: string; branch: string; project: string };
 }
@@ -57,18 +55,14 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,
   // tool-search); explicit -e paths still load.
   args.push('--no-extensions');
-  if (spec.kind === 'chat') {
-    // An allowlist: no built-in tools and none of our other extensions' tools. The web tools exist
-    // only while `NULLCODE_WEB` is 1; pi skips listed names that no tool has.
-    args.push('--tools', WEB_TOOLS.join(','), '--no-skills', '--no-context-files');
-  } else if (spec.codemode !== 'off') {
+  if (spec.codemode !== 'off') {
     // The extension registers its tool inactive, and adds nothing to other tools' descriptions until it is active.
     args.push('-e', 'builtin:codemode');
     if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
-  for (const extension of spec.extensions) args.push('-e', extension);
-  if (spec.kind === 'project' && spec.trust === 'approve') args.push('--approve');
-  if (spec.kind === 'project' && spec.trust === 'deny') args.push('--no-approve');
+  args.push('-e', spec.piPackage);
+  if (spec.trust === 'approve') args.push('--approve');
+  if (spec.trust === 'deny') args.push('--no-approve');
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
   return args;
 }
@@ -110,7 +104,7 @@ export function isDroppedEnvKey(key: string): boolean {
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags),
  * `ELECTRON_*` (Electron's switches, e.g. `ELECTRON_RUN_AS_NODE` from a terminal, would reach the
  * Electron-based programs the agent runs) and the providers' key variables (keys reach pi only from
- * the secret store). pi-extensions/runtime-env.ts removes the keys from pi's own environment once
+ * the secret store). pi-package/extensions/runtime-env.ts removes the keys from pi's own environment once
  * pi runs, so tool subprocesses do not inherit them.
  */
 export function buildPiEnv(input: EnvInput): Record<string, string> {

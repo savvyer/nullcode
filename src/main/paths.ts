@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPathInside, samePath } from './fs-util.ts';
 
 export interface DataPaths {
   userData: string;
@@ -9,8 +10,10 @@ export interface DataPaths {
   agentDir: string;
   /** Every session, flat: its transcript `<timestamp>_<id>.jsonl` and its data folder `<id>/` (src/shared/session-data.ts). */
   sessionsDir: string;
-  /** Parent of the per-chat empty working folders of "Just chat" sessions. */
-  chatsDir: string;
+  /** Parent of the empty folders of sessions without a project folder. */
+  noFolderDir: string;
+  /** `justchats/`: where nullcode 0.7 and older put them; those sessions keep that cwd (pi cannot change it). */
+  legacyNoFolderDir: string;
   /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
   worktreesDir: string;
   appSettingsFile: string;
@@ -25,7 +28,8 @@ export function dataPaths(userData: string): DataPaths {
     userData,
     agentDir,
     sessionsDir: path.join(userData, 'sessions'),
-    chatsDir: path.join(userData, 'justchats'),
+    noFolderDir: path.join(userData, 'nofolder'),
+    legacyNoFolderDir: path.join(userData, 'justchats'),
     worktreesDir: path.join(userData, 'worktrees'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
@@ -41,8 +45,11 @@ export interface AppResources {
   piBridge: string;
   /** Directory of pi-coding-agent's package (for its bundled data files). */
   piPackageDir: string;
-  /** Our built pi extensions (absolute .js paths) in load order; prompt.js last, since it renders the rules the others add. */
-  extensions: string[];
+  /**
+   * Our built pi package (`pi-package/`), loaded with `-e`. Its manifest lists the extensions in
+   * load order: prompt.js last, since it renders the rules the others add.
+   */
+  piPackage: string;
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
 }
@@ -66,7 +73,7 @@ export function appResources(options: { outDir: string; resourcesDir: string; pl
     piEntry,
     piBridge: path.join(options.outDir, 'main', 'pi-bridge.js'),
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
-    extensions: ['runtime-env.js', 'checkpoints.js', 'tasks.js', 'subagents.js', 'web.js', 'titles.js', 'browser.js', 'prompt.js'].map((name) => path.join(options.outDir, 'pi-extensions', name)),
+    piPackage: path.join(options.outDir, 'pi-package'),
     binDir: existsSync(binDir) ? binDir : null,
   };
 }
@@ -86,4 +93,16 @@ export function findPackageFile(fromDir: string, pkg: string, file: string): str
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+export type NoFolderPaths = Pick<DataPaths, 'noFolderDir' | 'legacyNoFolderDir'>;
+
+/** Whether `p` is a parent of sessions' own folders or lies inside one. */
+export function inNoFolderDirs(paths: NoFolderPaths, p: string): boolean {
+  return isPathInside(paths.noFolderDir, p) || isPathInside(paths.legacyNoFolderDir, p);
+}
+
+/** Whether `cwd` is a session's own folder: inside a parent of them, never the parent itself. */
+export function isNoFolder(paths: NoFolderPaths, cwd: string): boolean {
+  return inNoFolderDirs(paths, cwd) && !samePath(paths.noFolderDir, cwd) && !samePath(paths.legacyNoFolderDir, cwd);
 }

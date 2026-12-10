@@ -7,7 +7,7 @@ test('IPC channel names are unique and namespaced', () => {
   const names = [...Object.values(IPC), ...CALL_NAMES.map(callChannel)];
   assert.equal(new Set(names).size, names.length);
   for (const name of names) assert.match(name, /^nullcode:[a-z-]+$/);
-  assert.equal(callChannel('sessions.createChat'), 'nullcode:sessions-create-chat');
+  assert.equal(callChannel('sessions.createNoFolder'), 'nullcode:sessions-create-no-folder');
   assert.equal(new Set(EVENT_NAMES).size, EVENT_NAMES.length);
 });
 

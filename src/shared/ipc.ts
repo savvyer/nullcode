@@ -26,7 +26,7 @@ export const CALL_NAMES = [
   'sessions.search',
   'sessions.open',
   'sessions.create',
-  'sessions.createChat',
+  'sessions.createNoFolder',
   'sessions.close',
   'sessions.rename',
   'sessions.delete',
@@ -89,7 +89,7 @@ export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'sess
 type MissingEvents = Exclude<EventName, (typeof EVENT_NAMES)[number]>;
 export const EVENT_NAMES_COMPLETE: [MissingEvents] extends [never] ? true : MissingEvents = true;
 
-/** `sessions.createChat` → `nullcode:sessions-create-chat`. */
+/** `sessions.createNoFolder` → `nullcode:sessions-create-no-folder`. */
 export function callChannel(name: CallName): string {
   return `nullcode:${name.replace(/\./g, '-').replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 }

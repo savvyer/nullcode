@@ -65,7 +65,7 @@ export function sessionLog(ctx: Context): void {
     let v = views.get(id);
     if (!v) {
       const s = byId.value.get(id);
-      v = makeView(id, s ? (s.kind === 'chat' ? null : s.project) : null) as LiveView;
+      v = makeView(id, s ? (s.kind === 'nofolder' ? null : s.project) : null) as LiveView;
       if (s) v.status.value = s.status;
       views.set(id, v);
     }
@@ -212,7 +212,7 @@ export function sessionLog(ctx: Context): void {
     },
     refresh,
     async init() {
-      // The draft starts as a folderless chat; a group's + or New session opens it in a folder.
+      // The draft starts without a folder; a group's + or New session opens it in a folder.
       await Promise.all([app.load(), refresh()]);
     },
     async newSession() {
@@ -239,7 +239,7 @@ export function sessionLog(ctx: Context): void {
       const current = activeId.value ? byId.value.get(activeId.value) : undefined;
       if (current && ids.includes(current.id)) {
         // The draft takes the place of a deleted active session, in its folder while other sessions
-        // keep that folder a known project; otherwise as a Just chat.
+        // keep that folder a known project; otherwise without a folder.
         const keep = current.kind === 'project' && list.value.some((x) => x.kind === 'project' && x.project === current.project && !ids.includes(x.id));
         svc.newDraft(keep ? current.project : null);
       }
@@ -249,7 +249,7 @@ export function sessionLog(ctx: Context): void {
       else toast(r.error);
     },
     async startIn(project) {
-      const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createChat', {});
+      const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createNoFolder', {});
       if (!r.ok) {
         svc.fail(active.value, r.error);
         return null;

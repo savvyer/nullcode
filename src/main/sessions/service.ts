@@ -10,7 +10,7 @@
  * so the session file is written with the worktree as its cwd. Deleting the last session of a
  * worktree removes it with its branch, in any state (`WorktreeStore.remove`); `sweepWorktrees` does
  * the same at startup for worktrees no session holds (`unusedWorktrees`). A subagent's worktree
- * (pi-extensions/subagents.ts) belongs to its top-level session and goes with it.
+ * (pi-package/extensions/subagents.ts) belongs to its top-level session and goes with it.
  *
  * While a session's process starts, restarts or moves, `#starting` holds the start: calls on the
  * session wait for it rather than reach a process that is stopping.
@@ -20,6 +20,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
+import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
 import { modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
@@ -50,9 +51,9 @@ export interface SessionServiceDeps {
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: { agentDir: string; sessionsDir: string; chatsDir: string };
+  paths: { agentDir: string; sessionsDir: string } & NoFolderPaths;
   worktrees: WorktreeStore;
-  resources: { piEntry: string; extensions: string[]; binDir: string | null };
+  resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
   baseEnv: NodeJS.ProcessEnv;
@@ -194,7 +195,7 @@ export class SessionService extends Emitter<EventMap> {
     const unsaved = (id: string, name: string | null, spec: LaunchSpec, model: SessionSummary['model'], thinkingLevel: ThinkingLevel | null) => {
       const now = new Date().toISOString();
       listed.add(id);
-      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, project: spec.worktree?.project ?? spec.cwd, worktree: spec.worktree ? { root: spec.worktree.root, branch: spec.worktree.branch } : null, kind: spec.kind, parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
+      out.unshift({ id, title: name ?? '', name, firstMessage: null, cwd: spec.cwd, project: spec.worktree?.project ?? spec.cwd, worktree: spec.worktree ? { root: spec.worktree.root, branch: spec.worktree.branch } : null, kind: isNoFolder(this.#d.paths, spec.cwd) ? 'nofolder' : 'project', parentId: this.#forkParents.get(id) ?? null, createdAt: now, modifiedAt: now, messageCount: 0, model, thinkingLevel, persisted: false, status: this.#statusOf(id, running.get(id)) });
     };
     for (const [proc, rec] of this.#procs) {
       const state = proc.state;
@@ -215,15 +216,15 @@ export class SessionService extends Emitter<EventMap> {
   /** The session has no file until its first message. */
   async create(projectPath: string, model: ModelChoice = {}): Promise<OpenedSession> {
     const cwd = await this.#projectDir(projectPath);
-    const proc = await this.#spawn(this.#spec('project', cwd, this.#model(model), null));
+    const proc = await this.#spawn(this.#spec(cwd, this.#model(model), null));
     return this.#opened(proc);
   }
 
-  /** Starts a folderless chat in a new empty folder under userData (no tools, skills or context files). */
-  async createChat(model: ModelChoice = {}): Promise<OpenedSession> {
-    const cwd = path.join(this.#d.paths.chatsDir, randomUUID());
+  /** Starts a session without a project folder, in a new empty folder of its own under userData. */
+  async createNoFolder(model: ModelChoice = {}): Promise<OpenedSession> {
+    const cwd = path.join(this.#d.paths.noFolderDir, randomUUID());
     await mkdir(cwd, { recursive: true });
-    const proc = await this.#spawn(this.#spec('chat', cwd, this.#model(model), null));
+    const proc = await this.#spawn(this.#spec(cwd, this.#model(model), null));
     return this.#opened(proc);
   }
 
@@ -241,8 +242,8 @@ export class SessionService extends Emitter<EventMap> {
 
   /**
    * Deletes sessions for good: stops their pi processes (a running turn too), removes their
-   * transcripts and data folders (src/shared/session-data.ts) and, for folderless chats, their
-   * folder under chatsDir. Unknown ids are skipped.
+   * transcripts and data folders (src/shared/session-data.ts) and, for sessions without a project
+   * folder, their own folder. Unknown ids are skipped.
    */
   async delete(sessionIds: readonly string[]): Promise<void> {
     // A restart in progress would start the sessions again after they were stopped here.
@@ -253,10 +254,10 @@ export class SessionService extends Emitter<EventMap> {
     const changed = await this.#d.index.refresh(files.length ? files : undefined);
     const gone = new Set(sessionIds);
     const remaining = this.list().filter((s) => !gone.has(s.id));
-    // A chat's folder goes with its last session: branches of a chat share it.
-    const chatsInUse = new Set(remaining.map((s) => pathKey(s.cwd)));
-    const chatDirs = new Set(results.flatMap((r) => (r.chatDir && !chatsInUse.has(pathKey(r.chatDir)) ? [r.chatDir] : [])));
-    await Promise.all([...chatDirs].map((dir) => rm(dir, { recursive: true, force: true })));
+    // Such a folder goes with its last session: branches share it.
+    const inUse = new Set(remaining.map((s) => pathKey(s.cwd)));
+    const ownDirs = new Set(results.flatMap((r) => (r.ownDir && !inUse.has(pathKey(r.ownDir)) ? [r.ownDir] : [])));
+    await Promise.all([...ownDirs].map((dir) => rm(dir, { recursive: true, force: true })));
     // So do the worktrees they held: their own, shared by their branches, and their subagents'.
     const held = this.#d.worktrees.all().filter((ref) => results.some((r) => r.worktree && samePath(r.worktree, ref.root)) || (ref.owner !== null && gone.has(ref.owner)));
     await this.#removeWorktrees(unusedWorktrees(held, remaining));
@@ -278,8 +279,8 @@ export class SessionService extends Emitter<EventMap> {
     for (const ref of refs) await this.#d.worktrees.remove(ref);
   }
 
-  /** Stops one session and removes its file; returns the file, a chat's own folder, and the root of the worktree it ran in. */
-  async #deleteOne(sessionId: string): Promise<{ file: string | null; chatDir: string | null; worktree: string | null }> {
+  /** Stops one session and removes its file; returns the file, its own folder if it has no project folder, and the root of the worktree it ran in. */
+  async #deleteOne(sessionId: string): Promise<{ file: string | null; ownDir: string | null; worktree: string | null }> {
     await this.#starting.get(sessionId)?.catch(() => {});
     const proc = this.processOf(sessionId);
     const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
@@ -291,16 +292,14 @@ export class SessionService extends Emitter<EventMap> {
       this.#procs.delete(proc);
       await this.#d.host.stop(proc);
     }
-    const kind = saved?.kind ?? spec?.kind;
     const cwd = saved?.cwd ?? spec?.cwd;
-    // A chat's own folder lies strictly inside chatsDir, never chatsDir itself.
-    const chatDir = kind === 'chat' && cwd && isPathInside(this.#d.paths.chatsDir, cwd) && !samePath(cwd, this.#d.paths.chatsDir) ? cwd : null;
-    const worktree = kind === 'project' && cwd ? (this.#d.worktrees.of(cwd)?.root ?? null) : null;
+    const ownDir = cwd && isNoFolder(this.#d.paths, cwd) ? cwd : null;
+    const worktree = cwd ? (this.#d.worktrees.of(cwd)?.root ?? null) : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
     await rm(sessionDataDir(this.#d.paths.sessionsDir, sessionId), { recursive: true, force: true });
-    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, chatDir, worktree };
+    if (!file || !isPathInside(this.#d.paths.sessionsDir, file)) return { file: null, ownDir, worktree };
     await rm(file, { force: true });
-    return { file, chatDir, worktree };
+    return { file, ownDir, worktree };
   }
 
   /** Entries of a session (all branches) and the active leaf. */
@@ -347,11 +346,10 @@ export class SessionService extends Emitter<EventMap> {
   async prompt(sessionId: string, text: string, attachments: PromptAttachment[], worktree = false): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
     const proc = await this.#maybeWorktree(await this.#ensure(sessionId), text, worktree);
     const { spec } = this.#record(proc);
-    if (spec.kind === 'project' && this.#d.platform === 'win32' && !this.#d.settings.agent().shellPath) {
+    if (this.#d.platform === 'win32' && !this.#d.settings.agent().shellPath) {
       const bash = this.#d.gitBash();
       if (bash.status === 'missing') throw new AppFailure('git-bash-missing', 'Git Bash is required on Windows', { installUrl: bash.installUrl });
     }
-    if (attachments.length > 0 && spec.kind === 'chat' && attachments.some((a) => a.kind === 'file')) throw new AppFailure('invalid-argument', 'folderless chats have no project files');
     const { message, images } = await this.#d.files.buildPrompt(text, attachments, {
       cwd: spec.cwd,
       transcript: async (id) => {
@@ -499,7 +497,8 @@ export class SessionService extends Emitter<EventMap> {
   #maybeWorktree(proc: PiProcess, text: string, requested: boolean): Promise<PiProcess> {
     const { spec } = this.#record(proc);
     const state = proc.state;
-    if (spec.kind !== 'project' || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
+    // userData may lie inside a git repository (`NULLCODE_USER_DATA` in development).
+    if (isNoFolder(this.#d.paths, spec.cwd) || spec.worktree || !state || proc.streaming) return Promise.resolve(proc);
     // Another prompt's decision or a restart in flight: decide again on the process it yields
     // (after a move into a worktree that is a no-op).
     const pending = this.#starting.get(state.sessionId);
@@ -553,18 +552,17 @@ export class SessionService extends Emitter<EventMap> {
       throw new AppFailure('not-found', `folder ${projectPath} does not exist`);
     }
     if (!(await stat(resolved)).isDirectory()) throw new AppFailure('invalid-argument', `${projectPath} is not a folder`);
-    if (isPathInside(this.#d.paths.chatsDir, resolved)) throw new AppFailure('invalid-argument', 'folderless chat folders are not projects');
+    if (inNoFolderDirs(this.#d.paths, resolved)) throw new AppFailure('invalid-argument', 'folders of sessions without a project folder are not projects');
     return resolved;
   }
 
-  #spec(kind: LaunchSpec['kind'], cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session']): LaunchSpec {
-    const agent = this.#d.settings.agent();
-    const worktree = kind === 'project' ? this.#d.worktrees.of(cwd) : null;
+  #spec(cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session']): LaunchSpec {
+    const worktree = this.#d.worktrees.of(cwd);
     let trust: LaunchSpec['trust'] = 'none';
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
-    if (kind === 'project' && existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
+    if (existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      kind, cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: kind === 'project' ? agent.codemode : 'off', extensions: this.#d.resources.extensions,
+      cwd, model, session, sessionDir: this.#d.paths.sessionsDir, trust, codemode: this.#d.settings.agent().codemode, piPackage: this.#d.resources.piPackage,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }
@@ -580,11 +578,9 @@ export class SessionService extends Emitter<EventMap> {
       binDir: this.#d.resources.binDir,
       apiKeys: await this.#d.secrets.envKeys(),
       platform: this.#d.platform,
-      // Chats have only the web tools, so no subagents.
-      subagentDepth: spec.kind === 'project' ? this.#d.settings.agent().subagentDepth : 0,
+      subagentDepth: this.#d.settings.agent().subagentDepth,
       web: this.#d.settings.agent().webTools,
-      // The browser belongs to project sessions (a chat's tool allowlist leaves it out anyway).
-      browser: spec.kind === 'project' && this.#d.settings.agent().browserTools,
+      browser: this.#d.settings.agent().browserTools,
     });
     const proc = unwrap(await this.#d.host.start({ entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
@@ -664,11 +660,11 @@ export class SessionService extends Emitter<EventMap> {
       if (parked) {
         // Launch flags (trust, codemode, extensions) follow the current settings, as on any restart.
         const session: LaunchSpec['session'] = saved ? { file: saved.file } : parked.session;
-        return this.#spawn(this.#spec(parked.kind, parked.cwd, this.#runnable(parked.model, parked.model.level), session));
+        return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session));
       }
       const settings = this.#d.settings.get();
       const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
-      return this.#spawn(this.#spec(saved!.kind, saved!.cwd, model, { file: saved!.file }));
+      return this.#spawn(this.#spec(saved!.cwd, model, { file: saved!.file }));
     })();
     this.emit('session.status', { sessionId, status: 'starting' });
     return this.#hold(sessionId, start);
@@ -701,7 +697,7 @@ export class SessionService extends Emitter<EventMap> {
       // Parked first: if the new process fails to start, the next call on the session starts it again.
       const resume = this.#retire(proc, true);
       if (!resume) throw new AppFailure('pi-exited', 'the pi process of this session has stopped');
-      const spec = this.#spec(resume.kind, change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session);
+      const spec = this.#spec(change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session);
       if (change.cwd && previousId) this.#parked.set(previousId, spec);
       await this.#d.host.stop(proc);
       return this.#spawn(spec, synced);

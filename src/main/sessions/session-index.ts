@@ -15,12 +15,13 @@ import { Emitter } from '../../shared/emitter.ts';
 import { errorMessage } from '../../shared/errors.ts';
 import type { SessionWorktree } from '../../shared/worktrees.ts';
 import { isPathInside, pathKey } from '../fs-util.ts';
+import { isNoFolder, type NoFolderPaths } from '../paths.ts';
 import type { WorktreeStore } from '../worktrees.ts';
 import { parseSessionFile, readSessionText, type ParsedSession, type SessionParseState } from './parse.ts';
 
 export interface IndexedSession extends ParsedSession {
-  /** `chat` when the cwd is inside the folderless-chats dir. */
-  kind: 'project' | 'chat';
+  /** `nofolder` when the cwd is a session's own folder (src/main/paths.ts `isNoFolder`). */
+  kind: 'project' | 'nofolder';
   /** Folder the session is listed under: its project for a worktree session, else the cwd. */
   project: string;
   worktree: SessionWorktree | null;
@@ -48,7 +49,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   readonly #sessionsDir: string;
   /** `pathKey` of the sessions dir, for comparing parents of reported files. */
   readonly #sessionsKey: string;
-  readonly #chatsDir: string;
+  readonly #noFolder: NoFolderPaths;
   readonly #worktrees: Pick<WorktreeStore, 'of'>;
   readonly #limits: SearchLimits;
   #files = new Map<string, CacheEntry>();
@@ -62,12 +63,12 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   #pending: 'all' | Map<string, string> = new Map();
   #refreshing: Promise<boolean> | null = null;
 
-  constructor(sessionsDir: string, chatsDir: string, limits: Partial<SearchLimits> = {}, worktrees: Pick<WorktreeStore, 'of'> = { of: () => null }) {
+  constructor(sessionsDir: string, noFolder: NoFolderPaths, limits: Partial<SearchLimits> = {}, worktrees: Pick<WorktreeStore, 'of'> = { of: () => null }) {
     super();
     this.#worktrees = worktrees;
     this.#sessionsDir = sessionsDir;
     this.#sessionsKey = pathKey(sessionsDir);
-    this.#chatsDir = chatsDir;
+    this.#noFolder = noFolder;
     this.#limits = { perSession: limits.perSession ?? 512 * 1024, total: limits.total ?? 32 * 1024 * 1024 };
   }
 
@@ -262,8 +263,8 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     for (const entry of this.#files.values()) {
       const s = entry.session;
       if (!s) continue;
-      const kind = isPathInside(this.#chatsDir, s.cwd) ? 'chat' : 'project';
-      const tree = kind === 'project' ? this.#worktrees.of(s.cwd) : null;
+      const kind = isNoFolder(this.#noFolder, s.cwd) ? 'nofolder' : 'project';
+      const tree = this.#worktrees.of(s.cwd);
       byId.set(s.id, {
         ...s,
         kind,

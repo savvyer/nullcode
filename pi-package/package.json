@@ -1,0 +1,18 @@
+{
+  "name": "nullcode-pi",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./extensions/runtime-env.js",
+      "./extensions/checkpoints.js",
+      "./extensions/tasks.js",
+      "./extensions/subagents.js",
+      "./extensions/web.js",
+      "./extensions/titles.js",
+      "./extensions/browser.js",
+      "./extensions/prompt.js"
+    ],
+    "prompts": ["./prompts"]
+  }
+}

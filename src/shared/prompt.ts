@@ -1,5 +1,5 @@
 /**
- * nullcode's system prompt, in place of pi's default one (pi-extensions/prompt.ts applies it).
+ * nullcode's system prompt, in place of pi's default one (pi-package/extensions/prompt.ts applies it).
  * Every request of every session carries it, so each text here is as short as the weaker models
  * were measured to need.
  */
@@ -26,12 +26,12 @@ export const PREAMBLE = [
 /** A subagent's final reply is all its caller sees of the work, and the word ceiling above was not measured for it. */
 export const SUBAGENT_PREAMBLE = `${ROLE} Be concise and show file paths clearly.`;
 /**
- * For a session that can at most search and read the web: a "Just chat", or a subagent given only
- * those tools. Each sentence fixes a failure measured on chat sessions (a bare word limit was taken
- * as a target, "add nothing that was not asked" dropped useful warnings, searches came without
- * links): change the wording only with a new measurement.
+ * For a subagent given at most the web tools. Each sentence fixes a failure measured on sessions
+ * with only those tools (a bare word limit was taken as a target, "add nothing that was not asked"
+ * dropped useful warnings, searches came without links): change the wording only with a new
+ * measurement.
  */
-export const CHAT_PREAMBLE = [
+export const WEB_PREAMBLE = [
   'You are an assistant in nullcode, a desktop app.',
   'Give the shortest reply that fully answers the question.',
   'If there is something important the user did not ask about but needs to know, add it in one sentence.',
@@ -47,8 +47,8 @@ export const RULES_SECTION = 'rules';
 export const ENV_SECTION = 'env';
 
 export function preamble(declared: readonly string[], subagent: boolean): string {
-  if (declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name))) return CHAT_PREAMBLE;
-  return subagent ? SUBAGENT_PREAMBLE : PREAMBLE;
+  if (!subagent) return PREAMBLE;
+  return declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name)) ? WEB_PREAMBLE : SUBAGENT_PREAMBLE;
 }
 
 /**

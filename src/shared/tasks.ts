@@ -1,5 +1,5 @@
 /**
- * The agent's task list: protocol between the tasks pi extension (pi-extensions/tasks.ts), the
+ * The agent's task list: protocol between the tasks pi extension (pi-package/extensions/tasks.ts), the
  * main process and the renderer, and the list operations, which are pure.
  *
  * - One list per top-level session, shared by the session and its subagents (they run in the

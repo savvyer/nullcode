@@ -117,11 +117,11 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   const OWN = `const own = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /SCENARIO_BROWSER/.test(x.title));`;
   const projectName = path.basename(options.project);
 
-  await page('the window starts with an empty "Just chat"; the picker lists no folder without sessions', `
+  await page('the window starts with an empty session without a folder; the picker lists no folder without sessions', `
     await until(() => $('aside.side .sess-list') && prompt(), 'the shell');
-    await until(() => text($('.c-below')).includes('Просто чат'), 'the picker showing Просто чат');
+    await until(() => text($('.c-below')).includes('Без папки'), 'the picker showing Без папки');
     const values = [...$('select#project').options].map((o) => o.value);
-    if (values.join(',') !== '__chat,__pick') throw new Error('picker options ' + values);
+    if (values.join(',') !== '__nofolder,__pick') throw new Error('picker options ' + values);
     return true;`);
   // "Another folder…" answers with the e2e project (the run replaces the system dialog).
   await page('Another folder… puts the draft in the project', `
@@ -139,9 +139,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       const pick = $('.c-below .pick[title]');
       if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
       return true;`);
-    await page('New session opens an empty "Just chat" without creating a session', `
+    await page('New session opens an empty session without a folder, without creating it', `
       click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');
-      await until(() => text($('.c-below')).includes('Просто чат') && $('.col .empty'), 'the empty folderless chat');
+      await until(() => text($('.c-below')).includes('Без папки') && $('.col .empty'), 'the empty session without a folder');
       if ($$('.sess-list .sess').length !== 0) throw new Error('a session was created before the first message');
       return true;`);
     await page('a prompt without a key shows the first-run key card and keeps the text', `

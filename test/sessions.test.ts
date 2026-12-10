@@ -7,12 +7,13 @@ import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
 import { cleanTitle, GENERATED_TITLE_MAX, TITLE_INPUT_MAX, titleInput } from '../src/shared/titles.ts';
 import { SessionIndex } from '../src/main/sessions/session-index.ts';
+import { dataPaths, inNoFolderDirs, isNoFolder } from '../src/main/paths.ts';
 import type { SessionEntry } from '../src/shared/pi-types.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const tmp = await tempDir('nullcode-sessions-');
 let sessionsDir = '';
-let chatsDir = '';
+let noFolder = { noFolderDir: '', legacyNoFolderDir: '' };
 
 const ID_A = '01a220c8-44c3-77b4-bf2f-af9327bb033c';
 const ID_B = '01a220ca-6b38-72bf-ab80-911645047366';
@@ -23,7 +24,7 @@ const msg = (id: string, parentId: string | null, role: string, content: unknown
 
 before(async () => {
   sessionsDir = path.join(tmp, 'sessions');
-  chatsDir = path.join(tmp, 'justchats');
+  noFolder = { noFolderDir: path.join(tmp, 'nofolder'), legacyNoFolderDir: path.join(tmp, 'justchats') };
   // Flat: every transcript next to the others, each session's data folder beside it.
   const projDir = sessionsDir;
   const chatDir = sessionsDir;
@@ -45,7 +46,7 @@ before(async () => {
     line(msg('bbbbbbb2', 'bbbbbbb1', 'user', 'hello')),
   ].join(''));
   await writeFile(path.join(chatDir, `x_${ID_C}.jsonl`), [
-    line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: path.join(chatsDir, 'abc') }),
+    line({ type: 'session', version: 3, id: ID_C, timestamp: '2026-11-28T07:00:00.000Z', cwd: path.join(noFolder.legacyNoFolderDir, 'abc') }),
     line(msg('ccccccc1', null, 'user', 'folderless question')),
   ].join(''));
   await writeFile(path.join(chatDir, 'not-a-session.jsonl'), line({ type: 'other' }));
@@ -119,8 +120,8 @@ test('an appended file is parsed from where the last parse ended; a rewritten on
   await rm(file);
 });
 
-test('the index groups projects and chats, links branches and searches', async () => {
-  const index = new SessionIndex(sessionsDir, chatsDir, { perSession: 1000, total: 10_000 });
+test('the index groups projects and sessions without a folder (in the old justchats/ too), links branches and searches', async () => {
+  const index = new SessionIndex(sessionsDir, noFolder, { perSession: 1000, total: 10_000 });
   const changes: number[] = [];
   index.on('changed', () => changes.push(1));
   assert.equal(await index.refresh(), true);
@@ -130,7 +131,7 @@ test('the index groups projects and chats, links branches and searches', async (
   assert.deepEqual(list.map((s) => s.id).sort(), [ID_A, ID_B, ID_C].sort(), 'transcripts only: a subagent file in a data folder is not a session');
   assert.equal(index.get(ID_B)?.parentId, ID_A);
   assert.equal(index.get(ID_B)?.name, 'Branch name');
-  assert.equal(index.get(ID_C)?.kind, 'chat');
+  assert.equal(index.get(ID_C)?.kind, 'nofolder');
   assert.equal(index.get(ID_A)?.kind, 'project');
   const byTitle = await index.search('branch', 10);
   assert.deepEqual(byTitle.map((h) => [h.sessionId, h.field]), [[ID_B, 'title']]);
@@ -153,6 +154,19 @@ const entries: SessionEntry[] = [
   // Another branch from e0000004 that is not active.
   { type: 'message', id: 'e0000007', parentId: 'e0000004', timestamp: 't', message: { role: 'user', content: 'other' } },
 ];
+
+test('a session\'s own folder lies inside nofolder/ or the old justchats/, never is one of them', () => {
+  const paths = dataPaths(path.resolve('/data'));
+  for (const dir of [paths.noFolderDir, paths.legacyNoFolderDir]) {
+    assert.equal(isNoFolder(paths, path.join(dir, 'abc')), true, dir);
+    assert.equal(isNoFolder(paths, dir), false, `${dir} itself`);
+    assert.equal(inNoFolderDirs(paths, dir), true, `${dir} is not a project`);
+  }
+  for (const other of [path.resolve('/data'), path.resolve('/data/nofolders/abc'), path.resolve('/work/app')]) {
+    assert.equal(isNoFolder(paths, other), false, other);
+    assert.equal(inNoFolderDirs(paths, other), false, other);
+  }
+});
 
 test('fork planning: user → fork there; assistant → next user or clone', () => {
   assert.deepEqual(activeBranch(entries, 'e0000006').map((e) => e.id), ['e0000000', 'e0000001', 'e0000002', 'e0000003', 'e0000004', 'e0000005', 'e0000006']);

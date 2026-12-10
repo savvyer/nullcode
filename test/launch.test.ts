@@ -4,29 +4,27 @@ import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPiArgs, buildPiEnv, type LaunchSpec } from '../src/main/pi/launch.ts';
-import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
+import { literalConfigValue } from '../pi-package/extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
 
 const base: LaunchSpec = {
-  kind: 'project',
   cwd: '/p',
   model: { provider: 'opencode-go', id: 'kimi-k3.1-pro', level: 'high' },
   session: null,
   sessionDir: '/u/sessions',
   trust: 'none',
   codemode: 'on',
-  extensions: ['/app/out/pi-extensions/runtime-env.js', '/app/out/pi-extensions/checkpoints.js'],
+  piPackage: '/app/out/pi-package',
 };
 
-test('project sessions load only codemode and our extensions', () => {
+test('sessions load only codemode and our pi package', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
     '-e', 'builtin:codemode',
-    '-e', '/app/out/pi-extensions/runtime-env.js',
-    '-e', '/app/out/pi-extensions/checkpoints.js',
+    '-e', '/app/out/pi-package',
   ]);
 });
 
@@ -45,19 +43,6 @@ test('resume, fixed id, trust and codemode off', () => {
   assert.deepEqual(fixed.slice(4, 6), ['--session-id', '01a220c8-44c3-77b4-bf2f-af9327bb033c']);
   assert.equal(fixed.at(-1), '--no-approve');  const routed = buildPiArgs({ ...base, model: { provider: 'openrouter', id: 'moonshotai/kimi-k2.7-code', level: 'low' } });
   assert.deepEqual(routed.slice(0, 2), ['--model', 'openrouter/moonshotai/kimi-k2.7-code:low'], 'pi matches the provider prefix and takes the effort after the last colon');
-});
-
-test('folderless chats get no tools but the web ones, no skills, context files or codemode', () => {
-  const args = buildPiArgs({ ...base, kind: 'chat', trust: 'approve' });
-  assert.equal(args[args.indexOf('--tools') + 1], 'web_search,web_fetch');
-  for (const flag of ['--no-skills', '--no-context-files', '--no-extensions']) assert.ok(args.includes(flag), flag);
-  assert.ok(!args.includes('builtin:codemode'));
-  assert.ok(!args.includes('--approve'));
-});
-
-test('chats also pin the session dir', () => {
-  const args = buildPiArgs({ ...base, kind: 'chat', sessionDir: '/u/sessions' });
-  assert.equal(args[args.indexOf('--session-dir') + 1], '/u/sessions');
 });
 
 test('keys handed to pi as literal config values resolve to themselves', async () => {

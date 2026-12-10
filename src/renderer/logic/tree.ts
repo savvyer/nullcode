@@ -3,7 +3,7 @@ export interface TreeSession {
   parentId: string | null;
   /** Folder the session is grouped under. */
   project: string;
-  kind: 'project' | 'chat';
+  kind: 'project' | 'nofolder';
   createdAt: string;
   modifiedAt: string;
 }
@@ -24,9 +24,9 @@ export interface TreeNode {
 }
 
 export interface TreeGroup {
-  /** Project folder, or `chat` for folderless chats. */
+  /** Project folder, or `nofolder` for sessions without one. */
   key: string;
-  kind: 'project' | 'chat';
+  kind: 'project' | 'nofolder';
   /** False when the user collapsed the group: `nodes` then holds only the active session, as a leaf. */
   open: boolean;
   nodes: TreeNode[];
@@ -35,6 +35,9 @@ export interface TreeGroup {
 export const MAX_INDENT = 2;
 
 /** Chain from the root ancestor down to a session (unknown parents end the chain; cycles stop it). */
+/** The sidebar group of a session: its project folder, or `nofolder`. */
+export const groupKey = (s: Pick<TreeSession, 'kind' | 'project'>): string => (s.kind === 'nofolder' ? 'nofolder' : s.project);
+
 export function chainOf<S extends { id: string; parentId: string | null }>(id: string | null, byId: ReadonlyMap<string, S>): S[] {
   const out: S[] = [];
   const seen = new Set<string>();
@@ -98,7 +101,7 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
     }
     return [self, ...below];
   };
-  const groupKey = (s: TreeSession) => (s.kind === 'chat' ? 'chat' : s.project);
+
   const activeRoot = activeChain[0];
   const groups = new Map<string, TreeGroup>();
   for (const root of kids.get(null) ?? []) {

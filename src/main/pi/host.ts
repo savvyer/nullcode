@@ -100,7 +100,7 @@ export class PiProcess {
   }
 
   set state(next: PiState | null) {
-    // A replaced session ended the old one's subagents (pi-extensions/subagents.ts).
+    // A replaced session ended the old one's subagents (pi-package/extensions/subagents.ts).
     if (next?.sessionId !== this.#state?.sessionId) this.subagents.clear();
     this.#state = next;
     this.#onState(this);

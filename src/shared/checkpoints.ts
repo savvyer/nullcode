@@ -1,5 +1,5 @@
 /**
- * Protocol between the checkpoints pi extension (pi-extensions/checkpoints.ts) and the main process.
+ * Protocol between the checkpoints pi extension (pi-package/extensions/checkpoints.ts) and the main process.
  *
  * - The extension snapshots a file before `write`/`edit` and, after the tool ran, appends one
  *   `nc-checkpoint` custom entry per changed file (`CheckpointRecord`). Old content lives as blobs

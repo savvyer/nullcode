@@ -1,6 +1,6 @@
 /**
  * What the `browser` tool's actions take: their usage lines and `help` texts for the model
- * (pi-extensions/browser.ts) and the argument names the main process accepts. Apart from
+ * (pi-package/extensions/browser.ts) and the argument names the main process accepts. Apart from
  * src/shared/browser.ts, which the renderer loads too.
  */
 import { COLOR_SCHEMES, CPU_RATES, DEVICES, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserAction } from './browser.ts';

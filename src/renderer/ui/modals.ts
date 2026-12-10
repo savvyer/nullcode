@@ -128,11 +128,11 @@ export function SearchModal(): VNode | null {
           const parent = x.parentId ? sessions.title(x.parentId) : null;
           return html`<button key=${r.id} role="option" aria-selected=${i === sel} class=${'m-item' + (i === sel ? ' on' : '')}
               onMouseMove=${() => { if (i !== sel) setSel(i); }} onClick=${() => go(r.id)}>
-            <${I} d=${x.kind === 'chat' ? IC.chat : IC.chat} />
+            <${I} d=${IC.chat} />
             <div class="m-main"><div class="m-title">${mark(sessions.title(r.id), q)}</div>
               ${parent && html`<div class="m-from">↳ ${L('от', 'from')} «${parent}»</div>`}
               ${r.snippet && html`<div class="m-snip">${mark(r.snippet, q)}</div>`}</div>
-            <span class="m-meta">${x.kind === 'chat' ? L('просто чат', 'just chat') : baseOf(x.project)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
+            <span class="m-meta">${x.kind === 'nofolder' ? L('без папки', 'no folder') : baseOf(x.project)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
           </button>`;
         })}
         ${results.length === 0 && (hits !== null || !q.trim()) && html`<div class="m-empty">${q.trim() ? L('Ничего не найдено', 'Nothing found') : L('Сессий пока нет', 'No sessions yet')}</div>`}

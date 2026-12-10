@@ -25,10 +25,11 @@ export function attachments(ctx: Context): void {
       const out: Completion[] = [];
       const { dir, rest } = splitQuery(q);
       const project = s.project.value;
-      if (project) {
-        // A worktree session's files are those of its worktree, which may be on another branch.
-        const own = sessions.summary(s.id);
-        const folder = own?.worktree ? own.cwd : project;
+      const own = sessions.summary(s.id);
+      // A worktree session's files are those of its worktree, which may be on another branch; a
+      // session without a project folder has its own, which a draft does not have yet.
+      const folder = own?.worktree || own?.kind === 'nofolder' ? own.cwd : project;
+      if (folder) {
         const r = await call('files.list', { projectPath: folder, query: dir + rest, limit: 30 });
         if (r.ok) {
           for (const e of visibleEntries(r.value.entries, q, 30)) {
@@ -39,7 +40,7 @@ export function attachments(ctx: Context): void {
       if (!dir) {
         const now = Date.now();
         const chats = sessions.list.value
-          .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.project === project : x.kind === 'chat') && sessions.title(x.id).toLowerCase().includes(rest.toLowerCase()))
+          .filter((x) => x.id !== s.id && x.persisted && (project ? x.kind === 'project' && x.project === project : x.kind === 'nofolder') && sessions.title(x.id).toLowerCase().includes(rest.toLowerCase()))
           .slice(0, 6);
         for (const c of chats) {
           const title = sessions.title(c.id);

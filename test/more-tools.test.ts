@@ -187,10 +187,10 @@ test('codemode only declares codemode alone, with the subagent tools ready for i
   await harness.settings.updateAgent({ codemode: 'on' });
 });
 
-test('a chat has no loader, no section and no output rule', async () => {
-  const { sessionId } = await harness.service.createChat();
+test('a session without a folder gets the loader, the section and the output rule like a project', async () => {
+  const { sessionId } = await harness.service.createNoFolder();
   const [first] = await turn(sessionId, 'hi');
-  assert.ok(declaresNone(first!, [...SUBAGENTS, 'codemode', 'load_tool', 'bash']), first!.tools.join(','));
-  assert.equal(section(first!), null);
-  assert.ok(!first!.system.includes(OUTPUT_RULE));
+  for (const tool of ['load_tool', 'bash']) assert.ok(first!.tools.includes(tool), first!.tools.join(','));
+  assert.notEqual(section(first!), null);
+  assert.ok(first!.system.includes(OUTPUT_RULE));
 });

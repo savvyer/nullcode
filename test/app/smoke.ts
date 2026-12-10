@@ -27,7 +27,7 @@ interface PageProbe {
     secrets: { ok: boolean; backend?: string; providers?: string[]; configured?: boolean; error?: string };
     invalid: { ok: boolean; code?: string };
     unknownRejected: boolean;
-    chat: { ok: boolean; model?: string; error?: string };
+    noFolder: { ok: boolean; model?: string; error?: string };
     /** Prompt without a key; null when a provider has a key (no request is sent then). */
     prompt: { code?: string } | null;
     /** `clipboard.writeText` through the bridge (the page itself has no clipboard permission). */
@@ -62,12 +62,12 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   const invalid = await nc.call('sessions.open', { sessionId: '../../etc/passwd' });
   let unknownRejected = false;
   try { await nc.call('no.such.call'); } catch { unknownRejected = true; }
-  const chat = await nc.call('sessions.createChat', {});
+  const noFolder = await nc.call('sessions.createNoFolder', {});
   const clip = await nc.call('clipboard.writeText', { text: ${JSON.stringify(clipText)} });
   const open = await nc.call('system.openExternal', { url: 'https://example.com/' });
   let prompt = null;
-  if (${promptCheck} && chat.ok) {
-    const r = await nc.call('turn.prompt', { sessionId: chat.value.sessionId, text: 'hello' });
+  if (${promptCheck} && noFolder.ok) {
+    const r = await nc.call('turn.prompt', { sessionId: noFolder.value.sessionId, text: 'hello' });
     prompt = { code: r.ok ? 'accepted' : r.error.code };
   }
   const calls = {
@@ -76,7 +76,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
     secrets: secrets.ok ? { ok: true, backend: secrets.value.backend, providers: secrets.value.providers.map((p) => p.id), configured: secrets.value.providers.some((p) => p.configured) } : { ok: false, error: err(secrets) },
     invalid: invalid.ok ? { ok: true } : { ok: false, code: invalid.error.code },
     unknownRejected,
-    chat: chat.ok ? { ok: true, model: chat.value.state.model && chat.value.state.model.provider + '/' + chat.value.state.model.id } : { ok: false, error: err(chat) },
+    noFolder: noFolder.ok ? { ok: true, model: noFolder.value.state.model && noFolder.value.state.model.provider + '/' + noFolder.value.state.model.id } : { ok: false, error: err(noFolder) },
     prompt,
     clipboard: clip.ok ? { ok: true } : { ok: false, error: err(clip) },
     openRejected: open.ok ? null : open.error.code,
@@ -118,8 +118,8 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   else if (calls.secrets.providers?.join(',') !== KEY_OWNERS.map((p) => p.id).join(',')) failures.push(`secrets.status lists ${calls.secrets.providers?.join(',')}`);
   if (calls.invalid.ok || calls.invalid.code !== 'invalid-argument') failures.push(`a malformed session id gave ${calls.invalid.code ?? 'success'}`);
   if (!calls.unknownRejected) failures.push('an unknown call name was not rejected');
-  if (!calls.chat.ok) failures.push(`sessions.createChat failed: ${calls.chat.error}`);
-  else if (calls.chat.model !== DEFAULT_MODEL) failures.push(`new chat runs ${calls.chat.model}`);
+  if (!calls.noFolder.ok) failures.push(`sessions.createNoFolder failed: ${calls.noFolder.error}`);
+  else if (calls.noFolder.model !== DEFAULT_MODEL) failures.push(`a new session without a folder runs ${calls.noFolder.model}`);
   if (calls.prompt && calls.prompt.code !== 'no-api-key') failures.push(`a prompt without a key gave ${calls.prompt.code}`);
   if (!calls.clipboard.ok) failures.push(`clipboard.writeText failed: ${calls.clipboard.error}`);
   else if (copied !== marker) failures.push(`the clipboard holds "${copied.slice(0, 40)}" after clipboard.writeText`);
@@ -133,7 +133,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!ui.composer || !ui.send || ui.pickers < 4) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
   if (!options.keyConfigured && !ui.firstRun) failures.push('no first-run key prompt without a key');
   // pi runs as a utility process named pi, not as a copy of the main executable.
-  if (calls.chat.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');
+  if (calls.noFolder.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');
   if (failures.length > 0) throw new Error(failures.join('; '));
-  return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi chat ${calls.chat.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
+  return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi without a folder ${calls.noFolder.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
 }

@@ -1,5 +1,5 @@
 /**
- * Title requests of pi-extensions/titles.ts (system prompt `TITLE_SYSTEM_PROMPT`) are answered with
+ * Title requests of pi-package/extensions/titles.ts (system prompt `TITLE_SYSTEM_PROMPT`) are answered with
  * `Title: <the message's first three words>` and recorded in `titles`, not in `requests`, so they
  * never reach a script or count as a turn's request.
  * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the

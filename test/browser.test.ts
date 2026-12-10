@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.ts';
-import { createBrowser, DESCRIPTION, foldArguments } from '../pi-extensions/browser.ts';
+import { createBrowser, DESCRIPTION, foldArguments } from '../pi-package/extensions/browser.ts';
 import { ACTION_DEFS, help, usage } from '../src/shared/browser-actions.ts';
 import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_ACTIONS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
 import { elementBlock, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
