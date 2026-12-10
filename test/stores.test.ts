@@ -161,7 +161,6 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(written.defaultProvider, 'opencode-go');
   assert.equal(written.defaultModel, 'glm-5.3');
   assert.equal(written.defaultThinkingLevel, 'low');
-  assert.equal(written.enableInstallTelemetry, false);
   assert.equal(written.enableAnalytics, false);
   assert.deepEqual(written.codemode, { mode: 'only' });
   assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');

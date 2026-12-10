@@ -1,7 +1,7 @@
 {
   "name": "nullcode",
   "productName": "nullcode",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Desktop coding agent: an Electron and Preact UI over the pi coding agent in RPC mode",
   "license": "MIT",
@@ -9,7 +9,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "engines": {
-    "node": "24.22.3"
+    "node": "24.23.0"
   },
   "packageManager": "pnpm@12.8.1",
   "scripts": {
@@ -26,15 +26,15 @@
     "record-mock": "node scripts/record-mock-session.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.0"
+    "@earendil-works/pi-coding-agent": "1.8.0"
   },
   "devDependencies": {
     "@preact/signals": "2.11.4",
-    "@types/node": "24.19.2",
-    "electron": "45.5.0",
+    "@types/node": "24.19.4",
+    "electron": "45.6.1",
     "esbuild": "0.28.2",
     "htm": "3.1.1",
-    "preact": "11.2.0",
+    "preact": "11.3.0",
     "typescript": "7.0.2"
   }
 }

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 /**
+ * Runs the e2e scenarios (test/app/e2e.ts) in a test build: the checkout's (built here), or with
+ * `--app` a packaged one (scripts/package.mjs --test); a release build has no e2e mode.
+ *
  * `turn` seeds the catalog cache with a model `nc-e2e` whose base URL is the fake server, so the
  * app's own catalog → models.json path points pi at it (no network).
  */
@@ -96,7 +99,7 @@ async function runScenario(scenario: string): Promise<boolean> {
   return ok;
 }
 
-if (!app) await build();
+if (!app) await build({ test: true });
 let failed = 0;
 for (const scenario of scenarios) if (!(await runScenario(scenario))) failed++;
 process.exitCode = failed ? 1 : 0;

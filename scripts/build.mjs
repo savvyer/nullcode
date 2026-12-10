@@ -14,26 +14,37 @@ export const EXTENSIONS = ['runtime-env', 'checkpoints', 'tasks', 'subagents', '
 
 /**
  * @param {string} outDir
- * @returns {{ main: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
+ * @param {{ sourcemap?: boolean, test?: boolean }} [options] `sourcemap`: off for the package, nothing
+ *   there reads the maps. `test`: the main process starts from test/app/main.ts, which adds the smoke
+ *   and e2e modes; a release build (the default) holds none of their code.
+ * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
-export function bundleOptions(outDir) {
+export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
   /** @type {esbuild.BuildOptions} */
   const common = {
     absWorkingDir: ROOT,
     bundle: true,
-    sourcemap: 'linked',
+    sourcemap: sourcemap ? 'linked' : false,
     logLevel: 'warning',
     legalComments: 'none',
   };
   return {
     main: {
       ...common,
-      entryPoints: ['src/main/index.ts'],
+      entryPoints: [test ? 'test/app/main.ts' : 'src/main/index.ts'],
       outfile: path.join(outDir, 'main', 'index.js'),
       platform: 'node',
       format: 'esm',
       target: 'node24',
       external: ['electron'],
+    },
+    piBridge: {
+      ...common,
+      entryPoints: ['src/main/pi/stdin-bridge.ts'],
+      outfile: path.join(outDir, 'main', 'pi-bridge.js'),
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
     },
     preload: {
       ...common,
@@ -92,14 +103,15 @@ export async function copyIcon(outDir) {
 }
 
 /**
- * @param {{ outDir?: string }} [options]
+ * @param {{ outDir?: string, sourcemap?: boolean, test?: boolean }} [options] See `bundleOptions`.
  * @returns {Promise<string>}
  */
-export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
+export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true, test = false } = {}) {
   await rm(outDir, { recursive: true, force: true });
-  const options = bundleOptions(outDir);
+  const options = bundleOptions(outDir, { sourcemap, test });
   await Promise.all([
     esbuild.build(options.main),
+    esbuild.build(options.piBridge),
     esbuild.build(options.preload),
     esbuild.build(options.renderer),
     esbuild.build(options.extensions),
@@ -111,12 +123,13 @@ export async function build({ outDir = DEFAULT_OUT_DIR } = {}) {
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { out: { type: 'string' } } });
+  const { values } = parseArgs({ options: { out: { type: 'string' }, test: { type: 'boolean' } } });
   const outDir = values.out ? path.resolve(values.out) : DEFAULT_OUT_DIR;
+  const test = values.test === true;
   const started = performance.now();
   try {
-    await build({ outDir });
-    console.log(`built ${path.relative(ROOT, outDir) || outDir} in ${Math.round(performance.now() - started)} ms`);
+    await build({ outDir, test });
+    console.log(`built ${test ? 'test build ' : ''}${path.relative(ROOT, outDir) || outDir} in ${Math.round(performance.now() - started)} ms`);
   } catch (error) {
     // esbuild already printed the diagnostics.
     console.error(errorMessage(error));

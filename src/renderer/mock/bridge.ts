@@ -7,7 +7,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
 import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -63,7 +63,7 @@ const otherModel = (provider: string, id: string, name: string, contextWindow: n
 const catalogModels = [
   ...buildCatalog((modelList as { data: OpenCodeModel[] }).data, new Map()).models,
   { ...otherModel('opencode', 'big-pickle', 'Big Pickle', 200_000), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: true },
-  otherModel('opencode', 'kimi-k2.7-code', 'Kimi K2.7 Code', 262_144),
+  otherModel('opencode', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
   otherModel('kimi-coding', 'kimi-for-coding', 'Kimi For Coding', 262_144),
   otherModel('kimi-coding', 'kimi-k3.1-pro', 'Kimi K3.1 Pro', 1_048_576),
   otherModel('zai', 'glm-5.3', 'GLM-5.3', 200_000),

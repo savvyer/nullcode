@@ -1,5 +1,5 @@
 /**
- * What pi 1.6.0 sends over RPC. Fields nullcode does not read are left open
+ * What pi 1.8.0 sends over RPC. Fields nullcode does not read are left open
  * (`[key: string]: unknown`) so a newer pi with extra fields still passes the runtime boundaries.
  */
 import type { SubagentSnapshot } from './subagents.ts';
@@ -189,7 +189,7 @@ export interface ExtensionUiRequest {
   [key: string]: unknown;
 }
 
-/** Types of every pi record nullcode knows besides command responses (pi 1.6.0 `AgentSessionEvent` and RPC mode). */
+/** Types of every pi record nullcode knows besides command responses (pi 1.8.0 `AgentSessionEvent` and RPC mode). */
 export const PI_EVENT_TYPES = [
   'agent_start', 'turn_start', 'message_start', 'message_update', 'message_end', 'turn_end', 'agent_end', 'agent_settled',
   'tool_execution_start', 'tool_execution_update', 'tool_execution_end', 'queue_update', 'thinking_level_changed',

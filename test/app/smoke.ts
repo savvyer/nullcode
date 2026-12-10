@@ -1,8 +1,6 @@
 import type { WebContents } from 'electron';
-import { existsSync } from 'node:fs';
-import { DEFAULT_MODEL, KEY_OWNERS } from '../shared/api.ts';
-import { APP_ORIGIN, type ReadyPayload } from '../shared/ipc.ts';
-import { piRuntime } from './pi/launch.ts';
+import { DEFAULT_MODEL, KEY_OWNERS } from '../../src/shared/api.ts';
+import { APP_ORIGIN, type ReadyPayload } from '../../src/shared/ipc.ts';
 
 export interface AppFacts {
   name: string;
@@ -96,7 +94,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   };
 })()`;
 
-export async function runSmokeChecks(contents: WebContents, payload: ReadyPayload, info: AppFacts, options: { keyConfigured: boolean; clipboard: { read(): Promise<string>; write(text: string): Promise<void> } }): Promise<string> {
+export async function runSmokeChecks(contents: WebContents, payload: ReadyPayload, info: AppFacts, options: { keyConfigured: boolean; clipboard: { read(): Promise<string>; write(text: string): Promise<void> }; piProcesses: () => number }): Promise<string> {
   const saved = await options.clipboard.read();
   const marker = `nullcode smoke ${Math.random().toString(36).slice(2)}`;
   let probe: PageProbe;
@@ -134,8 +132,8 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!ui.sidebar || !ui.newSession || !ui.search || !ui.settingsLink) failures.push(`sidebar incomplete: ${JSON.stringify(ui)}`);
   if (!ui.composer || !ui.send || ui.pickers < 4) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
   if (!options.keyConfigured && !ui.firstRun) failures.push('no first-run key prompt without a key');
-  // piRuntime falls back to the main executable silently, which would bring back a Dock icon per pi process.
-  if (process.platform === 'darwin' && piRuntime(process.execPath, process.platform, existsSync) === process.execPath) failures.push('pi runs in the main executable, not the bundle helper');
+  // pi runs as a utility process named pi, not as a copy of the main executable.
+  if (calls.chat.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');
   if (failures.length > 0) throw new Error(failures.join('; '));
   return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi chat ${calls.chat.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
 }

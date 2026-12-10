@@ -1,6 +1,6 @@
 # nullcode
 
-A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs as a child process (`pi --mode rpc`, one per open session). It works in project folders or as a plain chat without files, with any of the providers listed under [Keys](#keys). No telemetry and no background requests ([Privacy](#privacy)). Deferred features are listed in [todo.md](todo.md).
+A desktop coding agent: an Electron app with a Preact UI on top of the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), which runs in its own process (`pi --mode rpc` in an Electron utility process, one per open session). It works in project folders or as a plain chat without files, with any of the providers listed under [Keys](#keys). No telemetry and no background requests ([Privacy](#privacy)). Deferred features are listed in [todo.md](todo.md).
 
 ## Development
 
@@ -13,12 +13,12 @@ pnpm dev              # esbuild watch + Electron; renderer edits reload the wind
                       # (on macOS both dev and start run a copy of Electron.app named nullcode in dist/dev/, so the menu bar and Cmd+Tab say nullcode;
                       #  it is signed with NULLCODE_SIGN_IDENTITY when set, else ad-hoc, which makes the Keychain ask again after each rebuild of the copy)
 pnpm start            # build once and launch
-pnpm build            # bundle into out/
+pnpm build            # bundle a release build into out/; --test for a test build (adds the smoke and e2e modes)
 pnpm typecheck        # tsc --noEmit (main/preload/shared/tests/scripts, then renderer)
 pnpm test             # node --test over test/**/*.test.ts (includes the real pi against a local fake model server)
-NULLCODE_SMOKE=1 pnpm start   # open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
+node scripts/build.mjs --test && NULLCODE_SMOKE=1 pnpm exec electron .   # test build: open the window, check CSP, the rendered UI, real bridge calls, pi start, clipboard; exit 0/1
 pnpm e2e              # drive the real app end to end (see below)
-pnpm gate             # everything above in order (Node versions, build, typecheck, test, smoke, e2e); CI runs it too
+pnpm gate             # everything above in order (Node versions, test build, typecheck, test, smoke, e2e); CI runs it too
 pnpm mock             # the renderer in a normal browser at http://localhost:8766 with a mock bridge (no Electron, no pi)
 node scripts/icons.mjs  # macOS: render resources/icon/icon.svg (+ icon-small.svg for 16–32 px) into the committed icon.icns, icon.ico, icon.png
 pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recorded-session.json) against a local fake model server
@@ -26,7 +26,7 @@ pnpm record-mock      # re-record the mock's pi session (src/renderer/mock/recor
 
 The first Electron launch downloads the Electron binary into `node_modules/electron/dist` (the `electron` package verifies it against its bundled checksums).
 
-`pnpm e2e` launches the real app with a temporary profile and lets it drive its own window (scripts/e2e.ts, src/main/e2e.ts). `--scenario <name>` picks one scenario; `--app <executable>` runs a packaged app instead of the checkout. The `real` scenario runs only with `OPENCODE_API_KEY` in the environment.
+Smoke and e2e run only in a test build: its main process starts from test/app/main.ts, which adds those modes to the app (src/main/app.ts); a release build starts from src/main/index.ts and holds none of their code. `pnpm e2e` builds one, launches it with a temporary profile and lets it drive its own window (scripts/e2e.ts, test/app/e2e.ts). `--scenario <name>` picks one scenario; `--app <executable>` runs a packaged test build instead of the checkout. The `real` scenario runs only with `OPENCODE_API_KEY` in the environment.
 
 `pnpm mock` serves the renderer with demo data and a recorded pi turn; its URL switches are listed at the top of src/renderer/mock/bridge.ts.
 
@@ -41,7 +41,7 @@ Releases: nullcode has its own semantic version in package.json (pi's and Electr
 
 Updates: Settings → General → "Check for updates" asks GitHub for the latest release (`api.github.com/repos/savvyer/nullcode/releases/latest`, drafts and prereleases excluded) and, when it is newer, names this platform's release files and opens the release page. The app never checks on its own and downloads or installs nothing: install the new version over the old one (see below). Sessions, keys and settings live in the data folder and stay.
 
-`pnpm package` writes the unpacked app `dist/nullcode-<version>-<target>/` and the release files below. Each release file is made only where its host tool exists; `--strict` (CI) fails instead of skipping.
+`pnpm package` writes the unpacked app `dist/nullcode-<version>-<target>/` and the release files below. The app is `resources/app.asar`: the build output and only the files of pi's packages that pi loads. Electron's fuses are set: the executable cannot run as plain Node (RunAsNode), ignores `NODE_OPTIONS` and `--inspect`, encrypts cookies and loads the app only from app.asar; on macOS it also checks the archive against the hash in Info.plist at start. Each release file is made only where its host tool exists; `--strict` (CI) fails instead of skipping.
 
 | Target | Release files | Notes |
 |---|---|---|
@@ -50,7 +50,7 @@ Updates: Settings → General → "Check for updates" asks GitHub for the latest
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.deb`, `.rpm` | `sudo apt install ./nullcode-….deb` or `sudo dnf install ./nullcode-….rpm`: the app in `/opt/nullcode`, `nullcode` on PATH, a menu entry, and `chrome-sandbox` setuid root, which Chromium's sandbox needs where unprivileged user namespaces are restricted (Ubuntu 24.04). Built on Linux with `dpkg-deb` and `rpmbuild`. |
 | Linux x64, arm64 | `nullcode-<version>-linux-<arch>.tar.gz` | Other distributions: unpack and run `./nullcode`; where user namespaces are restricted, give the sandbox helper its setuid bit: `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. |
 
-A packaged app passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. CI ([build.yml](.github/workflows/build.yml)) runs them on every target for ready pull requests into main and for tags `v*`.
+`--test` packages a test build into `dist/test/` instead: the same package, fuses and signature, plus the smoke and e2e modes. It passes the same checks as the checkout: `NULLCODE_SMOKE=1 <executable>` and `node scripts/e2e.ts --app <executable>`. CI ([build.yml](.github/workflows/build.yml)) runs them on every target for ready pull requests into main and for tags `v*`, on the test build and its installed release files, then packages the release build and publishes that one.
 
 ## Data
 
@@ -66,7 +66,7 @@ Settings → Providers stores one API key per provider: OpenCode (`OPENCODE_API_
 
 nullcode aims for privacy: no telemetry, no analytics and no background requests. The app itself makes two requests: OpenCode Go's model list at start and on refresh, and the update check, only when its button is pressed. The agent's `web_search` and `web_fetch` tools (Settings → Agent → Web, on by default) send the model's queries and page URLs to Exa (`mcp.exa.ai`, no key, Exa's free rate limit), only when the model calls them; Exa fetches the pages, nothing is fetched from your machine, and URLs of local or private hosts are refused.
 
-The built-in browser is different: its pages load from your machine like in any browser, only when the agent calls the `browser` tool (Settings → Browser → Agent tools, on by default, project sessions; switching the Built-in browser feature off turns it off) or you open an address in the Browser panel. It opens only http and https. Its profile is separate from your browsers and from the app, kept in memory and gone when nullcode quits; Settings → Browser and the panel's "…" menu clear it earlier. Pages get no permissions (camera, location, notifications), downloads are refused, and popups open as tabs. The agent's `cookies` and `evaluate` actions reach everything a page stores there.
+The built-in browser is different: its pages load from your machine like in any browser, only when the agent calls the `browser` tool (Settings → Browser → Agent tools, on by default, project sessions) or you open an address in the Browser panel. It opens only http and https. Its profile is separate from your browsers and from the app, kept in memory and gone when nullcode quits; Settings → Browser and the panel's "…" menu clear it earlier. Pages get no permissions (camera, location, notifications), downloads are refused, and popups open as tabs. The agent's `cookies` and `evaluate` actions reach everything a page stores there.
 
 ## Docs
 

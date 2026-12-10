@@ -15,7 +15,7 @@ import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORK
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { L, T, tx } from '../i18n.ts';
+import { L, T } from '../i18n.ts';
 import { isLive, type LiveView, type ViewProps } from '../types.ts';
 import { confirmAsk } from './modals.ts';
 import { I, IC } from './icons.ts';
@@ -28,8 +28,7 @@ const COVERS = '.menu, .modal, .pop, .mp-list, [role="dialog"]';
 
 function apply(view: LiveView, r: Result<BrowserState>): boolean {
   if (r.ok) {
-    const st = svc('browser')?.of(view);
-    if (st) st.value = r.value;
+    svc('browser').of(view).value = r.value;
   } else toast(r.error);
   return r.ok;
 }
@@ -183,7 +182,7 @@ export function BrowserPanel({ s }: ViewProps): VNode {
 
 function LivePanel({ view }: { view: LiveView }): VNode {
   const service = svc('browser');
-  const st = service?.of(view).value;
+  const st = service.of(view).value;
   const area = useRef<HTMLDivElement>(null);
   const { rect, covered } = usePageArea(area);
   const [address, setAddress] = useState<string | null>(null);

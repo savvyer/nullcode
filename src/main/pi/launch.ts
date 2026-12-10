@@ -104,24 +104,6 @@ const KEY_VARIABLES = new Set(PROVIDERS.map((p) => p.env));
 
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
-/**
- * The executable that runs pi in Node mode. On macOS it is the bundle's `<exe> Helper.app` rather than the main executable: pi sets
- * `process.title`, and on macOS libuv then checks the process in with LaunchServices, so the main
- * executable (a regular app) gets its own Dock icon per pi process. The helper's Info.plist has
- * `LSUIElement`, so it checks in as a UI element without one. Same naming in development
- * (`Electron Helper`) and packaged (`nullcode Helper`, scripts/package.mjs). Falls back to
- * `execPath` when the helper is missing (e.g. plain node in tests).
- */
-export function piRuntime(execPath: string, platform: NodeJS.Platform, exists: (file: string) => boolean): string {
-  if (platform !== 'darwin') return execPath;
-  // posix: the result is a macOS path whatever platform the code (or a test) runs on.
-  const macos = path.posix.dirname(execPath);
-  if (path.posix.basename(macos) !== 'MacOS') return execPath;
-  const name = `${path.posix.basename(execPath)} Helper`;
-  const helper = path.posix.join(path.posix.dirname(macos), 'Frameworks', `${name}.app`, 'Contents', 'MacOS', name);
-  return exists(helper) ? helper : execPath;
-}
-
 export function isDroppedEnvKey(key: string): boolean {
   const upper = key.toUpperCase();
   return KEY_VARIABLES.has(upper) || DROPPED_PREFIXES.some((prefix) => upper.startsWith(prefix));
@@ -130,10 +112,10 @@ export function isDroppedEnvKey(key: string): boolean {
 /**
  * Inherited variables pass through (the agent's bash needs the user's PATH, HOME, locale), except
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags),
- * `ELECTRON_*` (set below) and the providers' key variables (keys reach pi only from the secret
- * store). `ELECTRON_RUN_AS_NODE=1` makes the Electron binary run pi as plain Node.
- * pi-extensions/runtime-env.ts removes it and the provider keys from pi's own environment once pi
- * runs, so tool subprocesses inherit neither.
+ * `ELECTRON_*` (Electron's switches, e.g. `ELECTRON_RUN_AS_NODE` from a terminal, would reach the
+ * Electron-based programs the agent runs) and the providers' key variables (keys reach pi only from
+ * the secret store). pi-extensions/runtime-env.ts removes the keys from pi's own environment once
+ * pi runs, so tool subprocesses do not inherit them.
  */
 export function buildPiEnv(input: EnvInput): Record<string, string> {
   const env: Record<string, string> = {};
@@ -145,13 +127,11 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env['PI_CODING_AGENT_DIR'] = input.agentDir;
   env['PI_OFFLINE'] = '1';
   env['PI_SKIP_VERSION_CHECK'] = '1';
-  env['PI_TELEMETRY'] = '0';
   env[SESSIONS_DIR_ENV] = input.sessionsDir;
   env[WORKTREES_DIR_ENV] = input.worktreesDir;
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env[WEB_ENV] = input.web ? '1' : '0';
   env[BROWSER_ENV] = input.browser ? '1' : '0';
-  env['ELECTRON_RUN_AS_NODE'] = '1';
   if (input.binDir) {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';

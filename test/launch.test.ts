@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { detectGitBash, gitBashCandidates } from '../src/main/git-bash.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPiArgs, buildPiEnv, piRuntime, type LaunchSpec } from '../src/main/pi/launch.ts';
+import { buildPiArgs, buildPiEnv, type LaunchSpec } from '../src/main/pi/launch.ts';
 import { literalConfigValue } from '../pi-extensions/runtime-env.ts';
 
 const PI_DIST = path.resolve(import.meta.dirname, '..', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist');
@@ -71,7 +71,7 @@ test('keys handed to pi as literal config values resolve to themselves', async (
 
 test('the child env is private, offline and has the bundled tools first on PATH', () => {
   const env = buildPiEnv({
-    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell' },
+    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', ELECTRON_RUN_AS_NODE: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell' },
     agentDir: '/u/pi',
     sessionsDir: '/u/sessions',
     worktreesDir: '/u/worktrees',
@@ -85,11 +85,10 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['PI_CODING_AGENT_DIR'], '/u/pi');
   assert.equal(env['PI_OFFLINE'], '1');
   assert.equal(env['PI_SKIP_VERSION_CHECK'], '1');
-  assert.equal(env['PI_TELEMETRY'], '0');
   assert.equal(env['PI_CODING_AGENT_SESSION_DIR'], undefined);
   assert.equal(env['NULLCODE_SMOKE'], undefined);
   assert.equal(env['ELECTRON_ENABLE_LOGGING'], undefined);
-  assert.equal(env['ELECTRON_RUN_AS_NODE'], '1');
+  assert.equal(env['ELECTRON_RUN_AS_NODE'], undefined);
   assert.equal(env['NULLCODE_SESSIONS_DIR'], '/u/sessions');
   assert.equal(env['NULLCODE_WORKTREES_DIR'], '/u/worktrees');
   assert.equal(env['NULLCODE_SUBAGENT_DEPTH'], '2');
@@ -133,13 +132,4 @@ test('Git Bash detection checks standard installs and PATH, skipping the WSL lau
   const missing = detectGitBash({ platform: 'win32', env, exists: (f) => f === 'C:\\Windows\\System32\\bash.exe' });
   assert.equal(missing.status, 'missing');
   assert.equal(missing.status === 'missing' && missing.installUrl, 'https://git-scm.com/download/win');
-});
-
-test('piRuntime: the bundle helper on macOS, execPath elsewhere or without one', () => {
-  const exe = '/A/nullcode.app/Contents/MacOS/nullcode';
-  const helper = '/A/nullcode.app/Contents/Frameworks/nullcode Helper.app/Contents/MacOS/nullcode Helper';
-  assert.equal(piRuntime(exe, 'darwin', (file) => file === helper), helper);
-  assert.equal(piRuntime(exe, 'darwin', () => false), exe);
-  assert.equal(piRuntime('/usr/local/bin/node', 'darwin', () => true), '/usr/local/bin/node');
-  assert.equal(piRuntime('/opt/nullcode/nullcode', 'linux', () => true), '/opt/nullcode/nullcode');
 });

@@ -40,7 +40,7 @@ const STATUS_LABEL: Record<CardData['status'], () => string> = {
  */
 function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, SubagentSnapshot>) => SubagentSnapshot | undefined): SubagentSnapshot | undefined {
   const subs = svc('subagents');
-  return useMemo(() => computed(() => (subs ? match(subs.of(s).value) : undefined)), [subs, s, key]).value;
+  return useMemo(() => computed(() => match(subs.of(s).value)), [subs, s, key]).value;
 }
 
 function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
@@ -94,7 +94,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
         ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
       </span>
       <span class="grow"></span>
-      ${d.status === 'running' && d.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, d.id!)}>${L('Остановить', 'Stop')}</button>`}
+      ${d.status === 'running' && d.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs.stop(s, d.id!)}>${L('Остановить', 'Stop')}</button>`}
       ${(d.file || d.id) && html`<button class="btn sm" onClick=${open}>${L('Открыть', 'Open')}<${I} d=${IC.chev} /></button>`}
     </div>
   </div>`;
@@ -159,14 +159,14 @@ export function SubagentPanel({ s }: ViewProps): VNode {
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
     const message = text.trim();
-    if (!message || !o.id || !isLive(s) || !subs) return;
+    if (!message || !o.id || !isLive(s)) return;
     if (await subs.send(s, o.id, message)) setText('');
   };
   return html`<div class="sub-panel">
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
       ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
-      ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs?.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
+      ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}

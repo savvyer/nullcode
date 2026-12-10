@@ -31,7 +31,7 @@ export interface ProviderDef {
  */
 export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
-  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k2.7-code' },
+  { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
   { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', defaultModel: 'claude-opus-5-5' },
@@ -262,7 +262,7 @@ export interface AgentSettings {
   browserTools: boolean;
 }
 
-/** pi 1.6.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.8.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,
