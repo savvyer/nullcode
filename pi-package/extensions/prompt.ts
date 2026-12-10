@@ -89,8 +89,8 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     options.sections[MORE_TOOLS_SECTION] = moreToolsSection(groups);
   }
 
-  // This extension loads last (`appResources`, src/main/paths.ts), so the rules include what the
-  // other extensions' handlers added.
+  // This extension loads last (`pi.extensions` in pi-package/package.json), so the rules include
+  // what the other extensions' handlers added.
   pi.on('before_agent_start', (event, ctx) => {
     const options = event.systemPromptOptions;
     // A subagent given only the web tools has neither, and nothing to keep out.
