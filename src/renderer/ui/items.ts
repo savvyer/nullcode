@@ -202,10 +202,9 @@ function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
   return [busy, run];
 }
 
-/** `open-keys`: Settings → Providers (registered by the credentials feature). */
+/** `open-keys`: Settings → Providers (registered by the providers feature). */
 export function OpenKeysAction(): VNode | null {
   const settings = svc('settings');
-  if (!settings) return null;
   return html`<button class="btn sm primary" onClick=${() => settings.open('keys')}><${I} d=${IC.key} />${L('Подключить', 'Connect')}</button>`;
 }
 
@@ -213,7 +212,7 @@ export function OpenKeysAction(): VNode | null {
 export function RestartAction({ s }: ErrorActionProps): VNode | null {
   const sessions = svc('sessions');
   const [busy, run] = useRun();
-  if (!sessions || !s || !isLive(s)) return null;
+  if (!s || !isLive(s)) return null;
   return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => sessions.reopen(s))}><${I} d=${IC.refresh} />${L('Перезапустить pi', 'Restart pi')}</button>`;
 }
 
@@ -231,13 +230,12 @@ export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
 export function RetryModelsAction(): VNode | null {
   const app = svc('app');
   const [busy, run] = useRun();
-  if (!app) return null;
   return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => app.refreshModels())}><${I} d=${IC.refresh} />${L('Обновить список', 'Refresh the list')}</button>`;
 }
 
 export function ErrorCard({ error, s }: ErrorActionProps): VNode {
   const text = errorText(error);
-  const Action = text.action ? reg('ui.errorActions')?.get(text.action)?.component : undefined;
+  const Action = text.action ? reg('ui.errorActions').get(text.action)?.component : undefined;
   return html`<div class=${'err-card' + (error.code === 'no-api-key' ? ' first-run' : '')} role="alert">
     <div class="err-h"><${I} d=${error.code === 'no-api-key' ? IC.key : IC.warn} /><b>${tx(text.title)}</b></div>
     ${text.hint && html`<div class="err-hint">${tx(text.hint)}</div>`}
@@ -255,7 +253,7 @@ export function ExtUiItemView({ it, s }: ItemProps): VNode {
   const agent = svc('agent');
   const r = x.request;
   const [value, setValue] = useState(typeof r['prefill'] === 'string' ? r['prefill'] : '');
-  const answer = (a: { value?: string; confirmed?: boolean; cancelled?: boolean }) => (isLive(s) ? agent?.respondUi(s, r.id, a) : undefined);
+  const answer = (a: { value?: string; confirmed?: boolean; cancelled?: boolean }) => (isLive(s) ? agent.respondUi(s, r.id, a) : undefined);
   const options = Array.isArray(r.options) ? (r.options as unknown[]).map((o) => (typeof o === 'string' ? o : String((o as { label?: unknown })?.label ?? o))) : [];
   const done = x.answer;
   return html`<div class=${'ext' + (done ? ' done' : '')}>
@@ -276,7 +274,7 @@ export function ExtUiItemView({ it, s }: ItemProps): VNode {
   </div>`;
 }
 
-/** Shown for an item kind whose feature is off. */
+/** Shown for an item kind that no feature registered a view for. */
 export function FallbackItemView({ it }: { it: Item }): VNode {
   const what = it.kind === 'tool' ? `${it.name} ${JSON.stringify(it.args).slice(0, 80)}` : '';
   return html`<div class="fallback">[${it.kind}] ${what} — ${L('нет функции для отображения', 'no feature renders this')}</div>`;

@@ -9,7 +9,6 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { modelGroups } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
-import type { Host, FeatureDef } from '../kernel.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
@@ -58,10 +57,10 @@ const THEME_NAMES: Record<Theme, Tx> = { system: T('Системная', 'System
 
 export function GeneralSettings(): VNode {
   const app = svc('app');
-  const sys = app?.system.value;
+  const sys = app.system.value;
   const setLang = (v: Language) => {
     locale.value = v;
-    void app?.setSettings({ language: v });
+    void app.setSettings({ language: v });
   };
   return html`
     <section class="set-sec"><h4 class="set-h">${L('Язык интерфейса', 'Interface language')}</h4>
@@ -69,13 +68,13 @@ export function GeneralSettings(): VNode {
       <div class="p-note">${L('Интерфейс переключается сразу. История чатов остаётся на том языке, на котором написана.', 'The interface switches at once. Chat history stays in the language it was written in.')}</div>
     </section>
     <section class="set-sec"><h4 class="set-h">${L('Тема', 'Theme')}</h4>
-      <${Seg} label=${L('Тема', 'Theme')} value=${app?.settings.value?.theme ?? 'system'} options=${THEMES.map((v) => [v, tx(THEME_NAMES[v])] as const)} onChange=${(v: Theme) => void app?.setSettings({ theme: v })} />
+      <${Seg} label=${L('Тема', 'Theme')} value=${app.settings.value?.theme ?? 'system'} options=${THEMES.map((v) => [v, tx(THEME_NAMES[v])] as const)} onChange=${(v: Theme) => void app.setSettings({ theme: v })} />
       <div class="p-note">${L('Системная следует за оформлением ОС и меняется вместе с ним.', 'System follows the OS appearance and changes with it.')}</div>
     </section>
     <section class="set-sec"><h4 class="set-h">${L('Процессы pi', 'pi processes')}</h4>
       <${Field} id="idle-stop" label=${L('Останавливать простаивающий pi через', 'Stop idle pi after')}
         hint=${L('Каждая открытая сессия держит свой процесс pi (около 45 МБ). Остановленный pi снова запускается из файла сессии при следующем действии; идущий ход не прерывается.', 'Every open session keeps its own pi process (about 45 MB). A stopped pi starts again from the session file on the next action; a running turn is never interrupted.')}>
-        <select id="idle-stop" class="sel" value=${String(app?.settings.value?.idleStopMinutes ?? DEFAULT_IDLE_STOP_MINUTES)} onChange=${(e: Event) => void app?.setSettings({ idleStopMinutes: Number((e.target as HTMLSelectElement).value) })}>
+        <select id="idle-stop" class="sel" value=${String(app.settings.value?.idleStopMinutes ?? DEFAULT_IDLE_STOP_MINUTES)} onChange=${(e: Event) => void app.setSettings({ idleStopMinutes: Number((e.target as HTMLSelectElement).value) })}>
           ${IDLE_STOP_CHOICES.map((m) => html`<option value=${String(m)}>${m === 0 ? L('Никогда', 'Never') : L(`${m} мин`, `${m} min`)}</option>`)}
         </select><//>
     </section>
@@ -145,8 +144,8 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
 
 export function KeysSettings(): VNode {
   const app = svc('app');
-  useEffect(() => { void app?.refreshSecrets(); }, []);
-  const st = app?.secrets.value;
+  useEffect(() => { void app.refreshSecrets(); }, []);
+  const st = app.secrets.value;
   // Providers with a key come first. The order is taken once per opening, so a row does not jump on Save or Remove.
   const order = useRef<string[] | null>(null);
   if (!st) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
@@ -181,13 +180,13 @@ export function AgentSettingsSection(): VNode {
     if (r.ok) setSt(r.value);
     else setError(r.error);
   };
-  const settings = app?.settings.value;
-  const catalog = app?.catalog.value;
-  const keyed = app?.keyed.value;
+  const settings = app.settings.value;
+  const catalog = app.catalog.value;
+  const keyed = app.keyed.value;
   const defaultRef = settings?.defaultModel ?? '';
   const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, query: '' }) : []), [catalog, keyed]);
   const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
-  const defModel = app?.model(settings?.defaultModel);
+  const defModel = app.model(settings?.defaultModel);
   // The saved default may belong to a provider without a key: shown as a disabled entry, never replaced silently.
   const offered = groups.some((g) => g.models.some((m) => m.ref === defaultRef));
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
@@ -197,14 +196,14 @@ export function AgentSettingsSection(): VNode {
     <section class="set-sec">
       <h4 class="set-h">${L('Модель', 'Model')}</h4>
       <${Field} id="def-model" label=${L('Модель по умолчанию', 'Default model')} setting="defaultModel">
-        <select id="def-model" class="sel" value=${defaultRef} onChange=${(e: Event) => void app?.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
+        <select id="def-model" class="sel" value=${defaultRef} onChange=${(e: Event) => void app.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
           ${!offered && html`<option value=${defaultRef} disabled>${`${defModel?.name ?? parseModelRef(defaultRef).id} — ${L('провайдер не подключён', 'provider not connected')}`}</option>`}
           ${groups.map((g) => html`<optgroup label=${g.name}>${g.models.map((m) => html`<option value=${m.ref}>${m.name}</option>`)}</optgroup>`)}</select><//>
       <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultThinkingLevel">
-        <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app?.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
+        <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
           ${levels.map((l) => html`<option value=${l}>${tx(EFFORT_LABEL[l])}</option>`)}</select><//>
       <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${goCount} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
-        <button class="btn sm" disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app?.refreshModels(); setModelsBusy(false); if (e) setError(e); }}><${I} d=${IC.refresh} />${L('Обновить', 'Refresh')}</button></div>
+        <button class="btn sm" disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setError(e); }}><${I} d=${IC.refresh} />${L('Обновить', 'Refresh')}</button></div>
       ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
     </section>
     <${InlineError} error=${error} />
@@ -242,60 +241,16 @@ export function AgentSettingsSection(): VNode {
     <div class="row"><button class="btn" onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}</button></div>`}`;
 }
 
-const REG_LABEL: Record<string, Tx> = {
-  'ui.items': T('элемент', 'item'), 'ui.panels': T('панель', 'panel'), 'ui.composer': T('кнопка', 'control'), 'ui.sidebar': T('ссылка', 'link'),
-  'ui.completers': T('подсказки', 'completer'), 'ui.settings': T('настройка', 'setting'), 'ui.overlays': T('окно', 'overlay'),
-  'ui.messageActions': T('действие', 'action'), 'ui.empty': T('карточка', 'card'), commands: T('команда', 'command'),
-  'ui.errorActions': T('действие ошибки', 'error action'), 'ui.keys': T('клавиша', 'shortcut'),
-  service: T('сервис', 'service'), hook: T('хук', 'hook'), on: T('слушает', 'listens'),
-};
-const ST_LABEL: Record<string, Tx> = { on: T('загружен', 'loaded'), off: T('выключен', 'off'), blocked: T('ждёт зависимость', 'waiting on dependency'), error: T('ошибка', 'error') };
-
-function FeatureCard({ d, host }: { d: FeatureDef; host: Host }): VNode {
-  const st = host.state.value[d.id] ?? { status: 'off' as const };
-  const on = st.status === 'on';
-  return html`<div class=${'pm' + (on ? '' : ' off')}>
-    <div class="pm-n">${tx(d.name)}<code>${d.id}</code><span class=${'st ' + st.status}>${tx(ST_LABEL[st.status])}</span></div>
-    <div class="pm-d">${tx(d.desc)}</div>
-    <button class="switch" role="switch" aria-label=${tx(d.name)} aria-checked=${!!(d.required || host.enabled.value[d.id])} disabled=${!!d.required} onClick=${() => host.toggle(d.id)}></button>
-    <div class="pm-meta">
-      ${(d.deps ?? []).length > 0 && html`<span class="p-note">${L('зависит от:', 'depends on:')}</span>`}
-      ${(d.deps ?? []).map((x) => html`<span class="chip">${x}</span>`)}
-      ${st.status === 'blocked' && html`<span class="p-note">· ${L('выключено', 'off')}: ${st.missing.map(host.name).join(', ')}</span>`}
-    </div>
-    ${st.status === 'on' && st.regs.length > 0 && html`<div class="pm-meta">${st.regs.map(([k, key]) => html`<span class="chip">${tx(REG_LABEL[k]) || k} ${key}</span>`)}</div>`}
-    ${st.status === 'error' && html`<div class="pm-err">${st.error}</div>`}
-  </div>`;
-}
-
-export function FeaturesPanel(): VNode | null {
-  const host = svc('feature-host');
-  if (!host) return null;
-  const groups: Array<[string, FeatureDef[]]> = [];
-  for (const d of host.defs) {
-    const g0 = tx(d.group);
-    let g = groups.find((x) => x[0] === g0);
-    if (!g) groups.push((g = [g0, []]));
-    g[1].push(d);
-  }
-  const st = Object.values(host.state.value);
-  return html`
-    <div class="p-note">${L('Всё, кроме ядра, — функции. Каждая регистрирует сервисы, хуки и интерфейс через ctx; выключение снимает все её регистрации и выключает зависимые.', 'Everything except the kernel is a feature. Each one registers services, hooks, and UI through ctx; switching it off removes all its registrations and switches off its dependents.')}</div>
-    <div class="pm-sum"><span class="pill">${L('загружено', 'loaded')}: ${st.filter((x) => x.status === 'on').length}</span><span class="pill">${L('выключено', 'off')}: ${st.filter((x) => x.status !== 'on').length}</span></div>
-    ${groups.map(([g, list]) => html`<div class="pg"><div class="pg-h">${g}</div><div class="pg">${list.map((d) => html`<${FeatureCard} key=${d.id} d=${d} host=${host} />`)}</div></div>`)}
-    <div class="row"><button class="btn" onClick=${() => host.reset()}>${L('Сбросить к умолчаниям', 'Reset to defaults')}</button></div>`;
-}
-
 export function FirstRunCard(_: ViewProps): VNode | null {
   const app = svc('app');
-  if (!app?.secrets.value || app.hasKey.value) return null;
+  if (!app.secrets.value || app.hasKey.value) return null;
   return html`<${ErrorCard} error=${{ code: 'no-api-key', message: '', detail: {} }} />`;
 }
 
 export function SystemCards(_: ViewProps): VNode | null {
   const app = svc('app');
-  const sys = app?.system.value;
-  const catalog = app?.catalog.value;
+  const sys = app.system.value;
+  const catalog = app.catalog.value;
   return html`
     ${sys?.gitBash.status === 'missing' && html`<${ErrorCard} error=${{ code: 'git-bash-missing', message: '', detail: { installUrl: sys.gitBash.installUrl } }} />`}
     ${catalog?.error && catalog.error.code === 'network' && html`<div class="note warning">${tx(errorText(catalog.error).title)}: ${tx(errorText(catalog.error).hint)}</div>`}`;

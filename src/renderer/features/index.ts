@@ -1,36 +1,42 @@
-import type { FeatureDef } from '../kernel.ts';
+import type { Feature } from '../kernel.ts';
 import { agentLoop } from './agent.ts';
+import { agentSettings } from './agent-settings.ts';
 import { appData } from './app-data.ts';
-import { attachments, browserFeature, checkpoints, compaction, credentials, diffPanel, extensionDialogs, messageCopy, modelFavorites, piSettings, projectTrust, sessionForks, sessionSearch, subagentsFeature, tasksFeature, toolCards, unreadSessions, worktrees } from './optional.ts';
+import { attachments } from './attachments.ts';
+import { browser } from './browser.ts';
+import { changes } from './changes.ts';
+import { messageActions } from './message-actions.ts';
+import { modelFavorites } from './model-favorites.ts';
+import { projectTrust } from './project-trust.ts';
+import { providers } from './providers.ts';
+import { sessionSidebar } from './session-sidebar.ts';
 import { sessionLog } from './sessions.ts';
-import { commandsFeature, i18nFeature, featureManager, settingsFeature, uiShell } from './shell.ts';
+import { commands, i18n, settings, uiShell } from './shell.ts';
+import { subagents } from './subagents.ts';
+import { tasks } from './tasks.ts';
+import { transcriptCards } from './transcript-cards.ts';
+import { worktrees } from './worktrees.ts';
 
-/** Load order: dependencies first. */
-export const FEATURES: FeatureDef[] = [
+/** Load order: a feature comes after the services and registries it needs. */
+export const FEATURES: Feature[] = [
   appData,
   sessionLog,
   uiShell,
-  settingsFeature,
-  i18nFeature,
-  commandsFeature,
+  settings,
+  i18n,
+  commands,
   agentLoop,
-  featureManager,
-  credentials,
-  piSettings,
-  compaction,
-  checkpoints,
+  providers,
+  agentSettings,
+  transcriptCards,
+  changes,
   projectTrust,
-  extensionDialogs,
-  toolCards,
-  diffPanel,
-  subagentsFeature,
-  tasksFeature,
-  browserFeature,
+  subagents,
+  tasks,
+  browser,
   worktrees,
-  sessionSearch,
-  sessionForks,
-  messageCopy,
+  sessionSidebar,
+  messageActions,
   attachments,
   modelFavorites,
-  unreadSessions,
 ];

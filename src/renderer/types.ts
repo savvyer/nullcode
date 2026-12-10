@@ -2,13 +2,12 @@ import type { SubagentSnapshot } from '../shared/subagents.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
-import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, PromptAttachment, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
+import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
 import type { BrowserState } from '../shared/browser.ts';
 import type { CheckpointInfo } from '../shared/checkpoints.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, ThinkingLevel } from '../shared/pi-types.ts';
 import type { Tx } from './i18n.ts';
-import type { Host, Registry } from './kernel.ts';
 import type { ErrorAction } from './logic/errors.ts';
 import type { EntryLog, Item, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
@@ -21,7 +20,7 @@ export type ComposerAttachment =
 
 /**
  * Renderer state of one session (or of the draft: the empty chat before a session exists).
- * Optional features keep their own per-view state with `viewState` (src/renderer/ctx.ts).
+ * Features keep their own per-view state with `viewState` (src/renderer/ctx.ts).
  */
 export interface SessionView {
   /** Session id; null for the draft. It changes when pi re-creates an unsaved session (`session.replaced`). */
@@ -110,14 +109,6 @@ export interface SessionsService {
   refreshStats(view: LiveView): Promise<void>;
   fail(view: SessionView, error: AppError): void;
   project(path: string | null): ProjectInfo | undefined;
-}
-
-export interface PromptSend {
-  view: LiveView;
-  text: string;
-  attachments: PromptAttachment[];
-  /** The first prompt starts the session in its own git worktree (feature `worktrees`). */
-  worktree?: boolean;
 }
 
 export interface FavoritesService {
@@ -234,7 +225,6 @@ export interface CommandDef { desc: Tx; run(s: SessionView, args: string): void 
 
 declare module './kernel.ts' {
   interface ServiceMap {
-    'feature-host': Host;
     app: AppService;
     sessions: SessionsService;
     agent: AgentService;
@@ -246,19 +236,21 @@ declare module './kernel.ts' {
     browser: BrowserViewService;
     attachments: AttachmentsService;
     unread: UnreadService;
-    commands: Registry<CommandDef>;
+  }
+  interface RegistryMap {
+    commands: CommandDef;
     /** Keyed by item kind, or `tool:<name>` / `custom:<customType>` for one tool or extension message. */
-    'ui.items': Registry<ComponentType<ItemProps>>;
-    'ui.panels': Registry<PanelDef>;
-    'ui.composer': Registry<ComposerSlot>;
-    'ui.sidebar': Registry<SidebarLink>;
-    'ui.completers': Registry<Completer>;
-    'ui.overlays': Registry<OverlayDef>;
-    'ui.messageActions': Registry<MessageAction>;
-    'ui.empty': Registry<EmptyCard>;
-    'ui.settings': Registry<SettingsSection>;
-    'ui.errorActions': Registry<ErrorActionDef>;
-    'ui.keys': Registry<KeyBinding>;
+    'ui.items': ComponentType<ItemProps>;
+    'ui.panels': PanelDef;
+    'ui.composer': ComposerSlot;
+    'ui.sidebar': SidebarLink;
+    'ui.completers': Completer;
+    'ui.overlays': OverlayDef;
+    'ui.messageActions': MessageAction;
+    'ui.empty': EmptyCard;
+    'ui.settings': SettingsSection;
+    'ui.errorActions': ErrorActionDef;
+    'ui.keys': KeyBinding;
   }
   interface KernelEventMap {
     /** A pi event of a session, after the transcript queued it. */
@@ -271,14 +263,12 @@ declare module './kernel.ts' {
     'turn/settled': { view: LiveView };
     /** The session's pi process crashed; an error card was added to its transcript. */
     'session/crashed': { view: LiveView };
-  }
-  interface HookMap {
-    /** Rewrites or short-circuits a prompt before it reaches pi; resolves to whether it was sent. */
-    'prompt/send': { value: PromptSend; result: Promise<boolean> };
+    /** pi took a prompt of the session (started, queued or handled). */
+    'prompt/sent': { view: LiveView };
   }
 }
 
-/** Sessions with a reply the user has not seen (feature `unread-sessions`). */
+/** Sessions with a reply the user has not seen (feature `session-sidebar`). */
 export interface UnreadService { has(id: string): boolean }
 
 export type ErrorActionKey = Exclude<ErrorAction, null>;

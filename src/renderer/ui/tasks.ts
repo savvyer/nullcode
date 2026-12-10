@@ -17,7 +17,7 @@ const STATUS = {
 };
 
 export function TaskListSlot({ s }: ComposerSlotProps): VNode | null {
-  const tasks = svc('tasks')?.of(s).value ?? [];
+  const tasks = svc('tasks').of(s).value;
   // Keyed by session: the composer keeps this component when the user switches sessions.
   return allDone(tasks) ? null : html`<${TaskList} key=${s.id} tasks=${tasks} />`;
 }
