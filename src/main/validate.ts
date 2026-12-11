@@ -51,6 +51,31 @@ export function arrayOf<T>(item: Check<T>, maxLength: number): Check<T[]> {
   };
 }
 
+/** A string-keyed map, as `{ [key]: value }`. */
+export function recordOf<T>(key: Check<string>, item: Check<T>, maxEntries: number): Check<Record<string, T>> {
+  return (value, name) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(name, 'an object');
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length > maxEntries) bad(name, `at most ${maxEntries} entries`);
+    return Object.fromEntries(entries.map(([k, v]) => [key(k, `${name} key`), item(v, `${name}.${k}`)]));
+  };
+}
+
+/** Any JSON object of at most `maxBytes` serialized; its content is the caller's to check. */
+export function jsonObject(maxBytes: number): Check<Record<string, unknown>> {
+  return (value, name) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(name, 'a JSON object');
+    let text: string;
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      return bad(name, 'a JSON object');
+    }
+    if (Buffer.byteLength(text) > maxBytes) bad(name, `at most ${maxBytes} bytes as JSON`);
+    return JSON.parse(text) as Record<string, unknown>;
+  };
+}
+
 export function nullable<T>(check: Check<T>): Check<T | null> {
   return (value, name) => (value === null ? null : check(value, name));
 }

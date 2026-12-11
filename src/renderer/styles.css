@@ -332,6 +332,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .set-l small { color: var(--muted); font-size: 12px; }
 .set-key { font-size: 11px; color: var(--faint); }
 .set-c { display: flex; justify-content: flex-end; }
+.set-row.wide { grid-template-columns: minmax(0, 1fr); }
+.set-row.wide .set-c { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+.set-row.wide .txt { width: 100%; }
 .sel, .txt, .num { height: 30px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); padding: 0 8px; font-size: 13px; }
 .sel { appearance: none; padding-right: 30px; background: var(--bg) var(--sel-chev) no-repeat right 10px center; cursor: pointer; }
 .txt { width: 220px; font-family: var(--mono); font-size: 12.5px; }
@@ -416,6 +419,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .ext-f { display: flex; flex-direction: column; gap: 8px; }
 .ext-f .txt { width: 100%; }
 .txt.area { height: auto; padding: 6px 8px; resize: vertical; }
+.chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .side-empty { color: var(--faint); font-size: 13px; padding: 4px 8px; }
 .pick-t { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .pop button:disabled { opacity: .7; }

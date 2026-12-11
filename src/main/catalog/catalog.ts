@@ -2,17 +2,25 @@
  * OpenCode Go's list is fetched at app start and on demand only (no polling), cached in userData,
  * mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache, then to pi's
  * bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is (pi-ai
- * `providers/data/<id>.json`, no network). pi reads models.json when a runtime is created, so a
- * refresh that changes it emits `modelsJsonChanged` and the session service restarts pi processes.
+ * `providers/data/<id>.json`, no network).
+ *
+ * Added providers (llama.cpp, OpenAI-compatible) are kept with their last fetched lists in
+ * `addedFile` and written for pi to `<agent dir>/ADDED_PROVIDERS_FILE` (added.ts); their lists are
+ * fetched with OpenCode Go's and when one is saved.
+ *
+ * pi reads both files when a runtime is created, so a change emits `modelsJsonChanged` and the
+ * session service restarts pi processes.
  */
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
-import { errorMessage, type AppError } from '../../shared/errors.ts';
+import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleProvider, type FetchStatus, type LlamaInput, type LlamaProvider, type ModelInfo } from '../../shared/api.ts';
+import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
-import { buildCatalog, parseBuiltins, toModelInfo, type OpenCodeModel, type PiModelEntry } from './map.ts';
+import { addedModelInfos, cleanCompatible, cleanLlama, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type AddedProviderConfig, type ListedModel } from './added.ts';
+import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
 export const CATALOG_URL = 'https://opencode.ai/inference/go/v1/models';
@@ -35,7 +43,17 @@ export interface CatalogOptions {
   timeoutMs?: number;
   /** See `MapOptions.allowLoopbackHttp` (e2e mode only). */
   allowLoopbackHttp?: boolean;
+  /** Added providers and their last fetched lists (`<userData>/providers.json`). */
+  addedFile: string;
+  /** An added provider's key, for its model list request. */
+  keyOf?: (provider: string) => Promise<string | null>;
 }
+
+interface StoredLlama extends LlamaInput, FetchStatus { listed: ListedModel[] }
+interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; listed: ListedModel[] }
+interface AddedFile { version: 1; llama: StoredLlama | null; compatible: StoredCompatible[] }
+
+const status = ({ fetchedAt, error }: FetchStatus): FetchStatus => ({ fetchedAt, error });
 
 export interface CatalogEvents {
   /** The list or its fetch error changed (forwarded to the renderer). */
@@ -50,7 +68,13 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   #builtins = new Map<string, Map<string, PiModelEntry>>();
   /** Picker entries of every provider but OpenCode Go (whose list comes from OpenCode), in `PROVIDERS` order. */
   #others: ModelInfo[] = [];
-  #state: CatalogState = { models: [], source: 'builtin', fetchedAt: null, error: null };
+  /** OpenCode Go's picker entries and models.json, and where its list came from. */
+  #go: { models: ModelInfo[]; json: ModelsJson; source: CatalogState['source']; fetchedAt: string | null; error: AppError | null } = {
+    models: [], json: { providers: { [OPENCODE_GO]: { modelOverrides: {}, models: [] } } }, source: 'builtin', fetchedAt: null, error: null,
+  };
+  #llama: StoredLlama | null = null;
+  #compatible: StoredCompatible[] = [];
+  #state: CatalogState = { models: [], source: 'builtin', fetchedAt: null, error: null, llama: null, compatible: [] };
   #inflight: Promise<{ state: CatalogState; changed: boolean }> | null = null;
 
   constructor(options: CatalogOptions) {
@@ -71,9 +95,14 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return builtin ? toModelInfo(builtin, null, provider) : undefined;
   }
 
+  /** Whether an added provider exists. */
+  has(provider: string): boolean {
+    return provider === LLAMA_CPP ? this.#llama !== null : this.#compatible.some((p) => p.id === provider);
+  }
+
   /**
-   * Loads pi's built-ins and the cache, and writes models.json from them (no network).
-   * @returns Whether models.json changed.
+   * Loads pi's built-ins, the cache and the added providers, and writes pi's files from them (no network).
+   * @returns Whether a file pi reads changed.
    */
   async init(): Promise<boolean> {
     const dir = this.#options.builtinsDir;
@@ -81,19 +110,21 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
       this.#builtins = new Map(await Promise.all(PROVIDERS.map(async (p) => [p.id, await readBuiltins(dir, p.id)] as const)));
       this.#others = PROVIDERS.filter((p) => p.id !== OPENCODE_GO).flatMap((p) => [...(this.#builtins.get(p.id)?.values() ?? [])].map((m) => toModelInfo(m, null, p.id)));
     }
+    await this.#loadAdded();
     const cache = await readJson(this.#options.cacheFile);
     if (isRecord(cache) && cache['version'] === 1 && Array.isArray(cache['list']) && typeof cache['fetchedAt'] === 'string') {
-      return this.#apply((cache as unknown as CacheFile).list, 'cache', cache['fetchedAt'], null);
+      this.#applyGo((cache as unknown as CacheFile).list, 'cache', cache['fetchedAt']);
+    } else {
+      const go = [...(this.#builtins.get(OPENCODE_GO)?.values() ?? [])].map((m) => toModelInfo(m, null, OPENCODE_GO));
+      this.#go = { ...this.#go, models: go };
     }
-    const go = [...(this.#builtins.get(OPENCODE_GO)?.values() ?? [])].map((m) => toModelInfo(m, null, OPENCODE_GO));
-    this.#state = { models: [...go, ...this.#others], source: 'builtin', fetchedAt: null, error: null };
-    return this.#writeModelsJson({ providers: { [OPENCODE_GO]: { modelOverrides: {}, models: [] } } });
+    return this.#write();
   }
 
   /**
-   * Fetches the live list; on failure keeps the current list and records the error.
-   * Concurrent calls share one request.
-   * @returns The new state and whether models.json changed.
+   * Fetches OpenCode Go's list and every added provider's; a failed fetch keeps that provider's
+   * list and records the error. Concurrent calls share one round.
+   * @returns The new state and whether a file pi reads changed.
    */
   refresh(): Promise<{ state: CatalogState; changed: boolean }> {
     this.#inflight ??= this.#refresh().finally(() => {
@@ -103,22 +134,24 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #refresh(): Promise<{ state: CatalogState; changed: boolean }> {
+    await Promise.all([this.#refreshGo(), ...this.#added().map((p) => this.#fetchList(p))]);
+    await this.#saveAdded();
+    const changed = await this.#publish();
+    return { state: this.#state, changed };
+  }
+
+  async #refreshGo(): Promise<void> {
     let list: OpenCodeModel[];
     try {
       list = await this.#download();
     } catch (error) {
-      const failure: AppError = { code: 'network', message: `model list: ${errorMessage(error)}` };
-      this.#state = { ...this.#state, error: failure };
-      this.emit('updated', this.#state);
-      return { state: this.#state, changed: false };
+      this.#go.error = { code: 'network', message: `model list: ${errorMessage(error)}` };
+      return;
     }
     const fetchedAt = new Date().toISOString();
     const chat = list.filter((m) => m.type === 'chat');
     await writeFileAtomic(this.#options.cacheFile, `${JSON.stringify({ version: 1, fetchedAt, list: chat } satisfies CacheFile)}\n`);
-    const changed = await this.#apply(chat, 'live', fetchedAt, null);
-    this.emit('updated', this.#state);
-    if (changed) this.emit('modelsJsonChanged', {});
-    return { state: this.#state, changed };
+    this.#applyGo(chat, 'live', fetchedAt);
   }
 
   async #download(): Promise<OpenCodeModel[]> {
@@ -129,24 +162,151 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return list;
   }
 
-  async #apply(list: OpenCodeModel[], source: CatalogState['source'], fetchedAt: string, error: AppError | null): Promise<boolean> {
+  #applyGo(list: OpenCodeModel[], source: CatalogState['source'], fetchedAt: string): void {
     const { modelsJson, models } = buildCatalog(list, this.#builtins.get(OPENCODE_GO) ?? new Map(), { allowLoopbackHttp: this.#options.allowLoopbackHttp === true });
-    this.#state = { models: [...models, ...this.#others], source, fetchedAt, error };
-    return this.#writeModelsJson(modelsJson);
+    this.#go = { models, json: modelsJson, source, fetchedAt, error: null };
   }
 
-  async #writeModelsJson(content: unknown): Promise<boolean> {
-    const text = `${JSON.stringify(content, null, 2)}\n`;
-    let previous: string | null = null;
-    try {
-      previous = await readFile(this.#options.modelsJsonFile, 'utf8');
-    } catch {
-      // First run: no models.json yet.
-    }
-    if (previous === text) return false;
-    await writeFileAtomic(this.#options.modelsJsonFile, text);
-    return true;
+  /** Checks llama.cpp's address before anything is stored (its key is saved in between). */
+  prepareLlama(input: LlamaInput): LlamaInput {
+    return cleanLlama(input);
   }
+
+  /** Connects llama.cpp (or changes its address) with what `prepareLlama` returned, and fetches its list. */
+  async saveLlama(clean: LlamaInput): Promise<CatalogState> {
+    this.#llama = { ...clean, listed: this.#llama?.baseUrl === clean.baseUrl ? this.#llama.listed : [], fetchedAt: null, error: null };
+    await this.#fetchList(this.#llama);
+    return this.#commit();
+  }
+
+  async removeLlama(): Promise<CatalogState> {
+    this.#llama = null;
+    return this.#commit();
+  }
+
+  /**
+   * Checks an OpenAI-compatible provider before anything is stored (its key is saved in between).
+   * @returns Its id (a new one without `id`) and the cleaned input.
+   */
+  prepareCompatible(input: CompatibleInput, id?: string): { id: string; input: CompatibleInput } {
+    if (id !== undefined && !this.#compatible.some((p) => p.id === id)) throw new AppFailure('not-found', `unknown provider ${id}`);
+    if (id === undefined && this.#compatible.length >= MAX_COMPATIBLE_PROVIDERS) throw new AppFailure('invalid-argument', `at most ${MAX_COMPATIBLE_PROVIDERS} providers`);
+    return { id: id ?? `custom-${randomBytes(4).toString('hex')}`, input: cleanCompatible(input) };
+  }
+
+  /** Stores a provider `prepareCompatible` checked and fetches its list. */
+  async saveCompatible(id: string, input: CompatibleInput): Promise<CatalogState> {
+    const old = this.#compatible.find((p) => p.id === id);
+    const stored: StoredCompatible = { id, ...input, listed: old?.baseUrl === input.baseUrl ? old.listed : [], fetchedAt: null, error: null };
+    this.#compatible = old ? this.#compatible.map((p) => (p === old ? stored : p)) : [...this.#compatible, stored];
+    await this.#fetchList(stored);
+    return this.#commit();
+  }
+
+  async removeCompatible(id: string): Promise<CatalogState> {
+    if (!this.#compatible.some((p) => p.id === id)) throw new AppFailure('not-found', `unknown provider ${id}`);
+    this.#compatible = this.#compatible.filter((p) => p.id !== id);
+    return this.#commit();
+  }
+
+  #added(): Array<StoredLlama | StoredCompatible> {
+    return [...(this.#llama ? [this.#llama] : []), ...this.#compatible];
+  }
+
+  async #fetchList(p: StoredLlama | StoredCompatible): Promise<void> {
+    const id = 'id' in p ? p.id : LLAMA_CPP;
+    try {
+      const key = (await this.#options.keyOf?.(id)) ?? null;
+      const body = await fetchJson(this.#options.fetch, `${p.baseUrl}/models`, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
+      p.listed = 'id' in p ? parseCompatibleList(body) : parseLlamaList(body);
+      p.fetchedAt = new Date().toISOString();
+      p.error = null;
+    } catch (error) {
+      p.error = { code: 'network', message: `${p.baseUrl}/models: ${errorMessage(error)}` };
+    }
+  }
+
+  async #commit(): Promise<CatalogState> {
+    await this.#saveAdded();
+    await this.#publish();
+    return this.#state;
+  }
+
+  #configs(): Record<string, AddedProviderConfig> {
+    return Object.fromEntries([
+      ...(this.#llama ? [[LLAMA_CPP, llamaConfig(this.#llama, this.#llama.listed)] as const] : []),
+      ...this.#compatible.map((p) => [p.id, compatibleConfig(p, p.listed)] as const),
+    ]);
+  }
+
+  /** Rebuilds the state and pi's files, and announces them. */
+  async #publish(): Promise<boolean> {
+    const changed = await this.#write();
+    this.emit('updated', this.#state);
+    if (changed) this.emit('modelsJsonChanged', {});
+    return changed;
+  }
+
+  async #write(): Promise<boolean> {
+    const configs = this.#configs();
+    const added = Object.entries(configs).flatMap(([id, c]) => addedModelInfos(id, c));
+    const { models, source, fetchedAt, error } = this.#go;
+    this.#state = {
+      models: [...models, ...this.#others, ...added], source, fetchedAt, error,
+      llama: this.#llama ? { baseUrl: this.#llama.baseUrl, ...status(this.#llama) } : null,
+      compatible: this.#compatible.map(({ listed: _, ...p }): CompatibleProvider => p),
+    };
+    const dir = path.dirname(this.#options.modelsJsonFile);
+    const [a, b] = await Promise.all([writeIfChanged(this.#options.modelsJsonFile, this.#go.json), writeIfChanged(path.join(dir, ADDED_PROVIDERS_FILE), configs)]);
+    return a || b;
+  }
+
+  async #loadAdded(): Promise<void> {
+    this.#llama = null;
+    this.#compatible = [];
+    const raw = await readJson(this.#options.addedFile);
+    if (!isRecord(raw) || raw['version'] !== 1) return;
+    const fetch = (v: Record<string, unknown>): FetchStatus & { listed: ListedModel[] } => ({
+      listed: Array.isArray(v['listed']) ? (v['listed'] as ListedModel[]) : [],
+      fetchedAt: typeof v['fetchedAt'] === 'string' ? v['fetchedAt'] : null,
+      error: isRecord(v['error']) ? (v['error'] as unknown as AppError) : null,
+    });
+    // A file that no longer passes the checks (edited by hand, an older format) is dropped entry by entry.
+    if (isRecord(raw['llama'])) {
+      try {
+        this.#llama = { ...cleanLlama(raw['llama'] as unknown as LlamaInput), ...fetch(raw['llama']) };
+      } catch (error) {
+        console.error(`nullcode: dropping the stored llama.cpp provider: ${errorMessage(error)}`);
+      }
+    }
+    for (const v of Array.isArray(raw['compatible']) ? raw['compatible'] : []) {
+      if (!isRecord(v) || typeof v['id'] !== 'string' || !COMPATIBLE_ID.test(v['id'])) continue;
+      try {
+        this.#compatible.push({ id: v['id'], ...cleanCompatible(v as unknown as CompatibleInput), ...fetch(v) });
+      } catch (error) {
+        console.error(`nullcode: dropping the stored provider ${v['id']}: ${errorMessage(error)}`);
+      }
+    }
+  }
+
+  async #saveAdded(): Promise<void> {
+    const file: AddedFile = { version: 1, llama: this.#llama, compatible: this.#compatible };
+    await writeFileAtomic(this.#options.addedFile, `${JSON.stringify(file, null, 2)}\n`);
+  }
+}
+
+/** @returns Whether the file changed. */
+async function writeIfChanged(file: string, content: unknown): Promise<boolean> {
+  const text = `${JSON.stringify(content, null, 2)}\n`;
+  let previous: string | null = null;
+  try {
+    previous = await readFile(file, 'utf8');
+  } catch {
+    // First run: no file yet.
+  }
+  if (previous === text) return false;
+  await writeFileAtomic(file, text);
+  return true;
 }
 
 async function readBuiltins(dir: string, provider: string): Promise<Map<string, PiModelEntry>> {

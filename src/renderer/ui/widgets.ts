@@ -34,8 +34,9 @@ export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: str
   return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
 }
 
-export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {
-  return html`<div class="set-row">
+/** `wide`: the control goes under the label, at full width (long text fields, rows of checkboxes). */
+export function Field({ id, label, hint, setting, wide, children }: { id: string; label: string; hint?: string; setting?: string; wide?: boolean; children?: unknown }): VNode {
+  return html`<div class=${wide ? 'set-row wide' : 'set-row'}>
     <label class="set-l" for=${id}><span>${label}</span>${setting && html`<code class="set-key">${setting}</code>`}${hint && html`<small>${hint}</small>`}</label>
     <div class="set-c">${children}</div>
   </div>`;

@@ -19,6 +19,8 @@ export interface DataPaths {
   appSettingsFile: string;
   secretsFile: string;
   catalogCacheFile: string;
+  /** Added providers and their last fetched model lists (src/main/catalog/catalog.ts). */
+  addedProvidersFile: string;
   windowStateFile: string;
 }
 
@@ -34,6 +36,7 @@ export function dataPaths(userData: string): DataPaths {
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),
+    addedProvidersFile: path.join(userData, 'providers.json'),
     windowStateFile: path.join(userData, 'window.json'),
   };
 }

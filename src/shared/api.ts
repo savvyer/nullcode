@@ -68,6 +68,79 @@ export function providerName(id: string): string {
 }
 
 /**
+ * Providers the user adds in Settings → Providers. pi-package/extensions/runtime-env.ts registers
+ * them with pi from `ADDED_PROVIDERS_FILE`, which the catalog writes (src/main/catalog/added.ts).
+ * A key is optional for both kinds.
+ * - llama.cpp: one server or router; its model list says everything pi needs.
+ * - OpenAI-compatible: as many as the user likes (local servers, niche providers); its model list
+ *   often names only ids, so every model's settings can be set by hand.
+ */
+export const LLAMA_CPP = 'llama-cpp';
+/** pi's default llama.cpp router address (`DEFAULT_LLAMA_SERVER_URL`, extensions/llama/provider.js). */
+export const LLAMA_CPP_DEFAULT_URL = 'http://127.0.0.1:9931';
+/** Ids of OpenAI-compatible providers: never one of pi's or `PROVIDERS`, and they fit `MODEL_REF`. */
+export const COMPATIBLE_ID = /^custom-[0-9a-f]{8}$/;
+export const MAX_COMPATIBLE_PROVIDERS = 64;
+export const MAX_TYPED_MODELS = 64;
+/** In pi's agent dir. */
+export const ADDED_PROVIDERS_FILE = 'nullcode-providers.json';
+
+export function isAddedProvider(id: string): boolean {
+  return id === LLAMA_CPP || COMPATIBLE_ID.test(id);
+}
+
+/** The variable that carries an added provider's key to pi (runtime-env). */
+export function addedKeyEnv(id: string): string {
+  return `NULLCODE_KEY_${id.replace(/^custom-/, '').replace(/-/g, '_').toUpperCase()}`;
+}
+
+/**
+ * Hand-set values of one model of an OpenAI-compatible provider; unset ones come from the server's
+ * list or pi's defaults.
+ */
+export interface ModelSettings {
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  /** Effort levels offered when `reasoning`; unset: pi's default set. */
+  levels?: ThinkingLevel[];
+  image?: boolean;
+  /**
+   * More fields of pi's model config (`MODEL_EXTRA_FIELDS`: compat, samplingParams, ...), as in
+   * pi's models.json docs.
+   */
+  extra?: Record<string, unknown>;
+}
+
+/** Fields `ModelSettings.extra` may hold (pi's `ProviderChatModelConfig`); each must be a JSON object. */
+export const MODEL_EXTRA_FIELDS = ['compat', 'samplingParams', 'thinkingLevelMap', 'inputLimits', 'promptCache', 'cost'] as const;
+
+export interface LlamaInput {
+  baseUrl: string;
+}
+
+export interface CompatibleInput {
+  name: string;
+  /** The API root, usually ending in `/v1`. */
+  baseUrl: string;
+  /** Model ids typed by hand: offered besides the ones the server lists (servers without a list). */
+  models: string[];
+  /** By model id. */
+  settings: Record<string, ModelSettings>;
+  /** pi's `compat` (models.json docs) for every model; a model's own `extra.compat` wins per field. */
+  compat: Record<string, unknown>;
+}
+
+/** Result of the last model list fetch. */
+export interface FetchStatus {
+  fetchedAt: string | null;
+  error: AppError | null;
+}
+
+export type LlamaProvider = LlamaInput & FetchStatus;
+export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string };
+
+/**
  * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
  * may contain `/` and `:` and start with `~` (OpenRouter `anthropic/claude-x`, `...:free`,
  * `~openai/gpt-latest`); provider ids never contain `/`.
@@ -195,6 +268,9 @@ export interface CatalogState {
   fetchedAt: string | null;
   /** Why the last fetch failed, if it did. */
   error: AppError | null;
+  /** Added providers (their models are in `models`); `compatible` in the order they were added. */
+  llama: LlamaProvider | null;
+  compatible: CompatibleProvider[];
 }
 
 /** Key storage backend as Electron safeStorage reports it. `basic_text` (Linux without a keyring) is nearly plain text. */
@@ -218,6 +294,8 @@ export interface SecretsStatus {
   /** Whether any provider has a key (saved or from the app's environment). */
   hasKey: boolean;
   providers: ProviderKeyStatus[];
+  /** Keys of added providers, by provider id (only those that have one). */
+  added: Record<string, { last4: string; savedAt: string }>;
 }
 
 /** App settings (userData/settings.json). Panel widths are renderer-local and not stored here. */
@@ -373,6 +451,13 @@ export interface CallMap {
 
   'models.list': { arg: undefined; result: CatalogState };
   'models.refresh': { arg: undefined; result: CatalogState };
+  /** Connects llama.cpp or changes its address, then fetches its model list. `key`: a new key; `removeKey`: drop the saved one. */
+  'llama.save': { arg: LlamaInput & { key?: string; removeKey?: boolean }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Disconnects llama.cpp and drops its key. */
+  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Adds an OpenAI-compatible provider (no `id`) or changes one, then fetches its model list. */
+  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string; removeKey?: boolean }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
+  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };
   'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };

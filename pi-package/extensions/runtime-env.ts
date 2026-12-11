@@ -12,11 +12,20 @@
  *
  * pi re-imports extensions for every runtime it builds, after the variables are gone, so the keys
  * are kept on `globalThis` under a registered symbol for the life of the pi process.
+ *
+ * Providers the user added (`ADDED_PROVIDERS_FILE`, written by src/main/catalog/catalog.ts) are
+ * registered whole here, each with its key or a placeholder: pi offers no model of a provider
+ * without a key, and a server without auth ignores it. Registered one by one, a provider pi rejects
+ * leaves the others and models.json working.
  */
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { PROVIDERS } from '../../src/shared/api.ts';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
+import { ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, PROVIDERS } from '../../src/shared/api.ts';
 
 const KEYS = Symbol.for('nullcode.runtime-env.keys');
+/** As pi's own llama.cpp provider sends without a key. */
+const NO_KEY = 'local';
 
 type KeyStash = { [KEYS]?: Map<string, string> };
 
@@ -39,4 +48,28 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
     const key = keys.get(provider.env);
     if (key) pi.registerProvider(provider.id, { apiKey: literalConfigValue(key) });
   }
+  for (const [id, config] of Object.entries(readAdded())) {
+    const env = addedKeyEnv(id);
+    const value = process.env[env];
+    if (value) keys.set(env, value);
+    delete process.env[env];
+    try {
+      pi.registerProvider(id, { ...config, apiKey: literalConfigValue(keys.get(env) ?? NO_KEY) });
+    } catch (error) {
+      console.error(`nullcode: provider ${id} was not registered: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+function readAdded(): Record<string, ProviderConfig> {
+  const dir = process.env['PI_CODING_AGENT_DIR'];
+  if (!dir) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path.join(dir, ADDED_PROVIDERS_FILE), 'utf8'));
+  } catch {
+    return {};
+  }
+  if (typeof raw !== 'object' || raw === null) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([id]) => isAddedProvider(id))) as Record<string, ProviderConfig>;
 }

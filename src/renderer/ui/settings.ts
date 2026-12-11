@@ -7,11 +7,12 @@ import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { modelGroups } from '../logic/models.ts';
+import { modelGroups, providerList } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
+import { CompatibleList, LlamaCard } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 import { Field, NumIn, Seg, Toggle } from './widgets.ts';
@@ -157,7 +158,9 @@ export function KeysSettings(): VNode {
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
       ${providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
-    </section>`;
+    </section>
+    <section class="set-sec"><h4 class="set-h">${L('Локальные модели', 'Local models')}</h4><${LlamaCard} /></section>
+    <${CompatibleList} />`;
 }
 
 type AgentState = { values: AgentSettings; defaults: AgentSettings };
@@ -184,7 +187,7 @@ export function AgentSettingsSection(): VNode {
   const catalog = app.catalog.value;
   const keyed = app.keyed.value;
   const defaultRef = settings?.defaultModel ?? '';
-  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, query: '' }) : []), [catalog, keyed]);
+  const groups = useMemo(() => (keyed ? modelGroups(catalog?.models ?? [], { keyed, query: '' }, providerList(catalog)) : []), [catalog, keyed]);
   const goCount = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const defModel = app.model(settings?.defaultModel);
   // The saved default may belong to a provider without a key: shown as a disabled entry, never replaced silently.

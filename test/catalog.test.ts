@@ -122,7 +122,7 @@ function fakeFetch(response: () => Promise<Response>) {
 
 test('catalog: built-ins without cache, live fetch writes cache and models.json, failure keeps the cache', async () => {
   const dir = await mkdtemp(path.join(tmp, 'c-'));
-  const files = { cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null };
+  const files = { cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null };
   const body = await readFile(FIXTURE, 'utf8');
   const ok = fakeFetch(async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
   const first = new ModelCatalog({ ...files, fetch: ok.fetch });
@@ -159,7 +159,7 @@ test('catalog: built-ins without cache, live fetch writes cache and models.json,
 
 test('catalog: every offered provider has bundled models, and pi\'s default model of each exists', async () => {
   const dir = await mkdtemp(path.join(tmp, 'p-'));
-  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null, fetch: fakeFetch(async () => new Response('{}')).fetch });
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null, fetch: fakeFetch(async () => new Response('{}')).fetch });
   await catalog.init();
   for (const p of PROVIDERS) {
     assert.ok(catalog.state.models.some((m) => m.provider === p.id), `${p.id} has models`);

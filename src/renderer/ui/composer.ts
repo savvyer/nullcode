@@ -1,14 +1,14 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { parseModelRef, providerName } from '../../shared/api.ts';
+import { parseModelRef } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
-import { modelGroups } from '../logic/models.ts';
+import { modelGroups, providerLabel, providerList } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
@@ -270,7 +270,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     if (!open || !keyed) return [];
     const filter = { keyed, query };
     const head = extra.group(app.model, filter);
-    return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter)];
+    return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter, providerList(catalog))];
   }, [open, catalog, keyed, cur, query, extra, extraVersion, locale.value]);
   const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
   useEffect(() => {
@@ -306,7 +306,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     }
   };
   const offline = catalog?.error ? ` · ${L('список моделей OpenCode Go не обновился, используется ', 'the OpenCode Go model list was not updated; using the ')}${catalog.source === 'cache' ? L('сохранённый', 'saved one') : L('встроенный', 'built-in one')}` : '';
-  const title = `${info ? `${providerName(info.provider)} · ${info.id} · ${fmtK(info.contextWindow)}` : cur}${offline}`;
+  const title = `${info ? `${providerLabel(catalog, info.provider)} · ${info.id} · ${fmtK(info.contextWindow)}` : cur}${offline}`;
   let n = -1;
   return html`<div class="mp" ref=${boxRef}>
     <button class="pick" title=${title} aria-label=${L('Модель', 'Model')} aria-haspopup="listbox" aria-expanded=${open} onClick=${() => (open ? setOpen(false) : show())}>
