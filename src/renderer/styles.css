@@ -320,8 +320,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .key-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
 .key-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .key-mask { color: var(--muted); }
-.key-form { display: flex; gap: 6px; flex-wrap: wrap; }
-.key-form input { flex: 1; min-width: 180px; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
+/* Providers: one grid of fields and buttons; rows and their forms take its columns (subgrid), so every field has the same width and every button sits in the same column. */
+.prov { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+.prov > * { grid-column: 1 / -1; }
+.prov .key-row { display: grid; grid-template-columns: subgrid; row-gap: 8px; }
+.prov .key-row > * { grid-column: 1 / -1; }
+.key-form { display: grid; grid-template-columns: subgrid; gap: 6px; }
+.kf-act { display: flex; gap: 6px; justify-content: flex-end; }
+.key-form input { width: 100%; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
 .add-prov { align-self: flex-start; }
 .set-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
 .set-list b { color: var(--fg); font-weight: 500; }
@@ -416,8 +422,6 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .ext-f { display: flex; flex-direction: column; gap: 8px; }
 .ext-f .txt { width: 100%; }
 .txt.area { height: auto; padding: 6px 8px; resize: vertical; }
-.key-form.stack { flex-direction: column; }
-.key-form.stack input { flex: none; width: 100%; }
 .key-form .kf-name { font-family: var(--font); }
 .json-box { display: flex; flex-direction: column; gap: 8px; }
 .json-ed { position: relative; height: 260px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); }

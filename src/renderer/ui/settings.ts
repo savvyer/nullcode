@@ -130,13 +130,15 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
       ${saved && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(true)}>${L('Заменить', 'Replace')}</button><button class="btn sm" disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
+      ${saved && editing && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${editing && html`<div class="key-form">
       <input id=${'key-' + p.id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${L('Вставьте API-ключ', 'Paste the API key')}
         aria-label=${L('API-ключ ', 'API key ') + p.name} value=${val} onInput=${(e: Event) => setVal((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void save(); }} />
-      <button class="btn sm" onClick=${() => setShow((v) => !v)}>${show ? L('Скрыть', 'Hide') : L('Показать', 'Show')}</button>
-      <button class="btn sm primary" disabled=${!val.trim() || busy} onClick=${() => void save()}>${L('Сохранить', 'Save')}</button>
-      ${saved && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
+      <div class="kf-act">
+        <button class="btn sm" onClick=${() => setShow((v) => !v)}>${show ? L('Скрыть', 'Hide') : L('Показать', 'Show')}</button>
+        <button class="btn sm primary" disabled=${!val.trim() || busy} onClick=${() => void save()}>${L('Сохранить', 'Save')}</button>
+      </div>
     </div>`}
     <${InlineError} error=${error} />
     <div class="p-note">${L('Переменная для pi: ', 'Variable for pi: ')}<code>${p.env}</code>${p.savedAt ? ` · ${L('сохранён ', 'saved ')}${new Date(p.savedAt).toLocaleString(locale.value)}` : ''}</div>
@@ -154,7 +156,7 @@ export function KeysSettings(): VNode {
   const rank = (id: string) => { const i = order.current!.indexOf(id); return i < 0 ? Infinity : i; };
   const providers = [...st.providers].sort((a, b) => rank(a.id) - rank(b.id));
   return html`
-    <section class="set-sec">
+    <section class="set-sec prov">
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
       ${providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}

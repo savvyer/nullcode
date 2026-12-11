@@ -34,11 +34,31 @@ function Status({ provider, baseUrl, status }: { provider: string; baseUrl: stri
     ${status.error && html`<div class="p-note warn">${L('Список моделей не получен', 'Could not get the model list')}: ${status.error.message}</div>`}`;
 }
 
-/** A key field a row submits with Enter; empty keeps the saved key. */
-function KeyInput({ label, value, saved, onInput, onEnter }: { label: string; value: string; saved: SecretsStatus['added'][string] | undefined; onInput: (v: string) => void; onEnter: () => void }): VNode {
+/**
+ * The last line of an added provider's form: its key, with the buttons of a key row (Show, then the
+ * primary action) in the grid's button column. Empty keeps the saved key.
+ */
+function KeyLine({ label, value, saved, onInput, onSubmit, submit, disabled }: { label: string; value: string; saved: SecretsStatus['added'][string] | undefined; onInput: (v: string) => void; onSubmit: () => void; submit: string; disabled: boolean }): VNode {
+  const [show, setShow] = useState(false);
   const placeholder = saved ? L(`API-ключ: оставить ••••${saved.last4}`, `API key: keep ••••${saved.last4}`) : L('API-ключ, если нужен', 'API key, if needed');
-  return html`<input type="password" autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
-    onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter(); }} />`;
+  return html`<input type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
+      onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !disabled) onSubmit(); }} />
+    <div class="kf-act">
+      <button class="btn sm" onClick=${() => setShow(!show)}>${show ? L('Скрыть', 'Hide') : L('Показать', 'Show')}</button>
+      <button class="btn sm primary" disabled=${disabled} onClick=${onSubmit}>${submit}</button>
+    </div>`;
+}
+
+/** A text line of a form: the field, and an empty cell in the button column. */
+function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, title }: { label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter: () => void; mono?: boolean; title?: string }): VNode {
+  return html`<input class=${mono ? '' : 'kf-name'} spellcheck=${false} placeholder=${placeholder} aria-label=${label} title=${title} value=${value}
+      onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter(); }} />
+    <div class="kf-act"></div>`;
+}
+
+async function removeKey(provider: string): Promise<void> {
+  const r = await call('secrets.remove', { provider });
+  if (r.ok) svc('app').secrets.value = r.value;
 }
 
 export function LlamaRow(): VNode {
@@ -50,9 +70,9 @@ export function LlamaRow(): VNode {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
-  async function save(removeKey = false) {
+  async function save() {
     setBusy(true);
-    const r = await call('llama.save', { baseUrl: url.trim() || llama?.baseUrl || LLAMA_CPP_DEFAULT_URL, ...(key.trim() ? { key: key.trim() } : {}), ...(removeKey ? { removeKey } : {}) });
+    const r = await call('llama.save', { baseUrl: url.trim() || llama?.baseUrl || LLAMA_CPP_DEFAULT_URL, ...(key.trim() ? { key: key.trim() } : {}) });
     setBusy(false);
     if (!r.ok) return setError(r.error);
     applyResult(r.value);
@@ -75,16 +95,13 @@ export function LlamaRow(): VNode {
       ${llama ? html`<span class=${llama.error ? 'st off' : 'st on'}>${llama.error ? L('нет связи', 'unreachable') : L('подключён', 'connected')}</span>` : html`<span class="st off">${L('не подключён', 'not connected')}</span>`}
       <span class="grow"></span>
       ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Отключить', 'Disconnect')}</button>`}
+      ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void removeKey(LLAMA_CPP)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
     </div>
-    ${(!llama || editing) && html`<div class="key-form stack">
-      <input spellcheck=${false} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} aria-label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} value=${url}
-        onInput=${(e: Event) => setUrl((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void save(); }} />
-      <${KeyInput} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} value=${key} saved=${saved} onInput=${setKey} onEnter=${() => void save()} />
-      <div class="row">
-        <button class="btn sm primary" disabled=${busy} onClick=${() => void save()}>${busy ? L('Подключаю…', 'Connecting…') : llama ? L('Сохранить', 'Save') : L('Подключить', 'Connect')}</button>
-        ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
-        ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
-      </div>
+    ${(!llama || editing) && html`<div class="key-form">
+      <${TextLine} label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
+      <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy}
+        submit=${busy ? L('Подключаю…', 'Connecting…') : llama ? L('Сохранить', 'Save') : L('Подключить', 'Connect')} />
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} baseUrl=${llama.baseUrl} status=${llama} />`
       : html`<div class="p-note">${L('Сервер или роутер llama.cpp. Модели и их контекст он сообщает сам.', 'A llama.cpp server or router. It reports its models and their context itself.')}</div>`}
@@ -102,10 +119,10 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const ready = name.trim() !== '' && url.trim() !== '';
-  async function save(removeKey = false) {
+  async function save() {
     if (!ready) return;
     setBusy(true);
-    const r = await call('compatible.save', { ...(provider ? { id: provider.id } : {}), name, baseUrl: url, ...(key.trim() ? { key: key.trim() } : {}), ...(removeKey ? { removeKey } : {}) });
+    const r = await call('compatible.save', { ...(provider ? { id: provider.id } : {}), name, baseUrl: url, ...(key.trim() ? { key: key.trim() } : {}) });
     setBusy(false);
     if (!r.ok) return setError(r.error);
     applyResult(r.value);
@@ -117,21 +134,17 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
     }
     onDone();
   }
-  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') void save(); };
-  return html`<div class="key-form stack">
-      <input class="kf-name" placeholder=${L('Название', 'Name')} aria-label=${L('Название провайдера', 'Provider name')} value=${name} onInput=${(e: Event) => setName((e.target as HTMLInputElement).value)} onKeyDown=${enter} />
-      <input spellcheck=${false} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} aria-label=${L('Адрес API', 'API address')} value=${url} onInput=${(e: Event) => setUrl((e.target as HTMLInputElement).value)} onKeyDown=${enter} />
-      <${KeyInput} label=${L('API-ключ', 'API key')} value=${key} saved=${saved} onInput=${setKey} onEnter=${() => void save()} />
-      <div class="row">
-        <button class="btn sm primary" disabled=${busy || !ready} onClick=${() => void save()}>${busy ? L('Проверяю…', 'Checking…') : provider ? L('Сохранить', 'Save') : L('Добавить', 'Add')}</button>
-        ${provider && html`<button class="btn sm" disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}</button>`}
-        ${provider && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
-      </div>
+  return html`<div class="key-form">
+      <${TextLine} mono=${false} label=${L('Название провайдера', 'Provider name')} placeholder=${L('Название', 'Name')} value=${name} onInput=${setName} onEnter=${() => void save()} />
+      <${TextLine} label=${L('Адрес API', 'API address')} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
+      <${KeyLine} label=${L('API-ключ', 'API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy || !ready}
+        submit=${busy ? L('Проверяю…', 'Checking…') : provider ? L('Сохранить', 'Save') : L('Добавить', 'Add')} />
     </div>
     <${Err} error=${error} />`;
 }
 
 export function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
+  const app = svc('app');
   const [mode, setMode] = useState<'view' | 'edit' | 'models'>('view');
   const [error, setError] = useState<AppError | null>(null);
   const customized = Object.keys(provider.settings.models ?? {}).length;
@@ -149,6 +162,8 @@ export function CompatibleRow({ provider }: { provider: CompatibleProvider }): V
         <button class="btn sm" onClick=${() => setMode('models')}>${L('Настройки моделей', 'Model settings')}${customized > 0 ? ` · ${customized}` : ''}</button>
         <button class="btn sm" onClick=${() => setMode('edit')}>${L('Изменить', 'Edit')}</button>
         <button class="btn sm" onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
+      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<button class="btn sm" onClick=${() => void removeKey(provider.id)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      ${mode === 'edit' && html`<button class="btn sm" onClick=${() => setMode('view')}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${mode === 'edit' && html`<${CompatibleForm} provider=${provider} onDone=${() => setMode('view')} />`}
     ${mode === 'models' && html`<${SettingsEditor} provider=${provider} onDone=${() => setMode('view')} />`}
