@@ -34,6 +34,14 @@ export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: str
   return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
 }
 
+/**
+ * A button label as wide as the longest of `labels`, whichever is shown: a button whose text
+ * changes (Show / Hide) then keeps its width, and so does a grid column it sits in.
+ */
+export function StableLabel({ text, labels }: { text: string; labels: readonly string[] }): VNode {
+  return html`<span class="stable">${labels.map((l) => html`<span class=${l === text ? '' : 'off'} aria-hidden=${l === text ? undefined : 'true'}>${l}</span>`)}</span>`;
+}
+
 export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {
   return html`<div class="set-row">
     <label class="set-l" for=${id}><span>${label}</span>${setting && html`<code class="set-key">${setting}</code>`}${hint && html`<small>${hint}</small>`}</label>

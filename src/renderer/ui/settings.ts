@@ -12,7 +12,7 @@ import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
-import { CompatibleRow, LlamaRow, NewCompatibleRow } from './providers.ts';
+import { CompatibleRow, KeyActions, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 import { Field, NumIn, Seg, Toggle } from './widgets.ts';
@@ -129,16 +129,13 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
-      ${saved && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(true)}>${L('Заменить', 'Replace')}</button><button class="btn sm" disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
+      ${saved && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
       ${saved && editing && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${editing && html`<div class="key-form">
       <input id=${'key-' + p.id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${L('Вставьте API-ключ', 'Paste the API key')}
         aria-label=${L('API-ключ ', 'API key ') + p.name} value=${val} onInput=${(e: Event) => setVal((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void save(); }} />
-      <div class="kf-act">
-        <button class="btn sm" onClick=${() => setShow((v) => !v)}>${show ? L('Скрыть', 'Hide') : L('Показать', 'Show')}</button>
-        <button class="btn sm primary" disabled=${!val.trim() || busy} onClick=${() => void save()}>${L('Сохранить', 'Save')}</button>
-      </div>
+      <${KeyActions} show=${show} onShow=${() => setShow((v) => !v)} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} onSubmit=${() => void save()} />
     </div>`}
     <${InlineError} error=${error} />
     <div class="p-note">${L('Переменная для pi: ', 'Variable for pi: ')}<code>${p.env}</code>${p.savedAt ? ` · ${L('сохранён ', 'saved ')}${new Date(p.savedAt).toLocaleString(locale.value)}` : ''}</div>

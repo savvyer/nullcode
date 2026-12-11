@@ -13,6 +13,7 @@ import { svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import { jsonProblem, jsonTokens, withModel } from '../logic/json.ts';
+import { StableLabel } from './widgets.ts';
 
 function Err({ error }: { error: AppError | null }): VNode | null {
   if (!error) return null;
@@ -35,18 +36,25 @@ function Status({ provider, baseUrl, status }: { provider: string; baseUrl: stri
 }
 
 /**
- * The last line of an added provider's form: its key, with the buttons of a key row (Show, then the
- * primary action) in the grid's button column. Empty keeps the saved key.
+ * The buttons of every provider's key line, in the grid's button column. Their labels keep one
+ * width in every state, so switching Show/Hide or Add/Save never moves the column.
  */
-function KeyLine({ label, value, saved, onInput, onSubmit, submit, disabled }: { label: string; value: string; saved: SecretsStatus['added'][string] | undefined; onInput: (v: string) => void; onSubmit: () => void; submit: string; disabled: boolean }): VNode {
+export function KeyActions({ show, onShow, action, disabled, onSubmit }: { show: boolean; onShow: () => void; action: 'add' | 'save'; disabled: boolean; onSubmit: () => void }): VNode {
+  const showLabels = [L('Показать', 'Show'), L('Скрыть', 'Hide')];
+  const actionLabels = [L('Добавить', 'Add'), L('Сохранить', 'Save')];
+  return html`<div class="kf-act">
+    <button class="btn sm" onClick=${onShow}><${StableLabel} text=${showLabels[show ? 1 : 0]!} labels=${showLabels} /></button>
+    <button class="btn sm primary" disabled=${disabled} onClick=${onSubmit}><${StableLabel} text=${actionLabels[action === 'add' ? 0 : 1]!} labels=${actionLabels} /></button>
+  </div>`;
+}
+
+/** The last line of an added provider's form: its key (empty keeps the saved one) and `KeyActions`. */
+function KeyLine({ label, value, saved, onInput, onSubmit, action, disabled }: { label: string; value: string; saved: SecretsStatus['added'][string] | undefined; onInput: (v: string) => void; onSubmit: () => void; action: 'add' | 'save'; disabled: boolean }): VNode {
   const [show, setShow] = useState(false);
   const placeholder = saved ? L(`API-ключ: оставить ••••${saved.last4}`, `API key: keep ••••${saved.last4}`) : L('API-ключ, если нужен', 'API key, if needed');
   return html`<input type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !disabled) onSubmit(); }} />
-    <div class="kf-act">
-      <button class="btn sm" onClick=${() => setShow(!show)}>${show ? L('Скрыть', 'Hide') : L('Показать', 'Show')}</button>
-      <button class="btn sm primary" disabled=${disabled} onClick=${onSubmit}>${submit}</button>
-    </div>`;
+    <${KeyActions} show=${show} onShow=${() => setShow(!show)} action=${action} disabled=${disabled} onSubmit=${onSubmit} />`;
 }
 
 /** A text line of a form: the field, and an empty cell in the button column. */
@@ -94,14 +102,13 @@ export function LlamaRow(): VNode {
       <b>llama.cpp</b>
       ${llama ? html`<span class=${llama.error ? 'st off' : 'st on'}>${llama.error ? L('нет связи', 'unreachable') : L('подключён', 'connected')}</span>` : html`<span class="st off">${L('не подключён', 'not connected')}</span>`}
       <span class="grow"></span>
-      ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Отключить', 'Disconnect')}</button>`}
+      ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}</button>`}
       ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void removeKey(LLAMA_CPP)}>${L('Удалить ключ', 'Remove the key')}</button>`}
       ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${(!llama || editing) && html`<div class="key-form">
       <${TextLine} label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
-      <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy}
-        submit=${busy ? L('Подключаю…', 'Connecting…') : llama ? L('Сохранить', 'Save') : L('Подключить', 'Connect')} />
+      <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy} action=${llama ? 'save' : 'add'} />
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} baseUrl=${llama.baseUrl} status=${llama} />`
       : html`<div class="p-note">${L('Сервер или роутер llama.cpp. Модели и их контекст он сообщает сам.', 'A llama.cpp server or router. It reports its models and their context itself.')}</div>`}
@@ -137,8 +144,7 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
   return html`<div class="key-form">
       <${TextLine} mono=${false} label=${L('Название провайдера', 'Provider name')} placeholder=${L('Название', 'Name')} value=${name} onInput=${setName} onEnter=${() => void save()} />
       <${TextLine} label=${L('Адрес API', 'API address')} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
-      <${KeyLine} label=${L('API-ключ', 'API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy || !ready}
-        submit=${busy ? L('Проверяю…', 'Checking…') : provider ? L('Сохранить', 'Save') : L('Добавить', 'Add')} />
+      <${KeyLine} label=${L('API-ключ', 'API key')} value=${key} saved=${saved} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy || !ready} action=${provider ? 'save' : 'add'} />
     </div>
     <${Err} error=${error} />`;
 }

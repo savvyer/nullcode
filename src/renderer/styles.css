@@ -327,6 +327,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .prov .key-row > * { grid-column: 1 / -1; }
 .key-form { display: grid; grid-template-columns: subgrid; gap: 6px; }
 .kf-act { display: flex; gap: 6px; justify-content: flex-end; }
+.stable { display: inline-grid; }
+.stable > * { grid-area: 1 / 1; }
+.stable > .off { visibility: hidden; }
 .key-form input { width: 100%; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
 .add-prov { align-self: flex-start; }
 .set-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
