@@ -9,10 +9,10 @@
  *   is not declared: pi then sends no thinking parameters, and the server's own setting
  *   (`--reasoning-effort`, the chat template) decides, while its reasoning still reaches pi.
  * - OpenAI-compatible: `GET <baseUrl>/models`. Fields some servers add are read when present
- *   (context, output limit, reasoning, vision); hand-set `ModelSettings` win over them.
+ *   (context, output limit, reasoning, vision); the user's `CompatibleSettings` win over them.
  * - A provider config never holds a key: runtime-env adds it from the environment.
  */
-import { COMPATIBLE_ID, MAX_TYPED_MODELS, MODEL_EXTRA_FIELDS, MODEL_REF, type CompatibleInput, type LlamaInput, type ModelSettings } from '../../shared/api.ts';
+import { COMPATIBLE_ID, MODEL_FIELDS, MODEL_REF, type CompatibleInput, type CompatibleSettings, type LlamaInput } from '../../shared/api.ts';
 import { AppFailure } from '../../shared/errors.ts';
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -43,7 +43,6 @@ export interface AddedProviderConfig {
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 const MAX_TOKENS_LIMIT = 100_000_000;
-const MAX_EXTRA_BYTES = 64 * 1024;
 const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const LLAMA_COMPAT = { supportsStore: false, supportsReasoningEffort: false, supportsUsageInStreaming: true, supportsStrictMode: false, maxTokensField: 'max_tokens' };
 
@@ -76,52 +75,70 @@ export function cleanLlama(input: LlamaInput): LlamaInput {
   return { baseUrl: normalizeUrl(input.baseUrl, true) };
 }
 
-function jsonObject(value: unknown, name: string): Record<string, unknown> {
-  if (!isRecord(value) || Array.isArray(value)) bad(`${name} must be a JSON object`);
-  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_EXTRA_BYTES) bad(`${name} is larger than 64 KB`);
-  return value as Record<string, unknown>;
-}
-
-function cleanSettings(id: string, s: ModelSettings): ModelSettings {
-  const out: ModelSettings = {};
-  for (const key of ['contextWindow', 'maxTokens'] as const) {
-    if (s[key] === undefined) continue;
-    const n = s[key];
-    if (!Number.isSafeInteger(n) || n < 1 || n > MAX_TOKENS_LIMIT) bad(`${id}: ${key} must be a whole number of tokens`);
-    out[key] = n;
-  }
-  if (s.reasoning !== undefined) out.reasoning = s.reasoning === true;
-  if (s.image !== undefined) out.image = s.image === true;
-  if (s.levels !== undefined) {
-    if (!s.levels.every((l) => isThinkingLevel(l))) bad(`${id}: unknown effort level`);
-    out.levels = THINKING_LEVELS.filter((l) => s.levels!.includes(l));
-  }
-  if (s.extra !== undefined) {
-    const extra = jsonObject(s.extra, `${id}: the extra settings`);
-    for (const [key, value] of Object.entries(extra)) {
-      if (!(MODEL_EXTRA_FIELDS as readonly string[]).includes(key)) bad(`${id}: "${key}" cannot be set here (allowed: ${MODEL_EXTRA_FIELDS.join(', ')})`);
-      jsonObject(value, `${id}: ${key}`);
-    }
-    if (Object.keys(extra).length > 0) out.extra = extra;
-  }
-  return out;
-}
-
-/** Checks and cleans what the user entered (the bridge checked only types and lengths). */
 export function cleanCompatible(input: CompatibleInput): CompatibleInput {
   const name = input.name.trim();
   if (!name) bad('the name is empty');
-  const models = [...new Set(input.models.map((m) => m.trim()).filter(Boolean))];
-  const badId = models.find((m) => !validModelId(m));
-  if (badId) bad(`"${badId}" is not a model id pi accepts`);
-  if (models.length > MAX_TYPED_MODELS) bad(`at most ${MAX_TYPED_MODELS} models`);
-  const settings: Record<string, ModelSettings> = {};
-  for (const [id, s] of Object.entries(input.settings)) {
-    if (!validModelId(id)) bad(`"${id}" is not a model id pi accepts`);
-    const cleaned = cleanSettings(id, s);
-    if (Object.keys(cleaned).length > 0) settings[id] = cleaned;
+  return { name, baseUrl: normalizeUrl(input.baseUrl, false) };
+}
+
+const MAX_SETTINGS_BYTES = 256 * 1024;
+const MAX_SETTINGS_MODELS = 512;
+
+/** Path of a value for messages: `models["x"].maxTokens`. */
+const at = (...keys: string[]): string => keys.map((k, i) => (i === 0 ? k : /^[A-Za-z_]\w*$/.test(k) ? `.${k}` : `[${JSON.stringify(k)}]`)).join('');
+
+function object(value: unknown, where: string): Record<string, unknown> {
+  if (!isRecord(value) || Array.isArray(value)) bad(`${where} must be an object {…}`);
+  return value as Record<string, unknown>;
+}
+
+const CHECKS: Record<(typeof MODEL_FIELDS)[number], (v: unknown, where: string) => void> = {
+  name: (v, w) => { if (typeof v !== 'string' || !v.trim()) bad(`${w} must be a non-empty string`); },
+  contextWindow: (v, w) => { if (!positive(v) || (v as number) > MAX_TOKENS_LIMIT) bad(`${w} must be a whole number of tokens`); },
+  maxTokens: (v, w) => { if (!positive(v) || (v as number) > MAX_TOKENS_LIMIT) bad(`${w} must be a whole number of tokens`); },
+  reasoning: (v, w) => { if (typeof v !== 'boolean') bad(`${w} must be true or false`); },
+  thinkingLevelMap: (v, w) => {
+    for (const [level, value] of Object.entries(object(v, w))) {
+      if (!isThinkingLevel(level)) bad(`${at(w, level)}: unknown level (${THINKING_LEVELS.join(', ')})`);
+      if (value !== null && typeof value !== 'string') bad(`${at(w, level)} must be a string sent to the server, or null to hide the level`);
+    }
+  },
+  input: (v, w) => { if (!Array.isArray(v) || !v.includes('text') || !v.every((x) => x === 'text' || x === 'image')) bad(`${w} must be ["text"] or ["text", "image"]`); },
+  compat: (v, w) => { object(v, w); },
+  samplingParams: (v, w) => { object(v, w); },
+  inputLimits: (v, w) => { object(v, w); },
+  promptCache: (v, w) => { object(v, w); },
+  cost: (v, w) => {
+    for (const [k, x] of Object.entries(object(v, w))) if (k !== 'tiers' && (typeof x !== 'number' || x < 0)) bad(`${at(w, k)} must be a price in USD per million tokens`);
+  },
+};
+
+/**
+ * Checks what the user wrote against the fields of pi's model config nullcode passes on; pi would
+ * reject or misread anything else.
+ */
+export function cleanSettings(raw: unknown): CompatibleSettings {
+  const root = object(raw, 'the settings');
+  if (new TextEncoder().encode(JSON.stringify(root)).length > MAX_SETTINGS_BYTES) bad('the settings are larger than 256 KB');
+  for (const key of Object.keys(root)) if (key !== 'compat' && key !== 'models') bad(`"${key}" is not a setting (use "compat" and "models")`);
+  const out: CompatibleSettings = {};
+  if (root['compat'] !== undefined) out.compat = object(root['compat'], 'compat');
+  if (root['models'] !== undefined) {
+    const models = object(root['models'], 'models');
+    if (Object.keys(models).length > MAX_SETTINGS_MODELS) bad(`at most ${MAX_SETTINGS_MODELS} models`);
+    out.models = {};
+    for (const [id, value] of Object.entries(models)) {
+      if (!validModelId(id)) bad(`${at('models', id)}: not a model id pi accepts`);
+      const fields = object(value, at('models', id));
+      for (const [key, v] of Object.entries(fields)) {
+        const check = CHECKS[key as (typeof MODEL_FIELDS)[number]];
+        if (!check) bad(`${at('models', id, key)}: not a model field (${MODEL_FIELDS.join(', ')})`);
+        check(v, at('models', id, key));
+      }
+      out.models[id] = fields;
+    }
   }
-  return { name, baseUrl: normalizeUrl(input.baseUrl, false), models, settings, compat: jsonObject(input.compat, 'compat') };
+  return out;
 }
 
 export const isCompatibleId = (id: string): boolean => COMPATIBLE_ID.test(id);
@@ -203,32 +220,31 @@ function levelMap(levels: readonly ThinkingLevel[]): Record<ThinkingLevel, strin
   return Object.fromEntries(THINKING_LEVELS.map((l) => [l, levels.includes(l) ? l : null])) as Record<ThinkingLevel, string | null>;
 }
 
-/** The listed models, then the typed ones the list lacks; hand-set values over listed ones. */
-export function compatibleConfig(input: CompatibleInput, listed: readonly ListedModel[]): AddedProviderConfig {
-  const all = [...listed, ...input.models.filter((id) => !listed.some((m) => m.id === id)).map((id): ListedModel => ({ id }))];
+/** The listed models, then the ones only the settings name; the settings' fields over listed values. */
+export function compatibleConfig(p: CompatibleInput & { settings: CompatibleSettings }, listed: readonly ListedModel[]): AddedProviderConfig {
+  const own = p.settings.models ?? {};
+  const all = [...listed, ...Object.keys(own).filter((id) => !listed.some((m) => m.id === id)).map((id): ListedModel => ({ id }))];
   const models = all.map((m): AddedModel => {
-    const s = input.settings[m.id] ?? {};
-    const contextWindow = s.contextWindow ?? m.contextWindow ?? DEFAULT_CONTEXT;
-    const reasoning = s.reasoning ?? m.reasoning ?? false;
-    const levels = s.levels ?? m.levels;
-    const { compat, ...extra } = s.extra ?? {};
+    const { compat, ...fields } = own[m.id] ?? {};
+    const contextWindow = typeof fields['contextWindow'] === 'number' ? fields['contextWindow'] : m.contextWindow ?? DEFAULT_CONTEXT;
     const model: AddedModel = {
       id: m.id,
       name: m.id,
       api: 'openai-completions',
-      baseUrl: input.baseUrl,
-      reasoning,
-      input: (s.image ?? m.image) ? ['text', 'image'] : ['text'],
+      baseUrl: p.baseUrl,
+      reasoning: m.reasoning ?? false,
+      input: m.image ? ['text', 'image'] : ['text'],
       contextWindow,
-      maxTokens: s.maxTokens ?? m.maxTokens ?? Math.min(DEFAULT_MAX_TOKENS, contextWindow),
+      maxTokens: m.maxTokens ?? Math.min(DEFAULT_MAX_TOKENS, contextWindow),
       cost: { ...FREE },
     };
-    if (reasoning && levels) model.thinkingLevelMap = levelMap(levels);
-    const merged = { ...input.compat, ...(isRecord(compat) ? compat : {}) };
+    if (m.reasoning && m.levels) model.thinkingLevelMap = levelMap(m.levels);
+    const merged = { ...p.settings.compat, ...(isRecord(compat) ? compat : {}) };
     if (Object.keys(merged).length > 0) model.compat = merged;
-    return { ...model, ...extra };
+    // pi needs every rate: the ones the user left out stay 0.
+    return { ...model, ...fields, ...(isRecord(fields['cost']) ? { cost: { ...FREE, ...fields['cost'] } } : {}) };
   });
-  return { name: input.name, baseUrl: input.baseUrl, api: 'openai-completions', models };
+  return { name: p.name, baseUrl: p.baseUrl, api: 'openai-completions', models };
 }
 
 /** Picker entries of a provider's models. Their price is unknown (pi gets 0), so none is marked free. */

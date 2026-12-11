@@ -46,6 +46,7 @@ export const CALL_NAMES = [
   'llama.save',
   'llama.remove',
   'compatible.save',
+  'compatible.settings',
   'compatible.remove',
   'secrets.status',
   'secrets.set',

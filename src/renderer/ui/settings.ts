@@ -12,7 +12,7 @@ import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
-import { CompatibleList, LlamaCard } from './providers.ts';
+import { CompatibleRow, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 import { Field, NumIn, Seg, Toggle } from './widgets.ts';
@@ -158,9 +158,10 @@ export function KeysSettings(): VNode {
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
       ${providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
-    </section>
-    <section class="set-sec"><h4 class="set-h">${L('Локальные модели', 'Local models')}</h4><${LlamaCard} /></section>
-    <${CompatibleList} />`;
+      <${LlamaRow} />
+      ${(app.catalog.value?.compatible ?? []).map((p) => html`<${CompatibleRow} key=${p.id} provider=${p} />`)}
+      <${NewCompatibleRow} />
+    </section>`;
 }
 
 type AgentState = { values: AgentSettings; defaults: AgentSettings };

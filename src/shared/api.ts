@@ -72,8 +72,8 @@ export function providerName(id: string): string {
  * them with pi from `ADDED_PROVIDERS_FILE`, which the catalog writes (src/main/catalog/added.ts).
  * A key is optional for both kinds.
  * - llama.cpp: one server or router; its model list says everything pi needs.
- * - OpenAI-compatible: as many as the user likes (local servers, niche providers); its model list
- *   often names only ids, so every model's settings can be set by hand.
+ * - OpenAI-compatible: as many as the user likes (local servers, niche providers). Its model list
+ *   often names only ids, so pi's model fields can be set by hand (`CompatibleSettings`).
  */
 export const LLAMA_CPP = 'llama-cpp';
 /** pi's default llama.cpp router address (`DEFAULT_LLAMA_SERVER_URL`, extensions/llama/provider.js). */
@@ -81,7 +81,6 @@ export const LLAMA_CPP_DEFAULT_URL = 'http://127.0.0.1:9931';
 /** Ids of OpenAI-compatible providers: never one of pi's or `PROVIDERS`, and they fit `MODEL_REF`. */
 export const COMPATIBLE_ID = /^custom-[0-9a-f]{8}$/;
 export const MAX_COMPATIBLE_PROVIDERS = 64;
-export const MAX_TYPED_MODELS = 64;
 /** In pi's agent dir. */
 export const ADDED_PROVIDERS_FILE = 'nullcode-providers.json';
 
@@ -95,25 +94,21 @@ export function addedKeyEnv(id: string): string {
 }
 
 /**
- * Hand-set values of one model of an OpenAI-compatible provider; unset ones come from the server's
- * list or pi's defaults.
+ * Fields of pi's model config (`ProviderChatModelConfig`, models.json docs) a user may set for a
+ * model of an OpenAI-compatible provider; the rest (id, api, address, headers) is nullcode's.
  */
-export interface ModelSettings {
-  contextWindow?: number;
-  maxTokens?: number;
-  reasoning?: boolean;
-  /** Effort levels offered when `reasoning`; unset: pi's default set. */
-  levels?: ThinkingLevel[];
-  image?: boolean;
-  /**
-   * More fields of pi's model config (`MODEL_EXTRA_FIELDS`: compat, samplingParams, ...), as in
-   * pi's models.json docs.
-   */
-  extra?: Record<string, unknown>;
-}
+export const MODEL_FIELDS = ['name', 'contextWindow', 'maxTokens', 'reasoning', 'thinkingLevelMap', 'input', 'compat', 'samplingParams', 'inputLimits', 'promptCache', 'cost'] as const;
 
-/** Fields `ModelSettings.extra` may hold (pi's `ProviderChatModelConfig`); each must be a JSON object. */
-export const MODEL_EXTRA_FIELDS = ['compat', 'samplingParams', 'thinkingLevelMap', 'inputLimits', 'promptCache', 'cost'] as const;
+/**
+ * What the user writes for an OpenAI-compatible provider, in pi's terms. A field set here wins over
+ * what the server lists; a model the server does not list is added.
+ */
+export interface CompatibleSettings {
+  /** pi's `compat` for every model; a model's own `compat` wins per field. */
+  compat?: Record<string, unknown>;
+  /** By model id: `MODEL_FIELDS` values. */
+  models?: Record<string, Record<string, unknown>>;
+}
 
 export interface LlamaInput {
   baseUrl: string;
@@ -123,12 +118,6 @@ export interface CompatibleInput {
   name: string;
   /** The API root, usually ending in `/v1`. */
   baseUrl: string;
-  /** Model ids typed by hand: offered besides the ones the server lists (servers without a list). */
-  models: string[];
-  /** By model id. */
-  settings: Record<string, ModelSettings>;
-  /** pi's `compat` (models.json docs) for every model; a model's own `extra.compat` wins per field. */
-  compat: Record<string, unknown>;
 }
 
 /** Result of the last model list fetch. */
@@ -138,7 +127,7 @@ export interface FetchStatus {
 }
 
 export type LlamaProvider = LlamaInput & FetchStatus;
-export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string };
+export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string; settings: CompatibleSettings };
 
 /**
  * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
@@ -455,8 +444,10 @@ export interface CallMap {
   'llama.save': { arg: LlamaInput & { key?: string; removeKey?: boolean }; result: { catalog: CatalogState; secrets: SecretsStatus } };
   /** Disconnects llama.cpp and drops its key. */
   'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
-  /** Adds an OpenAI-compatible provider (no `id`) or changes one, then fetches its model list. */
+  /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
   'compatible.save': { arg: CompatibleInput & { id?: string; key?: string; removeKey?: boolean }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
+  /** Replaces a provider's hand-set model settings (checked like pi's model config). */
+  'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
   'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };

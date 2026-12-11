@@ -16,6 +16,7 @@ import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextToke
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { modelGroups } from '../src/renderer/logic/models.ts';
+import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
 import { markRead, markUnread, pruneUnread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
@@ -404,4 +405,23 @@ test('unread: marking, reading and pruning return the same set when nothing chan
   const ab = markUnread(a, 'b');
   assert.equal(pruneUnread(ab, new Set(['a', 'b', 'c'])), ab);
   assert.deepEqual([...pruneUnread(ab, new Set(['b']))], ['b']);
+});
+
+test('settings JSON: tokens join back into the text, problems have a line and column, models are added', () => {
+  const text = '{\n  "models": { "m": { "maxTokens": 8192, "reasoning": true, "x": null } },\n  oops\n}';
+  const tokens = jsonTokens(text);
+  assert.equal(tokens.map((t) => t.text).join(''), text);
+  assert.deepEqual(tokens.filter((t) => t.kind === 'key').map((t) => t.text), ['"models"', '"m"', '"maxTokens"', '"reasoning"', '"x"']);
+  assert.deepEqual(tokens.filter((t) => t.kind === 'number' || t.kind === 'literal').map((t) => t.text), ['8192', 'true', 'null']);
+  assert.deepEqual(tokens.filter((t) => t.kind === 'other').map((t) => t.text), ['oops']);
+  assert.equal(jsonTokens('"open').map((t) => t.text).join(''), '"open', 'an unfinished string');
+  const problem = jsonProblem(text);
+  assert.equal(problem?.line, 3);
+  assert.doesNotMatch(problem?.message ?? '', /position|line \d/, 'the place is given once, as line and column');
+  assert.equal(jsonProblem('{"a": 1}'), null);
+  assert.equal(jsonProblem('{"a": 1,}')?.line, 1);
+  assert.equal(withModel('', 'qwen:7b'), '{\n  "models": {\n    "qwen:7b": {}\n  }\n}');
+  assert.deepEqual(JSON.parse(withModel('{"compat": {}, "models": {"a": {"maxTokens": 1}}}', 'a')!), { compat: {}, models: { a: { maxTokens: 1 } } }, 'an existing model is kept');
+  assert.equal(withModel('{', 'a'), null);
+  assert.equal(withModel('[]', 'a'), null);
 });

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
-import { cleanCompatible, cleanLlama, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
+import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -66,46 +66,52 @@ test('OpenAI-compatible list: reads the fields some servers add', () => {
   assert.throws(() => parseCompatibleList({ models: [] }), /no data array/);
 });
 
-test('OpenAI-compatible config: hand-set values win, typed models are added, compat merges per field', () => {
-  const input = cleanCompatible({
-    name: ' Venice ',
-    baseUrl: 'https://api.venice.ai/api/v1/',
-    models: ['extra-model', ' extra-model '],
-    settings: {
-      'gemini-4-carbon': { maxTokens: 8192, levels: ['high', 'low'] },
-      'extra-model': { reasoning: true, extra: { compat: { thinkingFormat: 'qwen' }, samplingParams: { top_k: 20 } } },
-    },
+test('OpenAI-compatible config: the settings win over the list, unlisted models are added, compat merges per field', () => {
+  const input = cleanCompatible({ name: ' Venice ', baseUrl: 'https://api.venice.ai/api/v1/' });
+  assert.deepEqual(input, { name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1' });
+  const settings = cleanSettings({
     compat: { maxTokensField: 'max_tokens', thinkingFormat: 'openai' },
+    models: {
+      'gemini-4-carbon': { maxTokens: 8192, cost: { input: 5 } },
+      'extra-model': { reasoning: true, thinkingLevelMap: { off: 'none', high: 'high', max: null }, compat: { thinkingFormat: 'qwen' }, samplingParams: { top_k: 20 } },
+    },
   });
-  assert.equal(input.name, 'Venice');
-  assert.equal(input.baseUrl, 'https://api.venice.ai/api/v1');
-  assert.deepEqual(input.models, ['extra-model']);
-  const config = compatibleConfig(input, [{ id: 'gemini-4-carbon', contextWindow: 1000000, maxTokens: 65536, reasoning: true, levels: ['low', 'medium', 'high'] }]);
+  const config = compatibleConfig({ ...input, settings }, [{ id: 'gemini-4-carbon', contextWindow: 1000000, maxTokens: 65536, reasoning: true, levels: ['low', 'medium', 'high'] }]);
   const [gemini, extra] = config.models;
   assert.equal(gemini?.maxTokens, 8192);
   assert.equal(gemini?.contextWindow, 1000000);
-  assert.deepEqual(gemini?.thinkingLevelMap, { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: null });
+  assert.deepEqual(gemini?.thinkingLevelMap, { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null }, 'the listed levels');
   assert.deepEqual(gemini?.compat, { maxTokensField: 'max_tokens', thinkingFormat: 'openai' });
+  assert.deepEqual(gemini?.cost, { input: 5, output: 0, cacheRead: 0, cacheWrite: 0 }, 'pi needs every rate');
+  assert.equal(extra?.id, 'extra-model');
   assert.equal(extra?.reasoning, true);
-  assert.equal(extra?.thinkingLevelMap, undefined, 'no levels set: pi\'s defaults');
+  assert.deepEqual(extra?.thinkingLevelMap, { off: 'none', high: 'high', max: null });
   assert.equal(extra?.maxTokens, 16_384);
+  assert.equal(extra?.contextWindow, 128_000);
   assert.deepEqual(extra?.compat, { maxTokensField: 'max_tokens', thinkingFormat: 'qwen' });
   assert.deepEqual(extra?.['samplingParams'], { top_k: 20 });
 });
 
-test('what the user enters is checked: addresses, model ids, extra fields', () => {
-  const base = { name: 'x', baseUrl: 'http://localhost:11434/v1', models: [], settings: {}, compat: {} };
+test('what the user enters is checked: addresses and settings, with the place of the mistake', () => {
+  const base = { name: 'x', baseUrl: 'http://localhost:11434/v1' };
   assert.throws(() => cleanCompatible({ ...base, baseUrl: 'http://user:pass@host/v1' }), /no user, password/);
   assert.throws(() => cleanCompatible({ ...base, baseUrl: 'http://host/v1?key=1' }), /no user, password, query/);
   assert.throws(() => cleanCompatible({ ...base, baseUrl: 'file:///etc' }), /http/);
   assert.throws(() => cleanCompatible({ ...base, baseUrl: 'localhost:8080' }), /http/);
   assert.throws(() => cleanCompatible({ ...base, name: '  ' }), /name/);
-  assert.throws(() => cleanCompatible({ ...base, models: ['a b'] }), /model id/);
-  assert.throws(() => cleanCompatible({ ...base, settings: { m: { extra: { headers: { authorization: 'x' } } } } }), /"headers" cannot be set/);
-  assert.throws(() => cleanCompatible({ ...base, settings: { m: { extra: { compat: 'qwen' } } } }), /JSON object/);
-  assert.throws(() => cleanCompatible({ ...base, settings: { m: { maxTokens: 0 } } }), /whole number/);
-  assert.deepEqual(cleanCompatible({ ...base, settings: { m: {} } }).settings, {}, 'empty settings are dropped');
   assert.equal(cleanLlama({ baseUrl: 'http://127.0.0.1:9931' }).baseUrl, 'http://127.0.0.1:9931');
+
+  assert.throws(() => cleanSettings([]), /must be an object/);
+  assert.throws(() => cleanSettings({ model: {} }), /"model" is not a setting/);
+  assert.throws(() => cleanSettings({ models: { 'a b': {} } }), /models\["a b"\]: not a model id/);
+  assert.throws(() => cleanSettings({ models: { m: { headers: { authorization: 'x' } } } }), /models\.m\.headers: not a model field/);
+  assert.throws(() => cleanSettings({ models: { m: { baseUrl: 'http://x' } } }), /not a model field/);
+  assert.throws(() => cleanSettings({ models: { 'qwen:7b': { maxTokens: 0 } } }), /models\["qwen:7b"\]\.maxTokens must be a whole number/);
+  assert.throws(() => cleanSettings({ models: { m: { reasoning: 'yes' } } }), /true or false/);
+  assert.throws(() => cleanSettings({ models: { m: { thinkingLevelMap: { turbo: 'x' } } } }), /unknown level/);
+  assert.throws(() => cleanSettings({ models: { m: { input: ['image'] } } }), /\["text"\]/);
+  assert.throws(() => cleanSettings({ compat: 'qwen' }), /compat must be an object/);
+  assert.deepEqual(cleanSettings({}), {});
 });
 
 function fakeCrypto(): SecretCrypto {
@@ -157,16 +163,19 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.contextWindow, 65536);
   assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.free, false, 'an unknown price is not free');
 
-  const prepared = catalog.prepareCompatible({ name: 'Mine', baseUrl: 'http://127.0.0.1:8000/v1', models: ['typed-one'], settings: { 'served-model': { reasoning: true } }, compat: {} });
+  const prepared = catalog.prepareCompatible({ name: 'Mine', baseUrl: 'http://127.0.0.1:8000/v1' });
   assert.match(prepared.id, /^custom-[0-9a-f]{8}$/);
   assert.throws(() => catalog.prepareCompatible(prepared.input, 'custom-ffffffff'), /unknown provider/);
   // A fixed id instead of the random one, for the key lookup.
   await catalog.saveCompatible(ID, prepared.input);
   assert.equal(catalog.prepareCompatible(prepared.input, ID).id, ID);
+  await catalog.setCompatibleSettings(ID, { models: { 'served-model': { reasoning: true }, 'typed-one': {} } });
+  await assert.rejects(catalog.setCompatibleSettings(ID, { models: { m: { apiKey: 'x' } } }), /not a model field/);
   assert.deepEqual(calls.at(-1), { url: 'http://127.0.0.1:8000/v1/models', auth: 'Bearer sk-added-1' });
   assert.equal(catalog.find(`${ID}/served-model`)?.reasoning, true);
+  assert.equal(catalog.find(`${ID}/served-model`)?.contextWindow, 32768, 'the listed context stays');
   assert.equal(catalog.find(`${ID}/typed-one`)?.contextWindow, 128_000);
-  assert.deepEqual(changes, ['changed', 'changed']);
+  assert.deepEqual(changes, ['changed', 'changed', 'changed']);
 
   const written = JSON.parse(await readFile(path.join(dir, 'pi', ADDED_PROVIDERS_FILE), 'utf8'));
   assert.deepEqual(Object.keys(written), [LLAMA_CPP, ID]);
@@ -177,8 +186,9 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
 
   await catalog.saveCompatible(ID, { ...prepared.input, baseUrl: 'http://down.test/v1' });
   assert.equal(catalog.state.compatible[0]?.error?.code, 'network');
-  assert.ok(catalog.find(`${ID}/typed-one`), 'typed models stay without a list');
-  assert.equal(catalog.find(`${ID}/served-model`), undefined, 'a new address drops the old list');
+  assert.ok(catalog.find(`${ID}/typed-one`), 'models named in the settings stay without a list');
+  assert.equal(catalog.find(`${ID}/served-model`)?.contextWindow, 128_000, 'a new address drops the old list');
+  assert.equal(catalog.state.compatible[0]?.settings.models?.['served-model']?.['reasoning'], true, 'and keeps the settings');
 
   const restarted = new ModelCatalog(options);
   assert.equal(await restarted.init(), false, 'the same files');
@@ -195,8 +205,9 @@ test('pi answers with an added provider, with its key or without one', async () 
   let key: string | null = null;
   server = await startFakeOpenAI((_req, out) => out.text('done'));
   harness = await startHarness({ root: path.join(tmp, 'pi'), modelsJson: fakeModelsJson(server.url), apiKey: () => null, moreKeys: () => (key ? { [addedKeyEnv(ID)]: key } : {}) });
-  const input = cleanCompatible({ name: 'Local', baseUrl: server.url, models: ['local-model'], settings: {}, compat: { supportsStore: false, maxTokensField: 'max_tokens' } });
-  await writeFile(path.join(harness.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: compatibleConfig(input, []) }));
+  const input = cleanCompatible({ name: 'Local', baseUrl: server.url });
+  const settings = cleanSettings({ compat: { supportsStore: false, maxTokensField: 'max_tokens' }, models: { 'local-model': {} } });
+  await writeFile(path.join(harness.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: compatibleConfig({ ...input, settings }, []) }));
   await harness.settings.update({ defaultModel: `${ID}/local-model`, defaultEffort: 'off' });
   const project = path.join(tmp, 'project');
   await mkdir(project);

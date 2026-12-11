@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, EXTERNAL_URLS, isAddedProvider, LLAMA_CPP, MAX_TYPED_MODELS, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, EXTERNAL_URLS, isAddedProvider, LLAMA_CPP, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import type { CheckpointService } from './checkpoints.ts';
@@ -21,7 +21,7 @@ import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
 import type { ModelCatalog } from './catalog/catalog.ts';
-import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, recordOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
+import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 export interface ApiDeps {
   sessions: SessionService;
@@ -29,7 +29,7 @@ export interface ApiDeps {
   worktrees: WorktreeStore;
   settings: AppSettingsStore;
   secrets: SecretStore;
-  catalog: Pick<ModelCatalog, 'state' | 'refresh' | 'has' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'removeCompatible'>;
+  catalog: Pick<ModelCatalog, 'state' | 'refresh' | 'has' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
   subagents: SubagentService;
@@ -91,16 +91,7 @@ const attachment = variant('kind', {
 
 const baseUrl = str({ min: 1, max: 2048, trim: true });
 const providerKey = { key: optional(str({ min: 1, max: 512, trim: true })), removeKey: optional(bool) };
-const modelIdText = str({ min: 1, max: 200, trim: true });
-const tokens = int(1, 100_000_000);
-const modelSettings = obj({ contextWindow: optional(tokens), maxTokens: optional(tokens), reasoning: optional(bool), levels: optional(arrayOf(thinkingLevel, 7)), image: optional(bool), extra: optional(jsonObject(64 * 1024)) });
-const compatibleInput = {
-  name: str({ min: 1, max: 64, trim: true }),
-  baseUrl,
-  models: arrayOf(modelIdText, MAX_TYPED_MODELS),
-  settings: recordOf(modelIdText, modelSettings, 512),
-  compat: jsonObject(64 * 1024),
-};
+const compatibleId = str({ max: 16 });
 
 const tabId = str({ max: 16, pattern: /^tab\d{1,9}$/ });
 const coord = int(-100_000, 100_000);
@@ -219,12 +210,14 @@ export function createHandlers(d: ApiDeps): Handlers {
       await forgetProvider(LLAMA_CPP);
       return { catalog: await d.catalog.removeLlama(), secrets: await d.secrets.status() };
     }),
-    'compatible.save': on(obj({ id: optional(str({ max: 16 })), ...compatibleInput, ...providerKey }), async ({ id, key, removeKey, ...rest }) => {
+    'compatible.save': on(obj({ id: optional(compatibleId), name: str({ min: 1, max: 64, trim: true }), baseUrl, ...providerKey }), async ({ id, key, removeKey, ...rest }) => {
       const prepared = d.catalog.prepareCompatible(rest, id);
       await changeKey(prepared.id, { key, removeKey });
       return { id: prepared.id, catalog: await d.catalog.saveCompatible(prepared.id, prepared.input), secrets: await d.secrets.status() };
     }),
-    'compatible.remove': on(obj({ id: str({ max: 16 }) }), async ({ id }) => {
+    // The settings' content is checked by the catalog (src/main/catalog/added.ts `cleanSettings`).
+    'compatible.settings': on(obj({ id: compatibleId, settings: jsonObject(256 * 1024) }), (a) => d.catalog.setCompatibleSettings(a.id, a.settings)),
+    'compatible.remove': on(obj({ id: compatibleId }), async ({ id }) => {
       if (!d.catalog.has(id)) throw new AppFailure('not-found', `unknown provider ${id}`);
       await forgetProvider(id);
       return { catalog: await d.catalog.removeCompatible(id), secrets: await d.secrets.status() };

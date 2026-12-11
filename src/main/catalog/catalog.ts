@@ -14,12 +14,12 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleProvider, type FetchStatus, type LlamaInput, type LlamaProvider, type ModelInfo } from '../../shared/api.ts';
+import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleProvider, type CompatibleSettings, type FetchStatus, type LlamaInput, type LlamaProvider, type ModelInfo } from '../../shared/api.ts';
 import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
-import { addedModelInfos, cleanCompatible, cleanLlama, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type AddedProviderConfig, type ListedModel } from './added.ts';
+import { addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type AddedProviderConfig, type ListedModel } from './added.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
@@ -50,7 +50,7 @@ export interface CatalogOptions {
 }
 
 interface StoredLlama extends LlamaInput, FetchStatus { listed: ListedModel[] }
-interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; listed: ListedModel[] }
+interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; settings: CompatibleSettings; listed: ListedModel[] }
 interface AddedFile { version: 1; llama: StoredLlama | null; compatible: StoredCompatible[] }
 
 const status = ({ fetchedAt, error }: FetchStatus): FetchStatus => ({ fetchedAt, error });
@@ -197,9 +197,17 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   /** Stores a provider `prepareCompatible` checked and fetches its list. */
   async saveCompatible(id: string, input: CompatibleInput): Promise<CatalogState> {
     const old = this.#compatible.find((p) => p.id === id);
-    const stored: StoredCompatible = { id, ...input, listed: old?.baseUrl === input.baseUrl ? old.listed : [], fetchedAt: null, error: null };
+    const stored: StoredCompatible = { id, ...input, settings: old?.settings ?? {}, listed: old?.baseUrl === input.baseUrl ? old.listed : [], fetchedAt: null, error: null };
     this.#compatible = old ? this.#compatible.map((p) => (p === old ? stored : p)) : [...this.#compatible, stored];
     await this.#fetchList(stored);
+    return this.#commit();
+  }
+
+  /** Replaces a provider's model settings (no fetch: the list stays). */
+  async setCompatibleSettings(id: string, raw: unknown): Promise<CatalogState> {
+    const stored = this.#compatible.find((p) => p.id === id);
+    if (!stored) throw new AppFailure('not-found', `unknown provider ${id}`);
+    stored.settings = cleanSettings(raw);
     return this.#commit();
   }
 
@@ -282,7 +290,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     for (const v of Array.isArray(raw['compatible']) ? raw['compatible'] : []) {
       if (!isRecord(v) || typeof v['id'] !== 'string' || !COMPATIBLE_ID.test(v['id'])) continue;
       try {
-        this.#compatible.push({ id: v['id'], ...cleanCompatible(v as unknown as CompatibleInput), ...fetch(v) });
+        this.#compatible.push({ id: v['id'], ...cleanCompatible(v as unknown as CompatibleInput), settings: cleanSettings(v['settings'] ?? {}), ...fetch(v) });
       } catch (error) {
         console.error(`nullcode: dropping the stored provider ${v['id']}: ${errorMessage(error)}`);
       }

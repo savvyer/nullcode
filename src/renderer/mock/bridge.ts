@@ -20,7 +20,7 @@ import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/f
 import type { NullcodeBridge } from '../../shared/ipc.ts';
 import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
-import { addedModelInfos, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
+import { addedModelInfos, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
 import { parentOf } from '../logic/completer.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
 import recorded from './recorded-session.json';
@@ -90,7 +90,7 @@ let catalog: CatalogState = {
     ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
     : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null }),
   llama: params.has('nokey') ? null : { baseUrl: 'http://192.168.1.20:9931', fetchedAt: iso(2), error: null },
-  compatible: params.has('nokey') ? [] : [{ id: 'custom-0a1b2c3d', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', models: [], settings: { 'llama-4-maverick': { contextWindow: 256000 } }, compat: {}, fetchedAt: iso(2), error: null }],
+  compatible: params.has('nokey') ? [] : [{ id: 'custom-0a1b2c3d', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', settings: { models: { 'llama-4-maverick': { contextWindow: 256000 } } }, fetchedAt: iso(2), error: null }],
 };
 /** The catalog with the added providers' models rebuilt, as main's `ModelCatalog` does. */
 function withAdded(next: Omit<CatalogState, 'models'>): CatalogState {
@@ -546,10 +546,21 @@ const handlers: { [K in CallName]: Handler<K> } = {
     // The mock server answers only an address with "fail" in it with an error.
     const failed = input.baseUrl.includes('fail');
     if (!failed) listed.set(pid, COMPATIBLE_LIST);
-    const entry = { id: pid, ...input, baseUrl: input.baseUrl.replace(/\/+$/, ''), fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
+    const settings = catalog.compatible.find((p) => p.id === id)?.settings ?? {};
+    const entry = { id: pid, ...input, settings, baseUrl: input.baseUrl.replace(/\/+$/, ''), fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
     catalog = withAdded({ ...catalog, compatible: id ? catalog.compatible.map((p) => (p.id === id ? entry : p)) : [...catalog.compatible, entry] });
     emit('catalog.updated', catalog);
     return ok({ id: pid, catalog, secrets: secretsStatus() });
+  },
+  'compatible.settings': ({ id, settings }) => {
+    let clean;
+    try {
+      clean = cleanSettings(settings);
+    } catch (error) {
+      return fail('invalid-argument', (error as Error).message);
+    }
+    catalog = withAdded({ ...catalog, compatible: catalog.compatible.map((p) => (p.id === id ? { ...p, settings: clean } : p)) });
+    return ok(catalog);
   },
   'compatible.remove': ({ id }) => {
     keys.delete(id);
