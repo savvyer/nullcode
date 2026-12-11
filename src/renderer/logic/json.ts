@@ -1,4 +1,5 @@
 /** JSON for the settings editor: tokens to highlight and parse errors with a line and column. */
+import { isRecord } from '../../shared/guards.ts';
 
 export type JsonTokenKind = 'key' | 'string' | 'number' | 'literal' | 'punct' | 'space' | 'other';
 export interface JsonToken { kind: JsonTokenKind; text: string }
@@ -49,9 +50,8 @@ export function withModel(text: string, id: string): string | null {
   } catch {
     return null;
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const root = value as { models?: Record<string, unknown> };
-  root.models = { ...(typeof root.models === 'object' && root.models !== null ? root.models : {}) };
-  root.models[id] ??= {};
-  return JSON.stringify(root, null, 2);
+  if (!isRecord(value)) return null;
+  const models = { ...(isRecord(value['models']) ? value['models'] : {}) };
+  models[id] ??= {};
+  return JSON.stringify({ ...value, models }, null, 2);
 }

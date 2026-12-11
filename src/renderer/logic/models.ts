@@ -1,4 +1,4 @@
-import { LLAMA_CPP, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
+import { LLAMA_CPP, LLAMA_CPP_NAME, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
 
 export interface ProviderLabel { id: string; name: string }
 
@@ -6,7 +6,7 @@ export interface ProviderLabel { id: string; name: string }
 export function providerList(catalog: CatalogState | null): ProviderLabel[] {
   return [
     ...PROVIDERS.map((p) => ({ id: p.id, name: p.name })),
-    ...(catalog?.llama ? [{ id: LLAMA_CPP, name: 'llama.cpp' }] : []),
+    ...(catalog?.llama ? [{ id: LLAMA_CPP, name: LLAMA_CPP_NAME }] : []),
     ...(catalog?.compatible ?? []).map((p) => ({ id: p.id, name: p.name })),
   ];
 }

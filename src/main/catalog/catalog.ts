@@ -14,12 +14,12 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleProvider, type CompatibleSettings, type FetchStatus, type LlamaInput, type LlamaProvider, type ModelInfo } from '../../shared/api.ts';
+import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleSettings, type FetchStatus, type LlamaInput, type ModelInfo } from '../../shared/api.ts';
 import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
-import { addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type AddedProviderConfig, type ListedModel } from './added.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from './added.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
@@ -53,7 +53,6 @@ interface StoredLlama extends LlamaInput, FetchStatus { listed: ListedModel[] }
 interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; settings: CompatibleSettings; listed: ListedModel[] }
 interface AddedFile { version: 1; llama: StoredLlama | null; compatible: StoredCompatible[] }
 
-const status = ({ fetchedAt, error }: FetchStatus): FetchStatus => ({ fetchedAt, error });
 
 export interface CatalogEvents {
   /** The list or its fetch error changed (forwarded to the renderer). */
@@ -93,11 +92,6 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     const { provider, id } = parseModelRef(ref);
     const builtin = this.#builtins.get(provider)?.get(id);
     return builtin ? toModelInfo(builtin, null, provider) : undefined;
-  }
-
-  /** Whether an added provider exists. */
-  has(provider: string): boolean {
-    return provider === LLAMA_CPP ? this.#llama !== null : this.#compatible.some((p) => p.id === provider);
   }
 
   /**
@@ -240,13 +234,6 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return this.#state;
   }
 
-  #configs(): Record<string, AddedProviderConfig> {
-    return Object.fromEntries([
-      ...(this.#llama ? [[LLAMA_CPP, llamaConfig(this.#llama, this.#llama.listed)] as const] : []),
-      ...this.#compatible.map((p) => [p.id, compatibleConfig(p, p.listed)] as const),
-    ]);
-  }
-
   /** Rebuilds the state and pi's files, and announces them. */
   async #publish(): Promise<boolean> {
     const changed = await this.#write();
@@ -256,13 +243,12 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #write(): Promise<boolean> {
-    const configs = this.#configs();
-    const added = Object.entries(configs).flatMap(([id, c]) => addedModelInfos(id, c));
+    const configs = addedConfigs(this.#llama, this.#compatible);
     const { models, source, fetchedAt, error } = this.#go;
     this.#state = {
-      models: [...models, ...this.#others, ...added], source, fetchedAt, error,
-      llama: this.#llama ? { baseUrl: this.#llama.baseUrl, ...status(this.#llama) } : null,
-      compatible: this.#compatible.map(({ listed: _, ...p }): CompatibleProvider => p),
+      models: [...models, ...this.#others, ...addedModelInfos(configs)], source, fetchedAt, error,
+      llama: this.#llama && withoutList(this.#llama),
+      compatible: this.#compatible.map(withoutList),
     };
     const dir = path.dirname(this.#options.modelsJsonFile);
     const [a, b] = await Promise.all([writeIfChanged(this.#options.modelsJsonFile, this.#go.json), writeIfChanged(path.join(dir, ADDED_PROVIDERS_FILE), configs)]);
@@ -301,6 +287,11 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     const file: AddedFile = { version: 1, llama: this.#llama, compatible: this.#compatible };
     await writeFileAtomic(this.#options.addedFile, `${JSON.stringify(file, null, 2)}\n`);
   }
+}
+
+/** What the renderer gets of a stored provider: the list itself reaches it as models. */
+function withoutList<T extends { listed: ListedModel[] }>({ listed: _, ...rest }: T): Omit<T, 'listed'> {
+  return rest;
 }
 
 /** @returns Whether the file changed. */

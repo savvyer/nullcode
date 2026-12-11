@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
+import { isRecord } from '../shared/guards.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../shared/subagents.ts';
 
@@ -54,7 +55,7 @@ export function arrayOf<T>(item: Check<T>, maxLength: number): Check<T[]> {
 /** Any JSON object of at most `maxBytes` serialized; its content is the caller's to check. */
 export function jsonObject(maxBytes: number): Check<Record<string, unknown>> {
   return (value, name) => {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(name, 'a JSON object');
+    if (!isRecord(value)) bad(name, 'a JSON object');
     let text: string;
     try {
       text = JSON.stringify(value);

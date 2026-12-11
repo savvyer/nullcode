@@ -20,7 +20,7 @@ import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/f
 import type { NullcodeBridge } from '../../shared/ipc.ts';
 import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
-import { addedModelInfos, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
 import { parentOf } from '../logic/completer.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
 import recorded from './recorded-session.json';
@@ -94,11 +94,20 @@ let catalog: CatalogState = {
 };
 /** The catalog with the added providers' models rebuilt, as main's `ModelCatalog` does. */
 function withAdded(next: Omit<CatalogState, 'models'>): CatalogState {
-  const added = [
-    ...(next.llama ? addedModelInfos(LLAMA_CPP, llamaConfig(next.llama, listed.get(LLAMA_CPP) ?? [])) : []),
-    ...next.compatible.flatMap((p) => addedModelInfos(p.id, compatibleConfig(p, listed.get(p.id) ?? []))),
-  ];
-  return { ...next, models: [...catalogModels, ...added] };
+  const configs = addedConfigs(
+    next.llama && { ...next.llama, listed: listed.get(LLAMA_CPP) ?? [] },
+    next.compatible.map((p) => ({ ...p, listed: listed.get(p.id) ?? [] })),
+  );
+  return { ...next, models: [...catalogModels, ...addedModelInfos(configs)] };
+}
+
+/** Runs main's own input checks, so the mock rejects what the app rejects. */
+function checked<T>(clean: () => T): Result<T> {
+  try {
+    return ok(clean());
+  } catch (error) {
+    return fail('invalid-argument', errorMessage(error));
+  }
 }
 catalog = withAdded(catalog);
 
@@ -524,12 +533,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(500);
     return ok(catalog);
   },
-  'llama.save': async ({ baseUrl, key, removeKey }) => {
+  'llama.save': async ({ key, ...input }) => {
     await sleep(400);
+    const clean = checked(() => cleanLlama(input));
+    if (!clean.ok) return clean;
     if (key) keys.set(LLAMA_CPP, { last4: key.slice(-4), savedAt: new Date().toISOString() });
-    else if (removeKey) keys.delete(LLAMA_CPP);
     listed.set(LLAMA_CPP, LLAMA_LIST);
-    catalog = withAdded({ ...catalog, llama: { baseUrl: baseUrl.replace(/\/+$/, '').replace(/\/v1$/, ''), fetchedAt: new Date().toISOString(), error: null } });
+    catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
     emit('catalog.updated', catalog);
     return ok({ catalog, secrets: secretsStatus() });
   },
@@ -538,28 +548,25 @@ const handlers: { [K in CallName]: Handler<K> } = {
     catalog = withAdded({ ...catalog, llama: null });
     return ok({ catalog, secrets: secretsStatus() });
   },
-  'compatible.save': async ({ id, key, removeKey, ...input }) => {
+  'compatible.save': async ({ id, key, ...input }) => {
     await sleep(400);
+    const clean = checked(() => cleanCompatible(input));
+    if (!clean.ok) return clean;
     const pid = id ?? `custom-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
     if (key) keys.set(pid, { last4: key.slice(-4), savedAt: new Date().toISOString() });
-    else if (removeKey) keys.delete(pid);
     // The mock server answers only an address with "fail" in it with an error.
     const failed = input.baseUrl.includes('fail');
     if (!failed) listed.set(pid, COMPATIBLE_LIST);
     const settings = catalog.compatible.find((p) => p.id === id)?.settings ?? {};
-    const entry = { id: pid, ...input, settings, baseUrl: input.baseUrl.replace(/\/+$/, ''), fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
+    const entry = { id: pid, ...clean.value, settings, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
     catalog = withAdded({ ...catalog, compatible: id ? catalog.compatible.map((p) => (p.id === id ? entry : p)) : [...catalog.compatible, entry] });
     emit('catalog.updated', catalog);
     return ok({ id: pid, catalog, secrets: secretsStatus() });
   },
   'compatible.settings': ({ id, settings }) => {
-    let clean;
-    try {
-      clean = cleanSettings(settings);
-    } catch (error) {
-      return fail('invalid-argument', (error as Error).message);
-    }
-    catalog = withAdded({ ...catalog, compatible: catalog.compatible.map((p) => (p.id === id ? { ...p, settings: clean } : p)) });
+    const clean = checked(() => cleanSettings(settings));
+    if (!clean.ok) return clean;
+    catalog = withAdded({ ...catalog, compatible: catalog.compatible.map((p) => (p.id === id ? { ...p, settings: clean.value } : p)) });
     return ok(catalog);
   },
   'compatible.remove': ({ id }) => {
@@ -695,7 +702,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
 
 function secretsStatus(): SecretsStatus {
   return {
-    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
+    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: KEY_OWNERS.some((p) => keys.has(p.id)),
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
       return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null };

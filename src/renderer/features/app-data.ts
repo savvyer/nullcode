@@ -1,7 +1,8 @@
 import { computed, signal } from '@preact/signals';
-import { keyOwner, LLAMA_CPP, PROVIDERS, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo } from '../../shared/api.ts';
+import { isAddedProvider, keyOwner, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo } from '../../shared/api.ts';
 import { call, onEvent } from '../bridge.ts';
 import { locale } from '../i18n.ts';
+import { providerList } from '../logic/models.ts';
 import type { Context } from '../kernel.ts';
 import type { AppService } from '../types.ts';
 
@@ -13,8 +14,7 @@ export function appData(ctx: Context): void {
   /** Providers with a key (their own or a shared one), and the added ones, which need none. */
   const keyed = computed(() => {
     const owners = new Set((secrets.value?.providers ?? []).filter((p) => p.configured).map((p) => p.id));
-    const added = [...(catalog.value?.llama ? [LLAMA_CPP] : []), ...(catalog.value?.compatible ?? []).map((p) => p.id)];
-    return new Set([...PROVIDERS.filter((p) => owners.has(keyOwner(p.id))).map((p) => p.id), ...added]);
+    return new Set(providerList(catalog.value).filter((p) => isAddedProvider(p.id) || owners.has(keyOwner(p.id))).map((p) => p.id));
   });
   const hasKey = computed(() => keyed.value.size > 0);
   const byRef = computed(() => new Map((catalog.value?.models ?? []).map((m) => [m.ref, m])));

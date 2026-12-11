@@ -1,9 +1,10 @@
 /**
  * Keys are decrypted only in the main process, only to build a pi child's environment and an added
- * provider's model list request; the renderer sees `configured` and the last 4 characters. The decrypted keys are kept in memory until a key
- * changes, so starting pi processes asks the OS secret store once.
+ * provider's model list request; the renderer sees `configured` and the last 4 characters. The
+ * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
+ * secret store once.
  */
-import { addedKeyEnv, isAddedProvider, KEY_OWNERS, keyName, keyOwner, ownsKey, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { addedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -61,7 +62,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     this.#envKeys = null;
     if (!isRecord(raw) || !isRecord(raw['providers'])) return;
     for (const [id, value] of Object.entries(raw['providers'])) {
-      if (!(ownsKey(id) || isAddedProvider(id)) || !isRecord(value)) continue;
+      if (!keyEnv(id) || !isRecord(value)) continue;
       const { blob, last4, savedAt } = value;
       if (typeof blob === 'string' && typeof last4 === 'string' && typeof savedAt === 'string') this.#keys.set(id, { blob, last4: last4.slice(-4), savedAt });
     }
@@ -87,7 +88,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async set(provider: string, key: string): Promise<void> {
-    if (!ownsKey(provider) && !isAddedProvider(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
     if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
     const blob = (await this.#crypto.encryptString(key)).toString('base64');
@@ -96,8 +97,9 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async remove(provider: string): Promise<void> {
-    if (!ownsKey(provider) && !isAddedProvider(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
-    this.#keys.delete(provider);
+    if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    // Without a key nothing changes, so pi processes are not restarted for nothing.
+    if (!this.#keys.delete(provider)) return;
     await this.#changed();
   }
 
@@ -128,19 +130,16 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   async #decryptAll(): Promise<Record<string, string>> {
     const out: Record<string, string> = { ...this.#fixed };
     let rotated = false;
-    const targets = [...KEY_OWNERS.map((p) => ({ id: p.id, env: p.env, name: p.name })), ...[...this.#keys.keys()].filter(isAddedProvider).map((id) => ({ id, env: addedKeyEnv(id), name: id }))];
-    for (const t of targets) {
-      const stored = this.#keys.get(t.id);
-      if (!stored) continue;
+    for (const [id, stored] of this.#keys) {
       try {
         const { result, shouldReEncrypt } = await this.#crypto.decryptString(Buffer.from(stored.blob, 'base64'));
-        out[t.env] = result;
+        out[keyEnv(id)!] = result;
         if (shouldReEncrypt) {
           stored.blob = (await this.#crypto.encryptString(result)).toString('base64');
           rotated = true;
         }
       } catch (error) {
-        console.error(`nullcode: cannot decrypt the ${t.name} key: ${errorMessage(error)}`);
+        console.error(`nullcode: cannot decrypt the key of ${id}: ${errorMessage(error)}`);
       }
     }
     if (rotated) await this.#save();

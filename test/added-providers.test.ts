@@ -5,9 +5,10 @@ import { after, before, test } from 'node:test';
 import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
 import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
-import { SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
+import { SecretStore } from '../src/main/secrets.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
+import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -113,15 +114,6 @@ test('what the user enters is checked: addresses and settings, with the place of
   assert.throws(() => cleanSettings({ compat: 'qwen' }), /compat must be an object/);
   assert.deepEqual(cleanSettings({}), {});
 });
-
-function fakeCrypto(): SecretCrypto {
-  return {
-    isEncryptionAvailable: async () => true,
-    encryptString: async (plain) => Buffer.from([...Buffer.from(plain)].map((b) => b ^ 0x5a)),
-    decryptString: async (enc) => ({ result: Buffer.from([...enc].map((b) => b ^ 0x5a)).toString(), shouldReEncrypt: false }),
-    backend: () => 'keychain',
-  };
-}
 
 test('added providers: keys are optional, stored like the others, and reach pi in their own variables', async () => {
   const store = new SecretStore(path.join(tmp, 'secrets.json'), fakeCrypto());

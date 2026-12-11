@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, LLAMA_CPP, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, LLAMA_CPP, LLAMA_CPP_NAME, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
 import type { AppError, Result } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
@@ -12,16 +12,10 @@ import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
-import { CompatibleRow, KeyActions, LlamaRow, NewCompatibleRow } from './providers.ts';
+import { CompatibleRow, KeyLine, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
-import { Field, NumIn, Seg, Toggle } from './widgets.ts';
-
-/** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
-function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
-  if (!error) return null;
-  return html`<div class="p-note err">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
-}
+import { Field, InlineError, NumIn, Seg, Toggle } from './widgets.ts';
 
 /** Update check by button only (one request to GitHub); a new version is downloaded by hand. */
 function UpdateCheckRow({ current }: { current: string }): VNode {
@@ -95,7 +89,6 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
   const app = svc('app');
   const [editing, setEditing] = useState(!p.configured);
   const [val, setVal] = useState('');
-  const [show, setShow] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
   const saved = p.configured;
@@ -113,7 +106,6 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
     setError(null);
     setVal('');
     setEditing(false);
-    setShow(false);
   }
   async function remove() {
     setBusy(true);
@@ -133,9 +125,8 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       ${saved && editing && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${editing && html`<div class="key-form">
-      <input id=${'key-' + p.id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${L('Вставьте API-ключ', 'Paste the API key')}
-        aria-label=${L('API-ключ ', 'API key ') + p.name} value=${val} onInput=${(e: Event) => setVal((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void save(); }} />
-      <${KeyActions} show=${show} onShow=${() => setShow((v) => !v)} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} onSubmit=${() => void save()} />
+      <${KeyLine} id=${'key-' + p.id} label=${L('API-ключ ', 'API key ') + p.name} placeholder=${L('Вставьте API-ключ', 'Paste the API key')} value=${val} onInput=${setVal}
+        onSubmit=${() => void save()} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} />
     </div>`}
     <${InlineError} error=${error} />
     <div class="p-note">${L('Переменная для pi: ', 'Variable for pi: ')}<code>${p.env}</code>${p.savedAt ? ` · ${L('сохранён ', 'saved ')}${new Date(p.savedAt).toLocaleString(locale.value)}` : ''}</div>
@@ -153,7 +144,7 @@ export function KeysSettings(): VNode {
   if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
   const rows = [
     ...st.providers.map((p) => ({ id: p.id, name: p.name, connected: p.configured, row: html`<${KeyRow} key=${p.id} p=${p} />` })),
-    { id: LLAMA_CPP, name: 'llama.cpp', connected: !!catalog.llama, row: html`<${LlamaRow} key=${LLAMA_CPP} />` },
+    { id: LLAMA_CPP, name: LLAMA_CPP_NAME, connected: !!catalog.llama, row: html`<${LlamaRow} key=${LLAMA_CPP} />` },
     ...catalog.compatible.map((p) => ({ id: p.id, name: p.name, connected: true, row: html`<${CompatibleRow} key=${p.id} provider=${p} />` })),
   ];
   order.current ??= providerRowOrder(rows, locale.value).map((r) => r.id);

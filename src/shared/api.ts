@@ -63,10 +63,6 @@ export function keyName(ownerId: string): string {
   return PROVIDERS.filter((p) => keyOwner(p.id) === ownerId).map((p) => p.name).join(' · ');
 }
 
-export function providerName(id: string): string {
-  return providerById(id)?.name ?? id;
-}
-
 /**
  * Providers the user adds in Settings → Providers. pi-package/extensions/runtime-env.ts registers
  * them with pi from `ADDED_PROVIDERS_FILE`, which the catalog writes (src/main/catalog/added.ts).
@@ -76,11 +72,14 @@ export function providerName(id: string): string {
  *   often names only ids, so pi's model fields can be set by hand (`CompatibleSettings`).
  */
 export const LLAMA_CPP = 'llama-cpp';
+export const LLAMA_CPP_NAME = 'llama.cpp';
 /** pi's default llama.cpp router address (`DEFAULT_LLAMA_SERVER_URL`, extensions/llama/provider.js). */
 export const LLAMA_CPP_DEFAULT_URL = 'http://127.0.0.1:9931';
 /** Ids of OpenAI-compatible providers: never one of pi's or `PROVIDERS`, and they fit `MODEL_REF`. */
 export const COMPATIBLE_ID = /^custom-[0-9a-f]{8}$/;
 export const MAX_COMPATIBLE_PROVIDERS = 64;
+/** Largest `CompatibleSettings`, as JSON. */
+export const MAX_SETTINGS_BYTES = 256 * 1024;
 /** In pi's agent dir. */
 export const ADDED_PROVIDERS_FILE = 'nullcode-providers.json';
 
@@ -88,9 +87,17 @@ export function isAddedProvider(id: string): boolean {
   return id === LLAMA_CPP || COMPATIBLE_ID.test(id);
 }
 
-/** The variable that carries an added provider's key to pi (runtime-env). */
+/** Variables that carry added providers' keys to pi; runtime-env removes every one of them. */
+export const ADDED_KEY_ENV_PREFIX = 'NULLCODE_KEY_';
+
 export function addedKeyEnv(id: string): string {
-  return `NULLCODE_KEY_${id.replace(/^custom-/, '').replace(/-/g, '_').toUpperCase()}`;
+  return `${ADDED_KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/-/g, '_').toUpperCase()}`;
+}
+
+/** The variable a provider's saved key reaches pi in, or null when nullcode stores no key for it. */
+export function keyEnv(id: string): string | null {
+  if (isAddedProvider(id)) return addedKeyEnv(id);
+  return ownsKey(id) ? providerById(id)!.env : null;
 }
 
 /**
@@ -280,7 +287,7 @@ export interface SecretsStatus {
   encryptionAvailable: boolean;
   /** True for `basic_text`: warn the user. */
   weak: boolean;
-  /** Whether any provider has a key (saved or from the app's environment). */
+  /** Whether one of `providers` has a key (saved or from the app's environment); added providers need none. */
   hasKey: boolean;
   providers: ProviderKeyStatus[];
   /** Keys of added providers, by provider id (only those that have one). */
@@ -440,12 +447,12 @@ export interface CallMap {
 
   'models.list': { arg: undefined; result: CatalogState };
   'models.refresh': { arg: undefined; result: CatalogState };
-  /** Connects llama.cpp or changes its address, then fetches its model list. `key`: a new key; `removeKey`: drop the saved one. */
-  'llama.save': { arg: LlamaInput & { key?: string; removeKey?: boolean }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Connects llama.cpp or changes its address (and `key`, when given), then fetches its model list. */
+  'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
   /** Disconnects llama.cpp and drops its key. */
   'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
-  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string; removeKey?: boolean }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
+  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
   /** Replaces a provider's hand-set model settings (checked like pi's model config). */
   'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
   'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };

@@ -21,7 +21,7 @@ import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
 import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
-import { isAddedProvider, modelRef, parseModelRef, providerById, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -617,7 +617,7 @@ export class SessionService extends Emitter<EventMap> {
    * from the settings (an old chat, a removed key). Never another model of the user's choosing.
    */
   #runnable(model: { provider: string; id: string } | null | undefined, level: ThinkingLevel): LaunchModel {
-    if (model && (providerById(model.provider) || isAddedProvider(model.provider)) && this.#d.secrets.hasKey(model.provider) && this.#d.catalog.find(modelRef(model.provider, model.id))) {
+    if (model && this.#d.secrets.hasKey(model.provider) && this.#d.catalog.find(modelRef(model.provider, model.id))) {
       return { provider: model.provider, id: model.id, level };
     }
     return { ...parseModelRef(this.#d.settings.get().defaultModel), level };

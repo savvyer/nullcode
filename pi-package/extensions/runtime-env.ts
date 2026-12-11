@@ -21,7 +21,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
-import { ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, PROVIDERS } from '../../src/shared/api.ts';
+import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, PROVIDERS } from '../../src/shared/api.ts';
+import { errorMessage } from '../../src/shared/errors.ts';
+import { isRecord } from '../../src/shared/guards.ts';
 
 const KEYS = Symbol.for('nullcode.runtime-env.keys');
 /** As pi's own llama.cpp provider sends without a key. */
@@ -41,22 +43,22 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
   const stash = globalThis as KeyStash;
   const keys = (stash[KEYS] ??= new Map<string, string>());
   // Keyed by variable: providers that share one (OpenCode Go and Zen) get the same key.
+  // Every key variable leaves the environment, also one whose provider the file no longer lists.
+  const variables = [...PROVIDERS.map((p) => p.env), ...Object.keys(process.env).filter((name) => name.startsWith(ADDED_KEY_ENV_PREFIX))];
+  for (const name of variables) {
+    const value = process.env[name];
+    if (value) keys.set(name, value);
+    delete process.env[name];
+  }
   for (const provider of PROVIDERS) {
-    const value = process.env[provider.env];
-    if (value) keys.set(provider.env, value);
-    delete process.env[provider.env];
     const key = keys.get(provider.env);
     if (key) pi.registerProvider(provider.id, { apiKey: literalConfigValue(key) });
   }
   for (const [id, config] of Object.entries(readAdded())) {
-    const env = addedKeyEnv(id);
-    const value = process.env[env];
-    if (value) keys.set(env, value);
-    delete process.env[env];
     try {
-      pi.registerProvider(id, { ...config, apiKey: literalConfigValue(keys.get(env) ?? NO_KEY) });
+      pi.registerProvider(id, { ...config, apiKey: literalConfigValue(keys.get(addedKeyEnv(id)) ?? NO_KEY) });
     } catch (error) {
-      console.error(`nullcode: provider ${id} was not registered: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`nullcode: provider ${id} was not registered: ${errorMessage(error)}`);
     }
   }
 }
@@ -70,6 +72,6 @@ function readAdded(): Record<string, ProviderConfig> {
   } catch {
     return {};
   }
-  if (typeof raw !== 'object' || raw === null) return {};
+  if (!isRecord(raw)) return {};
   return Object.fromEntries(Object.entries(raw).filter(([id]) => isAddedProvider(id))) as Record<string, ProviderConfig>;
 }

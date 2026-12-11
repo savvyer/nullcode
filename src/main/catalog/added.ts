@@ -12,7 +12,7 @@
  *   (context, output limit, reasoning, vision); the user's `CompatibleSettings` win over them.
  * - A provider config never holds a key: runtime-env adds it from the environment.
  */
-import { COMPATIBLE_ID, MODEL_FIELDS, MODEL_REF, type CompatibleInput, type CompatibleSettings, type LlamaInput } from '../../shared/api.ts';
+import { LLAMA_CPP, LLAMA_CPP_NAME, MAX_SETTINGS_BYTES, MODEL_FIELDS, MODEL_REF, type CompatibleInput, type CompatibleSettings, type LlamaInput } from '../../shared/api.ts';
 import { AppFailure } from '../../shared/errors.ts';
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -30,7 +30,7 @@ export interface ListedModel {
 }
 
 /** A model config as runtime-env registers it: `PiModelEntry` plus the user's extra fields. */
-export type AddedModel = PiModelEntry & Record<string, unknown>;
+type AddedModel = PiModelEntry & Record<string, unknown>;
 
 /** What runtime-env passes to `pi.registerProvider` (with the key added). */
 export interface AddedProviderConfig {
@@ -46,7 +46,7 @@ const MAX_TOKENS_LIMIT = 100_000_000;
 const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const LLAMA_COMPAT = { supportsStore: false, supportsReasoningEffort: false, supportsUsageInStreaming: true, supportsStrictMode: false, maxTokensField: 'max_tokens' };
 
-export const validModelId = (id: unknown): id is string => typeof id === 'string' && MODEL_REF.test(`x/${id}`);
+const validModelId = (id: unknown): id is string => typeof id === 'string' && MODEL_REF.test(`x/${id}`);
 const positive = (value: unknown): number | undefined => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined);
 const bad = (message: string): never => {
   throw new AppFailure('invalid-argument', message);
@@ -57,7 +57,7 @@ const bad = (message: string): never => {
  * key goes in the key field, never into a URL that is written to a file).
  * @returns The URL without trailing slashes, and without a trailing `/v1` when `stripV1`.
  */
-export function normalizeUrl(raw: string, stripV1: boolean): string {
+function normalizeUrl(raw: string, stripV1: boolean): string {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -81,15 +81,13 @@ export function cleanCompatible(input: CompatibleInput): CompatibleInput {
   return { name, baseUrl: normalizeUrl(input.baseUrl, false) };
 }
 
-const MAX_SETTINGS_BYTES = 256 * 1024;
 const MAX_SETTINGS_MODELS = 512;
 
 /** Path of a value for messages: `models["x"].maxTokens`. */
 const at = (...keys: string[]): string => keys.map((k, i) => (i === 0 ? k : /^[A-Za-z_]\w*$/.test(k) ? `.${k}` : `[${JSON.stringify(k)}]`)).join('');
 
 function object(value: unknown, where: string): Record<string, unknown> {
-  if (!isRecord(value) || Array.isArray(value)) bad(`${where} must be an object {…}`);
-  return value as Record<string, unknown>;
+  return isRecord(value) ? value : bad(`${where} must be an object {…}`);
 }
 
 const CHECKS: Record<(typeof MODEL_FIELDS)[number], (v: unknown, where: string) => void> = {
@@ -140,8 +138,6 @@ export function cleanSettings(raw: unknown): CompatibleSettings {
   }
   return out;
 }
-
-export const isCompatibleId = (id: string): boolean => COMPATIBLE_ID.test(id);
 
 function dataOf(body: unknown): Record<string, unknown>[] {
   if (!isRecord(body) || !Array.isArray(body['data'])) throw new Error('unexpected response: no data array');
@@ -212,7 +208,7 @@ export function llamaConfig(input: LlamaInput, listed: readonly ListedModel[]): 
     // llama.cpp shares the context between prompt and reply, as pi's provider assumes.
     return { id: m.id, name: m.id, api: 'openai-completions', baseUrl, reasoning: false, input: m.image ? ['text', 'image'] : ['text'], contextWindow, maxTokens: contextWindow, cost: { ...FREE }, compat: { ...LLAMA_COMPAT } };
   });
-  return { name: 'llama.cpp', baseUrl, api: 'openai-completions', models };
+  return { name: LLAMA_CPP_NAME, baseUrl, api: 'openai-completions', models };
 }
 
 /** Levels → pi's `thinkingLevelMap`: listed ones send their own name, the rest are hidden. */
@@ -247,7 +243,18 @@ export function compatibleConfig(p: CompatibleInput & { settings: CompatibleSett
   return { name: p.name, baseUrl: p.baseUrl, api: 'openai-completions', models };
 }
 
-/** Picker entries of a provider's models. Their price is unknown (pi gets 0), so none is marked free. */
-export function addedModelInfos(provider: string, config: AddedProviderConfig): ModelInfo[] {
-  return config.models.map((m) => ({ ...toModelInfo(m, null, provider), free: false }));
+/** pi's configs of the added providers, by id: llama.cpp first, then the OpenAI-compatible ones. */
+export function addedConfigs(
+  llama: (LlamaInput & { listed: readonly ListedModel[] }) | null,
+  compatible: ReadonlyArray<CompatibleInput & { id: string; settings: CompatibleSettings; listed: readonly ListedModel[] }>,
+): Record<string, AddedProviderConfig> {
+  return Object.fromEntries([
+    ...(llama ? [[LLAMA_CPP, llamaConfig(llama, llama.listed)] as const] : []),
+    ...compatible.map((p) => [p.id, compatibleConfig(p, p.listed)] as const),
+  ]);
+}
+
+/** Picker entries of the added providers' models. Their price is unknown (pi gets 0), so none is marked free. */
+export function addedModelInfos(configs: Record<string, AddedProviderConfig>): ModelInfo[] {
+  return Object.entries(configs).flatMap(([id, c]) => c.models.map((m) => ({ ...toModelInfo(m, null, id), free: false })));
 }
