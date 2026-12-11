@@ -42,3 +42,8 @@ export function modelGroups(models: readonly ModelInfo[], filter: PickerFilter, 
   }
   return groups;
 }
+
+/** Settings → Providers: connected providers first, as soon as they connect; each part by name. */
+export function providerRowOrder<T extends { name: string; connected: boolean }>(rows: readonly T[], locale: string): T[] {
+  return [...rows].sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name, locale, { sensitivity: 'base' }));
+}

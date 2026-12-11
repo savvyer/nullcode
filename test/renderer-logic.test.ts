@@ -15,7 +15,7 @@ import { inlineText, parseGrowing, parseInline, parseMarkdown, type Block, type 
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
-import { modelGroups } from '../src/renderer/logic/models.ts';
+import { modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
 import { markRead, markUnread, pruneUnread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
@@ -424,4 +424,15 @@ test('settings JSON: tokens join back into the text, problems have a line and co
   assert.deepEqual(JSON.parse(withModel('{"compat": {}, "models": {"a": {"maxTokens": 1}}}', 'a')!), { compat: {}, models: { a: { maxTokens: 1 } } }, 'an existing model is kept');
   assert.equal(withModel('{', 'a'), null);
   assert.equal(withModel('[]', 'a'), null);
+});
+
+test('providers in settings: connected first, then the rest, each by name', () => {
+  const rows = [
+    { name: 'OpenCode Go · OpenCode Zen', connected: false },
+    { name: 'Hugging Face', connected: true },
+    { name: 'llama.cpp', connected: false },
+    { name: 'Venice', connected: true },
+    { name: 'anthropic', connected: false },
+  ];
+  assert.deepEqual(providerRowOrder(rows, 'en').map((r) => r.name), ['Hugging Face', 'Venice', 'anthropic', 'llama.cpp', 'OpenCode Go · OpenCode Zen']);
 });

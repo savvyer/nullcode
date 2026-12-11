@@ -1,13 +1,13 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
 import type { AppError, Result } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { modelGroups, providerList } from '../logic/models.ts';
+import { modelGroups, providerList, providerRowOrder } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
@@ -146,19 +146,18 @@ export function KeysSettings(): VNode {
   const app = svc('app');
   useEffect(() => { void app.refreshSecrets(); }, []);
   const st = app.secrets.value;
-  // Providers with a key come first. The order is taken once per opening, so a row does not jump on Save or Remove.
-  const order = useRef<string[] | null>(null);
   if (!st) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
-  order.current ??= [...st.providers].sort((a, b) => Number(b.configured) - Number(a.configured)).map((p) => p.id);
-  const rank = (id: string) => { const i = order.current!.indexOf(id); return i < 0 ? Infinity : i; };
-  const providers = [...st.providers].sort((a, b) => rank(a.id) - rank(b.id));
+  const catalog = app.catalog.value;
+  const rows = providerRowOrder([
+    ...st.providers.map((p) => ({ name: p.name, connected: p.configured, row: html`<${KeyRow} key=${p.id} p=${p} />` })),
+    { name: 'llama.cpp', connected: !!catalog?.llama, row: html`<${LlamaRow} key="llama" />` },
+    ...(catalog?.compatible ?? []).map((p) => ({ name: p.name, connected: true, row: html`<${CompatibleRow} key=${p.id} provider=${p} />` })),
+  ], locale.value);
   return html`
     <section class="set-sec prov">
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
-      ${providers.map((p) => html`<${KeyRow} key=${p.id} p=${p} />`)}
-      <${LlamaRow} />
-      ${(app.catalog.value?.compatible ?? []).map((p) => html`<${CompatibleRow} key=${p.id} provider=${p} />`)}
+      ${rows.map((r) => r.row)}
       <${NewCompatibleRow} />
     </section>`;
 }
