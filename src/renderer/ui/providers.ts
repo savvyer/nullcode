@@ -76,13 +76,15 @@ export function LlamaRow(): VNode {
       <span class="grow"></span>
       ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Отключить', 'Disconnect')}</button>`}
     </div>
-    ${(!llama || editing) && html`<div class="key-form">
+    ${(!llama || editing) && html`<div class="key-form stack">
       <input spellcheck=${false} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} aria-label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} value=${url}
         onInput=${(e: Event) => setUrl((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void save(); }} />
       <${KeyInput} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} value=${key} saved=${saved} onInput=${setKey} onEnter=${() => void save()} />
-      <button class="btn sm primary" disabled=${busy} onClick=${() => void save()}>${busy ? L('Подключаю…', 'Connecting…') : llama ? L('Сохранить', 'Save') : L('Подключить', 'Connect')}</button>
-      ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
-      ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      <div class="row">
+        <button class="btn sm primary" disabled=${busy} onClick=${() => void save()}>${busy ? L('Подключаю…', 'Connecting…') : llama ? L('Сохранить', 'Save') : L('Подключить', 'Connect')}</button>
+        ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
+        ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      </div>
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} baseUrl=${llama.baseUrl} status=${llama} />`
       : html`<div class="p-note">${L('Сервер или роутер llama.cpp. Модели и их контекст он сообщает сам.', 'A llama.cpp server or router. It reports its models and their context itself.')}</div>`}
@@ -116,13 +118,15 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
     onDone();
   }
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') void save(); };
-  return html`<div class="key-form">
+  return html`<div class="key-form stack">
       <input class="kf-name" placeholder=${L('Название', 'Name')} aria-label=${L('Название провайдера', 'Provider name')} value=${name} onInput=${(e: Event) => setName((e.target as HTMLInputElement).value)} onKeyDown=${enter} />
       <input spellcheck=${false} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} aria-label=${L('Адрес API', 'API address')} value=${url} onInput=${(e: Event) => setUrl((e.target as HTMLInputElement).value)} onKeyDown=${enter} />
       <${KeyInput} label=${L('API-ключ', 'API key')} value=${key} saved=${saved} onInput=${setKey} onEnter=${() => void save()} />
-      <button class="btn sm primary" disabled=${busy || !ready} onClick=${() => void save()}>${busy ? L('Проверяю…', 'Checking…') : provider ? L('Сохранить', 'Save') : L('Добавить', 'Add')}</button>
-      ${provider && html`<button class="btn sm" disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}</button>`}
-      ${provider && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      <div class="row">
+        <button class="btn sm primary" disabled=${busy || !ready} onClick=${() => void save()}>${busy ? L('Проверяю…', 'Checking…') : provider ? L('Сохранить', 'Save') : L('Добавить', 'Add')}</button>
+        ${provider && html`<button class="btn sm" disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}</button>`}
+        ${provider && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void save(true)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      </div>
     </div>
     <${Err} error=${error} />`;
 }

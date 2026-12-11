@@ -416,7 +416,9 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .ext-f { display: flex; flex-direction: column; gap: 8px; }
 .ext-f .txt { width: 100%; }
 .txt.area { height: auto; padding: 6px 8px; resize: vertical; }
-.key-form .kf-name { flex: 0 1 150px; min-width: 110px; font-family: var(--font); }
+.key-form.stack { flex-direction: column; }
+.key-form.stack input { flex: none; width: 100%; }
+.key-form .kf-name { font-family: var(--font); }
 .json-box { display: flex; flex-direction: column; gap: 8px; }
 .json-ed { position: relative; height: 260px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); }
 .json-ed pre, .json-ed textarea { position: absolute; inset: 0; margin: 0; padding: 8px 10px; border: 0; overflow: auto; white-space: pre; font: 12.5px/1.5 var(--mono); tab-size: 2; }
