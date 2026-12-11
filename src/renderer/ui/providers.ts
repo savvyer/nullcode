@@ -62,9 +62,12 @@ function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, ti
     <div class="kf-act"></div>`;
 }
 
-async function removeKey(provider: string): Promise<void> {
+/** @returns Why the key was not removed, or null. */
+async function removeKey(provider: string): Promise<AppError | null> {
   const r = await call('secrets.remove', { provider });
-  if (r.ok) svc('app').secrets.value = r.value;
+  if (!r.ok) return r.error;
+  svc('app').secrets.value = r.value;
+  return null;
 }
 
 export function LlamaRow(): VNode {
@@ -101,7 +104,7 @@ export function LlamaRow(): VNode {
       ${llama ? html`<span class=${llama.error ? 'st off' : 'st on'}>${llama.error ? L('нет связи', 'unreachable') : L('подключён', 'connected')}</span>` : html`<span class="st off">${L('не подключён', 'not connected')}</span>`}
       <span class="grow"></span>
       ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}</button>`}
-      ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${() => void removeKey(LLAMA_CPP)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${async () => setError(await removeKey(LLAMA_CPP))}>${L('Удалить ключ', 'Remove the key')}</button>`}
       ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${(!llama || editing) && html`<div class="key-form">
@@ -166,7 +169,7 @@ export function CompatibleRow({ provider }: { provider: CompatibleProvider }): V
         <button class="btn sm" onClick=${() => setMode('models')}>${L('Настройки моделей', 'Model settings')}${customized > 0 ? ` · ${customized}` : ''}</button>
         <button class="btn sm" onClick=${() => setMode('edit')}>${L('Изменить', 'Edit')}</button>
         <button class="btn sm" onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
-      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<button class="btn sm" onClick=${() => void removeKey(provider.id)}>${L('Удалить ключ', 'Remove the key')}</button>`}
+      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<button class="btn sm" onClick=${async () => setError(await removeKey(provider.id))}>${L('Удалить ключ', 'Remove the key')}</button>`}
       ${mode === 'edit' && html`<button class="btn sm" onClick=${() => setMode('view')}>${L('Отмена', 'Cancel')}</button>`}
     </div>
     ${mode === 'edit' && html`<${CompatibleForm} provider=${provider} onDone=${() => setMode('view')} />`}
@@ -276,7 +279,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
       <button class="btn sm" disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}</button>
       <span class="grow"></span>
       <button class="btn sm" disabled=${problem !== null || !text.trim()} onClick=${() => setText(JSON.stringify(JSON.parse(text), null, 2))}>${L('Форматировать', 'Format')}</button>
-      <button class="btn sm" title=${L('Заменяет текст примером', 'Replaces the text with an example')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}</button>
+      <button class="btn sm" disabled=${text.trim() !== ''} title=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}</button>
       <button class="btn sm" aria-expanded=${help} onClick=${() => setHelp(!help)}>${L('Справка', 'Help')}</button>
     </div>
     ${help && html`<div class="json-help">

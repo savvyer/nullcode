@@ -19,7 +19,7 @@ import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts'
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
-import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from './added.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, hasUnloaded, parseCompatibleList, parseLlamaList, storedList, type ListedModel } from './added.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
@@ -219,8 +219,9 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     const id = 'id' in p ? p.id : LLAMA_CPP;
     try {
       const key = (await this.#options.keyOf?.(id)) ?? null;
-      const body = await fetchJson(this.#options.fetch, `${p.baseUrl}/models`, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
-      p.listed = 'id' in p ? parseCompatibleList(body) : parseLlamaList(body);
+      const get = (route: string) => fetchJson(this.#options.fetch, `${p.baseUrl}${route}`, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
+      const body = await get('/models');
+      p.listed = 'id' in p ? parseCompatibleList(body) : parseLlamaList(body, hasUnloaded(body) ? await llamaAutoload(() => get('/props')) : true);
       p.fetchedAt = new Date().toISOString();
       p.error = null;
     } catch (error) {
@@ -261,7 +262,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     const raw = await readJson(this.#options.addedFile);
     if (!isRecord(raw) || raw['version'] !== 1) return;
     const fetch = (v: Record<string, unknown>): FetchStatus & { listed: ListedModel[] } => ({
-      listed: Array.isArray(v['listed']) ? (v['listed'] as ListedModel[]) : [],
+      listed: storedList(v['listed']),
       fetchedAt: typeof v['fetchedAt'] === 'string' ? v['fetchedAt'] : null,
       error: isRecord(v['error']) ? (v['error'] as unknown as AppError) : null,
     });
@@ -275,17 +276,40 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     }
     for (const v of Array.isArray(raw['compatible']) ? raw['compatible'] : []) {
       if (!isRecord(v) || typeof v['id'] !== 'string' || !COMPATIBLE_ID.test(v['id'])) continue;
+      let input: CompatibleInput;
       try {
-        this.#compatible.push({ id: v['id'], ...cleanCompatible(v as unknown as CompatibleInput), settings: cleanSettings(v['settings'] ?? {}), ...fetch(v) });
+        input = cleanCompatible(v as unknown as CompatibleInput);
       } catch (error) {
         console.error(`nullcode: dropping the stored provider ${v['id']}: ${errorMessage(error)}`);
+        continue;
       }
+      // Settings a newer check rejects are dropped alone: the provider and its key stay.
+      let settings: CompatibleSettings = {};
+      try {
+        settings = cleanSettings(v['settings'] ?? {});
+      } catch (error) {
+        console.error(`nullcode: dropping the model settings of ${v['id']}: ${errorMessage(error)}`);
+      }
+      this.#compatible.push({ id: v['id'], ...input, settings, ...fetch(v) });
     }
   }
 
   async #saveAdded(): Promise<void> {
     const file: AddedFile = { version: 1, llama: this.#llama, compatible: this.#compatible };
     await writeFileAtomic(this.#options.addedFile, `${JSON.stringify(file, null, 2)}\n`);
+  }
+}
+
+/**
+ * Whether a llama.cpp router loads a model on request. A server that does not say (a single-model
+ * server, an older router, a failed request) keeps its unloaded models offered.
+ */
+async function llamaAutoload(props: () => Promise<unknown>): Promise<boolean> {
+  try {
+    const body = await props();
+    return !(isRecord(body) && body['models_autoload'] === false);
+  } catch {
+    return true;
   }
 }
 

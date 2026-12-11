@@ -107,7 +107,18 @@ const CHECKS: Record<(typeof MODEL_FIELDS)[number], (v: unknown, where: string) 
   inputLimits: (v, w) => { object(v, w); },
   promptCache: (v, w) => { object(v, w); },
   cost: (v, w) => {
-    for (const [k, x] of Object.entries(object(v, w))) if (k !== 'tiers' && (typeof x !== 'number' || x < 0)) bad(`${at(w, k)} must be a price in USD per million tokens`);
+    const price = (x: unknown, where: string) => { if (typeof x !== 'number' || !Number.isFinite(x) || x < 0) bad(`${where} must be a price in USD per million tokens`); };
+    for (const [k, x] of Object.entries(object(v, w))) {
+      if (k !== 'tiers') {
+        price(x, at(w, k));
+        continue;
+      }
+      if (!Array.isArray(x)) bad(`${at(w, k)} must be a list of tiers`);
+      (x as unknown[]).forEach((tier, i) => {
+        const fields = object(tier, `${at(w, k)}[${i}]`);
+        for (const f of ['inputTokensAbove', 'input', 'output', 'cacheRead', 'cacheWrite']) price(fields[f], at(`${at(w, k)}[${i}]`, f));
+      });
+    }
   },
 };
 
@@ -144,6 +155,11 @@ function dataOf(body: unknown): Record<string, unknown>[] {
   return (body['data'] as unknown[]).filter((e): e is Record<string, unknown> => isRecord(e) && validModelId(e['id']));
 }
 
+/** A stored list as nullcode wrote it; entries a hand edit broke are dropped. */
+export function storedList(value: unknown): ListedModel[] {
+  return Array.isArray(value) ? value.filter((m): m is ListedModel => isRecord(m) && validModelId(m['id'])) : [];
+}
+
 function unique(models: ListedModel[]): ListedModel[] {
   return [...new Map(models.map((m) => [m.id, m])).values()];
 }
@@ -160,15 +176,24 @@ function llamaContext(entry: Record<string, unknown>): number | undefined {
   return positive(meta['n_ctx']) ?? configured ?? positive(meta['n_ctx_train']) ?? positive(entry['context_length']);
 }
 
-/** Drops decision-only models (they cannot chat) and models that failed to load. */
-export function parseLlamaList(body: unknown): ListedModel[] {
+/** Whether a llama.cpp list holds models a request must load first (then `autoload` matters). */
+export function hasUnloaded(body: unknown): boolean {
+  return dataOf(body).some((e) => isRecord(e['status']) && e['status']['value'] === 'unloaded');
+}
+
+/**
+ * Drops decision-only models (they cannot chat), models that failed to load, and unloaded ones
+ * when the router does not load models on request (`--no-models-autoload`), as pi's own provider does.
+ */
+export function parseLlamaList(body: unknown, autoload = true): ListedModel[] {
   const out: ListedModel[] = [];
   for (const entry of dataOf(body)) {
     const architecture = isRecord(entry['architecture']) ? entry['architecture'] : {};
     const inputs = Array.isArray(architecture['input_modalities']) ? architecture['input_modalities'] : [];
     const outputs = Array.isArray(architecture['output_modalities']) ? architecture['output_modalities'] : [];
     if (outputs.includes('decisions') && !outputs.includes('text')) continue;
-    if (isRecord(entry['status']) && entry['status']['failed'] === true) continue;
+    const status = isRecord(entry['status']) ? entry['status'] : {};
+    if (status['failed'] === true || (!autoload && status['value'] === 'unloaded')) continue;
     const contextWindow = llamaContext(entry);
     out.push({ id: entry['id'] as string, ...(contextWindow ? { contextWindow } : {}), ...(inputs.includes('image') ? { image: true } : {}) });
   }
@@ -231,7 +256,8 @@ export function compatibleConfig(p: CompatibleInput & { settings: CompatibleSett
       reasoning: m.reasoning ?? false,
       input: m.image ? ['text', 'image'] : ['text'],
       contextWindow,
-      maxTokens: m.maxTokens ?? Math.min(DEFAULT_MAX_TOKENS, contextWindow),
+      // A context the user lowered also bounds the listed reply limit; their own maxTokens stays as written.
+      maxTokens: Math.min(m.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow),
       cost: { ...FREE },
     };
     if (m.reasoning && m.levels) model.thinkingLevelMap = levelMap(m.levels);

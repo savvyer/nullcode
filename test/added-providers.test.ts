@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
-import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
+import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, hasUnloaded, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { SecretStore } from '../src/main/secrets.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -41,6 +41,8 @@ test('llama.cpp list: context from the load, then --ctx-size, then training; ima
     { id: 'qwen-vision', contextWindow: 65536, image: true },
     { id: 'bare' },
   ]);
+  assert.deepEqual(parseLlamaList(LLAMA_BODY, false).map((m) => m.id), ['qwen-vision'], 'without autoload only loaded models');
+  assert.equal(hasUnloaded(LLAMA_BODY), true);
   const config = llamaConfig(cleanLlama({ baseUrl: 'http://192.168.1.5:9931/v1/' }), listed);
   assert.equal(config.baseUrl, 'http://192.168.1.5:9931/v1', 'the server address, then /v1 once');
   const text = config.models[0]!;
@@ -91,6 +93,8 @@ test('OpenAI-compatible config: the settings win over the list, unlisted models 
   assert.equal(extra?.contextWindow, 128_000);
   assert.deepEqual(extra?.compat, { maxTokensField: 'max_tokens', thinkingFormat: 'qwen' });
   assert.deepEqual(extra?.['samplingParams'], { top_k: 20 });
+  const lowered = compatibleConfig({ ...input, settings: cleanSettings({ models: { 'gemini-4-carbon': { contextWindow: 32768 } } }) }, [{ id: 'gemini-4-carbon', contextWindow: 1000000, maxTokens: 65536 }]);
+  assert.equal(lowered.models[0]?.maxTokens, 32768, 'a lowered context bounds the listed reply limit');
 });
 
 test('what the user enters is checked: addresses and settings, with the place of the mistake', () => {
@@ -112,6 +116,9 @@ test('what the user enters is checked: addresses and settings, with the place of
   assert.throws(() => cleanSettings({ models: { m: { thinkingLevelMap: { turbo: 'x' } } } }), /unknown level/);
   assert.throws(() => cleanSettings({ models: { m: { input: ['image'] } } }), /\["text"\]/);
   assert.throws(() => cleanSettings({ compat: 'qwen' }), /compat must be an object/);
+  assert.throws(() => cleanSettings({ models: { m: { cost: { tiers: 'cheap' } } } }), /tiers must be a list/);
+  assert.throws(() => cleanSettings({ models: { m: { cost: { tiers: [{ inputTokensAbove: 200000, input: 1 }] } } } }), /tiers\[0\]\.output must be a price/);
+  assert.doesNotThrow(() => cleanSettings({ models: { m: { cost: { input: 1, tiers: [{ inputTokensAbove: 200000, input: 2, output: 4, cacheRead: 0, cacheWrite: 0 }] } } } }));
   assert.deepEqual(cleanSettings({}), {});
 });
 
@@ -128,6 +135,10 @@ test('added providers: keys are optional, stored like the others, and reach pi i
   assert.equal(addedKeyEnv(LLAMA_CPP), 'NULLCODE_KEY_LLAMA_CPP');
   assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_0A1B2C3D: 'venice-key-12345678', NULLCODE_KEY_LLAMA_CPP: 'llama-secret-0000' });
   assert.equal(await store.addedKey(ID), 'venice-key-12345678');
+  const events: number[] = [];
+  store.on('changed', () => events.push(1));
+  await store.remove('custom-ffffffff');
+  assert.deepEqual(events, [], 'removing a key that is not there changes nothing, so no pi restarts');
   const reloaded = new SecretStore(path.join(tmp, 'secrets.json'), fakeCrypto());
   await reloaded.load();
   assert.equal(await reloaded.addedKey(LLAMA_CPP), 'llama-secret-0000');
@@ -141,6 +152,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
     calls.push({ url, auth: (init.headers as Record<string, string>)['authorization'] });
     if (url.startsWith('http://down.test')) throw new TypeError('fetch failed');
     if (url.includes('opencode.ai')) throw new TypeError('offline');
+    if (url.endsWith('/props')) return new Response(JSON.stringify({ role: 'router', models_autoload: true }), { status: 200 });
     const body = url.includes(':9931') ? LLAMA_BODY : { data: [{ id: 'served-model', context_length: 32768 }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
@@ -151,7 +163,8 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   catalog.on('modelsJsonChanged', () => changes.push('changed'));
 
   await catalog.saveLlama(catalog.prepareLlama({ baseUrl: 'http://192.168.1.5:9931' }));
-  assert.deepEqual(calls.at(-1), { url: 'http://192.168.1.5:9931/models', auth: undefined });
+  assert.deepEqual(calls.slice(-2).map((c) => c.url), ['http://192.168.1.5:9931/models', 'http://192.168.1.5:9931/props'], 'unloaded models: ask whether the router loads them');
+  assert.ok(catalog.find(`${LLAMA_CPP}/bare`), 'it does, so they are offered');
   assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.contextWindow, 65536);
   assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.free, false, 'an unknown price is not free');
 
@@ -187,6 +200,15 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   assert.equal(restarted.state.llama?.baseUrl, 'http://192.168.1.5:9931');
   assert.ok(restarted.find(`${LLAMA_CPP}/qwen-text-288k`), 'the last list is kept');
 
+  const stored = JSON.parse(await readFile(options.addedFile, 'utf8'));
+  stored.compatible[0].settings = { models: { m: { headers: {} } } };
+  stored.compatible[0].listed = ['broken', { id: 'kept' }];
+  await writeFile(options.addedFile, JSON.stringify(stored));
+  const repaired = new ModelCatalog(options);
+  await repaired.init();
+  assert.deepEqual(repaired.state.compatible[0]?.settings, {}, 'settings a check rejects are dropped, the provider stays');
+  assert.deepEqual(repaired.state.models.filter((m) => m.provider === ID).map((m) => m.id), ['kept'], 'broken list entries are dropped');
+
   await restarted.removeCompatible(ID);
   await restarted.removeLlama();
   assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'pi', ADDED_PROVIDERS_FILE), 'utf8')), {});
@@ -216,4 +238,25 @@ test('pi answers with an added provider, with its key or without one', async () 
   assert.equal(await turn(), 'Bearer local', 'a placeholder without a key');
   key = 'sk-local-$secret!';
   assert.equal(await turn(), 'Bearer sk-local-$secret!', 'the key as is, never read as $ENV or !command');
+});
+
+test('runtime-env takes every added key variable out of the environment, also a stray one', async () => {
+  const { default: runtimeEnv } = await import('../pi-package/extensions/runtime-env.ts');
+  const agentDir = path.join(tmp, 'runtime-env');
+  await mkdir(agentDir);
+  await writeFile(path.join(agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: { name: 'x', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', models: [] } }));
+  const saved = { ...process.env };
+  process.env['PI_CODING_AGENT_DIR'] = agentDir;
+  process.env[addedKeyEnv(ID)] = 'listed-key';
+  process.env['NULLCODE_KEY_FFFFFFFF'] = 'stray-key';
+  const registered: Record<string, { apiKey?: string }> = {};
+  try {
+    runtimeEnv({ registerProvider: (id: string, config: { apiKey?: string }) => { registered[id] = config; } } as never);
+    assert.equal(process.env[addedKeyEnv(ID)], undefined);
+    assert.equal(process.env['NULLCODE_KEY_FFFFFFFF'], undefined, 'a key whose provider is not listed leaves too');
+    assert.equal(registered[ID]?.apiKey, 'listed-key');
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
 });
