@@ -3,8 +3,8 @@
  * reading the servers' model lists, and the provider configs runtime-env registers with pi. Pure
  * and free of Node APIs, like map.ts: the renderer mock builds its catalog with it.
  *
- * - llama.cpp: `GET <server>/models`, which a router and a single-model server both answer; pi
- *   talks to `<server>/v1`. Models, context and compat follow pi's own llama.cpp provider
+ * - llama.cpp: `GET <server>/models`, which a router and a single-model server both answer, and
+ *   `/props` when it lists unloaded models (are they loaded on request?); pi talks to `<server>/v1`. Models, context and compat follow pi's own llama.cpp provider
  *   (extensions/llama/provider.js `toPiModel`, pi 1.8.0), which `--no-extensions` keeps out. Thinking
  *   is not declared: pi then sends no thinking parameters, and the server's own setting
  *   (`--reasoning-effort`, the chat template) decides, while its reasoning still reaches pi.
