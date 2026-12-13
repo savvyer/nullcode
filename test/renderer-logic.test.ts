@@ -11,7 +11,7 @@ import { splitQuery } from '../src/shared/fuzzy.ts';
 import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
-import { inlineText, parseGrowing, parseInline, parseMarkdown, type Block, type MarkdownPrefix } from '../src/renderer/logic/markdown.ts';
+import { parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
@@ -239,27 +239,36 @@ test('breadcrumbs collapse the middle beyond four entries', () => {
   assert.deepEqual(chainOf('p', cyclic).map((s) => s.id), ['q', 'p']);
 });
 
-test('markdown keeps HTML as text and parses blocks and inline marks', () => {
-  const blocks = parseMarkdown('<script>alert(1)</script> **b** `<i>`\n\n```js\nconst a = "<b>";\n```\n- one\n- two *em*\n\n1. first\n\n# Title\n> quote');
-  assert.deepEqual(blocks.map((b) => b.t), ['p', 'code', 'ul', 'ol', 'h', 'quote']);
-  const p = blocks[0] as Extract<Block, { t: 'p' }>;
-  assert.equal(inlineText(p.c), '<script>alert(1)</script> b <i>');
-  assert.deepEqual(p.c.map((n) => n.t), ['text', 'strong', 'text', 'code']);
-  assert.equal((blocks[1] as Extract<Block, { t: 'code' }>).v, 'const a = "<b>";');
-  assert.deepEqual(parseMarkdown('```\nopen fence\nstill code'), [{ t: 'code', lang: '', v: 'open fence\nstill code' }]);
-  assert.deepEqual(parseInline('snake_case_name and [docs](https://x.y/z)').map((n) => n.t), ['text', 'link']);
-  assert.deepEqual(parseInline('a * b * c'), [{ t: 'text', v: 'a * b * c' }]);
+test('markdown: HTML stays text, GFM blocks are parsed, blank lines and definitions are dropped', () => {
+  const tokens = parseMarkdown('x <script>alert(1)</script> **b** `<i>` ~~d~~\n\n[r]: https://x.y\n\n- [x] done\n  - nested\n\n| a | b |\n|:--|--:|\n| 1 | `x\\|y` |');
+  assert.deepEqual(tokens.map((t) => t.type), ['paragraph', 'list', 'table']);
+  const p = tokens[0] as Token & { tokens: Token[] };
+  assert.deepEqual(p.tokens.map((t) => [t.type, 'text' in t ? t.text : '']), [['text', 'x '], ['html', '<script>'], ['text', 'alert(1)'], ['html', '</script>'], ['text', ' '], ['strong', 'b'], ['text', ' '], ['codespan', '<i>'], ['text', ' '], ['del', 'd']]);
+  const item = (tokens[1] as Token & { items: { task: boolean; checked: boolean; tokens: Token[] }[] }).items[0]!;
+  assert.equal(item.task && item.checked, true);
+  assert.deepEqual(item.tokens.map((t) => t.type), ['checkbox', 'text', 'list']);
+  const table = tokens[2] as Token & { align: unknown[]; rows: { text: string }[][] };
+  assert.deepEqual(table.align, ['left', 'right']);
+  assert.deepEqual(table.rows.map((r) => r.map((c) => c.text)), [['1', '`x|y`']]);
+  assert.deepEqual(parseMarkdown('<script>\nalert(1)\n</script>').map((t) => t.type), ['html']);
+  assert.deepEqual(parseMarkdown('```\nopen fence\nstill code').map((t) => [t.type, 'text' in t ? t.text : '']), [['code', 'open fence\nstill code']]);
 });
 
-test('a growing reply parses to the same blocks as a full parse at every length', () => {
-  const text = 'Intro **bold**\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n- one\n- two\n\n> q\n\n1. x\n2. y\n\nend';
-  let prefix: MarkdownPrefix | null = null;
-  for (let n = 0; n <= text.length; n++) {
-    const parsed = parseGrowing(text.slice(0, n), prefix);
-    assert.deepEqual(parsed.blocks, parseMarkdown(text.slice(0, n)), `at length ${n}`);
-    prefix = parsed.prefix;
+test('a growing reply parses to the same tokens as a full parse at every length', () => {
+  const texts = [
+    'Intro **bold**\nStats:\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n```js\nconst a = 1;\n\nconst b = 2;\n    ```\nstill code\n```\n\n- one\n\n- two, loose\n\n  more of two\n\n> q\n\nlazy\n\n1. x\n2. y\n\nTitle\n===\n\n    indented\n\n    code\n\n<pre>\n\nkept\n</pre>\n\nend ~~x~~',
+    'a [link][r]\n\nmore\n\n[r]: https://x.y\n\ntail',
+  ];
+  for (const text of texts) {
+    let prefix: MarkdownPrefix | null = null;
+    for (let n = 0; n <= text.length; n++) {
+      const parsed = parseGrowing(text.slice(0, n), prefix);
+      assert.deepEqual(parsed.tokens, parseMarkdown(text.slice(0, n)), `at length ${n}`);
+      prefix = parsed.prefix;
+    }
   }
-  assert.ok(prefix !== null && prefix.prefix.length > 0 && prefix.blocks.length > 0, 'complete blocks are kept');
+  const prefix = parseGrowing(texts[0]!, null).prefix;
+  assert.ok(prefix.prefix.length > texts[0]!.length / 2 && prefix.tokens.length > 4, 'complete blocks are kept');
 });
 
 test('folding a batch of events equals folding them one by one, with one new item array', () => {
