@@ -116,6 +116,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
     builtinsDir: builtinsDir(findPackageFile(resources.piPackageDir, '@earendil-works/pi-ai', 'dist/providers/data/opencode-go.json')),
     fetch: (url, init) => net.fetch(url, init),
     allowLoopbackHttp: options.allowLoopbackHttp,
+    addedFile: paths.addedProvidersFile,
+    keyOf: (provider) => secrets.addedKey(provider),
   });
   const worktrees = new WorktreeStore(paths.worktreesDir);
   const index = new SessionIndex(paths.sessionsDir, paths, {}, worktrees);

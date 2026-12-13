@@ -5,23 +5,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { resolvePiEntry } from '../src/main/paths.ts';
 import { ProjectRegistry } from '../src/main/projects.ts';
-import { backendName, SecretStore, type SecretCrypto } from '../src/main/secrets.ts';
+import { backendName, SecretStore } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
 import { AGENT_DEFAULTS } from '../src/shared/api.ts';
 import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
+import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const tmp = await tempDir('nullcode-stores-');
-
-/** Reversible fake "encryption" so tests can check that the file holds no plain key. */
-function fakeCrypto(available = true, backend: ReturnType<SecretCrypto['backend']> = 'keychain'): SecretCrypto {
-  return {
-    isEncryptionAvailable: async () => available,
-    encryptString: async (plain) => Buffer.from([...Buffer.from(plain)].map((b) => b ^ 0x5a)),
-    decryptString: async (enc) => ({ result: Buffer.from([...enc].map((b) => b ^ 0x5a)).toString(), shouldReEncrypt: false }),
-    backend: () => backend,
-  };
-}
 
 test('secrets: encrypted on disk, status shows only last 4, env gets each provider\'s variable', async () => {
   const file = path.join(tmp, 'secrets.json');

@@ -3,7 +3,9 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
 import { call } from '../bridge.ts';
-import { L } from '../i18n.ts';
+import { L, tx } from '../i18n.ts';
+import type { AppError } from '../../shared/errors.ts';
+import { errorText } from '../logic/errors.ts';
 import type { DiffLine } from '../logic/diff.ts';
 import type { ToolStatus } from '../logic/transcript.ts';
 import { I, IC } from './icons.ts';
@@ -32,6 +34,20 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
 
 export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }): VNode {
   return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
+}
+
+/** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
+export function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
+  if (!error) return null;
+  return html`<div class="p-note err">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
+}
+
+/**
+ * A button label as wide as the longest of `labels`, whichever is shown: a button whose text
+ * changes (Show / Hide) then keeps its width, and so does a grid column it sits in.
+ */
+export function StableLabel({ text, labels }: { text: string; labels: readonly string[] }): VNode {
+  return html`<span class="stable">${labels.map((l) => html`<span class=${l === text ? '' : 'off'} aria-hidden=${l === text ? undefined : 'true'}>${l}</span>`)}</span>`;
 }
 
 export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {

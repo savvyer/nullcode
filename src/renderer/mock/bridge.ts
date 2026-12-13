@@ -7,7 +7,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
 import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, KEY_OWNERS, keyName, keyOwner, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -20,6 +20,7 @@ import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/f
 import type { NullcodeBridge } from '../../shared/ipc.ts';
 import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
 import { parentOf } from '../logic/completer.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
 import recorded from './recorded-session.json';
@@ -74,9 +75,41 @@ const catalogModels = [
   otherModel('openrouter', 'openai/gpt-6-luna', 'OpenAI: GPT-6 Luna', 400_000),
   otherModel('huggingface', 'moonshotai/Kimi-K2.7-Code', 'Kimi K2.7 Code', 262_144),
 ];
-const catalog: CatalogState = params.has('offline')
-  ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
-  : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null };
+/** What the mock's llama.cpp router and OpenAI-compatible servers list (their /models formats). */
+const LLAMA_LIST = parseLlamaList({ data: [
+  { id: 'qwen4-35b-text-288k', status: { value: 'loaded', args: ['--ctx-size', '294912'] }, architecture: { input_modalities: ['text'], output_modalities: ['text'] }, context_length: 1048576 },
+  { id: 'qwen4-35b-vision-96k', status: { value: 'unloaded', args: ['--ctx-size', '98304'] }, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } },
+] });
+const COMPATIBLE_LIST = parseCompatibleList({ data: [
+  { id: 'gemini-4-carbon', context_length: 1000000, model_spec: { maxCompletionTokens: 65536, capabilities: { supportsReasoning: true, reasoningEffortOptions: ['low', 'medium', 'high'], supportsVision: true } } },
+  { id: 'llama-4-maverick', object: 'model' },
+] });
+const listed = new Map<string, ListedModel[]>(params.has('nokey') ? [] : [[LLAMA_CPP, LLAMA_LIST], ['custom-0a1b2c3d', COMPATIBLE_LIST]]);
+let catalog: CatalogState = {
+  ...(params.has('offline')
+    ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
+    : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null }),
+  llama: params.has('nokey') ? null : { baseUrl: 'http://192.168.1.20:9931', fetchedAt: iso(2), error: null },
+  compatible: params.has('nokey') ? [] : [{ id: 'custom-0a1b2c3d', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', settings: { models: { 'llama-4-maverick': { contextWindow: 256000 } } }, fetchedAt: iso(2), error: null }],
+};
+/** The catalog with the added providers' models rebuilt, as main's `ModelCatalog` does. */
+function withAdded(next: Omit<CatalogState, 'models'>): CatalogState {
+  const configs = addedConfigs(
+    next.llama && { ...next.llama, listed: listed.get(LLAMA_CPP) ?? [] },
+    next.compatible.map((p) => ({ ...p, listed: listed.get(p.id) ?? [] })),
+  );
+  return { ...next, models: [...catalogModels, ...addedModelInfos(configs)] };
+}
+
+/** Runs main's own input checks, so the mock rejects what the app rejects. */
+function checked<T>(clean: () => T): Result<T> {
+  try {
+    return ok(clean());
+  } catch (error) {
+    return fail('invalid-argument', errorMessage(error));
+  }
+}
+catalog = withAdded(catalog);
 
 let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
 /** Stands in for main's nativeTheme.themeSource, which the browser lacks. */
@@ -445,7 +478,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
     const { provider } = parseModelRef(s.model);
-    if (!keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
+    if (!isAddedProvider(provider) && !keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
     if (s.abort) return ok({ disposition: 'queued' as const });
     if (!s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project') {
       if (wantsWorktree(worktree === true, gitOf(s.summary.project))) s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
@@ -499,6 +532,47 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'models.refresh': async () => {
     await sleep(500);
     return ok(catalog);
+  },
+  'llama.save': async ({ key, ...input }) => {
+    await sleep(400);
+    const clean = checked(() => cleanLlama(input));
+    if (!clean.ok) return clean;
+    if (key) keys.set(LLAMA_CPP, { last4: key.slice(-4), savedAt: new Date().toISOString() });
+    listed.set(LLAMA_CPP, LLAMA_LIST);
+    catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
+    emit('catalog.updated', catalog);
+    return ok({ catalog, secrets: secretsStatus() });
+  },
+  'llama.remove': () => {
+    keys.delete(LLAMA_CPP);
+    catalog = withAdded({ ...catalog, llama: null });
+    return ok({ catalog, secrets: secretsStatus() });
+  },
+  'compatible.save': async ({ id, key, ...input }) => {
+    await sleep(400);
+    const clean = checked(() => cleanCompatible(input));
+    if (!clean.ok) return clean;
+    const pid = id ?? `custom-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
+    if (key) keys.set(pid, { last4: key.slice(-4), savedAt: new Date().toISOString() });
+    // The mock server answers only an address with "fail" in it with an error.
+    const failed = input.baseUrl.includes('fail');
+    if (!failed) listed.set(pid, COMPATIBLE_LIST);
+    const settings = catalog.compatible.find((p) => p.id === id)?.settings ?? {};
+    const entry = { id: pid, ...clean.value, settings, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
+    catalog = withAdded({ ...catalog, compatible: id ? catalog.compatible.map((p) => (p.id === id ? entry : p)) : [...catalog.compatible, entry] });
+    emit('catalog.updated', catalog);
+    return ok({ id: pid, catalog, secrets: secretsStatus() });
+  },
+  'compatible.settings': ({ id, settings }) => {
+    const clean = checked(() => cleanSettings(settings));
+    if (!clean.ok) return clean;
+    catalog = withAdded({ ...catalog, compatible: catalog.compatible.map((p) => (p.id === id ? { ...p, settings: clean.value } : p)) });
+    return ok(catalog);
+  },
+  'compatible.remove': ({ id }) => {
+    keys.delete(id);
+    catalog = withAdded({ ...catalog, compatible: catalog.compatible.filter((p) => p.id !== id) });
+    return ok({ catalog, secrets: secretsStatus() });
   },
   'secrets.status': () => ok(secretsStatus()),
   'secrets.set': async ({ provider, key: value }) => {
@@ -628,11 +702,12 @@ const handlers: { [K in CallName]: Handler<K> } = {
 
 function secretsStatus(): SecretsStatus {
   return {
-    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: keys.size > 0,
+    backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: KEY_OWNERS.some((p) => keys.has(p.id)),
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
       return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null };
     }),
+    added: Object.fromEntries([...keys].filter(([id]) => isAddedProvider(id))),
   };
 }
 

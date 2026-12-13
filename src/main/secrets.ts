@@ -1,9 +1,10 @@
 /**
- * Keys are decrypted only in the main process, only to build a pi child's environment; the renderer
- * sees `configured` and the last 4 characters. The decrypted keys are kept in memory until a key
- * changes, so starting pi processes asks the OS secret store once.
+ * Keys are decrypted only in the main process, only to build a pi child's environment and an added
+ * provider's model list request; the renderer sees `configured` and the last 4 characters. The
+ * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
+ * secret store once.
  */
-import { KEY_OWNERS, keyName, keyOwner, ownsKey, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { addedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -61,7 +62,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     this.#envKeys = null;
     if (!isRecord(raw) || !isRecord(raw['providers'])) return;
     for (const [id, value] of Object.entries(raw['providers'])) {
-      if (!ownsKey(id) || !isRecord(value)) continue;
+      if (!keyEnv(id) || !isRecord(value)) continue;
       const { blob, last4, savedAt } = value;
       if (typeof blob === 'string' && typeof last4 === 'string' && typeof savedAt === 'string') this.#keys.set(id, { blob, last4: last4.slice(-4), savedAt });
     }
@@ -82,11 +83,12 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
         savedAt: stored?.savedAt ?? null,
       };
     });
-    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: KEY_OWNERS.some((p) => this.hasKey(p.id)), providers };
+    const added = Object.fromEntries([...this.#keys].filter(([id]) => isAddedProvider(id)).map(([id, k]) => [id, { last4: k.last4, savedAt: k.savedAt }]));
+    return { backend, encryptionAvailable: await this.#crypto.isEncryptionAvailable(), weak: backend === 'basic_text', hasKey: KEY_OWNERS.some((p) => this.hasKey(p.id)), providers, added };
   }
 
   async set(provider: string, key: string): Promise<void> {
-    if (!ownsKey(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
     if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
     const blob = (await this.#crypto.encryptString(key)).toString('base64');
@@ -95,13 +97,15 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async remove(provider: string): Promise<void> {
-    if (!ownsKey(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
-    this.#keys.delete(provider);
+    if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
+    // Without a key nothing changes, so pi processes are not restarted for nothing.
+    if (!this.#keys.delete(provider)) return;
     await this.#changed();
   }
 
-  /** Whether a provider has a key (its own or the shared one). */
+  /** Whether a provider has a key (its own or the shared one); added providers need none. */
   hasKey(provider: string): boolean {
+    if (isAddedProvider(provider)) return true;
     const owner = providerById(keyOwner(provider));
     return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.env]);
   }
@@ -118,21 +122,24 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     return { ...(await this.#envKeys) };
   }
 
+  /** An added provider's key, or null without one. */
+  async addedKey(provider: string): Promise<string | null> {
+    return (await this.envKeys())[addedKeyEnv(provider)] ?? null;
+  }
+
   async #decryptAll(): Promise<Record<string, string>> {
     const out: Record<string, string> = { ...this.#fixed };
     let rotated = false;
-    for (const p of KEY_OWNERS) {
-      const stored = this.#keys.get(p.id);
-      if (!stored) continue;
+    for (const [id, stored] of this.#keys) {
       try {
         const { result, shouldReEncrypt } = await this.#crypto.decryptString(Buffer.from(stored.blob, 'base64'));
-        out[p.env] = result;
+        out[keyEnv(id)!] = result;
         if (shouldReEncrypt) {
           stored.blob = (await this.#crypto.encryptString(result)).toString('base64');
           rotated = true;
         }
       } catch (error) {
-        console.error(`nullcode: cannot decrypt the ${p.name} key: ${errorMessage(error)}`);
+        console.error(`nullcode: cannot decrypt the key of ${id}: ${errorMessage(error)}`);
       }
     }
     if (rotated) await this.#save();
