@@ -47,7 +47,7 @@ function inline(tokens: Token[] | undefined): ComponentChild[] {
       case 'link':
         return link(key, t.href, inline(t.tokens));
       case 'image':
-        return link(key, t.href, t.text || t.href);
+        return link(key, t.href, t.text ? decodeEntities(t.text) : t.href);
       case 'checkbox':
         return h('input', { key, type: 'checkbox', checked: t.checked, disabled: true });
       default:
