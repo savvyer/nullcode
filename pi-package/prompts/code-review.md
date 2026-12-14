@@ -19,7 +19,7 @@ Say the scope in one line, then start.
 
 ## Rounds
 
-Each round is a fresh reviewer that has not seen earlier rounds: start it with the `subagent` tool and `background: false` (declare the tool with `load_tool` first if it is not active; if subagents are not available, do the rounds yourself). Give it the round task below, the scope and its diff command, the focus if any, and the findings earlier rounds already handled, which it must not report again unless their fix is wrong.
+Each round is a fresh reviewer that has not seen earlier rounds: start it with the `subagent` tool and `background: false` (find the tool with `tool_search` first if it is not declared; if subagents are not available, do the rounds yourself). Give it the round task below, the scope and its diff command, the focus if any, and the findings earlier rounds already handled, which it must not report again unless their fix is wrong.
 
 Every round reviews the whole scope, not only the previous round's fixes. Stop after a round that ends with `BUGS_FIXED: 0`, or after 5 rounds. With `once`, run one round that does not edit files and ends with the findings list only.
 

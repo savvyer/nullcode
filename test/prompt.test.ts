@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { worktreePrompt } from '../src/main/pi/launch.ts';
 import { OUTPUT_RULE } from '../src/shared/more-tools.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE, WEB_PREAMBLE } from '../src/shared/prompt.ts';
+import { BASH_RULE, envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE, WEB_PREAMBLE } from '../src/shared/prompt.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
 import { killPi, startHarness, type Harness } from './helpers/harness.ts';
@@ -67,8 +67,10 @@ test('the texts: a web preamble for web-only subagents, rules without pi\'s own,
   assert.ok(!PREAMBLE.includes('sources'));
 
   const guidelines = { bash: ['You can inspect PI_* environment variables for current model and session details.', ' Rule A '], edit: ['Rule B', 'Rule A'], grep: ['Not declared'] };
-  assert.equal(rulesSection(['bash', 'edit'], guidelines, ['Rule C', 'Rule B']), '- Rule A\n- Rule B\n- Rule C');
+  assert.equal(rulesSection(['bash', 'edit'], guidelines, ['Rule C', 'Rule B']), `- ${BASH_RULE}\n- Rule A\n- Rule B\n- Rule C`);
+  assert.equal(rulesSection(['bash', 'grep', 'edit'], guidelines, []), '- Rule A\n- Not declared\n- Rule B', 'with a file tool pi drops the bash rule too');
   assert.equal(rulesSection(['web_search'], guidelines, []), null);
+  assert.equal(rulesSection(['edit'], { edit: ['Use edit for targeted changes.', 'Each edits[].oldText must exactly and uniquely match the original file.'] }, []), '- Use edit for targeted changes.');
 
   const now = new Date(2026, 0, 5, 23, 59);
   assert.equal(envSection({ now, platform: 'darwin', arch: 'arm64', shell: '' }), 'Date: 2026-01-05\nSystem: macOS (arm64)\nShell: bash');

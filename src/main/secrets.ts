@@ -36,6 +36,12 @@ export function backendName(platform: NodeJS.Platform, linuxBackend?: string): S
   return 'unknown';
 }
 
+/** Each text encrypted with the OS secret store, as base64; fails when the store is not available. */
+export async function sealSecrets(crypto: SecretCrypto, plain: readonly string[]): Promise<string[]> {
+  if (!(await crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
+  return Promise.all(plain.map(async (text) => (await crypto.encryptString(text)).toString('base64')));
+}
+
 export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   readonly #file: string;
   readonly #crypto: SecretCrypto;
@@ -90,9 +96,8 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   async set(provider: string, key: string): Promise<void> {
     if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
     if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
-    if (!(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
-    const blob = (await this.#crypto.encryptString(key)).toString('base64');
-    this.#keys.set(provider, { blob, last4: key.slice(-4), savedAt: new Date().toISOString() });
+    const [blob] = await sealSecrets(this.#crypto, [key]);
+    this.#keys.set(provider, { blob: blob!, last4: key.slice(-4), savedAt: new Date().toISOString() });
     await this.#changed();
   }
 

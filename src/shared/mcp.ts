@@ -1,0 +1,78 @@
+/**
+ * MCP servers the user imported in Settings → MCP (src/main/mcp.ts keeps them). pi connects them
+ * through its built-in MCP extension; pi-package/extensions/mcp.ts registers them in every pi process.
+ *
+ * Every `env` and `headers` value counts as a secret: it is stored encrypted, and the renderer sees
+ * only its name. Values keep pi's config syntax (`${VAR}`, a leading `!command`), as in pi's own
+ * `mcp.json`, so a configuration copied from another client works the same here.
+ */
+import { isRecord } from './guards.ts';
+
+/** Carries the enabled servers, with their secrets, to pi-package/extensions/mcp.ts, which removes it from pi's environment. */
+export const MCP_ENV = 'NULLCODE_MCP';
+
+/** pi's rule (`mcp.md`): tool names are built from it. */
+export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+export const MAX_MCP_SERVERS = 50;
+/**
+ * Characters the servers may take in `MCP_ENV`, counted for every stored server: Windows limits a
+ * process's whole environment block to 32,767 characters, and pi gets the user's environment too.
+ */
+export const MAX_MCP_LAUNCH = 16 * 1024;
+/** Longest import text: a whole `mcpServers` file of another client. */
+export const MAX_MCP_IMPORT = 256 * 1024;
+
+export interface McpServerInfo {
+  name: string;
+  enabled: boolean;
+  /** Exactly one of `command` (stdio) and `url` (streamable HTTP) is set. */
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  url?: string;
+  description?: string;
+  /** Seconds. */
+  timeout?: number;
+  /** Names of the `env` variables; their values are secrets. */
+  env: string[];
+  /** Names of the `headers`; their values are secrets. */
+  headers: string[];
+}
+
+export interface McpImportResult {
+  added: string[];
+  /** Imported under the name of a server that existed: it was replaced. */
+  replaced: string[];
+  /** Entries skipped and fields ignored, one line each. */
+  warnings: string[];
+  servers: McpServerInfo[];
+}
+
+/** One server as pi-package/extensions/mcp.ts gets it in `MCP_ENV`: an `mcpServers` entry of pi. */
+export interface McpLaunchServer {
+  name: string;
+  config: Record<string, unknown>;
+}
+
+/** The value of `MCP_ENV` as the extension reads it; entries of another shape are dropped. */
+export function parseLaunchServers(text: string | undefined): McpLaunchServer[] {
+  if (!text) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((entry): entry is McpLaunchServer => isRecord(entry) && typeof entry['name'] === 'string' && MCP_SERVER_NAME.test(entry['name']) && isRecord(entry['config']));
+}
+
+/** pi treats names that differ only in `-` and `_` as one server. */
+export function mcpNameKey(name: string): string {
+  return name.replace(/-/g, '_');
+}
+
+/** A tool of pi's MCP extension: a server tool (`mcp__<server>__<tool>`) or a resource tool (pi 1.8.0 `isMcpToolName`). */
+export function isMcpTool(name: string): boolean {
+  return name.startsWith('mcp__') || name === 'list_mcp_resources' || name === 'list_mcp_resource_templates' || name === 'read_mcp_resource';
+}

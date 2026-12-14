@@ -17,6 +17,8 @@ import { readJson, samePath } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
 import { gitInfo, type WorktreeStore } from './worktrees.ts';
 import type { SecretStore } from './secrets.ts';
+import type { McpStore } from './mcp.ts';
+import { MAX_MCP_IMPORT, MCP_SERVER_NAME } from '../shared/mcp.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
@@ -29,6 +31,7 @@ export interface ApiDeps {
   worktrees: WorktreeStore;
   settings: AppSettingsStore;
   secrets: SecretStore;
+  mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove'>;
   catalog: Pick<ModelCatalog, 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
@@ -237,6 +240,11 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.secrets.remove(a.provider);
       return d.secrets.status();
     }),
+
+    'mcp.list': on(none, async () => d.mcp.list()),
+    'mcp.import': on(obj({ json: str({ min: 1, max: MAX_MCP_IMPORT }) }), (a) => d.mcp.import(a.json)),
+    'mcp.setEnabled': on(obj({ name: str({ max: 64, pattern: MCP_SERVER_NAME }), enabled: bool }), (a) => d.mcp.setEnabled(a.name, a.enabled)),
+    'mcp.remove': on(obj({ name: str({ max: 64, pattern: MCP_SERVER_NAME }) }), (a) => d.mcp.remove(a.name)),
 
     'settings.get': on(none, async () => d.settings.get()),
     'settings.set': on(patchOf(SETTINGS_FIELDS), (patch) => d.settings.update(patch)),

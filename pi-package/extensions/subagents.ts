@@ -28,7 +28,7 @@
  *   caller's last commit on a new `nullcode/` branch; the caller merges that branch. The worktree
  *   belongs to the top-level session and is removed with it.
  */
-import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSession, createCodemodeExtension, createToolSearchExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -41,7 +41,8 @@ import { subagentsDir } from '../../src/main/session-paths.ts';
 import { requireEnv, sessionsDirFromEnv, worktreesDirFromEnv } from './env.ts';
 import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktrees.ts';
 import { canWorktree } from '../../src/shared/worktrees.ts';
-import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL } from '../../src/shared/more-tools.ts';
+import { CODEMODE_TOOL, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
+import { isMcpTool } from '../../src/shared/mcp.ts';
 import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -86,8 +87,6 @@ interface ChildConfig {
   model: string | null;
   thinking: ThinkingLevel;
   tools: string[];
-  /** Tools it may declare with `load_tool` besides the subagent tools; absent in files of older versions. */
-  loadable?: string[];
   contextFiles: boolean;
   skills: boolean;
   systemPrompt: string | null;
@@ -258,8 +257,9 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-web', factory: web },
     { name: 'nullcode-prompt', factory: createPrompt(true) },
   ];
-  const onDemand = [...(config.depth < maxDepth ? SUBAGENT_TOOLS : []), ...(config.loadable ?? [])];
-  if (config.tools.includes(CODEMODE_TOOL) || onDemand.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());
+  const nests = config.depth < maxDepth;
+  if (nests) factories.push(createToolSearchExtension());
+  if (config.tools.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());
   const cwd = config.worktree ?? env.cwd;
   // `projectTrusted` defaults to true: without it a child loads `.pi/` resources of a project the user declined.
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: env.trusted });
@@ -284,7 +284,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
-    ...toolOptions(config.tools, onDemand),
+    ...toolOptions(config.tools, nests ? SUBAGENT_TOOLS : []),
     resourceLoader: loader,
     settingsManager,
     sessionManager,
@@ -300,13 +300,13 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
  * pi's `tools` and `excludeTools` for a subagent that has exactly `tools` and may load `onDemand`.
  * A plain `tools` list is an allowlist, and pi declares every tool on one whenever its registry
  * changes and does not restore what the transcript declared (pi 1.8.0), so nothing could wait
- * for `load_tool` or stay loaded when the subagent is continued. `+name` entries with every other
+ * for `tool_search` or stay loaded when the subagent is continued. `+name` entries with every other
  * tool excluded give the same tools without either. The top-level session registers every tool a
  * subagent can have.
  */
-function toolOptions(tools: string[], onDemand: string[]): { tools?: string[]; excludeTools: string[] } {
+function toolOptions(tools: readonly string[], onDemand: readonly string[]): { tools?: string[]; excludeTools: string[] } {
   if (!topPi) throw new Error('a subagent needs its top-level session');
-  const kept = new Set([...tools, ...onDemand, ...(onDemand.length > 0 ? [LOAD_TOOL] : [])]);
+  const kept = new Set([...tools, ...onDemand, ...(onDemand.length > 0 ? [TOOL_SEARCH] : [])]);
   const excludeTools = topPi.getAllTools().map((tool) => tool.name).filter((name) => !kept.has(name));
   // An empty list would be an allowlist of nothing; pi's default tools are excluded by name instead.
   return tools.length > 0 ? { tools: tools.map((name) => `+${name}`), excludeTools } : { excludeTools };
@@ -613,9 +613,8 @@ export function createSubagents(level: Level): ExtensionFactory {
         description: params.description ?? params.prompt.slice(0, 80),
         model: params.model ?? (ctx.model ? modelRef(ctx.model.provider, ctx.model.id) : null),
         thinking: params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
-        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && name !== LOAD_TOOL),
-        // With the caller's tools go the groups it could still load; the depth decides about the subagent tools.
-        loadable: params.tools ? [] : groupsToLoad(pi.getAllTools().map((tool) => tool.name), active).flatMap((group) => group.tools).filter((name) => !SUBAGENT_TOOLS.includes(name)),
+        // The depth decides about the subagent tools and their search. A subagent has no MCP servers.
+        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && name !== TOOL_SEARCH && !isMcpTool(name)),
         contextFiles: params.contextFiles !== false,
         skills: params.skills !== false,
         systemPrompt: params.systemPrompt ?? null,
@@ -643,7 +642,7 @@ export function createSubagents(level: Level): ExtensionFactory {
           'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
           `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
         ].join(' '),
-        defaultActive: false,
+        exposure: 'deferred',
         promptGuidelines: SPAWN_GUIDELINES,
         parameters: SPAWN_PARAMS as never,
         async execute(toolCallId, raw, signal, _onUpdate, ctx) {
@@ -677,7 +676,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         name: SUBAGENT_SEND_TOOL,
         label: 'Message subagent',
         description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished or stopped one continues with its whole history, and its new final reply arrives as a message.',
-        defaultActive: false,
+        exposure: 'deferred',
         parameters: SEND_PARAMS as never,
         async execute(_toolCallId, raw, _signal, _onUpdate, ctx) {
           const { id, message } = raw as { id: string; message: string };
@@ -691,7 +690,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         name: SUBAGENT_STOP_TOOL,
         label: 'Stop subagent',
         description: 'Stop the current work of a subagent you started, for example when its task is no longer needed. It can be continued later with subagent_send.',
-        defaultActive: false,
+        exposure: 'deferred',
         parameters: STOP_PARAMS as never,
         async execute(_toolCallId, raw) {
           const { id } = raw as { id: string };

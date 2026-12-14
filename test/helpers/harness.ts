@@ -15,6 +15,8 @@ import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
 import { WorktreeStore } from '../../src/main/worktrees.ts';
 import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
+import { McpStore } from '../../src/main/mcp.ts';
+import { fakeCrypto } from './crypto.ts';
 
 export interface HarnessOptions {
   /** Temporary root: out/, userData/ and HOME live here. */
@@ -39,6 +41,7 @@ export interface Harness {
   host: PiHost;
   service: SessionService;
   checkpoints: CheckpointService;
+  mcp: McpStore;
   close(): Promise<void>;
 }
 
@@ -90,6 +93,8 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     },
     hasKey: (provider: string) => isAddedProvider(provider) || options.apiKey() !== null,
   });
+  const mcp = new McpStore(paths.mcpServersFile, fakeCrypto());
+  await mcp.load();
   const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
   const { piEntry, piPackage } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
   const service = new SessionService({
@@ -99,6 +104,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     settings,
     files: new FileService(options.fdPath ?? null),
     secrets,
+    mcp,
     catalog,
     gitBash: () => ({ status: 'not-needed' }),
     paths,
@@ -121,6 +127,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     host,
     service,
     checkpoints,
+    mcp,
     close: async () => {
       await service.shutdown();
       index.close();

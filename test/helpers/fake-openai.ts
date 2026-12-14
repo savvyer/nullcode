@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { messageText as textOf } from '../../src/shared/pi-types.ts';
-import { LOAD_TOOL, TOOL_GROUPS } from '../../src/shared/more-tools.ts';
+import { TOOL_GROUPS, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
 
 interface ChatMessage { role: string; content?: unknown; tool_calls?: Array<{ id?: string }>; tool_call_id?: string }
 
@@ -96,7 +96,7 @@ export function browserStep(origin: string, results: string[]): { call: Record<s
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
-/** Id prefix of the `load_tool` calls `ScriptReply.call` issues itself. */
+/** Id prefix of the `tool_search` calls `ScriptReply.call` issues itself. */
 const AUTOLOAD = 'autoload_';
 
 /** The system prompt of a request as the model reads it. */
@@ -112,7 +112,7 @@ export function moreTools(system: string): string[] | null {
 
 export interface ScriptRequest {
   model: string;
-  /** Without the `load_tool` calls `ScriptReply.call` issued itself and their results. */
+  /** Without the `tool_search` calls `ScriptReply.call` issued itself and their results. */
   messages: ChatMessage[];
   system: string;
   /** Names of the tools offered to the model. */
@@ -127,7 +127,7 @@ export interface ScriptReply {
   text(text: string): void;
   /**
    * Calls a tool. One that is declared on demand (src/shared/more-tools.ts) and not declared in
-   * this request is loaded instead, where `load_tool` is declared: the script gets the same request
+   * this request is searched for instead, where `tool_search` is declared: the script gets the same request
    * again, with the tool.
    */
   call(name: string, args: unknown): void;
@@ -183,8 +183,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
           text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
           call: (name, args) => {
             const declared = (tool: string) => (body.tools ?? []).some((t) => t.function.name === tool);
-            const group = declared(name) || !declared(LOAD_TOOL) ? undefined : TOOL_GROUPS.find((g) => g.tools.includes(name));
-            res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, LOAD_TOOL, { name: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
+            const group = declared(name) || !declared(TOOL_SEARCH) ? undefined : TOOL_GROUPS.find((g) => g.tools.includes(name));
+            res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, TOOL_SEARCH, { query: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
             res.write(chunk({}, 'tool_calls'));
           },
           hold: () => new Promise<void>((resolve) => holds.push(resolve)),

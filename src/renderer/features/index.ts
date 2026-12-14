@@ -5,6 +5,7 @@ import { appData } from './app-data.ts';
 import { attachments } from './attachments.ts';
 import { browser } from './browser.ts';
 import { changes } from './changes.ts';
+import { mcp } from './mcp.ts';
 import { messageActions } from './message-actions.ts';
 import { modelFavorites } from './model-favorites.ts';
 import { projectTrust } from './project-trust.ts';
@@ -27,6 +28,7 @@ export const FEATURES: Feature[] = [
   commands,
   agentLoop,
   providers,
+  mcp,
   agentSettings,
   transcriptCards,
   changes,

@@ -1,24 +1,25 @@
 /**
  * The system prompt of every nullcode session and subagent: nullcode's own preamble, rules and
  * `env` section in place of pi's default prompt (src/shared/prompt.ts), the output rule, and the
- * `more_tools` section with its `load_tool` tool (src/shared/more-tools.ts).
+ * `more_tools` section that names the tool groups pi's `tool_search` declares on demand
+ * (src/shared/more-tools.ts).
  *
  * Which groups are declared is not kept here: it is pi's active tool set, which pi records in the
  * transcript and restores for a resumed, forked or cloned session.
  *
- * The section and the tool stay as the session first got them, whatever is loaded later: the tool
- * list and the system prompt are the prefix of every request, and each change of it is a prompt
- * cache miss, so a load costs two: the group's declarations, and its rules joining the `rules`
- * section with the next user message. The section is read back from the
- * transcript, so a restart does not change it either; only a group that a setting made available
- * later is added.
+ * The section stays as the session first got it, whatever is loaded later: the tool list and the
+ * system prompt are the prefix of every request, and each change of it is a prompt cache miss, so a
+ * load costs two: the group's declarations, and its rules joining the `rules` section with the next
+ * user message. The section is read back from the transcript, so a restart does not change it
+ * either; only a group that a setting made available later is added.
  *
- * Not pi's `tool_search` with `deferred` tools: the model would have to search for a tool it was
- * never told about, and codemode scripts could call a deferred tool that was not loaded.
+ * The section exists because `tool_search` alone would leave the model searching for tools it was
+ * never told about. MCP servers are named by pi's own `mcp_servers` section.
  */
 import type { ExtensionAPI, ExtensionContext, NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent';
 import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../../src/shared/prompt.ts';
-import { CODEMODE_TOOL, groupsToLoad, LOAD_TOOL, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, type ToolGroup } from '../../src/shared/more-tools.ts';
+import { CODEMODE_TOOL, groupsToLoad, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, TOOL_SEARCH, type ToolGroup } from '../../src/shared/more-tools.ts';
+import { isRecord } from '../../src/shared/guards.ts';
 
 /** The groups the session's `more_tools` section names, as its transcript has it. */
 function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
@@ -39,55 +40,47 @@ export function createPrompt(subagent: boolean): (pi: ExtensionAPI) => void {
 export default createPrompt(false);
 
 function install(pi: ExtensionAPI, subagent: boolean): void {
-  /** Group names `load_tool` is registered with. */
-  let offered = '';
-
-  function register(groups: ToolGroup[]): void {
-    offered = groups.map((group) => group.name).join();
-    pi.registerTool({
-      name: LOAD_TOOL,
-      label: 'Load tool',
-      description: `Declare one of the tools named in <${MORE_TOOLS_SECTION}>. Its full description and arguments arrive with your next step; call it then.`,
-      // Declared by the handler below, only in a session that has something to load.
-      defaultActive: false,
-      parameters: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', enum: groups.map((group) => group.name) } } } as never,
-      async execute(_toolCallId, raw) {
-        const { name } = raw as { name: string };
-        const group = TOOL_GROUPS.find((g) => g.name === name);
-        const registered = pi.getAllTools().map((tool) => tool.name);
-        // Named by the section of a session that began before a setting turned the group off.
-        if (!group?.tools.every((tool) => registered.includes(tool))) throw new Error(`${name} is not available in this session`);
-        const active = pi.getActiveTools();
-        const added = group.tools.filter((tool) => !active.includes(tool));
-        if (added.length > 0) pi.setActiveTools([...active, ...added]);
-        // The `rules` section is fixed for the run (see the handler below), so the new tools' rules come here once.
-        const rules = rulesSection(added, Object.fromEntries(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []])), []);
-        const text = `${added.length > 0 ? 'Declared' : 'Already declared'}: ${group.tools.join(', ')}. Call ${group.tools[0]} in your next step.`;
-        return { content: [{ type: 'text', text: rules ? `${text} Rules for it:\n${rules}` : text }], details: {} };
-      },
-    });
-  }
-
-  /** The `more_tools` section and its loader, or the tools themselves where the loader cannot be. */
+  /** The `more_tools` section with `tool_search` declared, or the tools themselves where the model cannot search. */
   function offerMoreTools(options: NormalizedBuildSystemPromptOptions, ctx: ExtensionContext): void {
+    const registered = pi.getAllTools().map((tool) => tool.name);
     const active = pi.getActiveTools();
-    const toLoad = groupsToLoad(pi.getAllTools().map((tool) => tool.name), active);
-    // Codemode alone is declared in its `only` mode, so `load_tool` could not be: scripts reach every group's tools from the start.
-    if (toLoad.length > 0 && active.includes(CODEMODE_TOOL) && pi.getSettings().codemode?.mode === 'only') {
-      options.selectedTools = [...active, ...toLoad.flatMap((group) => group.tools)];
-      pi.setActiveTools(options.selectedTools);
+    const before = offeredBefore(ctx);
+    // Codemode alone is declared in its `only` mode, so `tool_search` cannot be: a script calls a
+    // `deferred` tool without declaring it. Codemode hides only `direct` tools (pi 1.8.0
+    // `prepareLoadout`), so one a session found in another mode and restores, and `tool_search`
+    // itself, are taken out.
+    if (active.includes(CODEMODE_TOOL) && pi.getSettings().codemode?.mode === 'only') {
+      const groups = TOOL_GROUPS.filter((group) => before.includes(group) || group.tools.every((name) => registered.includes(name)));
+      if (groups.length === 0) return;
+      const grouped = [TOOL_SEARCH, ...groups.flatMap((group) => group.tools)];
+      if (active.some((name) => grouped.includes(name))) {
+        options.selectedTools = options.selectedTools.filter((name) => !grouped.includes(name));
+        pi.setActiveTools(active.filter((name) => !grouped.includes(name)));
+      }
+      options.sections[MORE_TOOLS_SECTION] = moreToolsSection(groups, true);
       return;
     }
-    const before = offeredBefore(ctx);
+    const toLoad = groupsToLoad(registered, active);
     const groups = TOOL_GROUPS.filter((group) => before.includes(group) || toLoad.includes(group));
     if (groups.length === 0) return;
-    if (groups.map((group) => group.name).join() !== offered) register(groups);
-    if (!active.includes(LOAD_TOOL)) {
-      options.selectedTools = [...pi.getActiveTools(), LOAD_TOOL];
+    if (!registered.includes(TOOL_SEARCH)) return;
+    if (!active.includes(TOOL_SEARCH)) {
+      options.selectedTools = [...active, TOOL_SEARCH];
       pi.setActiveTools(options.selectedTools);
     }
     options.sections[MORE_TOOLS_SECTION] = moreToolsSection(groups);
   }
+
+  // The `rules` section is fixed for the run (see the handler below), so the rules of the tools
+  // `tool_search` declared come with its result once.
+  pi.on('tool_result', (event) => {
+    if (event.toolName !== TOOL_SEARCH || event.isError || !isRecord(event.details) || !Array.isArray(event.details['loaded'])) return undefined;
+    const loaded = event.details['loaded'].filter((name): name is string => typeof name === 'string');
+    const guidelines = Object.fromEntries(pi.getAllTools().filter((tool) => loaded.includes(tool.name)).map((tool) => [tool.name, tool.promptGuidelines ?? []]));
+    const rules = rulesSection(loaded, guidelines, []);
+    if (!rules) return undefined;
+    return { content: [...event.content, { type: 'text' as const, text: `Rules for them:\n${rules}` }] };
+  });
 
   // This extension loads last (`pi.extensions` in pi-package/package.json), so the rules include
   // what the other extensions' handlers added.
@@ -102,7 +95,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     // `buildSystemPromptSections`). A SYSTEM.md of the user's stays the preamble.
     options.customPrompt ||= preamble(declared, subagent);
     // Built once per run: pi re-renders the prompt between turns from a copy of these options, so
-    // the rules of a tool `load_tool` declares join the section with the next user message.
+    // the rules of a tool `tool_search` declares join the section with the next user message.
     const rules = rulesSection(declared, options.toolGuidelines, options.promptGuidelines);
     if (rules) options.sections[RULES_SECTION] = rules;
     else delete options.sections[RULES_SECTION];

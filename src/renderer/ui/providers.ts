@@ -220,7 +220,7 @@ const FIELD_HELP: Record<(typeof MODEL_FIELDS)[number], readonly [string, string
 };
 
 /** A textarea over a highlighted copy of its text: the browser edits, the copy only colors. */
-function JsonArea({ value, onInput, label }: { value: string; onInput: (v: string) => void; label: string }): VNode {
+export function JsonArea({ value, onInput, label, placeholder }: { value: string; onInput: (v: string) => void; label: string; placeholder?: string }): VNode {
   const pre = useRef<HTMLPreElement>(null);
   const tokens = useMemo(() => jsonTokens(value), [value]);
   const sync = (e: Event) => {
@@ -240,7 +240,7 @@ function JsonArea({ value, onInput, label }: { value: string; onInput: (v: strin
   };
   return html`<div class="json-ed">
     <pre ref=${pre} aria-hidden="true">${tokens.map((t) => (t.kind === 'space' ? t.text : html`<span class=${'j-' + t.kind}>${t.text}</span>`))}${'\n'}</pre>
-    <textarea aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
+    <textarea aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLTextAreaElement).value)} onScroll=${sync} onKeyDown=${onKeyDown}></textarea>
   </div>`;
 }

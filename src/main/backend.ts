@@ -21,7 +21,8 @@ import { detectGitBash } from './git-bash.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
 import { utilityLauncher } from './pi/utility.ts';
-import { backendName, SecretStore } from './secrets.ts';
+import { backendName, SecretStore, type SecretCrypto } from './secrets.ts';
+import { McpStore } from './mcp.ts';
 import { SessionIndex } from './sessions/session-index.ts';
 import { WorktreeStore } from './worktrees.ts';
 import { SessionService } from './sessions/service.ts';
@@ -100,16 +101,14 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const piVersion = readPiVersion(resources.piPackageDir);
 
   const settings = new AppSettingsStore(paths.appSettingsFile, app.getLocale().toLowerCase().startsWith('ru') ? 'ru' : 'en');
-  const secrets = new SecretStore(
-    paths.secretsFile,
-    {
-      isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
-      encryptString: (plain) => safeStorage.encryptStringAsync(plain),
-      decryptString: (encrypted) => safeStorage.decryptStringAsync(encrypted),
-      backend: () => backendName(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined),
-    },
-    options.fixedKeys,
-  );
+  const crypto: SecretCrypto = {
+    isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+    encryptString: (plain) => safeStorage.encryptStringAsync(plain),
+    decryptString: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+    backend: () => backendName(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined),
+  };
+  const secrets = new SecretStore(paths.secretsFile, crypto, options.fixedKeys);
+  const mcp = new McpStore(paths.mcpServersFile, crypto);
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
     modelsJsonFile: path.join(paths.agentDir, 'models.json'),
@@ -124,7 +123,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme
   // follow it; applied as soon as the settings load, so the open window switches early.
   const applyTheme = () => { nativeTheme.themeSource = settings.get().theme; };
-  await Promise.all([settings.load().then(applyTheme), secrets.load(), catalog.init(), index.refresh()]);
+  await Promise.all([settings.load().then(applyTheme), secrets.load(), mcp.load(), catalog.init(), index.refresh()]);
   settings.on('changed', ({ parts }) => { if (parts.includes('theme')) applyTheme(); });
   await index.watch();
 
@@ -139,6 +138,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     settings,
     files,
     secrets,
+    mcp,
     catalog,
     gitBash,
     elements: browser,
@@ -175,6 +175,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     worktrees,
     settings,
     secrets,
+    mcp,
     catalog,
     files,
     checkpoints,
