@@ -106,6 +106,13 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .md code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
 .md pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
 .md pre code { background: none; padding: 0; }
+.md-table { margin: 0 0 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.md table { border-collapse: collapse; min-width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* .md breaks words anywhere, which would let a cell shrink to one letter; the wrapper scrolls instead. */
+.md th, .md td { padding: 5px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; border-bottom: 1px solid var(--line); }
+.md th + th, .md td + td { border-left: 1px solid var(--line); }
+.md th { background: var(--raised); font-weight: 600; white-space: nowrap; }
+.md tbody tr:last-child td { border-bottom: 0; }
 
 .think-h, .tool-h, .sub-h, .compact button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
 .think-h { color: var(--muted); font-size: 13px; width: auto; }
@@ -123,6 +130,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-d { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
 .tool-b { margin: 0; border-top: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; max-height: 320px; background: var(--raised); border-radius: 0 0 10px 10px; white-space: pre; }
 .tool-b.term { background: var(--term-bg); color: var(--term-fg); }
+.tool-b:has(+ .tool-imgs) { border-radius: 0; }
+.tool-imgs { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; background: var(--raised); border-radius: 0 0 10px 10px; }
+.tool-imgs img { display: block; max-width: 100%; max-height: 360px; border: 1px solid var(--line); border-radius: 6px; }
 /* Subagent card, result line and panel (src/renderer/ui/subagents.ts). */
 .sub-h { padding: 8px 12px 2px; min-width: 0; }
 .tool.sub.idle .tool-st { color: var(--ok); }
@@ -397,7 +407,14 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .md blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--muted); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 .md .lnk { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+/* Not a web address (a file path, an anchor): shown, not opened. */
+.md span.lnk { color: inherit; text-decoration-style: dotted; }
 .md em { font-style: italic; }
+.md del { color: var(--muted); }
+.md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote { margin: 3px 0 0; }
+.md li.md-task { list-style: none; }
+.md li.md-task > input, .md li.md-task > p:first-child > input:first-child { margin: 0 6px 0 -20px; width: 14px; vertical-align: -2px; accent-color: var(--accent-ink); }
+.md .raw { white-space: pre-wrap; color: var(--muted); }
 .u-b { min-width: 0; }
 .think-b.tail { max-height: 7.5em; overflow: hidden; display: flex; flex-direction: column-reverse; }
 .tool.error .tool-st { color: var(--err); }

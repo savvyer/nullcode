@@ -190,23 +190,28 @@ test('handlers validate before touching services and only accept known projects'
   assert.deepEqual(picked, { ok: true, value: null });
 });
 
-test('openExternal accepts only the allowlisted URLs; the clipboard call checks type and size', async () => {
-  const touched: string[] = [];
-  const handlers = createHandlers({
-    openExternal: async (url: string) => { touched.push(`open ${url}`); },
-    writeClipboard: async (text: string) => { touched.push(`clip ${text.length}`); },
-  } as never);
-  for (const url of ['https://git-scm.com/download/win/../evil', 'https://example.com/', 'file:///etc/passwd', 'javascript:alert(1)', 'HTTPS://git-scm.com/download/win', 7]) {
+test('openExternal opens only http(s) URLs without credentials, in their parsed form', async () => {
+  const opened: string[] = [];
+  const handlers = createHandlers({ openExternal: async (url: string) => { opened.push(url); } } as never);
+  for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'https://user:pw@example.com/', 'mailto:a@b.c', 'http://', 'src/a.ts', '', 'https://x.y/' + 'a'.repeat(8192), 7]) {
     const r = await dispatch(handlers['system.openExternal'], { url });
-    assert.equal(!r.ok && r.error.code, 'invalid-argument', String(url));
+    assert.equal(!r.ok && r.error.code, 'invalid-argument', String(url).slice(0, 40));
   }
-  assert.deepEqual(await dispatch(handlers['system.openExternal'], { url: 'https://git-scm.com/download/win' }), { ok: true, value: null });
+  assert.equal((await dispatch(handlers['system.openExternal'], { url: 'https://x.y', extra: 1 })).ok, false);
+  assert.deepEqual(await dispatch(handlers['system.openExternal'], { url: 'HTTPS://Example.com/a b?q=1#h' }), { ok: true, value: null });
+  assert.deepEqual(await dispatch(handlers['system.openExternal'], { url: 'http://localhost:3000/' }), { ok: true, value: null });
+  assert.deepEqual(opened, ['https://example.com/a%20b?q=1#h', 'http://localhost:3000/']);
+});
+
+test('the clipboard call checks type and size', async () => {
+  const touched: string[] = [];
+  const handlers = createHandlers({ writeClipboard: async (text: string) => { touched.push(`clip ${text.length}`); } } as never);
   assert.deepEqual(await dispatch(handlers['clipboard.writeText'], { text: 'привет' }), { ok: true, value: null });
   for (const bad of [{ text: 5 }, { text: 'x'.repeat(CLIPBOARD_MAX_CHARS + 1) }, { text: 'a', extra: true }, null]) {
     const r = await dispatch(handlers['clipboard.writeText'], bad);
     assert.equal(!r.ok && r.error.code, 'invalid-argument');
   }
-  assert.deepEqual(touched, ['open https://git-scm.com/download/win', 'clip 6']);
+  assert.deepEqual(touched, ['clip 6']);
 });
 
 test('a rename blocked by a reader is tried again on Windows only, a few times', () => {

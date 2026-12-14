@@ -10,7 +10,7 @@ import type { AppError } from '../../shared/errors.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
-import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
@@ -28,6 +28,8 @@ export interface ToolItem {
   args: Record<string, unknown>;
   status: ToolStatus;
   output: string;
+  /** Pictures in the result (a read image, a screenshot), as `data:` URLs. */
+  images: string[];
   details: unknown;
   durationMs: number | null;
   startedAt: number | null;
@@ -114,10 +116,25 @@ export function parseUserText(text: string): { chips: Chip[]; text: string } {
   return { chips, text: rest };
 }
 
+const contentOf = (value: unknown): unknown => (value && typeof value === 'object' ? (value as { content?: unknown }).content : undefined);
+
 /** Text of a tool result or partial result (`{content: [...]}`, a string, or anything else). */
 export function resultText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  return value && typeof value === 'object' ? messageText((value as { content?: unknown }).content) : '';
+  return typeof value === 'string' ? value : messageText(contentOf(value));
+}
+
+/** Only raster types and base64 data (MIME line breaks allowed): the URL can then be nothing but a picture. */
+function pictureUrl(c: unknown): string | null {
+  const { type, mimeType, data } = (c ?? {}) as Partial<ImageContent>;
+  if (type !== 'image' || !(IMAGE_MIME_TYPES as readonly unknown[]).includes(mimeType) || typeof data !== 'string') return null;
+  const base64 = data.replace(/[\t\n\r ]+/g, '');
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(base64) ? `data:${mimeType};base64,${base64}` : null;
+}
+
+/** Pictures of a tool result or partial result, as `data:` URLs. */
+export function resultImages(value: unknown): string[] {
+  const content = contentOf(value);
+  return Array.isArray(content) ? content.map(pictureUrl).filter((u) => u !== null) : [];
 }
 
 function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
@@ -136,13 +153,14 @@ const toolItem = (toolCallId: string, name: string, args: Record<string, unknown
   args,
   status: 'pending',
   output: '',
+  images: [],
   details: undefined,
   durationMs: null,
   startedAt: null,
 });
 
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
-  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
 
 const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';
@@ -501,7 +519,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     case 'tool_execution_update': {
       const output = resultText(event.partialResult);
-      f.tool(event.toolCallId, event.toolName, (i) => (output ? { ...i, status: 'running', output } : { ...i, status: 'running' }));
+      const images = resultImages(event.partialResult);
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }));
       return;
     }
     case 'tool_execution_end':
@@ -509,6 +528,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         ...i,
         status: event.isError ? 'error' : 'done',
         output: resultText(event.result),
+        images: resultImages(event.result),
         details: event.result?.details,
         durationMs: event.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null),
       }));

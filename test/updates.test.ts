@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EXTERNAL_URLS, LATEST_RELEASE_PAGE } from '../src/shared/api.ts';
+import { LATEST_RELEASE_PAGE } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
 import type { FetchLike } from '../src/main/http.ts';
 import { checkForUpdate, compareVersions, LATEST_RELEASE_URL } from '../src/main/updates.ts';
@@ -65,7 +65,6 @@ test('HTTP errors, broken JSON, odd tags and fetch failures are network failures
   await assert.rejects(checkForUpdate({ ...base, fetch: async () => { throw new TypeError('net::ERR_INTERNET_DISCONNECTED'); } }), failsWithNetwork);
 });
 
-test('the latest release page is on the openExternal allowlist', () => {
-  assert.ok((EXTERNAL_URLS as readonly string[]).includes(LATEST_RELEASE_PAGE));
+test('the latest release page is a GitHub releases URL', () => {
   assert.match(LATEST_RELEASE_PAGE, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/latest$/);
 });
