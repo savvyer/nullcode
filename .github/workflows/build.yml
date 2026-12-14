@@ -56,8 +56,11 @@ jobs:
       - name: Linux display and sandbox prerequisites
         if: runner.os == 'Linux'
         # rpm for rpmbuild (the .rpm); dpkg-deb comes with Ubuntu. No man-db rebuild after each apt run.
+        # Only Ubuntu's own archive is needed: a third-party source of the runner image
+        # (packages.microsoft.com answered 403) must not fail apt-get update.
         run: |
           sudo rm -f /var/lib/man-db/auto-update
+          for f in $(sudo grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d || true); do sudo rm -f "$f"; done
           sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb rpm
       - name: Chromium SUID sandbox helper of the dev Electron (downloaded on first require)
         if: runner.os == 'Linux'
