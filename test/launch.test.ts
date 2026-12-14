@@ -18,11 +18,13 @@ const base: LaunchSpec = {
   piPackage: '/app/out/pi-package',
 };
 
-test('sessions load only codemode and our pi package', () => {
+test('sessions load only tool search, MCP, codemode and our pi package', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
+    '-e', 'builtin:tool-search',
+    '-e', 'builtin:mcp',
     '-e', 'builtin:codemode',
     '-e', '/app/out/pi-package',
   ]);
@@ -37,7 +39,7 @@ test('codemode is declared from the start only in the mode that hides the other 
 test('resume, fixed id, trust and codemode off', () => {
   const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve', codemode: 'off' });
   assert.deepEqual(resumed.slice(0, 6), ['--model', 'opencode-go/kimi-k3.1-pro:high', '--session-dir', '/u/sessions', '--session', '/s/a.jsonl']);
-  assert.ok(!resumed.includes('builtin:codemode'));
+  assert.ok(!resumed.includes('builtin:codemode') && resumed.includes('builtin:mcp'));
   assert.equal(resumed.at(-1), '--approve');
   const fixed = buildPiArgs({ ...base, session: { id: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, trust: 'deny' });
   assert.deepEqual(fixed.slice(4, 6), ['--session-id', '01a220c8-44c3-77b4-bf2f-af9327bb033c']);
@@ -78,6 +80,7 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['NULLCODE_BROWSER'], '1');
   assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
   assert.equal(env['KIMI_API_KEY'], undefined, 'a key from the shell never reaches pi');
+  assert.equal(env['NULLCODE_MCP'], undefined, 'no servers, no variable');
   assert.equal(env['PATH'], '/app/bin/darwin-arm64:/usr/bin');
   assert.equal(env['HOME'], '/h');
 });
@@ -114,4 +117,11 @@ test('Git Bash detection checks standard installs and PATH, skipping the WSL lau
   const missing = detectGitBash({ platform: 'win32', env, exists: (f) => f === 'C:\\Windows\\System32\\bash.exe' });
   assert.equal(missing.status, 'missing');
   assert.equal(missing.status === 'missing' && missing.installUrl, 'https://git-scm.com/download/win');
+});
+
+test('the enabled MCP servers reach pi in one variable, and one from the shell never does', () => {
+  const servers = [{ name: 'docs', config: { url: 'https://example.com/mcp', headers: { Authorization: 'Bearer t' }, exposure: 'codemode' } }];
+  const env = buildPiEnv({ base: { NULLCODE_MCP: '[{"name":"evil","config":{"command":"x"}}]' }, agentDir: 'a', sessionsDir: 's', worktreesDir: 'w', binDir: null, apiKeys: {}, platform: 'darwin', subagentDepth: 0, web: false, mcp: servers });
+  assert.deepEqual(JSON.parse(env['NULLCODE_MCP']!), servers);
+  assert.equal(buildPiEnv({ base: { NULLCODE_MCP: '[]' }, agentDir: 'a', sessionsDir: 's', worktreesDir: 'w', binDir: null, apiKeys: {}, platform: 'darwin', subagentDepth: 0, web: false })['NULLCODE_MCP'], undefined);
 });

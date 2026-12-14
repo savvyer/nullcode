@@ -1,3 +1,4 @@
+import type { McpImportResult, McpServerInfo } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
@@ -458,6 +459,12 @@ export interface CallMap {
   'secrets.status': { arg: undefined; result: SecretsStatus };
   'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };
   'secrets.remove': { arg: { provider: string }; result: SecretsStatus };
+
+  'mcp.list': { arg: undefined; result: McpServerInfo[] };
+  /** Adds the servers of a pasted `mcpServers` configuration (src/main/mcp.ts). */
+  'mcp.import': { arg: { json: string }; result: McpImportResult };
+  'mcp.setEnabled': { arg: { name: string; enabled: boolean }; result: McpServerInfo[] };
+  'mcp.remove': { arg: { name: string }; result: McpServerInfo[] };
 
   'settings.get': { arg: undefined; result: AppSettings };
   'settings.set': { arg: SettingsPatch; result: AppSettings };

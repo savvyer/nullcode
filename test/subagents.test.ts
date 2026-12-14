@@ -135,13 +135,14 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.equal(child.authorization, 'Bearer test-key', 'the key reaches the subagent from pi\'s memory');
   assert.ok(!child.tools.some((t) => t.startsWith('subagent')), `depth 1: no subagent tools, got ${child.tools.join(',')}`);
   const [early, afterLoad] = requests.filter((r) => r.who === 'session');
-  assert.ok(early!.tools.includes('load_tool') && !early!.tools.some((t) => t.startsWith('subagent')), `on demand: ${early!.tools.join(',')}`);
+  assert.ok(early!.tools.includes('tool_search') && !early!.tools.some((t) => t.startsWith('subagent')), `on demand: ${early!.tools.join(',')}`);
   assert.ok(!early!.system.includes('subagent_send'), 'no delegation rules before the tools are declared');
   assert.ok(afterLoad!.tools.includes('subagent'));
   assert.match(child.system, /You are a subagent: another agent started you/);
   assert.ok(child.system.includes(OUTPUT_RULE), 'a subagent gets the output rule too');
   assert.ok(!child.tools.includes('codemode'));
-  assert.deepEqual(moreTools(child.system), ['codemode'], 'the caller\'s codemode is loadable in the subagent');
+  assert.equal(moreTools(child.system), null, 'depth 1: nothing to search for');
+  assert.ok(!child.tools.includes('tool_search'));
   assert.ok(!child.system.includes('subagent_send'), 'depth 1: no delegation rules for the subagent');
 
   // The user writes in the main chat; the model forwards it with subagent_send.
@@ -246,10 +247,11 @@ test('with depth 2 a subagent can start one, whose own has no subagent tools', a
   assert.match(g.parentId ?? '', /^sa-/);
   const [child, childAfterLoad] = requests.filter((r) => r.who === 'child' && r.users[0] === 'CHILD_NEST');
   const grandReq = requests.find((r) => r.who === 'grand')!;
-  assert.ok(child!.tools.includes('load_tool') && !child!.tools.includes('subagent'), `depth 1 of 2 can load the tools: ${child!.tools.join(',')}`);
-  assert.deepEqual(moreTools(child!.system), ['subagents', 'codemode']);
+  assert.ok(child!.tools.includes('tool_search') && !child!.tools.includes('subagent'), `depth 1 of 2 can search for the tools: ${child!.tools.join(',')}`);
+  assert.deepEqual(moreTools(child!.system), ['subagents']);
   assert.ok(childAfterLoad!.tools.includes('subagent'), `and has them once loaded: ${childAfterLoad!.tools.join(',')}`);
-  assert.deepEqual(moreTools(grandReq.system), ['codemode'], 'at the depth limit only codemode is left to load');
+  assert.equal(moreTools(grandReq.system), null, 'at the depth limit nothing is left to search for');
+  assert.ok(!grandReq.tools.includes('tool_search'));
   assert.ok(!grandReq.tools.some((t) => t.startsWith('subagent')), `depth 2 of 2 has none: ${grandReq.tools.join(',')}`);
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the turn');
   const texts = await assistantTexts(opened.sessionId);
@@ -271,7 +273,7 @@ test('a finished subagent continues, tracked, when its own background subagent r
   // Its session was freed after the first run: the tools it loaded come back from its file.
   const continued = requests.findLast((r) => r.who === 'child' && r.users[0] === 'CHILD_NESTBG' && r.users.some((u) => u.includes('<subagent_result')))!;
   assert.ok(continued.tools.includes('subagent'), continued.tools.join(','));
-  assert.deepEqual(moreTools(continued.system), ['subagents', 'codemode']);
+  assert.deepEqual(moreTools(continued.system), ['subagents']);
 });
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {

@@ -33,6 +33,7 @@ import { PiHost, type PiProcess } from '../pi/host.ts';
 import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
+import type { McpStore } from '../mcp.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
 import { wantsWorktree } from '../../shared/worktrees.ts';
 import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef, type WorktreeStore } from '../worktrees.ts';
@@ -47,6 +48,8 @@ export interface SessionServiceDeps {
   files: FileService;
   /** Keys for pi's environment and whether one exists; `changed` restarts pi processes. */
   secrets: Pick<SecretStore, 'envKeys' | 'hasKey' | 'on'>;
+  /** MCP servers of Settings → MCP for pi's environment; `changed` restarts pi processes. */
+  mcp: Pick<McpStore, 'launchServers' | 'on'>;
   /** Model lookup for validation; `modelsJsonChanged` restarts pi processes. */
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
@@ -145,6 +148,7 @@ export class SessionService extends Emitter<EventMap> {
       if (parts.includes('idleStopMinutes')) this.armIdle();
     });
     deps.secrets.on('changed', () => this.#reconfigure());
+    deps.mcp.on('changed', () => this.#reconfigure());
     deps.catalog.on('modelsJsonChanged', () => this.#reconfigure());
   }
 
@@ -581,6 +585,8 @@ export class SessionService extends Emitter<EventMap> {
       subagentDepth: this.#d.settings.agent().subagentDepth,
       web: this.#d.settings.agent().webTools,
       browser: this.#d.settings.agent().browserTools,
+      // With codemode off, tool_search declares the tools of a server on demand.
+      mcp: await this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode'),
     });
     const proc = unwrap(await this.#d.host.start({ entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

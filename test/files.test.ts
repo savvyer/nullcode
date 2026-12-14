@@ -158,6 +158,7 @@ test('handlers validate before touching services and only accept known projects'
     worktrees: { projectOf: (p: string) => p } as never,
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
+    mcp: stub as never,
     catalog: stub as never,
     files: stub as never,
     checkpoints: stub as never,

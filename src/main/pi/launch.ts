@@ -5,6 +5,7 @@ import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
 import { WEB_ENV } from '../../shared/web.ts';
 import { BROWSER_ENV } from '../../shared/browser.ts';
+import { MCP_ENV, type McpLaunchServer } from '../../shared/mcp.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 
 export interface LaunchModel { provider: string; id: string; level: ThinkingLevel }
@@ -23,8 +24,8 @@ export interface LaunchSpec {
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
   trust: 'approve' | 'deny' | 'none';
   /**
-   * pi's built-in codemode extension: not loaded, loaded with its tool left for `load_tool` to
-   * declare (src/shared/more-tools.ts), or declared from the start.
+   * pi's built-in codemode extension: not loaded (MCP tools then go through `tool_search`), loaded
+   * with its tool left for pi to activate when an MCP server connects, or declared from the start.
    */
   codemode: 'off' | 'on' | 'only';
   /** Our pi package (src/main/paths.ts), loaded with `-e` after `--no-extensions`. */
@@ -53,10 +54,12 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   if (spec.session && 'file' in spec.session) args.push('--session', spec.session.file);
   else if (spec.session) args.push('--session-id', spec.session.id);
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,
-  // tool-search); explicit -e paths still load.
-  args.push('--no-extensions');
+  // tool-search); explicit -e paths still load. tool_search finds the tools registered `deferred`:
+  // the subagent tools and MCP tools while codemode is off. The MCP extension connects the servers
+  // of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
+  args.push('--no-extensions', '-e', 'builtin:tool-search', '-e', 'builtin:mcp');
   if (spec.codemode !== 'off') {
-    // The extension registers its tool inactive, and adds nothing to other tools' descriptions until it is active.
+    // Registered inactive; it adds nothing to other tools' descriptions until pi activates it for an MCP server.
     args.push('-e', 'builtin:codemode');
     if (spec.codemode === 'only') args.push('--tools', '+codemode');
   }
@@ -87,6 +90,8 @@ export interface EnvInput {
   web: boolean;
   /** Browser tools on (`NULLCODE_BROWSER`, src/shared/browser.ts); project sessions only. */
   browser?: boolean;
+  /** Enabled MCP servers with their secrets (`NULLCODE_MCP`, src/shared/mcp.ts); unset without any. */
+  mcp?: McpLaunchServer[];
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
@@ -122,6 +127,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env[SUBAGENT_DEPTH_ENV] = String(input.subagentDepth);
   env[WEB_ENV] = input.web ? '1' : '0';
   env[BROWSER_ENV] = input.browser ? '1' : '0';
+  if (input.mcp && input.mcp.length > 0) env[MCP_ENV] = JSON.stringify(input.mcp);
   if (input.binDir) {
     // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';

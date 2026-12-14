@@ -22,6 +22,8 @@ import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
 import { parentOf } from '../logic/completer.ts';
+import { parseMcpImport } from '../../main/mcp-import.ts';
+import { mcpNameKey, type McpServerInfo } from '../../shared/mcp.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
 import recorded from './recorded-session.json';
 
@@ -111,6 +113,10 @@ function checked<T>(clean: () => T): Result<T> {
 }
 catalog = withAdded(catalog);
 
+let mcpServers: McpServerInfo[] = [
+  { name: 'filesystem', enabled: true, command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '~/Documents'], env: [], headers: [] },
+  { name: 'github', enabled: false, url: 'https://api.githubcopilot.com/mcp/', description: 'Issues, pull requests and code search', env: [], headers: ['Authorization'] },
+];
 let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
 /** Stands in for main's nativeTheme.themeSource, which the browser lacks. */
 const applyTheme = () => { document.documentElement.style.colorScheme = settings.theme === 'system' ? '' : settings.theme; };
@@ -593,6 +599,32 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'secrets.remove': ({ provider }) => {
     keys.delete(provider);
     return ok(secretsStatus());
+  },
+  'mcp.list': () => ok(mcpServers),
+  'mcp.import': ({ json }) => {
+    try {
+      const { servers, warnings } = parseMcpImport(json);
+      const added: string[] = [];
+      const replaced: string[] = [];
+      for (const { env, headers, ...rest } of servers) {
+        const server: McpServerInfo = { ...rest, env: Object.keys(env), headers: Object.keys(headers) };
+        const at = mcpServers.findIndex((s) => mcpNameKey(s.name) === mcpNameKey(server.name));
+        if (at >= 0) replaced.push(server.name);
+        else added.push(server.name);
+        mcpServers = at >= 0 ? mcpServers.map((s, i) => (i === at ? server : s)) : [...mcpServers, server];
+      }
+      return ok({ added, replaced, warnings, servers: mcpServers });
+    } catch (error) {
+      return fail('invalid-argument', errorMessage(error));
+    }
+  },
+  'mcp.setEnabled': ({ name, enabled }) => {
+    mcpServers = mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s));
+    return ok(mcpServers);
+  },
+  'mcp.remove': ({ name }) => {
+    mcpServers = mcpServers.filter((s) => s.name !== name);
+    return ok(mcpServers);
   },
   'settings.get': () => ok(settings),
   'settings.set': (patch) => {

@@ -21,6 +21,8 @@ export interface DataPaths {
   catalogCacheFile: string;
   /** Added providers and their last fetched model lists (src/main/catalog/catalog.ts). */
   addedProvidersFile: string;
+  /** MCP servers of Settings → MCP, their secrets encrypted (src/main/mcp.ts). */
+  mcpServersFile: string;
   windowStateFile: string;
 }
 
@@ -37,6 +39,7 @@ export function dataPaths(userData: string): DataPaths {
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),
     addedProvidersFile: path.join(userData, 'providers.json'),
+    mcpServersFile: path.join(userData, 'mcp.json'),
     windowStateFile: path.join(userData, 'window.json'),
   };
 }

@@ -329,6 +329,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .btn.sm { padding: 4px 10px; font-size: 12.5px; border-radius: 7px; }
 .key-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
 .key-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcp-target { font: 12px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .key-mask { color: var(--muted); }
 /* Providers: one grid of fields and buttons; rows and their forms take its columns (subgrid), so every field has the same width and every button sits in the same column. */
 .prov { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
