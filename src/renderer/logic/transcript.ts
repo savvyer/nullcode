@@ -5,6 +5,7 @@
  * Pure and immutable: unchanged items keep their identity, so the UI re-renders only what changed.
  * Items carry codes and data, not localized strings.
  */
+import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
 import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
@@ -63,6 +64,11 @@ export interface Transcript {
   items: Item[];
   /** Streaming assistant message: content index → item id. */
   blocks: Record<number, string> | null;
+  /**
+   * Arguments of the tool calls the model is still writing, by item id. Parsers are mutable so a
+   * stream costs time linear in its length: fold only the latest transcript while it streams.
+   */
+  argStreams: Record<string, StreamingJsonParser> | null;
   /** Timestamp of the streaming assistant message (keys thinking durations). */
   messageTs: number | null;
   streaming: boolean;
@@ -82,7 +88,7 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, thinkDur: {}, seq: 0 };
+  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, thinkDur: {}, seq: 0 };
 }
 
 /** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
@@ -310,6 +316,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   return {
     items,
     blocks: null,
+    argStreams: null,
     messageTs: null,
     streaming: false,
     live: null,
@@ -343,6 +350,8 @@ export function lastEntryId(log: EntryLog | null): string | null {
 class Fold {
   readonly t: Transcript;
   changed = false;
+  /** Tool items whose arguments grew in this batch: they get new `args` once, at its end. */
+  readonly streamedArgs = new Set<string>();
   constructor(src: Transcript) {
     this.t = { ...src, items: src.items.slice() };
   }
@@ -396,6 +405,18 @@ class Fold {
     if (this.indexOf(`t:${toolCallId}`) < 0) this.push(toolItem(toolCallId, name, {}));
     this.update<ToolItem>(`t:${toolCallId}`, fn);
   }
+  showStreamedArgs(): void {
+    for (const id of this.streamedArgs) {
+      const args = this.t.argStreams?.[id]?.snapshot();
+      if (isRecord(args)) this.update<ToolItem>(id, (i) => (i.status === 'pending' && i.args !== args ? { ...i, args } : i));
+    }
+  }
+  endArgStream(id: string): void {
+    const streams = this.t.argStreams;
+    if (!streams?.[id]) return;
+    const { [id]: _, ...rest } = streams;
+    this.set('argStreams', rest);
+  }
 }
 
 const newText = (id: string): TextItem => ({ kind: 'text', id, entryId: null, text: '', streaming: true });
@@ -441,14 +462,24 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
       if (!ev.id) return;
       if (f.indexOf(`t:${ev.id}`) < 0) f.push(toolItem(ev.id, ev.toolName ?? 'tool', {}));
       f.set('blocks', { ...(f.t.blocks ?? {}), [ev.contentIndex]: `t:${ev.id}` });
+      f.set('argStreams', { ...(f.t.argStreams ?? {}), [`t:${ev.id}`]: new StreamingJsonParser() });
       return;
     case 'toolcall_end': {
       const call = ev.toolCall;
-      if (call) f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {} }));
+      if (!call) return;
+      f.endArgStream(`t:${call.id}`);
+      f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {} }));
+      return;
+    }
+    case 'toolcall_delta': {
+      const id = f.t.blocks?.[ev.contentIndex];
+      const stream = id ? f.t.argStreams?.[id] : undefined;
+      if (!id || !stream || !ev.delta) return;
+      stream.append(ev.delta);
+      f.streamedArgs.add(id);
       return;
     }
     case 'start':
-    case 'toolcall_delta':
     case 'done':
     case 'error':
       return;
@@ -504,6 +535,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         }
       });
       f.set('blocks', null);
+      f.set('argStreams', null);
       f.set('messageTs', null);
       f.set('live', null);
       f.set('ctx', contextOf(message) ?? f.t.ctx);
@@ -548,6 +580,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       }
       f.set('streaming', false);
       f.set('blocks', null);
+      f.set('argStreams', null);
       f.set('messageTs', null);
       const last = items[items.length - 1];
       if (event.aborted && !(last?.kind === 'notice' && last.code === 'aborted')) f.add((id) => ({ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }));
@@ -608,6 +641,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
 export function applyEvents(t: Transcript, events: ReadonlyArray<readonly [PiEvent, number]>): Transcript {
   const f = new Fold(t);
   for (const [event, now] of events) fold(f, event, now);
+  f.showStreamedArgs();
   return f.changed ? f.t : t;
 }
 

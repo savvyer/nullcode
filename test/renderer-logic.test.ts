@@ -155,6 +155,31 @@ test('streaming deltas build text and thinking incrementally; unchanged items ke
   assert.equal(t.thinkDur['7:0'], 500);
 });
 
+test('a tool call shows its arguments while the model streams them', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 0, id: 'w1', toolName: 'write' } }, 0);
+  t = applyEvents(t, [
+    [{ type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', contentIndex: 0, delta: '{"path":"a.txt","con' } }, 10],
+    [{ type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', contentIndex: 0, delta: 'tent":"hel' } }, 20],
+  ]);
+  assert.ok(t.items[0]?.kind === 'tool' && t.items[0].status === 'pending');
+  assert.deepEqual(t.items[0].args, { path: 'a.txt', content: 'hel' });
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_end', contentIndex: 0, toolCall: { type: 'toolCall', id: 'w1', name: 'write', arguments: { path: 'a.txt', content: 'hello' } } } }, 30);
+  assert.ok(t.items[0]?.kind === 'tool');
+  assert.deepEqual(t.items[0].args, { path: 'a.txt', content: 'hello' });
+  assert.deepEqual(t.argStreams, {});
+});
+
+test('a stopped turn drops the arguments still streaming', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 0, id: 'w1', toolName: 'write' } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', contentIndex: 0, delta: '{"path":"a' } }, 10);
+  t = applyEvent(t, { type: 'agent_settled', aborted: true }, 20);
+  assert.equal(t.argStreams, null);
+  assert.ok(t.items[0]?.kind === 'tool' && t.items[0].status === 'cancelled');
+  assert.deepEqual(t.items[0].args, { path: 'a' });
+});
+
 test('abort cancels running tools; provider errors, retries and compaction become items', () => {
   let t = applyEvent(emptyTranscript(), { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'bash', args: { command: 'sleep 9' } }, 0);
   t = applyEvent(t, { type: 'tool_execution_update', toolCallId: 'c1', toolName: 'bash', partialResult: { content: [{ type: 'text', text: 'tick' }] } }, 50);

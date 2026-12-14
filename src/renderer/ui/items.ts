@@ -16,7 +16,7 @@ import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { Markdown } from './md.ts';
 import { toast } from './state.ts';
-import { CopyButton, DiffText, Status } from './widgets.ts';
+import { CopyButton, DiffText, Status, useStickToBottom } from './widgets.ts';
 
 export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
   off: T('Без размышлений', 'Off'),
@@ -61,15 +61,22 @@ export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 /** Diff lines of edit calls by tool item (items keep their identity while unchanged). */
 const editLines = new WeakMap<ToolItem, DiffLine[] | null>();
 
-/** Diff lines of an edit call: pi's patch, else a diff of each `oldText` → `newText`. */
+const plainLines = (text: string, kind: 'del' | 'add'): DiffLine[] => (text ? text.replace(/\n$/, '').split('\n').map((line) => ({ kind, text: line })) : []);
+
+/**
+ * Diff lines of an edit call: pi's patch, else a diff of each `oldText` → `newText`. While the
+ * model is still writing the call the item changes every frame, so it shows old and new text
+ * without the line diff, whose table can take milliseconds.
+ */
 export function editDiff(t: ToolItem): DiffLine[] | null {
   if (editLines.has(t)) return editLines.get(t)!;
   const patch = str((t.details as { patch?: unknown } | undefined)?.patch);
   let lines: DiffLine[] | null = patch ? parsePatch(patch) : null;
   if (!lines && Array.isArray(t.args['edits'])) {
+    const pending = t.status === 'pending';
     lines = (t.args['edits'] as Array<{ oldText?: unknown; newText?: unknown }>).flatMap((e, i) => [
       ...(i > 0 ? [{ kind: 'hunk' as const, text: '…' }] : []),
-      ...foldContext(lineDiff(str(e.oldText), str(e.newText))),
+      ...(pending ? [...plainLines(str(e.oldText), 'del'), ...plainLines(str(e.newText), 'add')] : foldContext(lineDiff(str(e.oldText), str(e.newText)))),
     ]);
   }
   editLines.set(t, lines);
@@ -131,6 +138,8 @@ export function ToolItemView({ it }: ItemProps): VNode {
   const open = toggled ?? (v.open || t.images.length > 0);
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
+  // While the model writes the call (pending) or it runs, its body grows at the bottom.
+  const pre = useStickToBottom(24, t.status === 'pending' || t.status === 'running');
   return html`<div class=${'tool ' + t.status}>
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>
@@ -139,7 +148,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
       <span class="tool-d">${t.status === 'cancelled' ? L('прервано', 'interrupted') : t.status === 'error' ? L('ошибка', 'failed') : secs(t.durationMs)}</span>
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>
-    ${open && hasBody && html`<pre class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
+    ${open && hasBody && html`<pre ref=${pre} class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
     ${open && t.images.length > 0 && html`<div class="tool-imgs">${t.images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
   </div>`;
 }

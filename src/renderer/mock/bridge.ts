@@ -313,7 +313,12 @@ async function replay(s: MockSession, text: string): Promise<void> {
     if ((k === 'totalTokens' || k === 'input') && typeof v === 'number' && v > 0) return v + grow;
     return v;
   }) as T;
-  const events = revive(REC.events);
+  // The recording has each call's arguments in one delta; providers stream them in pieces.
+  const events = revive(REC.events).flatMap((e): PiEvent[] => {
+    if (e.type !== 'message_update' || e.assistantMessageEvent.type !== 'toolcall_delta') return [e];
+    const ev = e.assistantMessageEvent;
+    return (ev.delta.match(/[^]{1,24}/g) ?? []).map((delta) => ({ ...e, assistantMessageEvent: { ...ev, delta } }));
+  });
   let stopped = false;
   s.abort = () => { stopped = true; };
   setStatus(s, 'streaming');

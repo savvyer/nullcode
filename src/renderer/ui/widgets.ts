@@ -1,7 +1,7 @@
 import type { Signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useState } from 'preact/hooks';
+import { useCallback, useRef, useState } from 'preact/hooks';
 import { call } from '../bridge.ts';
 import { L, tx } from '../i18n.ts';
 import type { AppError } from '../../shared/errors.ts';
@@ -9,6 +9,32 @@ import { errorText } from '../logic/errors.ts';
 import type { DiffLine } from '../logic/diff.ts';
 import type { ToolStatus } from '../logic/transcript.ts';
 import { I, IC } from './icons.ts';
+
+/**
+ * A ref that keeps a scrolling element at the bottom while its content grows, unless the user
+ * scrolled more than `slack` pixels up. Only while `follow` holds: an element that stopped growing
+ * opens at its top. A new `reset` attaches anew, at the bottom.
+ */
+export function useStickToBottom(slack: number, follow: boolean, reset?: unknown): (el: HTMLElement | null) => void {
+  const following = useRef(follow);
+  following.current = follow;
+  const detach = useRef<(() => void) | null>(null);
+  return useCallback((el: HTMLElement | null) => {
+    detach.current?.();
+    detach.current = null;
+    if (!el) return;
+    let stick = true;
+    const onScroll = () => { stick = el.scrollHeight - el.scrollTop - el.clientHeight < slack; };
+    const mo = new MutationObserver(() => { if (stick && following.current) el.scrollTop = el.scrollHeight; });
+    el.addEventListener('scroll', onScroll);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    if (following.current) el.scrollTop = el.scrollHeight;
+    detach.current = () => {
+      mo.disconnect();
+      el.removeEventListener('scroll', onScroll);
+    };
+  }, [slack, reset]);
+}
 
 /** Option of `Pick`: `[value, label]`, or a group `[groupLabel, options, true]`. */
 export type PickOption = [string, string] | [string, Array<[string, string]>, true];
