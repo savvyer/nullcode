@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { launchFirst, terminalCommands } from '../src/main/terminal.ts';
-import { tempDir } from './helpers/temp.ts';
 
 test('the terminal gets the folder on every platform; Windows passes it only as the cwd', () => {
   const mac = path.posix.join('/Users', 'me', 'my project');
@@ -18,7 +17,8 @@ test('the terminal gets the folder on every platform; Windows passes it only as 
   assert.equal(terminalCommands('linux', {}, home)[0]?.file, 'x-terminal-emulator');
 });
 
-const dir = await tempDir('nullcode-terminal-');
+// Not a temp folder: the detached child may still have it as its cwd when the test ends, and Windows refuses to remove that.
+const dir = import.meta.dirname;
 
 test('a missing terminal moves on to the next one; none at all is an error', async () => {
   const missing = { file: path.join(dir, 'no-such-terminal'), args: [] };
