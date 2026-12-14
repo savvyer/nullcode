@@ -40,8 +40,8 @@ const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   // `tool_search` is pi's: its description is not ours to shorten.
   loader: { tools: /^tool_search$/, max: 700 },
 };
-/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools`; 1,871 when measured. */
-const SYSTEM_PROMPT_MAX = 1950;
+/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools`; 1,693 when measured. */
+const SYSTEM_PROMPT_MAX = 1800;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');

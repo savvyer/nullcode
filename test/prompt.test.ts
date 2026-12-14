@@ -70,6 +70,7 @@ test('the texts: a web preamble for web-only subagents, rules without pi\'s own,
   assert.equal(rulesSection(['bash', 'edit'], guidelines, ['Rule C', 'Rule B']), `- ${BASH_RULE}\n- Rule A\n- Rule B\n- Rule C`);
   assert.equal(rulesSection(['bash', 'grep', 'edit'], guidelines, []), '- Rule A\n- Not declared\n- Rule B', 'with a file tool pi drops the bash rule too');
   assert.equal(rulesSection(['web_search'], guidelines, []), null);
+  assert.equal(rulesSection(['edit'], { edit: ['Use edit for targeted changes.', 'Each edits[].oldText must exactly and uniquely match the original file.'] }, []), '- Use edit for targeted changes.');
 
   const now = new Date(2026, 0, 5, 23, 59);
   assert.equal(envSection({ now, platform: 'darwin', arch: 'arm64', shell: '' }), 'Date: 2026-01-05\nSystem: macOS (arm64)\nShell: bash');

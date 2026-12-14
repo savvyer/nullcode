@@ -55,15 +55,20 @@ export function preamble(declared: readonly string[], subagent: boolean): string
 export const BASH_RULE = 'Use bash for file operations like ls, rg, find';
 
 /**
- * The declared tools' rules, then the extensions' own, one bullet each; null without any.
- * Without pi's bash rule about `PI_*` variables: they describe pi, which the model is not told about.
+ * pi's rules left out (pi 1.8.0): the one about `PI_*` variables describes pi, which the model is not
+ * told about; edit's `oldText` rule repeats what edit's own description and parameters say.
  */
+function omitted(rule: string): boolean {
+  return rule.includes('PI_*') || rule.startsWith('Each edits[].oldText must');
+}
+
+/** The declared tools' rules, then the extensions' own, one bullet each; null without any. */
 export function rulesSection(declared: readonly string[], toolGuidelines: Readonly<Record<string, readonly string[]>>, promptGuidelines: readonly string[]): string | null {
   const rules = new Set<string>();
   const bashOnly = declared.includes('bash') && !declared.some((name) => name === 'grep' || name === 'find' || name === 'ls');
   for (const rule of [...(bashOnly ? [BASH_RULE] : []), ...declared.flatMap((name) => toolGuidelines[name] ?? []), ...promptGuidelines]) {
     const text = rule.trim();
-    if (text && !text.includes('PI_*')) rules.add(text);
+    if (text && !omitted(text)) rules.add(text);
   }
   return rules.size > 0 ? [...rules].map((rule) => `- ${rule}`).join('\n') : null;
 }
