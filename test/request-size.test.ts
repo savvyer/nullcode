@@ -40,8 +40,8 @@ const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   // `tool_search` is pi's: its description is not ours to shorten.
   loader: { tools: /^tool_search$/, max: 700 },
 };
-/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools`; 1,693 when measured. */
-const SYSTEM_PROMPT_MAX = 1800;
+/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools` and pi's `model`; 1,798 when measured. */
+const SYSTEM_PROMPT_MAX = 1900;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');
@@ -59,8 +59,9 @@ test('the first request of a default project session stays within its size budge
     assert.ok(group, `tool ${name} belongs to no budget group: add it to one`);
     sizes[group] = sizes[group]! + JSON.stringify(declaration).length;
   }
-  // Without the project's path (pi reports realpaths), whose length differs between machines.
-  const system = request.system.replaceAll(await realpath(project), '').length;
+  // Without the project's path (pi reports realpaths, with forward slashes in the prompt), whose
+  // length differs between machines.
+  const system = request.system.replaceAll((await realpath(project)).replaceAll('\\', '/'), '').length;
   for (const [group, { max }] of Object.entries(BUDGETS)) assert.ok(sizes[group]! > 0 && sizes[group]! <= max, `${group} tools: ${sizes[group]} characters, budget ${max}`);
   assert.ok(system > 0 && system <= SYSTEM_PROMPT_MAX, `system prompt: ${system} characters, budget ${SYSTEM_PROMPT_MAX}`);
 });
