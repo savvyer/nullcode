@@ -11,7 +11,7 @@ import { splitQuery } from '../src/shared/fuzzy.ts';
 import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
-import { parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
+import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
@@ -254,6 +254,12 @@ test('markdown: HTML stays text, GFM blocks are parsed, blank lines and definiti
   assert.deepEqual(parseMarkdown('```\nopen fence\nstill code').map((t) => [t.type, 'text' in t ? t.text : '']), [['code', 'open fence\nstill code']]);
 });
 
+test('character references in text are decoded without parsing HTML', () => {
+  assert.equal(decodeEntities('Tom &amp; Jerry&nbsp;&mdash; &#8212; &#x2014; &lt;b&gt;'), 'Tom & Jerry\u00a0— — — <b>');
+  assert.equal(decodeEntities('&unknown; &#0; &#xD800; &#99999999; & ;'), '&unknown; \ufffd \ufffd &#99999999; & ;');
+  assert.equal(decodeEntities('no refs'), 'no refs');
+});
+
 test('a growing reply parses to the same tokens as a full parse at every length', () => {
   const texts = [
     'Intro **bold**\nStats:\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n```js\nconst a = 1;\n\nconst b = 2;\n    ```\nstill code\n```\n\n- one\n\n- two, loose\n\n  more of two\n\n> q\n\nlazy\n\n1. x\n2. y\n\nTitle\n===\n\n    indented\n\n    code\n\n<pre>\n\nkept\n</pre>\n\nend ~~x~~',
@@ -278,6 +284,7 @@ test('tool results: raster images with base64 data become data: URLs; the rest i
     assert.deepEqual(resultImages({ content: [bad] }), [], JSON.stringify(bad));
   }
   assert.deepEqual(resultImages('text'), []);
+  assert.deepEqual(resultImages({ content: [{ ...png, data: 'iVBORw0K\r\nGgo=' }] }), ['data:image/png;base64,iVBORw0KGgo='], 'MIME line breaks');
   const t = applyEvents(emptyTranscript(), [
     [{ type: 'tool_execution_start', toolCallId: 'c1', toolName: 'read', args: { path: 'shot.png' } } as PiEvent, 0],
     [{ type: 'tool_execution_end', toolCallId: 'c1', toolName: 'read', result: { content: [{ type: 'text', text: 'Read image file [image/png]' }, png] }, isError: false } as PiEvent, 10],

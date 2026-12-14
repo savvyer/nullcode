@@ -10,7 +10,6 @@ import type { GitInfo, SessionWorktree } from './worktrees.ts';
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
 export const LATEST_RELEASE_PAGE = `${REPO_URL}/releases/latest`;
-/** The only URLs `system.openExternal` opens. */
 
 /** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';

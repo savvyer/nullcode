@@ -413,7 +413,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .md del { color: var(--muted); }
 .md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote { margin: 3px 0 0; }
 .md li.md-task { list-style: none; }
-.md li.md-task > input { margin: 0 6px 0 -20px; width: 14px; vertical-align: -2px; accent-color: var(--accent-ink); }
+.md li.md-task > input, .md li.md-task > p:first-child > input:first-child { margin: 0 6px 0 -20px; width: 14px; vertical-align: -2px; accent-color: var(--accent-ink); }
 .md .raw { white-space: pre-wrap; color: var(--muted); }
 .u-b { min-width: 0; }
 .think-b.tail { max-height: 7.5em; overflow: hidden; display: flex; flex-direction: column-reverse; }

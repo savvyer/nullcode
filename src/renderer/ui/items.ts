@@ -2,6 +2,7 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
 import { GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
+import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
@@ -221,7 +222,7 @@ export function RestartAction({ s }: ErrorActionProps): VNode | null {
 export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
   const [busy, run] = useRun();
   const detail = error.detail?.['installUrl'];
-  const installUrl = typeof detail === 'string' ? detail : GIT_FOR_WINDOWS_URL;
+  const installUrl = typeof detail === 'string' && isWebUrl(detail) ? detail : GIT_FOR_WINDOWS_URL;
   const open = () => run(async () => {
     const r = await call('system.openExternal', { url: installUrl });
     if (!r.ok) toast(r.error);

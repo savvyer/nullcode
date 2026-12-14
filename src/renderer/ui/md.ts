@@ -7,7 +7,7 @@ import { h, type ComponentChild } from 'preact';
 import { useRef } from 'preact/hooks';
 import { isWebUrl } from '../../shared/browser.ts';
 import { call } from '../bridge.ts';
-import { parseGrowing, type MarkdownPrefix, type MarkedToken, type Token, type Tokens } from '../logic/markdown.ts';
+import { decodeEntities, parseGrowing, type MarkdownPrefix, type MarkedToken, type Token, type Tokens } from '../logic/markdown.ts';
 import { toast } from './state.ts';
 
 function openLink(e: MouseEvent, url: string): void {
@@ -28,10 +28,12 @@ function inline(tokens: Token[] | undefined): ComponentChild[] {
     const t = token as MarkedToken;
     switch (t.type) {
       case 'text':
-        return t.tokens ? inline(t.tokens) : t.text;
+        return t.tokens ? inline(t.tokens) : decodeEntities(t.text);
       case 'escape':
-      case 'html':
         return t.text;
+      case 'html':
+        // Models break lines inside table cells with <br>; any other tag stays as written.
+        return /^<br\s*\/?>$/i.test(t.text) ? h('br', { key }) : t.text;
       case 'codespan':
         return h('code', { key }, t.text);
       case 'strong':
@@ -64,7 +66,7 @@ function block(token: Token, key: number): ComponentChild {
     case 'paragraph':
       return h('p', { key }, inline(t.tokens));
     case 'text':
-      return h('p', { key }, t.tokens ? inline(t.tokens) : t.text);
+      return h('p', { key }, t.tokens ? inline(t.tokens) : decodeEntities(t.text));
     case 'html':
       return h('p', { key, class: 'raw' }, t.text.replace(/\n+$/, ''));
     case 'heading':

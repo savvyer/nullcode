@@ -14,6 +14,24 @@ export function parseMarkdown(src: string): Token[] {
   return visible(Lexer.lex(src, { gfm: true }));
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™', mdash: '—', ndash: '–',
+  hellip: '…', laquo: '«', raquo: '»', times: '×', deg: '°', middot: '·', bull: '•', larr: '←', rarr: '→', le: '≤', ge: '≥', ne: '≠',
+};
+
+/**
+ * marked leaves character references in text tokens for its HTML output to resolve; the text nodes
+ * here would show them as written. Numeric ones and common named ones are decoded without parsing HTML.
+ */
+export function decodeEntities(text: string): string {
+  if (!text.includes('&')) return text;
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z]{2,8}));/g, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name) return NAMED_ENTITIES[name] ?? whole;
+    const code = dec ? Number(dec) : parseInt(hex!, 16);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+  });
+}
+
 /** Tokens of a text prefix that no appended text can change. */
 export interface MarkdownPrefix { prefix: string; tokens: Token[] }
 

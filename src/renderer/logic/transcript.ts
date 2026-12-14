@@ -123,16 +123,18 @@ export function resultText(value: unknown): string {
   return typeof value === 'string' ? value : messageText(contentOf(value));
 }
 
-const isPicture = (c: unknown): c is ImageContent => {
+/** Only raster types and base64 data (MIME line breaks allowed): the URL can then be nothing but a picture. */
+function pictureUrl(c: unknown): string | null {
   const { type, mimeType, data } = (c ?? {}) as Partial<ImageContent>;
-  // Only raster types and base64 data: the URL can then be nothing but a picture.
-  return type === 'image' && (IMAGE_MIME_TYPES as readonly unknown[]).includes(mimeType) && typeof data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
-};
+  if (type !== 'image' || !(IMAGE_MIME_TYPES as readonly unknown[]).includes(mimeType) || typeof data !== 'string') return null;
+  const base64 = data.replace(/[\t\n\r ]+/g, '');
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(base64) ? `data:${mimeType};base64,${base64}` : null;
+}
 
 /** Pictures of a tool result or partial result, as `data:` URLs. */
 export function resultImages(value: unknown): string[] {
   const content = contentOf(value);
-  return Array.isArray(content) ? content.filter(isPicture).map((c) => `data:${c.mimeType};base64,${c.data}`) : [];
+  return Array.isArray(content) ? content.map(pictureUrl).filter((u) => u !== null) : [];
 }
 
 function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
