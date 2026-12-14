@@ -12,6 +12,7 @@ import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
+import { parsePartialJson } from './partial-json.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
 export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image' | 'element'; name: string; path: string; /** An element block whose picture travels as one of the message's images. */ picture?: boolean }
@@ -26,6 +27,8 @@ export interface ToolItem {
   toolCallId: string;
   name: string;
   args: Record<string, unknown>;
+  /** The arguments' JSON as the model streams it, until the call is complete; `args` follows it. */
+  argsJson: string;
   status: ToolStatus;
   output: string;
   /** Pictures in the result (a read image, a screenshot), as `data:` URLs. */
@@ -151,6 +154,7 @@ const toolItem = (toolCallId: string, name: string, args: Record<string, unknown
   toolCallId,
   name,
   args,
+  argsJson: '',
   status: 'pending',
   output: '',
   images: [],
@@ -343,6 +347,8 @@ export function lastEntryId(log: EntryLog | null): string | null {
 class Fold {
   readonly t: Transcript;
   changed = false;
+  /** Tool items whose `argsJson` grew in this batch: parsed once at its end, not per delta. */
+  readonly streamedArgs = new Set<string>();
   constructor(src: Transcript) {
     this.t = { ...src, items: src.items.slice() };
   }
@@ -396,6 +402,15 @@ class Fold {
     if (this.indexOf(`t:${toolCallId}`) < 0) this.push(toolItem(toolCallId, name, {}));
     this.update<ToolItem>(`t:${toolCallId}`, fn);
   }
+  parseStreamedArgs(): void {
+    for (const id of this.streamedArgs) {
+      this.update<ToolItem>(id, (i) => {
+        if (!i.argsJson) return i;
+        const args = parsePartialJson(i.argsJson);
+        return isRecord(args) ? { ...i, args } : i;
+      });
+    }
+  }
 }
 
 const newText = (id: string): TextItem => ({ kind: 'text', id, entryId: null, text: '', streaming: true });
@@ -444,11 +459,17 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
       return;
     case 'toolcall_end': {
       const call = ev.toolCall;
-      if (call) f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {} }));
+      if (call) f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {}, argsJson: '' }));
+      return;
+    }
+    case 'toolcall_delta': {
+      const id = f.t.blocks?.[ev.contentIndex];
+      if (!id?.startsWith('t:') || !ev.delta) return;
+      f.update<ToolItem>(id, (i) => (i.status === 'pending' ? { ...i, argsJson: i.argsJson + ev.delta } : i));
+      f.streamedArgs.add(id);
       return;
     }
     case 'start':
-    case 'toolcall_delta':
     case 'done':
     case 'error':
       return;
@@ -490,7 +511,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const blocks = f.t.blocks ?? {};
       message.content.forEach((block, index) => {
         if (block.type === 'toolCall') {
-          f.tool(block.id, block.name, (i) => ({ ...i, name: block.name, args: block.arguments ?? i.args }));
+          f.tool(block.id, block.name, (i) => ({ ...i, name: block.name, args: block.arguments ?? i.args, argsJson: '' }));
           return;
         }
         const known = blocks[index];
@@ -515,7 +536,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     case 'tool_execution_start':
-      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }));
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length && !i.argsJson ? i.args : event.args ?? i.args, argsJson: '', status: 'running', startedAt: now }));
       return;
     case 'tool_execution_update': {
       const output = resultText(event.partialResult);
@@ -608,6 +629,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
 export function applyEvents(t: Transcript, events: ReadonlyArray<readonly [PiEvent, number]>): Transcript {
   const f = new Fold(t);
   for (const [event, now] of events) fold(f, event, now);
+  f.parseStreamedArgs();
   return f.changed ? f.t : t;
 }
 

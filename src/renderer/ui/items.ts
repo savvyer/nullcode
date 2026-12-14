@@ -1,6 +1,6 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
@@ -131,6 +131,17 @@ export function ToolItemView({ it }: ItemProps): VNode {
   const open = toggled ?? (v.open || t.images.length > 0);
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
+  const pre = useRef<HTMLPreElement>(null);
+  const stick = useRef(true);
+  const streaming = t.argsJson !== '';
+  // Arguments the model is still writing grow at the bottom: follow them unless the user scrolled up.
+  useLayoutEffect(() => {
+    if (streaming && stick.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight;
+  }, [streaming, body, open]);
+  const onScroll = (e: Event) => {
+    const el = e.currentTarget as HTMLElement;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
   return html`<div class=${'tool ' + t.status}>
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>
@@ -139,7 +150,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
       <span class="tool-d">${t.status === 'cancelled' ? L('прервано', 'interrupted') : t.status === 'error' ? L('ошибка', 'failed') : secs(t.durationMs)}</span>
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>
-    ${open && hasBody && html`<pre class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
+    ${open && hasBody && html`<pre ref=${pre} onScroll=${onScroll} class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
     ${open && t.images.length > 0 && html`<div class="tool-imgs">${t.images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
   </div>`;
 }
