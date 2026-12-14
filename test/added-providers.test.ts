@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
 import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaModels, parseCompatibleList } from '../src/main/catalog/added.ts';
 import { llamaLister } from '../src/main/catalog/llama.ts';
 import { appResources } from '../src/main/paths.ts';
+import { PiHost } from '../src/main/pi/host.ts';
+import { buildListerArgs, buildPiEnv } from '../src/main/pi/launch.ts';
+import { LLAMA_MODELS_COMMAND } from '../src/shared/llama.ts';
 import { supportedLevels } from '../src/main/catalog/map.ts';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { messageText } from '../src/shared/pi-types.ts';
@@ -133,7 +138,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   const listLlama = async (address: string) => {
     asked.push(address);
     if (address.includes('down.test')) throw new Error('fetch failed');
-    return [{ id: 'qwen', name: 'qwen', api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: true, thinkingLevelMap: { minimal: null, medium: null, high: null }, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, { id: 'no fields' }];
+    return [piModel(address, 'qwen', { reasoning: true, thinkingLevelMap: { minimal: null, medium: null, high: null } }), { id: 'no fields' }];
   };
   const options = { cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch, keyOf: async (id: string) => (id === ID ? 'sk-added-1' : null), listLlama };
   const catalog = new ModelCatalog(options);
@@ -195,6 +200,9 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   assert.equal(restarted.find(`${LLAMA_CPP}/qwen`), undefined);
 });
 
+/** A model as pi lists it, with what the picker reads. */
+const piModel = (address: string, id: string, over: Record<string, unknown> = {}) => ({ id, name: id, api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: false, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, ...over });
+
 test('a llama.cpp model\'s thinking levels are read once it has answered, when the router has it loaded', async () => {
   const dir = path.join(tmp, 'answered');
   await mkdir(dir);
@@ -202,7 +210,7 @@ test('a llama.cpp model\'s thinking levels are read once it has answered, when t
   let asked = 0;
   const listLlama = async (address: string) => {
     asked++;
-    return [{ id: 'qwen', name: 'qwen', api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: loaded, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }];
+    return [piModel(address, 'qwen', { reasoning: loaded }), piModel(address, 'plain')];
   };
   const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch: async () => new Response('{}'), listLlama });
   await catalog.init();
@@ -211,13 +219,21 @@ test('a llama.cpp model\'s thinking levels are read once it has answered, when t
   catalog.on('modelsJsonChanged', () => restarts++);
   assert.equal(catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning, false, 'unloaded: unknown');
 
-  await catalog.answered({ provider: 'opencode-go', id: 'qwen' });
-  assert.equal(asked, 1, 'another provider\'s model asks nothing');
+  const reply = (model: string, over: { provider?: string; stopReason?: 'stop' | 'error' | 'aborted' } = {}) => catalog.answered({ provider: LLAMA_CPP, model, stopReason: 'stop', ...over });
+  await reply('qwen', { provider: 'opencode-go' });
+  await reply('qwen', { stopReason: 'error' });
+  await reply('qwen', { stopReason: 'aborted' });
+  assert.equal(asked, 1, 'another provider\'s reply, and one that may not have loaded the model, ask nothing');
   loaded = true;
-  await catalog.answered({ provider: LLAMA_CPP, id: 'qwen' });
+  await reply('qwen');
   assert.deepEqual([asked, restarts, catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning], [2, 1, true]);
-  await catalog.answered({ provider: LLAMA_CPP, id: 'qwen' });
+  await reply('qwen');
   assert.equal(asked, 2, 'known by now');
+  await Promise.all([reply('plain'), reply('plain')]);
+  await reply('plain');
+  assert.equal(asked, 3, 'a model without thinking is asked about once');
+  await Promise.all([catalog.refreshLlama(), catalog.refreshLlama(), catalog.refreshLlama()]);
+  assert.equal(asked, 5, 'calls during a fetch share one more');
 });
 
 test('pi answers with an added provider, with its key or without one', async () => {
@@ -291,6 +307,32 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
       assert.deepEqual([request.templateKwargs, request.reasoningEffort], [{ enable_thinking: false }, 'none'], 'off also against a server preset, subagents too');
     }
     await assert.rejects(list('http://127.0.0.1:1', null), 'a server that does not answer is an error, not an empty list');
+
+    // pi drops a fetch that another refresh overtakes, without saying so. Registering a provider
+    // starts such a refresh, here while the first `/models` request is out.
+    const supersede = path.join(root, 'supersede.js');
+    await writeFile(supersede, `export default (pi) => pi.registerCommand('supersede', { handler: async (_args, ctx) => { pi.registerProvider({ ...ctx.modelRegistry.getProvider('${LLAMA_CPP}') }); } });`);
+    const host = new PiHost({ launch: nodeLauncher(process.execPath) });
+    let fetches = 0;
+    const slow = createServer((req, res) => {
+      const models = req.url!.startsWith('/models');
+      if (models && ++fetches === 1) void host.processes[0]!.request('prompt', { message: '/supersede' });
+      setTimeout(() => res.end(JSON.stringify(models ? { data: [{ id: 'qwen', status: { value: 'loaded' }, architecture: {} }] } : {})), 200);
+    });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const env = buildPiEnv({ base: { PATH: process.env['PATH'] ?? '', HOME: root }, agentDir: llama.paths.agentDir, sessionsDir: llama.paths.sessionsDir, worktreesDir: llama.paths.worktreesDir, platform: process.platform, binDir: null, apiKeys: {}, subagentDepth: 0, web: false });
+    env['LLAMA_BASE_URL'] = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+    try {
+      const started = await host.start({ entry: piEntry, args: [...buildListerArgs({ sessionDir: llama.paths.sessionsDir, piPackage }), '-e', supersede], env, cwd: llama.paths.agentDir });
+      assert.ok(started.ok);
+      const reply = await started.value.callExtension(`/${LLAMA_MODELS_COMMAND}`);
+      assert.ok(reply.ok);
+      assert.deepEqual([(JSON.parse(reply.value) as { models: Array<{ id: string }> }).models.map((m) => m.id), fetches], [['qwen'], 2], 'fetched again, not an empty list');
+    } finally {
+      await host.stopAll();
+      slow.closeAllConnections();
+      slow.close();
+    }
     for (const file of ['auth.json', 'models-store.json']) assert.doesNotMatch(await readFile(path.join(llama.paths.agentDir, file), 'utf8').catch(() => ''), /sk-llama/, 'no key in a file');
   } finally {
     await llama.close();

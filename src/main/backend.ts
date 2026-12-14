@@ -221,9 +221,9 @@ async function startServices(options: BackendOptions): Promise<Services> {
     sessions.on(name, (payload) => send(name, payload as EventMap[typeof name]));
   }
   catalog.on('updated', (state) => send('catalog.updated', state));
-  sessions.on('pi.event', ({ sessionId, event }) => {
-    const model = event.type === 'agent_settled' ? sessions.processOf(sessionId)?.state?.model : null;
-    if (model) void catalog.answered(model).catch((error: unknown) => console.error(`nullcode: llama.cpp list after a reply: ${errorMessage(error)}`));
+  sessions.on('pi.event', ({ event }) => {
+    if (event.type !== 'message_end' || event.message.role !== 'assistant') return;
+    void catalog.answered(event.message).catch((error: unknown) => console.error(`nullcode: llama.cpp list after a reply: ${errorMessage(error)}`));
   });
   browser.on('state', (payload) => send('browser.state', payload));
   browser.on('picked', (payload) => send('browser.picked', payload));

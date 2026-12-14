@@ -13,6 +13,7 @@ import { LLAMA_MODELS_COMMAND, LLAMA_URL_ENV, type LlamaModelsReply } from '../.
 import { readAddedFile, storedKey } from './runtime-env.ts';
 
 const FETCH_TIMEOUT_MS = 10_000;
+const FETCH_ATTEMPTS = 3;
 
 type Provider = NonNullable<ReturnType<ExtensionContext['modelRegistry']['getProvider']>>;
 type StreamOptions = NonNullable<Parameters<Provider['streamSimple']>[2]>;
@@ -43,27 +44,31 @@ export default function llama(pi: ExtensionAPI): void {
   const address = process.env[LLAMA_URL_ENV] ?? storedAddress();
   if (address) process.env[LLAMA_URL_ENV] = address;
 
+  // Fetches of the list that ran to their end. A refresh that pi supersedes (registering the
+  // provider below starts one) reports neither an error nor an abort, only the list as it was.
+  let fetched = 0;
+
   pi.on('session_start', (_event, ctx) => {
     const own = ctx.modelRegistry.getProvider(LLAMA_CPP);
     if (!own) return;
-    const wrapped: Provider = {
-      ...own,
-      stream: (model, context, options) => own.stream(model, context, sayingOff(options)),
-      streamSimple: (model, context, options) => own.streamSimple(model, context, sayingOff(options)),
-    };
     const key = storedKey(addedKeyEnv(LLAMA_CPP));
     const auth = own.auth.apiKey;
     const refresh = own.refreshModels;
-    if (key && auth && refresh) {
-      // pi's provider takes a key only as its stored credential (auth.json, a file) or LLAMA_API_KEY
-      // (inherited by every tool), and `registerProvider` with `apiKey` would replace the provider.
-      const credential = { type: 'api_key' as const, key };
-      Object.assign(wrapped, {
-        auth: { apiKey: { ...auth, resolve: (input: Parameters<typeof auth.resolve>[0]) => auth.resolve({ ...input, credential }) } },
-        refreshModels: (context: Parameters<typeof refresh>[0]) => refresh({ ...context, credential }),
-      });
-    }
-    pi.registerProvider(wrapped);
+    // pi's provider takes a key only as its stored credential (auth.json, a file) or LLAMA_API_KEY
+    // (inherited by every tool), and `registerProvider` with `apiKey` would replace the provider.
+    const credential = key ? { type: 'api_key' as const, key } : null;
+    pi.registerProvider({
+      ...own,
+      stream: (model, context, options) => own.stream(model, context, sayingOff(options)),
+      streamSimple: (model, context, options) => own.streamSimple(model, context, sayingOff(options)),
+      ...(credential && auth && { auth: { apiKey: { ...auth, resolve: (input) => auth.resolve({ ...input, credential }) } } }),
+      ...(refresh && {
+        refreshModels: async (context) => {
+          await refresh(credential ? { ...context, credential } : context);
+          if (context.allowNetwork && !context.signal.aborted) fetched++;
+        },
+      }),
+    });
   });
 
   pi.registerCommand(LLAMA_MODELS_COMMAND, {
@@ -73,10 +78,15 @@ export default function llama(pi: ExtensionAPI): void {
       if (!nonce || !NONCE.test(nonce)) return;
       let reply: LlamaModelsReply;
       try {
-        const result = await ctx.modelRegistry.refresh({ providers: [LLAMA_CPP], allowNetwork: true, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-        const error = result.errors.get(LLAMA_CPP);
-        if (error) throw error;
-        if (result.aborted) throw new Error('the server did not answer in time');
+        const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+        const before = fetched;
+        for (let attempt = 0; attempt < FETCH_ATTEMPTS && fetched === before; attempt++) {
+          const result = await ctx.modelRegistry.refresh({ providers: [LLAMA_CPP], allowNetwork: true, signal });
+          const error = result.errors.get(LLAMA_CPP);
+          if (error) throw error;
+          if (result.aborted) throw new Error('the server did not answer in time');
+        }
+        if (fetched === before) throw new Error('pi did not fetch the model list');
         reply = { ok: true, models: ctx.modelRegistry.getAll().filter((model) => model.provider === LLAMA_CPP) };
       } catch (error) {
         reply = { ok: false, code: 'fetch', message: errorMessage(error) };
