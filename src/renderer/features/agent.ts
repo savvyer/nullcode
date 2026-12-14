@@ -74,8 +74,8 @@ export function agentLoop(ctx: Context): void {
     },
   };
   ctx.provide('agent', agent);
-  ctx.register('ui.composer', 'model', { place: 'below', order: 10, component: ModelPicker });
-  ctx.register('ui.composer', 'effort', { place: 'below', order: 20, component: EffortPicker });
+  ctx.register('ui.composer', 'model', { place: 'below', order: 70, component: ModelPicker });
+  ctx.register('ui.composer', 'effort', { place: 'below', order: 80, component: EffortPicker });
   ctx.register('ui.composer', 'context', { place: 'below', order: 90, component: CtxMeter });
   ctx.register('ui.keys', 'stop', {
     combo: 'escape',

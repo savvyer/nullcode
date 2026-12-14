@@ -20,6 +20,7 @@ import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
+import { openTerminal } from './terminal.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
 import { utilityLauncher } from './pi/utility.ts';
@@ -207,6 +208,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     },
     openExternal: (url) => shell.openExternal(url),
     writeClipboard: (text) => clipboard.writeText(text),
+    openTerminal,
     browser,
   });
 

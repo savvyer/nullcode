@@ -477,7 +477,10 @@ export interface CallMap {
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
+  /** A project folder or a worktree session's folder, as `projects.openTerminal`. */
   'projects.git': { arg: { path: string }; result: GitInfo };
+  /** The system terminal in a project folder or a worktree session's folder. */
+  'projects.openTerminal': { arg: { path: string }; result: null };
 
   /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };

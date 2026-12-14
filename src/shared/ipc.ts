@@ -63,6 +63,7 @@ export const CALL_NAMES = [
   'projects.pick',
   'projects.setTrust',
   'projects.git',
+  'projects.openTerminal',
   'files.list',
   'files.pickAttachments',
   'files.discardAttachment',

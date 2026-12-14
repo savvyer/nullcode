@@ -171,6 +171,7 @@ test('handlers validate before touching services and only accept known projects'
     revealDataFolder: async () => {},
     openExternal: async (url) => { touched.push(`open ${url}`); },
     writeClipboard: async (text) => { touched.push(`clip ${text.length}`); },
+    openTerminal: async (dir) => { touched.push(`terminal ${dir}`); },
     browser: stub as never,
   });
   const bad = await dispatch(handlers['sessions.open'], { sessionId: 'x' });
@@ -189,6 +190,11 @@ test('handlers validate before touching services and only accept known projects'
   assert.equal(!parent.ok && parent.error.code, 'not-found', 'not the folder that holds such folders');
   const picked = await dispatch(handlers['projects.pick'], undefined);
   assert.deepEqual(picked, { ok: true, value: null });
+  touched.length = 0;
+  const outside = await dispatch(handlers['projects.openTerminal'], { path: tmp });
+  assert.equal(!outside.ok && outside.error.code, 'not-found', 'the terminal opens only in a known folder');
+  assert.deepEqual(await dispatch(handlers['projects.openTerminal'], { path: worktreeCwd }), { ok: true, value: null });
+  assert.deepEqual(touched, [`terminal ${worktreeCwd}`]);
 });
 
 test('openExternal opens only http(s) URLs without credentials, in their parsed form', async () => {

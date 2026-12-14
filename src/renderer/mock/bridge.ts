@@ -648,6 +648,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     return ok(projectInfo(path));
   },
   'projects.git': ({ path }) => ok(gitOf(path)),
+  'projects.openTerminal': ({ path }) => {
+    console.log(`[mock] terminal in ${path}`);
+    return ok(null);
+  },
   'files.list': ({ query, limit }) => {
     // The candidates fd would find for src/main/files.ts (top level, folder children, or name matches anywhere), ranked the same way.
     const { dir, rest } = splitQuery(query ?? '');

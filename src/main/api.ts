@@ -48,6 +48,7 @@ export interface ApiDeps {
   /** Called only with an http(s) URL that has a host and no credentials. */
   openExternal: (url: string) => Promise<void>;
   writeClipboard: (text: string) => Promise<void>;
+  openTerminal: (dir: string) => Promise<void>;
   browser: BrowserApi;
 }
 
@@ -267,7 +268,11 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.settings.setTrust(a.path, a.trusted);
       return projects.info(a.path);
     }),
-    'projects.git': on(obj({ path: knownProject }), async (a) => gitInfo(a.path)),
+    'projects.git': on(obj({ path: workFolder }), async (a) => gitInfo(a.path)),
+    'projects.openTerminal': on(obj({ path: workFolder }), async (a) => {
+      await d.openTerminal(a.path);
+      return null;
+    }),
 
     'files.list': on(obj({ projectPath: workFolder, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
     'files.pickAttachments': on(none, async () => {

@@ -291,7 +291,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .panel.max .p-body > * { width: 100%; max-width: 1200px; margin-left: auto; margin-right: auto; }
 @media (max-width: 760px) { .resizer { display: none; } }
 .pick.static { cursor: default; }
-.pick.wt { cursor: pointer; }
+.pick.wt, .pick.git-br { cursor: pointer; }
+.pick.git-br .pick-t { max-width: 180px; }
 .pick.wt input { margin: 0; accent-color: var(--accent-ink); cursor: inherit; }
 .pick.wt.static, .pick.wt input:disabled { cursor: default; }
 .pick.static:hover { background: none; color: var(--muted); }
