@@ -9,7 +9,6 @@
       "./extensions/tasks.js",
       "./extensions/subagents.js",
       "./extensions/web.js",
-      "./extensions/titles.js",
       "./extensions/browser.js",
       "./extensions/prompt.js"
     ],

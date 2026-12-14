@@ -160,7 +160,3 @@ test('a subagent gets the preamble without the reply ceiling and the same rules,
   assert.match(/<rules>\n([\s\S]*?)\n<\/rules>/.exec(later!.system.slice(later!.system.lastIndexOf('<rules>')))![1]!, /subagent_send/);
 });
 
-test('title requests keep their own system prompt', () => {
-  assert.ok(server.titles.length > 0);
-  assert.ok(requests.every((r) => !r.system.includes('You name chat sessions')));
-});
