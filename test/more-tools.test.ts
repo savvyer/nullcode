@@ -156,6 +156,17 @@ test('codemode only declares codemode alone; its scripts find the subagent tools
   assert.match(first!.declarations, /searchTools/);
 });
 
+test('a session that found the subagent tools declares only codemode once codemode only is set', async () => {
+  const { sessionId } = await harness.service.create(project);
+  await turn(sessionId, 'SEARCH subagents');
+  await harness.settings.updateAgent({ codemode: 'only' });
+  await until(() => harness.service.status(sessionId) === 'idle', 'the restart');
+  const [first] = await turn(sessionId, 'in codemode only');
+  await harness.settings.updateAgent({ codemode: 'on' });
+  assert.deepEqual(first!.tools, ['codemode']);
+  assert.deepEqual(section(first!), ['subagents']);
+});
+
 test('a session without a folder gets tool_search, the section and the output rule like a project', async () => {
   const { sessionId } = await harness.service.createNoFolder();
   const [first] = await turn(sessionId, 'hi');

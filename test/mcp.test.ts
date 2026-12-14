@@ -7,7 +7,8 @@ import { McpStore } from '../src/main/mcp.ts';
 import { parseLaunchServers } from '../src/shared/mcp.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
-import { fakeCrypto, startHarness, type Harness } from './helpers/harness.ts';
+import { fakeCrypto } from './helpers/crypto.ts';
+import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -52,7 +53,7 @@ test('a pasted configuration of another client is read; unusable entries are ski
 
 test('secrets stay encrypted on disk and out of the list; pi gets them with the exposure', async () => {
   const file = path.join(tmp, 'store.json');
-  const store = new McpStore(file, fakeCrypto);
+  const store = new McpStore(file, fakeCrypto());
   await store.load();
   let changes = 0;
   store.on('changed', () => { changes++; });
@@ -63,7 +64,7 @@ test('secrets stay encrypted on disk and out of the list; pi gets them with the 
   assert.deepEqual(store.list()[0], { name: 'fs', enabled: true, command: 'npx', env: ['TOKEN'], headers: [] });
   assert.ok(!JSON.stringify(store.list()).includes('sekret'));
 
-  const again = new McpStore(file, fakeCrypto);
+  const again = new McpStore(file, fakeCrypto());
   await again.load();
   assert.deepEqual(await again.launchServers('deferred'), [
     { name: 'fs', config: { exposure: 'deferred', command: 'npx', env: { TOKEN: 'sekret-1' } } },
@@ -127,4 +128,14 @@ test('with codemode on, pi declares codemode once the server connects; the serve
   assert.ok(!declared.slice(from).some((t) => t.some((name) => name.startsWith('mcp__'))), 'the server\'s tools are not declared themselves');
   const system = server.requests.at(-1)!.messages.filter((m) => m.role === 'system').map((m) => messageText(m.content)).join('\n');
   assert.match(system, /<mcp_servers>[\s\S]*fx[\s\S]*<\/mcp_servers>/);
+});
+
+test('an import that would not fit pi\'s environment is refused, and a blank description is dropped', async () => {
+  const store = new McpStore(path.join(tmp, 'big.json'), fakeCrypto());
+  await store.load();
+  const big = (n: number) => JSON.stringify({ mcpServers: { [`s${n}`]: { url: 'https://example.com/mcp', headers: { Authorization: `Bearer ${'x'.repeat(10_000)}` } } } });
+  await store.import(big(1));
+  await assert.rejects(store.import(big(2)), /at most 16384/);
+  assert.deepEqual(store.list().map((s) => s.name), ['s1']);
+  assert.equal(parseMcpImport('{"a":{"command":"x","description":"  "}}').servers[0]!.description, undefined);
 });

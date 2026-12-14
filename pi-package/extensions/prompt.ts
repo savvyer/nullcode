@@ -40,22 +40,29 @@ export function createPrompt(subagent: boolean): (pi: ExtensionAPI) => void {
 export default createPrompt(false);
 
 function install(pi: ExtensionAPI, subagent: boolean): void {
-  const guidelines = () => Object.fromEntries(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []]));
-
   /** The `more_tools` section with `tool_search` declared, or the tools themselves where the model cannot search. */
   function offerMoreTools(options: NormalizedBuildSystemPromptOptions, ctx: ExtensionContext): void {
     const registered = pi.getAllTools().map((tool) => tool.name);
     const active = pi.getActiveTools();
-    const toLoad = groupsToLoad(registered, active);
     const before = offeredBefore(ctx);
-    const groups = TOOL_GROUPS.filter((group) => before.includes(group) || toLoad.includes(group));
-    if (groups.length === 0) return;
-    // Codemode alone is declared in its `only` mode, so `tool_search` cannot be. A script calls a
-    // `deferred` tool without declaring it; declared, it would be declared to the model too.
+    // Codemode alone is declared in its `only` mode, so `tool_search` cannot be: a script calls a
+    // `deferred` tool without declaring it. Codemode hides only `direct` tools (pi 1.8.0
+    // `prepareLoadout`), so one a session found in another mode and restores, and `tool_search`
+    // itself, are taken out.
     if (active.includes(CODEMODE_TOOL) && pi.getSettings().codemode?.mode === 'only') {
+      const groups = TOOL_GROUPS.filter((group) => before.includes(group) || group.tools.every((name) => registered.includes(name)));
+      if (groups.length === 0) return;
+      const grouped = [TOOL_SEARCH, ...groups.flatMap((group) => group.tools)];
+      if (active.some((name) => grouped.includes(name))) {
+        options.selectedTools = options.selectedTools.filter((name) => !grouped.includes(name));
+        pi.setActiveTools(active.filter((name) => !grouped.includes(name)));
+      }
       options.sections[MORE_TOOLS_SECTION] = moreToolsSection(groups, true);
       return;
     }
+    const toLoad = groupsToLoad(registered, active);
+    const groups = TOOL_GROUPS.filter((group) => before.includes(group) || toLoad.includes(group));
+    if (groups.length === 0) return;
     if (!registered.includes(TOOL_SEARCH)) return;
     if (!active.includes(TOOL_SEARCH)) {
       options.selectedTools = [...active, TOOL_SEARCH];
@@ -69,7 +76,8 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
   pi.on('tool_result', (event) => {
     if (event.toolName !== TOOL_SEARCH || event.isError || !isRecord(event.details) || !Array.isArray(event.details['loaded'])) return undefined;
     const loaded = event.details['loaded'].filter((name): name is string => typeof name === 'string');
-    const rules = rulesSection(loaded, guidelines(), []);
+    const guidelines = Object.fromEntries(pi.getAllTools().filter((tool) => loaded.includes(tool.name)).map((tool) => [tool.name, tool.promptGuidelines ?? []]));
+    const rules = rulesSection(loaded, guidelines, []);
     if (!rules) return undefined;
     return { content: [...event.content, { type: 'text' as const, text: `Rules for them:\n${rules}` }] };
   });

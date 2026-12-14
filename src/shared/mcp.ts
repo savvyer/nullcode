@@ -14,6 +14,11 @@ export const MCP_ENV = 'NULLCODE_MCP';
 /** pi's rule (`mcp.md`): tool names are built from it. */
 export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_MCP_SERVERS = 50;
+/**
+ * Characters the servers may take in `MCP_ENV`, counted for every stored server: Windows limits a
+ * process's whole environment block to 32,767 characters, and pi gets the user's environment too.
+ */
+export const MAX_MCP_LAUNCH = 16 * 1024;
 /** Longest import text: a whole `mcpServers` file of another client. */
 export const MAX_MCP_IMPORT = 256 * 1024;
 

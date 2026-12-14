@@ -6,19 +6,18 @@
 import { isRecord } from '../shared/guards.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
-import { MAX_MCP_SERVERS, MCP_SERVER_NAME, mcpNameKey, type McpImportResult, type McpLaunchServer, type McpServerInfo } from '../shared/mcp.ts';
+import { MAX_MCP_LAUNCH, MCP_SERVER_NAME, type McpImportResult, type McpLaunchServer, type McpServerInfo } from '../shared/mcp.ts';
 import { readJson, writeFileAtomic } from './fs-util.ts';
-import { parseMcpImport, type McpSecrets } from './mcp-import.ts';
-import type { SecretCrypto } from './secrets.ts';
+import { mergeServers, parseMcpImport, type McpSecrets } from './mcp-import.ts';
+import { sealSecrets, type SecretCrypto } from './secrets.ts';
 
 interface StoredServer extends McpServerInfo {
   /** Base64 of the encrypted JSON `McpSecrets`; null when the server has none. */
   secret: string | null;
 }
 
-function info(stored: StoredServer): McpServerInfo {
-  const { secret: _secret, ...rest } = stored;
-  return { ...rest, env: [...rest.env], headers: [...rest.headers], ...(rest.args ? { args: [...rest.args] } : {}) };
+function info({ secret: _secret, ...rest }: StoredServer): McpServerInfo {
+  return rest;
 }
 
 function readStored(value: unknown): StoredServer | null {
@@ -42,7 +41,7 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
   readonly #file: string;
   readonly #crypto: SecretCrypto;
   #servers: StoredServer[] = [];
-  /** Decrypted secrets by server name; cleared when the servers change. */
+  /** Decrypted secrets by server name; cleared by an import, the only change to them. */
   #secrets: Promise<Map<string, McpSecrets>> | null = null;
 
   constructor(file: string, crypto: SecretCrypto) {
@@ -64,35 +63,32 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
   /** Adds the servers of a pasted configuration; one with the name of an existing server replaces it. */
   async import(input: string): Promise<McpImportResult> {
     const { servers, warnings } = parseMcpImport(input);
-    const result: McpImportResult = { added: [], replaced: [], warnings, servers: [] };
-    const next = [...this.#servers];
-    for (const server of servers) {
-      const { env, headers, ...rest } = server;
-      const hasSecrets = Object.keys(env).length > 0 || Object.keys(headers).length > 0;
-      if (hasSecrets && !(await this.#crypto.isEncryptionAvailable())) throw new AppFailure('encryption-unavailable', 'the OS secret store is not available');
-      const secret = hasSecrets ? (await this.#crypto.encryptString(JSON.stringify({ env, headers } satisfies McpSecrets))).toString('base64') : null;
-      const stored: StoredServer = { ...rest, env: Object.keys(env), headers: Object.keys(headers), secret };
-      const at = next.findIndex((s) => mcpNameKey(s.name) === mcpNameKey(server.name));
-      if (at >= 0) {
-        next[at] = stored;
-        result.replaced.push(server.name);
-      } else {
-        if (next.length >= MAX_MCP_SERVERS) throw new AppFailure('invalid-argument', `at most ${MAX_MCP_SERVERS} servers`);
-        next.push(stored);
-        result.added.push(server.name);
-      }
-    }
+    const withSecrets = servers.filter((s) => Object.keys(s.env).length > 0 || Object.keys(s.headers).length > 0);
+    const blobs = withSecrets.length > 0 ? await sealSecrets(this.#crypto, withSecrets.map(({ env, headers }) => JSON.stringify({ env, headers } satisfies McpSecrets))) : [];
+    const stored = servers.map(({ env, headers, ...rest }): StoredServer => {
+      const at = withSecrets.findIndex((s) => s.name === rest.name);
+      return { ...rest, env: Object.keys(env), headers: Object.keys(headers), secret: at >= 0 ? blobs[at]! : null };
+    });
+    const { next, added, replaced } = mergeServers(this.#servers, stored);
+    const kept = await (this.#secrets ??= this.#decryptAll());
+    const secretChars = (server: StoredServer) => {
+      const fresh = withSecrets.find((s) => s.name === server.name);
+      return JSON.stringify(fresh ? { env: fresh.env, headers: fresh.headers } : kept.get(server.name) ?? {}).length;
+    };
+    const size = next.reduce((sum, server) => sum + JSON.stringify(info(server)).length + secretChars(server), 0);
+    if (size > MAX_MCP_LAUNCH) throw new AppFailure('too-large', `the MCP servers would take ${size} characters of pi's environment; at most ${MAX_MCP_LAUNCH}`);
     this.#servers = next;
-    await this.#changed();
-    result.servers = this.list();
-    return result;
+    // The cache would hold the secrets of a replaced server.
+    this.#secrets = null;
+    await this.#save();
+    return { added, replaced, warnings, servers: this.list() };
   }
 
   async setEnabled(name: string, enabled: boolean): Promise<McpServerInfo[]> {
     const server = this.#find(name);
     if (server.enabled !== enabled) {
       server.enabled = enabled;
-      await this.#changed();
+      await this.#save();
     }
     return this.list();
   }
@@ -100,7 +96,7 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
   async remove(name: string): Promise<McpServerInfo[]> {
     const server = this.#find(name);
     this.#servers = this.#servers.filter((s) => s !== server);
-    await this.#changed();
+    await this.#save();
     return this.list();
   }
 
@@ -111,26 +107,14 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
    */
   async launchServers(exposure: 'codemode' | 'deferred'): Promise<McpLaunchServer[]> {
     const secrets = await (this.#secrets ??= this.#decryptAll());
-    const out: McpLaunchServer[] = [];
-    for (const server of this.#servers) {
-      if (!server.enabled) continue;
-      const values = secrets.get(server.name);
-      if (server.secret && !values) continue;
-      const config: Record<string, unknown> = { exposure };
-      if (server.command !== undefined) {
-        config['command'] = server.command;
-        if (server.args) config['args'] = server.args;
-        if (server.cwd) config['cwd'] = server.cwd;
-        if (values && Object.keys(values.env).length > 0) config['env'] = values.env;
-      } else {
-        config['url'] = server.url;
-        if (values && Object.keys(values.headers).length > 0) config['headers'] = values.headers;
-      }
-      if (server.description) config['description'] = server.description;
-      if (server.timeout !== undefined) config['timeout'] = server.timeout;
-      out.push({ name: server.name, config });
-    }
-    return out;
+    return this.#servers.flatMap(({ name, enabled, command, args, cwd, url, description, timeout, secret }) => {
+      const values = secrets.get(name);
+      if (!enabled || (secret && !values)) return [];
+      const transport = command !== undefined ? { command, args, cwd, env: values?.env } : { url, headers: values?.headers };
+      // JSON drops the fields left undefined, as it does when the entries reach pi.
+      const config = JSON.parse(JSON.stringify({ exposure, ...transport, description, timeout })) as Record<string, unknown>;
+      return [{ name, config }];
+    });
   }
 
   #find(name: string): StoredServer {
@@ -140,22 +124,20 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async #decryptAll(): Promise<Map<string, McpSecrets>> {
-    const out = new Map<string, McpSecrets>();
-    for (const server of this.#servers) {
-      if (!server.secret) continue;
+    const opened = await Promise.all(this.#servers.filter((s) => s.secret).map(async ({ name, secret }) => {
       try {
-        const { result } = await this.#crypto.decryptString(Buffer.from(server.secret, 'base64'));
+        const { result } = await this.#crypto.decryptString(Buffer.from(secret!, 'base64'));
         const parsed = JSON.parse(result) as McpSecrets;
-        out.set(server.name, { env: parsed.env ?? {}, headers: parsed.headers ?? {} });
+        return [[name, { env: parsed.env ?? {}, headers: parsed.headers ?? {} }] as const];
       } catch (error) {
-        console.error(`nullcode: cannot decrypt the secrets of MCP server ${server.name}: ${errorMessage(error)}`);
+        console.error(`nullcode: cannot decrypt the secrets of MCP server ${name}: ${errorMessage(error)}`);
+        return [];
       }
-    }
-    return out;
+    }));
+    return new Map(opened.flat());
   }
 
-  async #changed(): Promise<void> {
-    this.#secrets = null;
+  async #save(): Promise<void> {
     await writeFileAtomic(this.#file, `${JSON.stringify({ version: 1, servers: this.#servers }, null, 2)}\n`);
     this.emit('changed', {});
   }

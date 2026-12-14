@@ -4,6 +4,7 @@
  */
 import { isRecord } from '../shared/guards.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
+import { isWebUrl } from '../shared/browser.ts';
 import { MAX_MCP_SERVERS, MCP_SERVER_NAME, mcpNameKey, type McpServerInfo } from '../shared/mcp.ts';
 
 export interface McpSecrets {
@@ -20,6 +21,8 @@ const MAX_VALUE = 16 * 1024;
 const MAX_ENTRIES = 100;
 /** Fields of other clients and of pi that nullcode does not take over: reported, not applied. */
 const KNOWN = new Set(['type', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'description', 'timeout', 'enabled', 'disabled']);
+
+const TYPE_FIELD: Record<string, 'command' | 'url'> = { stdio: 'command', http: 'url', 'streamable-http': 'url' };
 
 class Skip extends Error {}
 
@@ -49,11 +52,13 @@ function parseServer(name: string, raw: unknown, warnings: string[]): ParsedServ
   if (!isRecord(raw)) throw new Skip('the entry must be an object');
   const type = raw['type'];
   if (type === 'sse') throw new Skip('the SSE transport is not supported; servers that offer it usually also serve streamable HTTP, often at /mcp');
-  if (type !== undefined && type !== 'stdio' && type !== 'http' && type !== 'streamable-http') throw new Skip(`type "${String(type)}" is not supported (stdio or http)`);
   const hasCommand = raw['command'] !== undefined;
-  const hasUrl = raw['url'] !== undefined;
-  if (hasCommand === hasUrl) throw new Skip('the entry needs either command or url');
-  if ((type === 'stdio' && !hasCommand) || ((type === 'http' || type === 'streamable-http') && !hasUrl)) throw new Skip(`type "${type}" does not match the entry`);
+  if (hasCommand === (raw['url'] !== undefined)) throw new Skip('the entry needs either command or url');
+  if (type !== undefined) {
+    const field = typeof type === 'string' ? TYPE_FIELD[type] : undefined;
+    if (!field) throw new Skip(`type "${String(type)}" is not supported (stdio or http)`);
+    if ((field === 'command') !== hasCommand) throw new Skip(`type "${type}" does not match the entry`);
+  }
   const ignored = Object.keys(raw).filter((key) => !KNOWN.has(key));
   if (ignored.length > 0) warnings.push(`${name}: ignored ${ignored.join(', ')}`);
 
@@ -63,25 +68,23 @@ function parseServer(name: string, raw: unknown, warnings: string[]): ParsedServ
     if (raw['args'] !== undefined) {
       const args = raw['args'];
       if (!Array.isArray(args) || args.length > 256) throw new Skip('args must be an array of at most 256 strings');
-      server.args = args.map((arg, i) => (typeof arg === 'string' && arg.length <= 8192 && !arg.includes('\0') ? arg : (() => { throw new Skip(`args[${i}] must be a string`); })()));
+      const bad = args.findIndex((arg) => typeof arg !== 'string' || arg.length > 8192 || arg.includes('\0'));
+      if (bad >= 0) throw new Skip(`args[${bad}] must be a string`);
+      server.args = args as string[];
     }
     if (raw['cwd'] !== undefined) server.cwd = text(raw['cwd'], 'cwd', 4096);
     server.env = stringMap(raw['env'], 'env', ENV_NAME, false);
     if (raw['headers'] !== undefined) warnings.push(`${name}: ignored headers (a command server has none)`);
   } else {
     const url = text(raw['url'], 'url', 4096);
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Skip('url is not a valid URL');
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Skip('url must use https or http');
+    // Credentials in the URL would be stored in the clear: they belong in `headers`.
+    if (!isWebUrl(url)) throw new Skip('url must be an http or https URL without a user name or password');
     server.url = url;
     server.headers = stringMap(raw['headers'], 'headers', HEADER_NAME, true);
     if (raw['env'] !== undefined || raw['args'] !== undefined) warnings.push(`${name}: ignored env and args (a URL server has none)`);
   }
-  if (raw['description'] !== undefined) server.description = text(raw['description'], 'description', 1000).trim();
+  const description = raw['description'] !== undefined ? text(raw['description'], 'description', 1000).trim() : '';
+  if (description) server.description = description;
   if (raw['timeout'] !== undefined) {
     const timeout = raw['timeout'];
     if (typeof timeout !== 'number' || !(timeout > 0) || timeout > 3600) throw new Skip('timeout must be seconds in 1..3600');
@@ -129,4 +132,26 @@ export function parseMcpImport(input: string): { servers: ParsedServer[]; warnin
   }
   if (servers.length === 0) throw new AppFailure('invalid-argument', warnings.length > 0 ? warnings.join('\n') : 'no servers in "mcpServers"');
   return { servers, warnings };
+}
+
+/**
+ * `existing` with the imported servers: one with the name of an existing server replaces it, the
+ * others are appended.
+ */
+export function mergeServers<T extends { name: string }>(existing: readonly T[], imported: readonly T[]): { next: T[]; added: string[]; replaced: string[] } {
+  const next = [...existing];
+  const added: string[] = [];
+  const replaced: string[] = [];
+  for (const server of imported) {
+    const at = next.findIndex((s) => mcpNameKey(s.name) === mcpNameKey(server.name));
+    if (at >= 0) {
+      next[at] = server;
+      replaced.push(server.name);
+    } else {
+      next.push(server);
+      added.push(server.name);
+    }
+  }
+  if (next.length > MAX_MCP_SERVERS) throw new AppFailure('invalid-argument', `at most ${MAX_MCP_SERVERS} servers`);
+  return { next, added, replaced };
 }

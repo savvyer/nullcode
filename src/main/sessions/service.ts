@@ -574,19 +574,20 @@ export class SessionService extends Emitter<EventMap> {
   /** Starts a process; `synced`: pi's settings.json was just written (by `restartAll`). */
   async #spawn(spec: LaunchSpec, synced = false): Promise<PiProcess> {
     if (!synced) await this.syncPiSettings();
+    // With codemode off, tool_search declares the tools of a server on demand.
+    const [apiKeys, mcp] = await Promise.all([this.#d.secrets.envKeys(), this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode')]);
     const env = buildPiEnv({
       base: this.#d.baseEnv,
       agentDir: this.#d.paths.agentDir,
       sessionsDir: this.#d.paths.sessionsDir,
       worktreesDir: this.#d.worktrees.dir,
       binDir: this.#d.resources.binDir,
-      apiKeys: await this.#d.secrets.envKeys(),
+      apiKeys,
       platform: this.#d.platform,
       subagentDepth: this.#d.settings.agent().subagentDepth,
       web: this.#d.settings.agent().webTools,
       browser: this.#d.settings.agent().browserTools,
-      // With codemode off, tool_search declares the tools of a server on demand.
-      mcp: await this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode'),
+      mcp,
     });
     const proc = unwrap(await this.#d.host.start({ entry: this.#d.resources.piEntry, args: buildPiArgs(spec), env, cwd: spec.cwd }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);

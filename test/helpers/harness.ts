@@ -16,15 +16,7 @@ import { WorktreeStore } from '../../src/main/worktrees.ts';
 import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
 import { McpStore } from '../../src/main/mcp.ts';
-import type { SecretCrypto } from '../../src/main/secrets.ts';
-
-/** Stands in for the OS secret store, which tests cannot use: reversible, and never the plain text. */
-export const fakeCrypto: SecretCrypto = {
-  isEncryptionAvailable: async () => true,
-  encryptString: async (plain) => Buffer.from(`enc:${Buffer.from(plain).toString('base64')}`),
-  decryptString: async (encrypted) => ({ result: Buffer.from(encrypted.toString().slice(4), 'base64').toString(), shouldReEncrypt: false }),
-  backend: () => 'keychain',
-};
+import { fakeCrypto } from './crypto.ts';
 
 export interface HarnessOptions {
   /** Temporary root: out/, userData/ and HOME live here. */
@@ -101,7 +93,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     },
     hasKey: (provider: string) => isAddedProvider(provider) || options.apiKey() !== null,
   });
-  const mcp = new McpStore(paths.mcpServersFile, fakeCrypto);
+  const mcp = new McpStore(paths.mcpServersFile, fakeCrypto());
   await mcp.load();
   const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
   const { piEntry, piPackage } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });

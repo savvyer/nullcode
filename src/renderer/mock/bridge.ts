@@ -22,8 +22,8 @@ import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
 import { parentOf } from '../logic/completer.ts';
-import { parseMcpImport } from '../../main/mcp-import.ts';
-import { mcpNameKey, type McpServerInfo } from '../../shared/mcp.ts';
+import { mergeServers, parseMcpImport } from '../../main/mcp-import.ts';
+import type { McpServerInfo } from '../../shared/mcp.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
 import recorded from './recorded-session.json';
 
@@ -604,15 +604,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'mcp.import': ({ json }) => {
     try {
       const { servers, warnings } = parseMcpImport(json);
-      const added: string[] = [];
-      const replaced: string[] = [];
-      for (const { env, headers, ...rest } of servers) {
-        const server: McpServerInfo = { ...rest, env: Object.keys(env), headers: Object.keys(headers) };
-        const at = mcpServers.findIndex((s) => mcpNameKey(s.name) === mcpNameKey(server.name));
-        if (at >= 0) replaced.push(server.name);
-        else added.push(server.name);
-        mcpServers = at >= 0 ? mcpServers.map((s, i) => (i === at ? server : s)) : [...mcpServers, server];
-      }
+      const { next, added, replaced } = mergeServers(mcpServers, servers.map(({ env, headers, ...rest }): McpServerInfo => ({ ...rest, env: Object.keys(env), headers: Object.keys(headers) })));
+      mcpServers = next;
       return ok({ added, replaced, warnings, servers: mcpServers });
     } catch (error) {
       return fail('invalid-argument', errorMessage(error));

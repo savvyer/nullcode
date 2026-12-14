@@ -257,8 +257,8 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-web', factory: web },
     { name: 'nullcode-prompt', factory: createPrompt(true) },
   ];
-  const onDemand = config.depth < maxDepth ? [...SUBAGENT_TOOLS] : [];
-  if (onDemand.length > 0) factories.push(createToolSearchExtension());
+  const nests = config.depth < maxDepth;
+  if (nests) factories.push(createToolSearchExtension());
   if (config.tools.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());
   const cwd = config.worktree ?? env.cwd;
   // `projectTrusted` defaults to true: without it a child loads `.pi/` resources of a project the user declined.
@@ -284,7 +284,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
-    ...toolOptions(config.tools, onDemand),
+    ...toolOptions(config.tools, nests ? SUBAGENT_TOOLS : []),
     resourceLoader: loader,
     settingsManager,
     sessionManager,
@@ -304,7 +304,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
  * tool excluded give the same tools without either. The top-level session registers every tool a
  * subagent can have.
  */
-function toolOptions(tools: string[], onDemand: string[]): { tools?: string[]; excludeTools: string[] } {
+function toolOptions(tools: readonly string[], onDemand: readonly string[]): { tools?: string[]; excludeTools: string[] } {
   if (!topPi) throw new Error('a subagent needs its top-level session');
   const kept = new Set([...tools, ...onDemand, ...(onDemand.length > 0 ? [TOOL_SEARCH] : [])]);
   const excludeTools = topPi.getAllTools().map((tool) => tool.name).filter((name) => !kept.has(name));

@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { AppError } from '../../shared/errors.ts';
+import type { AppError, Result } from '../../shared/errors.ts';
 import type { McpImportResult, McpServerInfo } from '../../shared/mcp.ts';
 import { call } from '../bridge.ts';
 import { L } from '../i18n.ts';
@@ -21,7 +21,7 @@ const EXAMPLE = `{
 function ServerRow({ server, onChange }: { server: McpServerInfo; onChange: (servers: McpServerInfo[]) => void }): VNode {
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
-  async function run(pending: ReturnType<typeof call<'mcp.remove'>>) {
+  async function run(pending: Promise<Result<McpServerInfo[]>>) {
     setBusy(true);
     const r = await pending;
     setBusy(false);
