@@ -11,7 +11,6 @@ import type { GitInfo, SessionWorktree } from './worktrees.ts';
 export const GIT_FOR_WINDOWS_URL = 'https://git-scm.com/download/win';
 export const LATEST_RELEASE_PAGE = `${REPO_URL}/releases/latest`;
 /** The only URLs `system.openExternal` opens. */
-export const EXTERNAL_URLS = [GIT_FOR_WINDOWS_URL, LATEST_RELEASE_PAGE] as const;
 
 /** OpenCode Go (a subscription): its model list is fetched from OpenCode (src/main/catalog/). */
 export const OPENCODE_GO = 'opencode-go';
@@ -408,10 +407,8 @@ export interface CheckpointContent {
 export interface CallMap {
   'system.info': { arg: undefined; result: SystemInfo };
   'system.revealDataFolder': { arg: undefined; result: null };
-  /** Opens one of `EXTERNAL_URLS` in the default browser; any other URL is rejected. */
+  /** Opens an http(s) URL with a host and no credentials in the default browser; any other URL is rejected. */
   'system.openExternal': { arg: { url: string }; result: null };
-  /** Opens a link the user clicked in model text in the default browser: http(s) only, no credentials. */
-  'system.openLink': { arg: { url: string }; result: null };
   /** Asks GitHub for the latest release (the app's only update request; never automatic). */
   'updates.check': { arg: undefined; result: UpdateCheck };
   /** Writes text to the system clipboard (the renderer has no clipboard permission). */

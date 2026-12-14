@@ -64,7 +64,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   try { await nc.call('no.such.call'); } catch { unknownRejected = true; }
   const noFolder = await nc.call('sessions.createNoFolder', {});
   const clip = await nc.call('clipboard.writeText', { text: ${JSON.stringify(clipText)} });
-  const open = await nc.call('system.openExternal', { url: 'https://example.com/' });
+  const open = await nc.call('system.openExternal', { url: 'javascript:alert(1)' });
   let prompt = null;
   if (${promptCheck} && noFolder.ok) {
     const r = await nc.call('turn.prompt', { sessionId: noFolder.value.sessionId, text: 'hello' });
@@ -123,7 +123,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (calls.prompt && calls.prompt.code !== 'no-api-key') failures.push(`a prompt without a key gave ${calls.prompt.code}`);
   if (!calls.clipboard.ok) failures.push(`clipboard.writeText failed: ${calls.clipboard.error}`);
   else if (copied !== marker) failures.push(`the clipboard holds "${copied.slice(0, 40)}" after clipboard.writeText`);
-  if (calls.openRejected !== 'invalid-argument') failures.push(`openExternal of a URL outside the allowlist gave ${calls.openRejected ?? 'success'}`);
+  if (calls.openRejected !== 'invalid-argument') failures.push(`openExternal of a javascript: URL gave ${calls.openRejected ?? 'success'}`);
   if (probe.inlineScriptRan) failures.push('CSP allowed an inline script');
   if (!probe.windowOpenBlocked) failures.push('window.open was allowed');
   if (!payload.heading.includes(info.name)) failures.push(`ready heading "${payload.heading}" lacks the app name`);
@@ -135,5 +135,5 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   // pi runs as a utility process named pi, not as a copy of the main executable.
   if (calls.noFolder.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');
   if (failures.length > 0) throw new Error(failures.join('; '));
-  return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi without a folder ${calls.noFolder.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal allowlist ok`;
+  return `${info.name} ${info.version} ${info.platform} electron ${info.versions.electron}: renderer ready in ${Math.round(payload.elapsedMs)} ms, "${payload.heading}"; UI: sidebar, composer, ${ui.pickers} pickers${ui.firstRun ? ', first-run key prompt' : ''}; bridge: ${calls.sessions.sessions} sessions, ${calls.models.count} models (${calls.models.source}), keys backend ${calls.secrets.backend}; pi without a folder ${calls.noFolder.model}, keyless prompt: ${calls.prompt?.code ?? 'skipped (key present)'}, clipboard ok, openExternal check ok`;
 }

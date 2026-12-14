@@ -4,9 +4,9 @@
  * inject markup. marked's HTML renderer is never used. An unterminated fence (while streaming)
  * runs to the end of the text.
  */
-import { Lexer, type Token, type Tokens } from 'marked';
+import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 
-export type { Token, Tokens };
+export type { MarkedToken, Token, Tokens };
 
 const visible = (tokens: Token[]) => tokens.filter((t) => t.type !== 'space' && t.type !== 'def');
 

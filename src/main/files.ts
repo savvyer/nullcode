@@ -13,7 +13,7 @@ import type { AttachmentInfo, FileEntry, PromptAttachment } from '../shared/api.
 import { chatBlock, fileBlock } from '../shared/attachment-blocks.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { fuzzyMatch, lastSegment, rankEntries, splitQuery, type RankedCandidate } from '../shared/fuzzy.ts';
-import type { ImageContent } from '../shared/pi-types.ts';
+import { IMAGE_MIME_TYPES, type ImageContent } from '../shared/pi-types.ts';
 import { isPathInside } from './fs-util.ts';
 
 const run = promisify(execFile);
@@ -38,7 +38,7 @@ export const FILE_LIMITS = {
   pendingAttachments: 100,
 };
 
-const IMAGE_TYPES: Record<string, { mime: string; magic: (b: Buffer) => boolean }> = {
+const IMAGE_TYPES: Record<string, { mime: (typeof IMAGE_MIME_TYPES)[number]; magic: (b: Buffer) => boolean }> = {
   '.png': { mime: 'image/png', magic: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
   '.jpg': { mime: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
   '.jpeg': { mime: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },

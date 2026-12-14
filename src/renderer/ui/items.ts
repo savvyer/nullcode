@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
-import { EXTERNAL_URLS, GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
+import { GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
@@ -91,8 +91,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
   switch (t.name) {
     case 'read': {
       const range = typeof a['offset'] === 'number' ? `:${a['offset']}${typeof a['limit'] === 'number' ? `+${a['limit']}` : ''}` : '';
-      // A read picture is shown at once, as pi's own terminal UI does.
-      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed || t.images.length > 0 };
+      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed };
     }
     case 'write':
       return { label: L('Запись', 'Write'), target: path, kind: 'code', text: failed ? t.output : str(a['content']), lines: null, open: failed };
@@ -124,10 +123,10 @@ export function ToolItemView({ it }: ItemProps): VNode {
   const t = it as ToolItem;
   const v = toolView(t);
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? v.open;
+  // A picture is shown at once, as pi's own terminal UI does.
+  const open = toggled ?? (v.open || t.images.length > 0);
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
-  const images = t.images;
   return html`<div class=${'tool ' + t.status}>
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>
@@ -137,7 +136,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>
     ${open && hasBody && html`<pre class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
-    ${open && images.length > 0 && html`<div class="tool-imgs">${images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
+    ${open && t.images.length > 0 && html`<div class="tool-imgs">${t.images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
   </div>`;
 }
 
@@ -221,8 +220,8 @@ export function RestartAction({ s }: ErrorActionProps): VNode | null {
 
 export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
   const [busy, run] = useRun();
-  // Only allowlisted URLs can be opened (`system.openExternal`); the detail carries the same one.
-  const installUrl = EXTERNAL_URLS.find((u) => u === error.detail?.['installUrl']) ?? GIT_FOR_WINDOWS_URL;
+  const detail = error.detail?.['installUrl'];
+  const installUrl = typeof detail === 'string' ? detail : GIT_FOR_WINDOWS_URL;
   const open = () => run(async () => {
     const r = await call('system.openExternal', { url: installUrl });
     if (!r.ok) toast(r.error);

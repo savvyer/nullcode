@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, EXTERNAL_URLS, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import type { CheckpointService } from './checkpoints.ts';
@@ -42,7 +42,7 @@ export interface ApiDeps {
   /** [] when cancelled. */
   pickFiles: () => Promise<string[]>;
   revealDataFolder: () => Promise<void>;
-  /** Called only with an `EXTERNAL_URLS` entry or an http(s) link the user clicked. */
+  /** Called only with an http(s) URL that has a host and no credentials. */
   openExternal: (url: string) => Promise<void>;
   writeClipboard: (text: string) => Promise<void>;
   browser: BrowserApi;
@@ -139,11 +139,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.revealDataFolder();
       return null;
     }),
-    'system.openExternal': on(obj({ url: oneOf(EXTERNAL_URLS) }), async ({ url }) => {
-      await d.openExternal(url);
-      return null;
-    }),
-    'system.openLink': on(obj({ url: link }), async ({ url }) => {
+    'system.openExternal': on(obj({ url: link }), async ({ url }) => {
       if (!isWebUrl(url)) throw new AppFailure('invalid-argument', 'url must be an http(s) URL without credentials');
       // The parsed form: what the browser gets is exactly what was checked.
       await d.openExternal(new URL(url).href);

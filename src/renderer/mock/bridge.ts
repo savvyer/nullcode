@@ -398,10 +398,6 @@ const handlers: { [K in CallName]: Handler<K> } = {
     console.log(`[mock] open ${url}`);
     return ok(null);
   },
-  'system.openLink': ({ url }) => {
-    console.log(`[mock] open link ${url}`);
-    return ok(null);
-  },
   'updates.check': async () => {
     await sleep(500);
     if (params.has('offline')) return fail('network', 'net::ERR_INTERNET_DISCONNECTED');

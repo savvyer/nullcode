@@ -10,7 +10,7 @@ import type { AppError } from '../../shared/errors.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
-import { messageText, type AssistantMessage, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
@@ -116,24 +116,23 @@ export function parseUserText(text: string): { chips: Chip[]; text: string } {
   return { chips, text: rest };
 }
 
+const contentOf = (value: unknown): unknown => (value && typeof value === 'object' ? (value as { content?: unknown }).content : undefined);
+
 /** Text of a tool result or partial result (`{content: [...]}`, a string, or anything else). */
 export function resultText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  return value && typeof value === 'object' ? messageText((value as { content?: unknown }).content) : '';
+  return typeof value === 'string' ? value : messageText(contentOf(value));
 }
 
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const isPicture = (c: unknown): c is ImageContent => {
+  const { type, mimeType, data } = (c ?? {}) as Partial<ImageContent>;
+  // Only raster types and base64 data: the URL can then be nothing but a picture.
+  return type === 'image' && (IMAGE_MIME_TYPES as readonly unknown[]).includes(mimeType) && typeof data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
+};
 
-/** Only raster types and base64 data: the URL can then be nothing but a picture. */
+/** Pictures of a tool result or partial result, as `data:` URLs. */
 export function resultImages(value: unknown): string[] {
-  const content = Array.isArray(value) ? value : value && typeof value === 'object' ? (value as { content?: unknown }).content : null;
-  if (!Array.isArray(content)) return [];
-  const out: string[] = [];
-  for (const c of content) {
-    const { type, mimeType, data } = (c ?? {}) as { type?: unknown; mimeType?: unknown; data?: unknown };
-    if (type === 'image' && typeof mimeType === 'string' && IMAGE_TYPES.has(mimeType) && typeof data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(data)) out.push(`data:${mimeType};base64,${data}`);
-  }
-  return out;
+  const content = contentOf(value);
+  return Array.isArray(content) ? content.filter(isPicture).map((c) => `data:${c.mimeType};base64,${c.data}`) : [];
 }
 
 function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
@@ -159,7 +158,7 @@ const toolItem = (toolCallId: string, name: string, args: Record<string, unknown
 });
 
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
-  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
 
 const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';

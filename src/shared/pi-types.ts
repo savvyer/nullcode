@@ -26,6 +26,8 @@ export function messageText(content: unknown): string {
 export interface TextContent { type: 'text'; text: string }
 /** `data` is base64. */
 export interface ImageContent { type: 'image'; data: string; mimeType: string }
+/** The picture types nullcode sends as attachments and shows from tool results. */
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 export interface ThinkingContent { type: 'thinking'; thinking: string; thinkingSignature?: string; redacted?: boolean }
 export interface ToolCallContent { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> }
 
