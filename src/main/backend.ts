@@ -2,7 +2,7 @@
  * The IPC handlers are registered at once and wait for the services, so the window can open while
  * the stores load (independent loads run concurrently).
  */
-import { app, clipboard, dialog, ipcMain, nativeTheme, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, dialog, ipcMain, nativeTheme, net, powerSaveBlocker, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import { BROWSER_REPLY_COMMAND } from '../shared/browser.ts';
 import { encodeArg } from '../shared/extension-rpc.ts';
 import { BrowserService } from './browser/service.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
+import { keepAwake } from './keep-awake.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
 import { llamaLister } from './catalog/llama.ts';
 import { CheckpointService } from './checkpoints.ts';
@@ -136,6 +137,11 @@ async function startServices(options: BackendOptions): Promise<Services> {
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
   const host = new PiHost({ launch: utilityLauncher(resources.piBridge) });
+  keepAwake(host, () => {
+    // The system stays up; the display may still turn off.
+    const id = powerSaveBlocker.start('prevent-app-suspension');
+    return () => { powerSaveBlocker.stop(id); };
+  });
   const files = new FileService(fdPath);
   const browser = new BrowserService({ window: options.window, sessionsDir: paths.sessionsDir });
   const sessions = new SessionService({
