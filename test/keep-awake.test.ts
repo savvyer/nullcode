@@ -5,7 +5,6 @@ import { after, test } from 'node:test';
 import { keepAwake } from '../src/main/keep-awake.ts';
 import type { HostEvents, PiProcess } from '../src/main/pi/host.ts';
 import { Emitter } from '../src/shared/emitter.ts';
-import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -25,39 +24,28 @@ function blocker() {
   return { state, block: () => { state.held++; state.taken++; return () => { state.held--; }; } };
 }
 
-test('one blocker is held while any process works: a turn, a subagent or a compaction', () => {
+test('one blocker is held while any process is busy or compacting', () => {
   const host = Object.assign(new Emitter<HostEvents>(), { processes: [] as PiProcess[] });
-  const a = { busy: false, phase: 'ready' } as { busy: boolean; phase: string };
-  const b = { busy: false, phase: 'ready' } as { busy: boolean; phase: string };
-  host.processes = [a, b] as unknown as PiProcess[];
+  const a = { busy: false, compacting: false };
+  const b = { busy: false, compacting: false };
+  host.processes = [a, b] as PiProcess[];
   const { state, block } = blocker();
   keepAwake(host, block);
-  const status = (p: typeof a) => host.emit('status', { process: p as unknown as PiProcess });
-  const event = (p: typeof a, type: string) => host.emit('event', { process: p as unknown as PiProcess, event: { type } as PiEvent });
+  const status = () => host.emit('status', { process: a as PiProcess });
 
-  status(a);
+  status();
   assert.equal(state.held, 0, 'idle processes let the computer sleep');
   a.busy = true;
-  status(a);
-  b.busy = true;
-  status(b);
+  status();
+  b.compacting = true;
+  status();
   assert.deepEqual(state, { held: 1, taken: 1 });
   a.busy = false;
-  status(a);
-  assert.equal(state.held, 1, 'the other one still works');
-  b.busy = false;
-  event(b, 'subagent');
-  assert.equal(state.held, 0, 'the last background subagent ended');
-
-  event(a, 'compaction_start');
-  assert.equal(state.held, 1);
-  event(a, 'compaction_end');
+  status();
+  assert.equal(state.held, 1, 'the other one still compacts');
+  b.compacting = false;
+  status();
   assert.equal(state.held, 0);
-  event(a, 'compaction_start');
-  a.phase = 'exited';
-  host.processes = [b] as unknown as PiProcess[];
-  status(a);
-  assert.equal(state.held, 0, 'a process that died while compacting holds nothing');
 });
 
 test('a real turn holds the blocker until it settles', async () => {
@@ -76,4 +64,32 @@ test('a real turn holds the blocker until it settles', async () => {
   server.release();
   await until(() => harness.service.status(sessionId) === 'idle' && state.held === 0, 'the released blocker');
   assert.equal(state.taken, 1);
+});
+
+test('a settings change during /compact restarts pi only after it', async () => {
+  // Small enough that two turns have something to compact.
+  await harness.settings.updateAgent({ keepRecentTokens: 1 });
+  const { sessionId } = await harness.service.create(path.join(tmp, 'project'));
+  const turn = async (text: string) => {
+    const before = server.requests.length;
+    await harness.service.prompt(sessionId, text, []);
+    await until(() => server.requests.length > before && harness.service.status(sessionId) === 'idle', `the turn "${text}"`);
+  };
+  // The summary request quotes the conversation, so it is held too.
+  await harness.service.prompt(sessionId, 'SCENARIO_HOLD first', []);
+  await until(() => server.held === 1, 'the held reply');
+  server.release();
+  await until(() => harness.service.status(sessionId) === 'idle', 'the first turn');
+  const second = turn('second');
+  await until(() => server.held === 1, 'the held second reply');
+  server.release();
+  await second;
+  const proc = harness.service.processOf(sessionId)!;
+  const compacted = harness.service.compact(sessionId);
+  await until(() => server.held === 1 && proc.compacting, 'the held summary');
+  await harness.service.restartAll();
+  assert.equal(harness.service.processOf(sessionId), proc, 'the compaction goes on');
+  server.release();
+  await compacted;
+  await until(() => !!harness.service.processOf(sessionId) && harness.service.processOf(sessionId) !== proc, 'the pending restart');
 });

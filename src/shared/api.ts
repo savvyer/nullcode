@@ -67,7 +67,7 @@ export function keyName(ownerId: string): string {
  * them with pi from `ADDED_PROVIDERS_FILE`, which the catalog writes (src/main/catalog/added.ts).
  * A key is optional for both kinds.
  * - llama.cpp: one router, through pi's built-in provider (pi-package/extensions/llama.ts).
- *   The file holds only its address and the list last fetched.
+ *   The file holds only its address.
  * - OpenAI-compatible: as many as the user likes (local servers, niche providers). Its model list
  *   often names only ids, so pi's model fields can be set by hand (`CompatibleSettings`).
  */

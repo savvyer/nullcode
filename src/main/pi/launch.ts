@@ -1,6 +1,7 @@
 /** Pure: no `electron`, no filesystem access, so tests check the exact argv and environment. */
 import path from 'node:path';
 import { PROVIDERS } from '../../shared/api.ts';
+import { LLAMA_KEY_ENV, LLAMA_URL_ENV } from '../../shared/llama.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
 import { WEB_ENV } from '../../shared/web.ts';
@@ -71,6 +72,12 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   return args;
 }
 
+/** The arguments of a pi without a session, which only lists llama.cpp's models (src/main/catalog/llama.ts). */
+export function buildListerArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackage'>): string[] {
+  const extension = (name: string) => path.join(spec.piPackage, 'extensions', name);
+  return ['--session-dir', spec.sessionDir, '--no-session', '--no-approve', '--no-skills', '--no-context-files', '--no-extensions', '-e', 'builtin:llama.cpp', '-e', extension('runtime-env.js'), '-e', extension('llama.js')];
+}
+
 export interface EnvInput {
   base: NodeJS.ProcessEnv;
   /** pi agent dir (`<userData>/pi`). */
@@ -96,7 +103,7 @@ export interface EnvInput {
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
-const KEY_VARIABLES = new Set([...PROVIDERS.map((p) => p.env), 'LLAMA_API_KEY', 'LLAMA_BASE_URL']);
+const KEY_VARIABLES = new Set([...PROVIDERS.map((p) => p.env), LLAMA_KEY_ENV, LLAMA_URL_ENV]);
 
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 

@@ -51,7 +51,7 @@ export interface CatalogOptions {
   listLlama?: (address: string, key: string | null) => Promise<unknown[]>;
 }
 
-interface StoredLlama extends LlamaInput, FetchStatus { models: PiModelEntry[] }
+interface StoredLlama extends LlamaInput, FetchStatus { listed: PiModelEntry[] }
 interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; settings: CompatibleSettings; listed: ListedModel[] }
 interface AddedFile { version: 1; llama: StoredLlama | null; compatible: StoredCompatible[] }
 
@@ -65,6 +65,8 @@ export interface CatalogEvents {
 
 export class ModelCatalog extends Emitter<CatalogEvents> {
   readonly #options: CatalogOptions;
+  /** `signature` of the llama.cpp list last written. */
+  #llamaList = signature([]);
   /** pi's bundled models by provider, then id. */
   #builtins = new Map<string, Map<string, PiModelEntry>>();
   /** Picker entries of every provider but OpenCode Go (whose list comes from OpenCode), in `PROVIDERS` order. */
@@ -170,7 +172,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
 
   /** Connects llama.cpp (or changes its address) with what `prepareLlama` returned, and fetches its list. */
   async saveLlama(clean: LlamaInput): Promise<CatalogState> {
-    this.#llama = { ...clean, models: this.#llama?.baseUrl === clean.baseUrl ? this.#llama.models : [], fetchedAt: null, error: null };
+    this.#llama = { ...clean, listed: this.#llama?.baseUrl === clean.baseUrl ? this.#llama.listed : [], fetchedAt: null, error: null };
     await this.#fetchList(this.#llama);
     return this.#commit();
   }
@@ -218,20 +220,22 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #fetchList(p: StoredLlama | StoredCompatible): Promise<void> {
-    const id = 'id' in p ? p.id : LLAMA_CPP;
-    const route = 'id' in p ? `${p.baseUrl}/models` : p.baseUrl;
+    const compatible = 'id' in p;
+    const source = compatible ? `${p.baseUrl}/models` : p.baseUrl;
     try {
-      const key = (await this.#options.keyOf?.(id)) ?? null;
-      if ('id' in p) {
-        p.listed = parseCompatibleList(await fetchJson(this.#options.fetch, route, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) }));
+      const key = (await this.#options.keyOf?.(compatible ? p.id : LLAMA_CPP)) ?? null;
+      if (compatible) {
+        const headers: Record<string, string> = key ? { authorization: `Bearer ${key}` } : {};
+        const body = await fetchJson(this.#options.fetch, source, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, headers });
+        p.listed = parseCompatibleList(body);
       } else {
         if (!this.#options.listLlama) throw new Error('pi is not available');
-        p.models = llamaModels(await this.#options.listLlama(p.baseUrl, key));
+        p.listed = llamaModels(await this.#options.listLlama(p.baseUrl, key));
       }
       p.fetchedAt = new Date().toISOString();
       p.error = null;
     } catch (error) {
-      p.error = { code: 'network', message: `${route}: ${errorMessage(error)}` };
+      p.error = { code: 'network', message: `${source}: ${errorMessage(error)}` };
     }
   }
 
@@ -251,17 +255,21 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
 
   async #write(): Promise<boolean> {
     const configs = addedConfigs(this.#compatible);
-    // llama.ts reads only llama.cpp's address; the list is written too, so that a changed one restarts pi.
-    const providers = { ...(this.#llama ? { [LLAMA_CPP]: { baseUrl: this.#llama.baseUrl, models: this.#llama.models } } : {}), ...configs };
+    const providers = { ...(this.#llama ? { [LLAMA_CPP]: { baseUrl: this.#llama.baseUrl } } : {}), ...configs };
     const { models, source, fetchedAt, error } = this.#go;
     this.#state = {
-      models: [...models, ...this.#others, ...modelInfos(LLAMA_CPP, this.#llama?.models ?? []), ...addedModelInfos(configs)], source, fetchedAt, error,
+      models: [...models, ...this.#others, ...modelInfos(LLAMA_CPP, this.#llama?.listed ?? []), ...addedModelInfos(configs)], source, fetchedAt, error,
       llama: this.#llama && withoutList(this.#llama),
       compatible: this.#compatible.map(withoutList),
     };
     const dir = path.dirname(this.#options.modelsJsonFile);
     const [a, b] = await Promise.all([writeIfChanged(this.#options.modelsJsonFile, this.#go.json), writeIfChanged(path.join(dir, ADDED_PROVIDERS_FILE), providers)]);
-    return a || b;
+    // pi reads llama.cpp's list from its own store, not from these files; a changed one restarts pi
+    // all the same. pi orders it by what is loaded, which alone changes nothing.
+    const llamaList = signature(this.#llama?.listed ?? []);
+    const llamaChanged = llamaList !== this.#llamaList;
+    this.#llamaList = llamaList;
+    return a || b || llamaChanged;
   }
 
   async #loadAdded(): Promise<void> {
@@ -276,7 +284,8 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     // A file that no longer passes the checks (edited by hand, an older format) is dropped entry by entry.
     if (isRecord(raw['llama'])) {
       try {
-        this.#llama = { ...cleanLlama(raw['llama'] as unknown as LlamaInput), ...status(raw['llama']), models: llamaModels(raw['llama']['models']) };
+        this.#llama = { ...cleanLlama(raw['llama'] as unknown as LlamaInput), ...status(raw['llama']), listed: llamaModels(raw['llama']['listed']) };
+        this.#llamaList = signature(this.#llama.listed);
       } catch (error) {
         console.error(`nullcode: dropping the stored llama.cpp provider: ${errorMessage(error)}`);
       }
@@ -307,10 +316,14 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 }
 
+/** The same for the same models in any order. */
+function signature(models: readonly PiModelEntry[]): string {
+  return JSON.stringify([...models].sort((a, b) => a.id.localeCompare(b.id)));
+}
+
 /** What the renderer gets of a stored provider: the list itself reaches it as models. */
-function withoutList<T extends object>(stored: T): Omit<T, 'listed' | 'models'> {
-  const { listed: _, models: __, ...rest } = stored as T & { listed?: unknown; models?: unknown };
-  return rest as Omit<T, 'listed' | 'models'>;
+function withoutList<T extends { listed: unknown }>({ listed: _, ...rest }: T): Omit<T, 'listed'> {
+  return rest;
 }
 
 /** @returns Whether the file changed. */

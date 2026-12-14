@@ -80,8 +80,8 @@ const realClock: Clock = {
   },
 };
 
-/** Internal slash commands of our extensions, and pi's `/llama`, which works only in its terminal UI; hidden from the UI. */
-const INTERNAL_COMMAND = /^(nc-|llama$)/;
+/** Internal slash commands of our extensions; hidden from the UI. */
+const INTERNAL_COMMAND = /^nc-/;
 
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }
@@ -377,7 +377,10 @@ export class SessionService extends Emitter<EventMap> {
 
   async compact(sessionId: string, instructions?: string): Promise<void> {
     const proc = await this.#ensure(sessionId);
-    unwrap(await proc.request('compact', instructions ? { customInstructions: instructions } : {}));
+    const result = await proc.request('compact', instructions ? { customInstructions: instructions } : {});
+    // Not on `compaction_end`: the restart would fail this request.
+    this.#restartIfPending(proc);
+    unwrap(result);
   }
 
   /**
@@ -417,7 +420,8 @@ export class SessionService extends Emitter<EventMap> {
 
   async commands(sessionId: string): Promise<PiSlashCommand[]> {
     const { commands } = unwrap(await (await this.#ensure(sessionId)).request('get_commands', {}));
-    return commands.filter((c) => !INTERNAL_COMMAND.test(c.name));
+    // pi's `/llama` works only in its terminal UI; a prompt of the user's by that name stays.
+    return commands.filter((c) => !INTERNAL_COMMAND.test(c.name) && !(c.name === 'llama' && c.source === 'extension'));
   }
 
   respondUi(sessionId: string, response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
@@ -442,8 +446,8 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
-        // Running subagents live in the process: a restart would end them.
-        if (proc.busy) rec.restartPending = true;
+        // Running subagents live in the process: a restart would end them, and a compaction's work.
+        if (proc.busy || proc.compacting) rec.restartPending = true;
         else await this.#restartLogged(proc, true);
       }),
     );
@@ -687,7 +691,7 @@ export class SessionService extends Emitter<EventMap> {
    * @returns Whether it restarts.
    */
   #restartIfPending(proc: PiProcess): boolean {
-    if (proc.busy || !this.#procs.get(proc)?.restartPending) return false;
+    if (proc.busy || proc.compacting || !this.#procs.get(proc)?.restartPending) return false;
     void this.#restartLogged(proc);
     return true;
   }

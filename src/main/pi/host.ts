@@ -76,6 +76,8 @@ export class PiProcess {
   /** True between `agent_start` and `agent_settled`. */
   streaming = false;
   readonly subagents = new Map<string, SubagentStatus>();
+  /** A compaction runs: a `/compact` of the user's is model work outside a run. */
+  compacting = false;
   phase: 'starting' | 'ready' | 'exited' = 'starting';
   /** Set by `stop()`: the exit is expected. */
   stopping = false;
@@ -275,6 +277,7 @@ export class PiHost extends Emitter<HostEvents> {
     child.onExit((code, signal) => {
       proc.phase = 'exited';
       proc.streaming = false;
+      proc.compacting = false;
       proc.client.close({ code: 'pi-exited', message: `pi exited (${signal ?? code})` });
       this.#processes.delete(proc);
       this.emit('status', { process: proc });
@@ -289,7 +292,10 @@ export class PiHost extends Emitter<HostEvents> {
       if (pushed) {
         // Events of other channels, and malformed ones, are dropped: never shown as a notify.
         if (pushed.channel === SUBAGENT_CHANNEL && isSnapshot(pushed.value)) {
+          const working = proc.subagentsRunning;
           proc.subagents.set(pushed.value.id, pushed.value.status);
+          // A background subagent starts and ends without a run of its caller's.
+          if (proc.subagentsRunning !== working) this.emit('status', { process: proc });
           this.emit('event', { process: proc, event: { type: 'subagent', snapshot: pushed.value } });
         } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
           this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
@@ -309,6 +315,11 @@ export class PiHost extends Emitter<HostEvents> {
         break;
       case 'agent_settled':
         proc.streaming = false;
+        this.emit('status', { process: proc });
+        break;
+      case 'compaction_start':
+      case 'compaction_end':
+        proc.compacting = event.type === 'compaction_start';
         this.emit('status', { process: proc });
         break;
       case 'agent_end': {
