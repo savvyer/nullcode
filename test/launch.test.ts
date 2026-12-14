@@ -23,6 +23,7 @@ test('sessions load only tool search, MCP, codemode and our pi package', () => {
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
+    '-e', 'builtin:llama.cpp',
     '-e', 'builtin:tool-search',
     '-e', 'builtin:mcp',
     '-e', 'builtin:codemode',

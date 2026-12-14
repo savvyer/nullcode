@@ -72,7 +72,7 @@ export function mcpNameKey(name: string): string {
   return name.replace(/-/g, '_');
 }
 
-/** A tool of pi's MCP extension: a server tool (`mcp__<server>__<tool>`) or a resource tool (pi 1.8.0 `isMcpToolName`). */
+/** A tool of pi's MCP extension: a server tool (`mcp__<server>__<tool>`) or a resource tool (pi 1.10.0 `isMcpToolName`). */
 export function isMcpTool(name: string): boolean {
   return name.startsWith('mcp__') || name === 'list_mcp_resources' || name === 'list_mcp_resource_templates' || name === 'read_mcp_resource';
 }

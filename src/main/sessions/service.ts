@@ -80,8 +80,8 @@ const realClock: Clock = {
   },
 };
 
-/** Internal slash commands of our extensions; hidden from the UI. */
-const INTERNAL_COMMAND = /^nc-/;
+/** Internal slash commands of our extensions, and pi's `/llama`, which works only in its terminal UI; hidden from the UI. */
+const INTERNAL_COMMAND = /^(nc-|llama$)/;
 
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }

@@ -88,7 +88,7 @@ test('a project session gets nullcode\'s prompt: no pi, no tool list, no docs; t
   const [first] = await turn(session, 'hi');
   const system = first!.system;
   assert.equal(first!.systemMessages, 1);
-  assert.ok(system.startsWith(`${PREAMBLE}\n\n<cwd>\n`), system.slice(0, 300));
+  assert.ok(system.startsWith(`${PREAMBLE}\n\n<model>\n`), system.slice(0, 300));
   assert.ok(!/\bpi\b|PI_/i.test(system.replaceAll(project, '')), 'pi is not mentioned');
   assert.ok(!/<docs>|<tools>|\n- (read|bash|edit): /.test(system), 'no docs and no list of tools');
   const rules = /<rules>\n([\s\S]*?)\n<\/rules>/.exec(system)?.[1] ?? '';

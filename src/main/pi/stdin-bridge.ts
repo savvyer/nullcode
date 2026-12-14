@@ -1,7 +1,7 @@
 /**
  * Entry of pi's utility process (src/main/pi/utility.ts), run as `<this> <pi entry> <pi args...>`.
  * A utility process has no stdin, and pi's RPC mode reads its commands only from `process.stdin`
- * (pi 1.8.0 `runRpcMode`), so the parent's messages are fed into it: a string is a chunk of input,
+ * (pi 1.10.0 `runRpcMode`), so the parent's messages are fed into it: a string is a chunk of input,
  * `null` is the end of input, after which pi shuts down as on stdin EOF. pi's stdout and stderr are
  * the process's own, piped to the main process as usual.
  */

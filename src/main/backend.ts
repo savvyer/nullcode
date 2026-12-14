@@ -14,6 +14,7 @@ import { encodeArg } from '../shared/extension-rpc.ts';
 import { BrowserService } from './browser/service.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
+import { llamaLister } from './catalog/llama.ts';
 import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
 import { FileService } from './files.ts';
@@ -117,6 +118,12 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
+    listLlama: llamaLister({
+      launch: utilityLauncher(resources.piBridge),
+      piEntry: resources.piEntry,
+      piPackage: resources.piPackage,
+      env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
+    }),
   });
   const worktrees = new WorktreeStore(paths.worktreesDir);
   const index = new SessionIndex(paths.sessionsDir, paths, {}, worktrees);

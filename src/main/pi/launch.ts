@@ -54,10 +54,11 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   if (spec.session && 'file' in spec.session) args.push('--session', spec.session.file);
   else if (spec.session) args.push('--session-id', spec.session.id);
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,
-  // tool-search); explicit -e paths still load. tool_search finds the tools registered `deferred`:
+  // tool-search); explicit -e paths still load. llama.cpp offers nothing until llama.ts hands it a
+  // server. tool_search finds the tools registered `deferred`:
   // the subagent tools and MCP tools while codemode is off. The MCP extension connects the servers
   // of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
-  args.push('--no-extensions', '-e', 'builtin:tool-search', '-e', 'builtin:mcp');
+  args.push('--no-extensions', '-e', 'builtin:llama.cpp', '-e', 'builtin:tool-search', '-e', 'builtin:mcp');
   if (spec.codemode !== 'off') {
     // Registered inactive; it adds nothing to other tools' descriptions until pi activates it for an MCP server.
     args.push('-e', 'builtin:codemode');
@@ -95,7 +96,7 @@ export interface EnvInput {
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
-const KEY_VARIABLES = new Set(PROVIDERS.map((p) => p.env));
+const KEY_VARIABLES = new Set([...PROVIDERS.map((p) => p.env), 'LLAMA_API_KEY', 'LLAMA_BASE_URL']);
 
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 
@@ -109,7 +110,7 @@ export function isDroppedEnvKey(key: string): boolean {
  * `PI_*` (would override the agent dir, session dir or offline mode), `NULLCODE_*` (app flags),
  * `ELECTRON_*` (Electron's switches, e.g. `ELECTRON_RUN_AS_NODE` from a terminal, would reach the
  * Electron-based programs the agent runs) and the providers' key variables (keys reach pi only from
- * the secret store). pi-package/extensions/runtime-env.ts removes the keys from pi's own environment once
+ * the secret store; llama.cpp's address only from Settings). pi-package/extensions/runtime-env.ts removes the keys from pi's own environment once
  * pi runs, so tool subprocesses do not inherit them.
  */
 export function buildPiEnv(input: EnvInput): Record<string, string> {

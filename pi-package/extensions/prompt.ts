@@ -46,7 +46,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     const active = pi.getActiveTools();
     const before = offeredBefore(ctx);
     // Codemode alone is declared in its `only` mode, so `tool_search` cannot be: a script calls a
-    // `deferred` tool without declaring it. Codemode hides only `direct` tools (pi 1.8.0
+    // `deferred` tool without declaring it. Codemode hides only `direct` tools (pi 1.10.0
     // `prepareLoadout`), so one a session found in another mode and restores, and `tool_search`
     // itself, are taken out.
     if (active.includes(CODEMODE_TOOL) && pi.getSettings().codemode?.mode === 'only') {
@@ -91,7 +91,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     offerMoreTools(options, ctx);
 
     const declared = options.selectedTools.filter((name) => !options.hiddenTools.includes(name));
-    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.8.0
+    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.10.0
     // `buildSystemPromptSections`). A SYSTEM.md of the user's stays the preamble.
     options.customPrompt ||= preamble(declared, subagent);
     // Built once per run: pi re-renders the prompt between turns from a copy of these options, so

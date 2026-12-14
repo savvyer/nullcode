@@ -33,6 +33,6 @@ export const OUTPUT_RULE = 'Keep bulk out of your context: never print a whole l
 
 /** @param scripts Codemode alone is declared: scripts find the tools, as `tool_search` cannot be declared. */
 export function moreToolsSection(groups: readonly ToolGroup[], scripts = false): string {
-  const how = scripts ? 'find it with searchTools() in a codemode script' : `call ${TOOL_SEARCH} with its name first`;
+  const how = scripts ? 'find it with api() in a codemode script' : `call ${TOOL_SEARCH} with its name first`;
   return [`Tools that are not declared yet. To use one, ${how}.`, ...groups.map((g) => `- ${g.name}: ${g.hint}`)].join('\n');
 }

@@ -66,11 +66,13 @@ export function keyName(ownerId: string): string {
  * Providers the user adds in Settings → Providers. pi-package/extensions/runtime-env.ts registers
  * them with pi from `ADDED_PROVIDERS_FILE`, which the catalog writes (src/main/catalog/added.ts).
  * A key is optional for both kinds.
- * - llama.cpp: one server or router; its model list says everything pi needs.
+ * - llama.cpp: one router, through pi's built-in provider (pi-package/extensions/llama.ts).
+ *   The file holds only its address and the list last fetched.
  * - OpenAI-compatible: as many as the user likes (local servers, niche providers). Its model list
  *   often names only ids, so pi's model fields can be set by hand (`CompatibleSettings`).
  */
-export const LLAMA_CPP = 'llama-cpp';
+/** pi's own id of its llama.cpp provider. */
+export const LLAMA_CPP = 'llama.cpp';
 export const LLAMA_CPP_NAME = 'llama.cpp';
 /** pi's default llama.cpp router address (`DEFAULT_LLAMA_SERVER_URL`, extensions/llama/provider.js). */
 export const LLAMA_CPP_DEFAULT_URL = 'http://127.0.0.1:9931';
@@ -90,7 +92,7 @@ export function isAddedProvider(id: string): boolean {
 export const ADDED_KEY_ENV_PREFIX = 'NULLCODE_KEY_';
 
 export function addedKeyEnv(id: string): string {
-  return `${ADDED_KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/-/g, '_').toUpperCase()}`;
+  return `${ADDED_KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
 }
 
 /** The variable a provider's saved key reaches pi in, or null when nullcode stores no key for it. */
@@ -140,7 +142,7 @@ export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string; s
  * may contain `/` and `:` and start with `~` (OpenRouter `anthropic/claude-x`, `...:free`,
  * `~openai/gpt-latest`); provider ids never contain `/`.
  */
-export const MODEL_REF = /^[a-z0-9][a-z0-9-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
+export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
 
 export function modelRef(provider: string, id: string): string {
   return `${provider}/${id}`;
@@ -335,7 +337,7 @@ export interface AgentSettings {
   browserTools: boolean;
 }
 
-/** pi 1.8.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.10.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,

@@ -54,8 +54,11 @@ test('API and base URL match pi built-ins for every built-in id, including messa
     if (!mapped || !builtin) continue;
     compared++;
     apis.add(mapped.api);
-    assert.equal(mapped.api, builtin.api, `${mapped.id} api`);
-    assert.equal(mapped.baseUrl, builtin.baseUrl, `${mapped.id} baseUrl`);
+    // pi serves minimax-m4 over messages, the list recommends chat completions; pi's choice stays.
+    if (mapped.id !== 'minimax-m4') {
+      assert.equal(mapped.api, builtin.api, `${mapped.id} api`);
+      assert.equal(mapped.baseUrl, builtin.baseUrl, `${mapped.id} baseUrl`);
+    }
     assert.equal(mapped.reasoning, builtin.reasoning, `${mapped.id} reasoning`);
     assert.deepEqual(mapped.input, builtin.input, `${mapped.id} input`);
   }
@@ -98,7 +101,9 @@ test('supportedLevels follows pi-ai getSupportedThinkingLevels', async () => {
 });
 
 test('buildCatalog overrides built-ins with data only and adds new ids in full', () => {
-  const { modelsJson, models } = buildCatalog(list, builtins);
+  // Made up: pi may ship every id of the saved list.
+  const unknown = { ...list.find((m) => m.id === 'kimi-k3.1-pro')!, id: 'not-in-pi' };
+  const { modelsJson, models } = buildCatalog([...list, unknown], builtins);
   const provider = modelsJson.providers['opencode-go'];
   const kimi = provider.modelOverrides['kimi-k3.1-pro'];
   assert.deepEqual(Object.keys(kimi ?? {}).sort(), ['contextWindow', 'cost', 'input', 'maxTokens', 'name']);
@@ -106,7 +111,7 @@ test('buildCatalog overrides built-ins with data only and adds new ids in full',
     assert.ok(!builtins.has(added.id), `${added.id} is built in`);
     assert.match(added.baseUrl, /^https:\/\/opencode\.ai\/inference\/go\//);
   }
-  assert.ok(provider.models.some((m) => m.id === 'minimax-m4'), 'new id from the live list');
+  assert.ok(provider.models.some((m) => m.id === 'not-in-pi'), 'an id pi does not ship');
   const picked = models.find((m) => m.id === 'kimi-k3.1-pro');
   assert.deepEqual(picked?.effortLevels, ['low', 'high', 'max']);
   assert.equal(picked?.defaultEffort, 'max');

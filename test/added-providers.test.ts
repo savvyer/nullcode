@@ -3,11 +3,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
-import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, hasUnloaded, llamaConfig, parseCompatibleList, parseLlamaList } from '../src/main/catalog/added.ts';
+import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaModels, parseCompatibleList } from '../src/main/catalog/added.ts';
+import { llamaLister } from '../src/main/catalog/llama.ts';
+import { appResources } from '../src/main/paths.ts';
+import { supportedLevels } from '../src/main/catalog/map.ts';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
+import { messageText } from '../src/shared/pi-types.ts';
 import { SecretStore } from '../src/main/secrets.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { nodeLauncher, startHarness, type Harness } from './helpers/harness.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
@@ -21,36 +25,6 @@ const tmp = await tempDir('nullcode-added-');
 let server: FakeServer;
 let harness: Harness;
 const ID = 'custom-0a1b2c3d';
-
-/** The shape a llama.cpp router (b12970) answers `/models` with, trimmed. */
-const LLAMA_BODY = {
-  object: 'list',
-  data: [
-    { id: 'qwen-text-288k', object: 'model', owned_by: 'llamacpp', status: { value: 'unloaded', args: ['llama', 'serve', '--ctx-size', '294912', '--reasoning-effort', 'low'] }, architecture: { input_modalities: ['text'], output_modalities: ['text'] }, context_length: 1048576 },
-    { id: 'qwen-vision', object: 'model', status: { value: 'loaded' }, meta: { n_ctx: 65536, n_ctx_train: 262144 }, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } },
-    { id: 'judge', object: 'model', status: { value: 'loaded' }, architecture: { input_modalities: ['text'], output_modalities: ['decisions'] } },
-    { id: 'broken', object: 'model', status: { value: 'unloaded', failed: true } },
-    { id: 'bare', object: 'model', status: { value: 'unloaded' } },
-  ],
-};
-
-test('llama.cpp list: context from the load, then --ctx-size, then training; images; no decision-only or failed models', () => {
-  const listed = parseLlamaList(LLAMA_BODY);
-  assert.deepEqual(listed, [
-    { id: 'qwen-text-288k', contextWindow: 294912 },
-    { id: 'qwen-vision', contextWindow: 65536, image: true },
-    { id: 'bare' },
-  ]);
-  assert.deepEqual(parseLlamaList(LLAMA_BODY, false).map((m) => m.id), ['qwen-vision'], 'without autoload only loaded models');
-  assert.equal(hasUnloaded(LLAMA_BODY), true);
-  const config = llamaConfig(cleanLlama({ baseUrl: 'http://192.168.1.5:9931/v1/' }), listed);
-  assert.equal(config.baseUrl, 'http://192.168.1.5:9931/v1', 'the server address, then /v1 once');
-  const text = config.models[0]!;
-  assert.equal(text.reasoning, false, 'the server decides about thinking');
-  assert.equal(text.maxTokens, 294912);
-  assert.deepEqual(text.compat, { supportsStore: false, supportsReasoningEffort: false, supportsUsageInStreaming: true, supportsStrictMode: false, maxTokensField: 'max_tokens' });
-  assert.equal(config.models[2]!.contextWindow, 128_000);
-});
 
 test('OpenAI-compatible list: reads the fields some servers add', () => {
   const listed = parseCompatibleList({
@@ -152,21 +126,27 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
     calls.push({ url, auth: (init.headers as Record<string, string>)['authorization'] });
     if (url.startsWith('http://down.test')) throw new TypeError('fetch failed');
     if (url.includes('opencode.ai')) throw new TypeError('offline');
-    if (url.endsWith('/props')) return new Response(JSON.stringify({ role: 'router', models_autoload: true }), { status: 200 });
-    const body = url.includes(':9931') ? LLAMA_BODY : { data: [{ id: 'served-model', context_length: 32768 }] };
+    const body = { data: [{ id: 'served-model', context_length: 32768 }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
-  const options = { cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch, keyOf: async (id: string) => (id === ID ? 'sk-added-1' : null) };
+  const asked: string[] = [];
+  const listLlama = async (address: string) => {
+    asked.push(address);
+    if (address.includes('down.test')) throw new Error('fetch failed');
+    return [{ id: 'qwen', name: 'qwen', api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: true, thinkingLevelMap: { minimal: null, medium: null, high: null }, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, { id: 'no fields' }];
+  };
+  const options = { cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch, keyOf: async (id: string) => (id === ID ? 'sk-added-1' : null), listLlama };
   const catalog = new ModelCatalog(options);
   await catalog.init();
   const changes: string[] = [];
   catalog.on('modelsJsonChanged', () => changes.push('changed'));
 
   await catalog.saveLlama(catalog.prepareLlama({ baseUrl: 'http://192.168.1.5:9931' }));
-  assert.deepEqual(calls.slice(-2).map((c) => c.url), ['http://192.168.1.5:9931/models', 'http://192.168.1.5:9931/props'], 'unloaded models: ask whether the router loads them');
-  assert.ok(catalog.find(`${LLAMA_CPP}/bare`), 'it does, so they are offered');
-  assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.contextWindow, 65536);
-  assert.equal(catalog.find(`${LLAMA_CPP}/qwen-vision`)?.free, false, 'an unknown price is not free');
+  assert.deepEqual(asked, ['http://192.168.1.5:9931'], 'pi lists llama.cpp');
+  assert.deepEqual(catalog.state.models.filter((m) => m.provider === LLAMA_CPP).map((m) => m.id), ['qwen'], 'entries without the picker\'s fields are dropped');
+  assert.deepEqual(catalog.find(`${LLAMA_CPP}/qwen`)?.effortLevels, ['off', 'low']);
+  assert.equal(catalog.find(`${LLAMA_CPP}/qwen`)?.contextWindow, 65536);
+  assert.equal(catalog.find(`${LLAMA_CPP}/qwen`)?.free, false, 'an unknown price is not free');
 
   const prepared = catalog.prepareCompatible({ name: 'Mine', baseUrl: 'http://127.0.0.1:8000/v1' });
   assert.match(prepared.id, /^custom-[0-9a-f]{8}$/);
@@ -198,7 +178,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   const restarted = new ModelCatalog(options);
   assert.equal(await restarted.init(), false, 'the same files');
   assert.equal(restarted.state.llama?.baseUrl, 'http://192.168.1.5:9931');
-  assert.ok(restarted.find(`${LLAMA_CPP}/qwen-text-288k`), 'the last list is kept');
+  assert.ok(restarted.find(`${LLAMA_CPP}/qwen`), 'the last list is kept');
 
   const stored = JSON.parse(await readFile(options.addedFile, 'utf8'));
   stored.compatible[0].settings = { models: { m: { headers: {} } } };
@@ -212,7 +192,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   await restarted.removeCompatible(ID);
   await restarted.removeLlama();
   assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'pi', ADDED_PROVIDERS_FILE), 'utf8')), {});
-  assert.equal(restarted.find(`${LLAMA_CPP}/qwen-vision`), undefined);
+  assert.equal(restarted.find(`${LLAMA_CPP}/qwen`), undefined);
 });
 
 test('pi answers with an added provider, with its key or without one', async () => {
@@ -238,6 +218,51 @@ test('pi answers with an added provider, with its key or without one', async () 
   assert.equal(await turn(), 'Bearer local', 'a placeholder without a key');
   key = 'sk-local-$secret!';
   assert.equal(await turn(), 'Bearer sk-local-$secret!', 'the key as is, never read as $ENV or !command');
+});
+
+test('llama.cpp is pi\'s own provider: it lists the models and answers, with the saved key or without one, subagents too', async () => {
+  const router = await startFakeOpenAI((req, out) => {
+    const last = req.messages.at(-1);
+    if (last?.role === 'user' && messageText(last.content) === 'SPAWN') out.call('subagent', { prompt: 'CHILD look', background: false });
+    else out.text('done');
+  });
+  const url = router.url.replace(/\/v1$/, '');
+  let key: string | null = null;
+  const project = path.join(tmp, 'llama-project');
+  await mkdir(project);
+  const root = path.join(tmp, 'llama');
+  const llama = await startHarness({ root, modelsJson: fakeModelsJson(router.url), apiKey: () => null, moreKeys: (): Record<string, string> => (key ? { [addedKeyEnv(LLAMA_CPP)]: key } : {}) });
+  try {
+    const { piEntry, piPackage } = appResources({ outDir: path.join(root, 'out'), resourcesDir: path.join(root, 'resources') });
+    const list = llamaLister({
+      launch: nodeLauncher(process.execPath),
+      piEntry,
+      piPackage,
+      env: { base: { PATH: process.env['PATH'] ?? '', HOME: root }, agentDir: llama.paths.agentDir, sessionsDir: llama.paths.sessionsDir, worktreesDir: llama.paths.worktreesDir, platform: process.platform },
+    });
+    for (const [saved, sent] of [['sk-llama-$x!', 'Bearer sk-llama-$x!'], [null, 'Bearer local']] as const) {
+      key = saved;
+      router.requests.length = 0;
+      router.llama.length = 0;
+      const models = llamaModels(await list(url, saved));
+      assert.deepEqual(supportedLevels(models[0]!), ['off', 'low', 'xhigh'], 'the levels of the chat template');
+      await writeFile(path.join(llama.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [LLAMA_CPP]: { baseUrl: url } }));
+      await llama.settings.update({ defaultModel: `${LLAMA_CPP}/qwen`, defaultEffort: 'xhigh' });
+      const { sessionId } = await llama.service.create(project);
+      await llama.service.prompt(sessionId, 'SPAWN', []);
+      // tool_search, the subagent call, the subagent's own request, then the caller's reply.
+      await until(() => router.requests.length >= 4 && llama.service.status(sessionId) === 'idle', 'the llama.cpp replies, a subagent\'s among them');
+      assert.ok(router.requests.some((r) => r.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('CHILD look'))), 'the subagent reaches the server');
+      for (const request of router.requests) assert.deepEqual(request.templateKwargs, { enable_thinking: true, reasoning_effort: 'xhigh' });
+      assert.deepEqual([...new Set([...router.llama, ...router.requests].map((c) => c.authorization))], [sent], 'the key on every request');
+      assert.ok(!(await llama.service.commands(sessionId)).some((c) => c.name === 'llama'), 'pi\'s terminal command is not offered');
+    }
+    await assert.rejects(list('http://127.0.0.1:1', null), 'a server that does not answer is an error, not an empty list');
+    for (const file of ['auth.json', 'models-store.json']) assert.doesNotMatch(await readFile(path.join(llama.paths.agentDir, file), 'utf8').catch(() => ''), /sk-llama/, 'no key in a file');
+  } finally {
+    await llama.close();
+    await router.close();
+  }
 });
 
 test('runtime-env takes every added key variable out of the environment, also a stray one', async () => {
