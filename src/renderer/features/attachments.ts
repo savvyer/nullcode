@@ -1,4 +1,5 @@
 import { splitQuery } from '../../shared/fuzzy.ts';
+import { sessionFolder } from '../../shared/worktrees.ts';
 import { call } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
@@ -25,10 +26,7 @@ export function attachments(ctx: Context): void {
       const out: Completion[] = [];
       const { dir, rest } = splitQuery(q);
       const project = s.project.value;
-      const own = sessions.summary(s.id);
-      // A worktree session's files are those of its worktree, which may be on another branch; a
-      // session without a project folder has its own, which a draft does not have yet.
-      const folder = own?.worktree || own?.kind === 'nofolder' ? own.cwd : project;
+      const folder = sessionFolder(sessions.summary(s.id), project);
       if (folder) {
         const r = await call('files.list', { projectPath: folder, query: dir + rest, limit: 30 });
         if (r.ok) {

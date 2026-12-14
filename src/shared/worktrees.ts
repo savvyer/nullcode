@@ -1,3 +1,5 @@
+import type { SessionSummary } from './api.ts';
+
 export const WORKTREE_BRANCH_PREFIX = 'nullcode/';
 
 export interface GitInfo {
@@ -15,6 +17,14 @@ export interface SessionWorktree {
   /** Root of the worktree (`<userData>/worktrees/<name>`). */
   root: string;
   branch: string;
+}
+
+/**
+ * The folder a session's tools work in: a worktree session's worktree (maybe on another branch), the
+ * own folder of a session without a project folder (a draft does not have one yet), else the project.
+ */
+export function sessionFolder(own: Pick<SessionSummary, 'cwd' | 'worktree' | 'kind'> | undefined, project: string | null): string | null {
+  return own?.worktree || own?.kind === 'nofolder' ? own.cwd : project;
 }
 
 export function canWorktree(git: GitInfo): boolean {
