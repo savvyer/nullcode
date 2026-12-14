@@ -130,6 +130,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-d { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
 .tool-b { margin: 0; border-top: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; max-height: 320px; background: var(--raised); border-radius: 0 0 10px 10px; white-space: pre; }
 .tool-b.term { background: var(--term-bg); color: var(--term-fg); }
+.tool-b:has(+ .tool-imgs) { border-radius: 0; }
+.tool-imgs { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; background: var(--raised); border-radius: 0 0 10px 10px; }
+.tool-imgs img { display: block; max-width: 100%; max-height: 360px; border: 1px solid var(--line); border-radius: 6px; }
 /* Subagent card, result line and panel (src/renderer/ui/subagents.ts). */
 .sub-h { padding: 8px 12px 2px; min-width: 0; }
 .tool.sub.idle .tool-st { color: var(--ok); }
@@ -404,6 +407,8 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .md blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--muted); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 .md .lnk { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+/* Not a web address (a file path, an anchor): shown, not opened. */
+.md span.lnk { color: inherit; text-decoration-style: dotted; }
 .md em { font-style: italic; }
 .md del { color: var(--muted); }
 .md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote { margin: 3px 0 0; }

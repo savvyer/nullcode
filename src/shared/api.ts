@@ -410,6 +410,8 @@ export interface CallMap {
   'system.revealDataFolder': { arg: undefined; result: null };
   /** Opens one of `EXTERNAL_URLS` in the default browser; any other URL is rejected. */
   'system.openExternal': { arg: { url: string }; result: null };
+  /** Opens a link the user clicked in model text in the default browser: http(s) only, no credentials. */
+  'system.openLink': { arg: { url: string }; result: null };
   /** Asks GitHub for the latest release (the app's only update request; never automatic). */
   'updates.check': { arg: undefined; result: UpdateCheck };
   /** Writes text to the system clipboard (the renderer has no clipboard permission). */

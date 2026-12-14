@@ -91,7 +91,8 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
   switch (t.name) {
     case 'read': {
       const range = typeof a['offset'] === 'number' ? `:${a['offset']}${typeof a['limit'] === 'number' ? `+${a['limit']}` : ''}` : '';
-      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed };
+      // A read picture is shown at once, as pi's own terminal UI does.
+      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed || t.images.length > 0 };
     }
     case 'write':
       return { label: L('Запись', 'Write'), target: path, kind: 'code', text: failed ? t.output : str(a['content']), lines: null, open: failed };
@@ -126,6 +127,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
   const open = toggled ?? v.open;
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
+  const images = t.images;
   return html`<div class=${'tool ' + t.status}>
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>
@@ -135,6 +137,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>
     ${open && hasBody && html`<pre class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
+    ${open && images.length > 0 && html`<div class="tool-imgs">${images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
   </div>`;
 }
 

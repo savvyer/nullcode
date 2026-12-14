@@ -12,7 +12,7 @@ import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/lo
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
-import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
+import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
@@ -269,6 +269,22 @@ test('a growing reply parses to the same tokens as a full parse at every length'
   }
   const prefix = parseGrowing(texts[0]!, null).prefix;
   assert.ok(prefix.prefix.length > texts[0]!.length / 2 && prefix.tokens.length > 4, 'complete blocks are kept');
+});
+
+test('tool results: raster images with base64 data become data: URLs; the rest is dropped', () => {
+  const png = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+  assert.deepEqual(resultImages({ content: [{ type: 'text', text: 'Read image file' }, png] }), ['data:image/png;base64,iVBORw0KGgo=']);
+  for (const bad of [{ ...png, mimeType: 'image/svg+xml' }, { ...png, mimeType: 'text/html' }, { ...png, data: 'a,b' }, { ...png, data: 'x" onerror="y' }, { ...png, data: '' }, { ...png, type: 'text' }, null]) {
+    assert.deepEqual(resultImages({ content: [bad] }), [], JSON.stringify(bad));
+  }
+  assert.deepEqual(resultImages('text'), []);
+  const t = applyEvents(emptyTranscript(), [
+    [{ type: 'tool_execution_start', toolCallId: 'c1', toolName: 'read', args: { path: 'shot.png' } } as PiEvent, 0],
+    [{ type: 'tool_execution_end', toolCallId: 'c1', toolName: 'read', result: { content: [{ type: 'text', text: 'Read image file [image/png]' }, png] }, isError: false } as PiEvent, 10],
+  ]);
+  const tool = t.items.find((i) => i.kind === 'tool');
+  assert.ok(tool && tool.kind === 'tool');
+  assert.deepEqual([tool.output, tool.images], ['Read image file [image/png]', ['data:image/png;base64,iVBORw0KGgo=']]);
 });
 
 test('folding a batch of events equals folding them one by one, with one new item array', () => {

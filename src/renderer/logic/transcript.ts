@@ -28,6 +28,8 @@ export interface ToolItem {
   args: Record<string, unknown>;
   status: ToolStatus;
   output: string;
+  /** Pictures in the result (a read image, a screenshot), as `data:` URLs. */
+  images: string[];
   details: unknown;
   durationMs: number | null;
   startedAt: number | null;
@@ -120,6 +122,20 @@ export function resultText(value: unknown): string {
   return value && typeof value === 'object' ? messageText((value as { content?: unknown }).content) : '';
 }
 
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+/** Only raster types and base64 data: the URL can then be nothing but a picture. */
+export function resultImages(value: unknown): string[] {
+  const content = Array.isArray(value) ? value : value && typeof value === 'object' ? (value as { content?: unknown }).content : null;
+  if (!Array.isArray(content)) return [];
+  const out: string[] = [];
+  for (const c of content) {
+    const { type, mimeType, data } = (c ?? {}) as { type?: unknown; mimeType?: unknown; data?: unknown };
+    if (type === 'image' && typeof mimeType === 'string' && IMAGE_TYPES.has(mimeType) && typeof data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(data)) out.push(`data:${mimeType};base64,${data}`);
+  }
+  return out;
+}
+
 function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
   const parsed = parseUserText(messageText(message.content));
   const images = Array.isArray(message.content) ? message.content.filter((c) => c.type === 'image').length : 0;
@@ -136,13 +152,14 @@ const toolItem = (toolCallId: string, name: string, args: Record<string, unknown
   args,
   status: 'pending',
   output: '',
+  images: [],
   details: undefined,
   durationMs: null,
   startedAt: null,
 });
 
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
-  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result.content), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
 
 const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';
@@ -501,7 +518,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     case 'tool_execution_update': {
       const output = resultText(event.partialResult);
-      f.tool(event.toolCallId, event.toolName, (i) => (output ? { ...i, status: 'running', output } : { ...i, status: 'running' }));
+      const images = resultImages(event.partialResult);
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }));
       return;
     }
     case 'tool_execution_end':
@@ -509,6 +527,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         ...i,
         status: event.isError ? 'error' : 'done',
         output: resultText(event.result),
+        images: resultImages(event.result),
         details: event.result?.details,
         durationMs: event.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null),
       }));

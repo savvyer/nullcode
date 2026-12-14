@@ -200,6 +200,15 @@ const SUB_CHILD: SessionEntry[] = [
   { type: 'message', id: 'c0000003', parentId: 'c0000002', timestamp: iso(28), message: { role: 'toolResult', toolCallId: 'cc1', toolName: 'bash', content: [{ type: 'text', text: '✔ notes: add\n✖ store: load (2ms)\n  SyntaxError: Unexpected token' }], isError: false, timestamp: Date.now() } as AgentMessage },
 ];
 
+/** A read picture (a 320×160 PNG sketch of a page) and a reply with links. */
+const HERO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAUAAAACgCAIAAADywSLLAAAB4ElEQVR42u3csQmAMBCG0YxjYZldHMU5bLKbZZpsYKGVAXtBsMjBgzfBz33tpWnOQFDJBCBgQMCAgEHAgIABAQMCBgEDAgYEDAIGBAwIGBAwCBgQMCBgQMAgYEDAgIBBwICAAQEDAgYBAwMGfJ0HEJSAQcCAgAEBg4ABAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAYOA/9Zaha9kKWAELGABI2ABg4AFjIARMAIWsIARsIBBwAJGwAIWMAIWsIARsIARMAJGwAIWMAIWMAhYwAgYASNgAQsYAQsYBOwnFggYEDAgYEDAIGBAwICAAQGDgAEBA0MFXMpGXPIQsAwEjIARMAJGwAIWsIARMAJGwAhYwAJGwAIWsIARMAJGwAhYwICAAQEDAgYBAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwICAQcCAgLt9XXg4NQQsYBCwgBGwgAWMgAUMAhYwAhawgBGwgAWMgAUMAhYwAhawgBGwgEHAAgYBCxgBC1jACFjAIGABI2ABCxgBC1jACFjAIGABI2ABCxgBCxgELGAELGABI2BAwICAQcCAgAEBAwIGAQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgEHAgIABAQPvbmSGoAoC3PIJAAAAAElFTkSuQmCC';
+const HERO: SessionEntry[] = [
+  { type: 'message', id: 'h0000001', parentId: null, timestamp: iso(91), message: { role: 'user', content: [{ type: 'text', text: 'Посмотри макет design/hero.png и сверстай шапку.' }], timestamp: Date.now() } },
+  { type: 'message', id: 'h0000002', parentId: 'h0000001', timestamp: iso(91), message: { role: 'assistant', content: [{ type: 'toolCall', id: 'hc1', name: 'read', arguments: { path: '/home/demo/website/design/hero.png' } }], stopReason: 'toolUse', timestamp: Date.now() } },
+  { type: 'message', id: 'h0000003', parentId: 'h0000002', timestamp: iso(91), message: { role: 'toolResult', toolCallId: 'hc1', toolName: 'read', content: [{ type: 'text', text: 'Read image file [image/png]' }, { type: 'image', mimeType: 'image/png', data: HERO_PNG }], isError: false, timestamp: Date.now() } as AgentMessage },
+  { type: 'message', id: 'h0000004', parentId: 'h0000003', timestamp: iso(90), message: { role: 'assistant', content: [{ type: 'text', text: 'На макете тёмная полоса меню, заголовок, подзаголовок и оранжевая кнопка. Сверстал шапку на [CSS Grid](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout); цвета взял с макета, контраст проверил на https://webaim.org/resources/contrastchecker/. Ссылка на файл [hero.html](src/hero.html) не открывается: это не веб-адрес.' }], stopReason: 'stop', timestamp: Date.now() } },
+];
+
 if (!params.has('empty')) {
   const rec = addSession({ id: REC.sessionId, title: REC.prompt, cwd: NOTES, minutesAgo: 12, base: REC.entries.entries, checkpoints: REC.checkpoints });
   rec.leafId = REC.entries.leafId;
@@ -211,6 +220,7 @@ if (!params.has('empty')) {
   addSession({ title: 'С примером вывода', cwd: NOTES, parentId: rec.summary.id, minutesAgo: 5, base: upToUser, turns: [['Покажи в гайде пример вывода тестов.', 'Добавил блок с выводом `node --test`: 1 тест, 1 прошёл.']] });
   addSession({ id: SUB_SESSION, title: 'Ревью перед релизом', cwd: NOTES, minutesAgo: 30, base: subagentDemo() });
   addSession({ title: 'Хранение заметок в JSONL', cwd: NOTES, minutesAgo: 60 * 5, turns: [['Как лучше хранить заметки: JSON или JSONL?', 'Для журнала, который только дописывается, удобнее **JSONL**: одна строка — одна заметка, запись без перечитывания файла.\n\n- дописывание: `fs.appendFile`\n- чтение: построчно\n- повреждённая строка портит одну заметку, а не весь файл']] });
+  addSession({ title: 'Шапка по макету', cwd: SITE, minutesAgo: 90, base: HERO });
   addSession({ title: 'Форма обратной связи', cwd: SITE, minutesAgo: 60 * 2, worktree: 'feedback-form-3fa9c1', turns: [['Добавь форму обратной связи на страницу контактов.', 'Добавил форму в `contact.html` и закоммитил в ветку `nullcode/feedback-form-3fa9c1`.']] });
   addSession({ title: 'Тёмная тема для сайта', cwd: SITE, minutesAgo: 60 * 30, turns: [['Добавь тёмную тему через prefers-color-scheme.', 'Добавил переменные цветов в `:root` и переопределил их в `@media (prefers-color-scheme: dark)`.']] });
   addSession({ title: 'Что такое fork в pi', cwd: '/home/demo/.nullcode/nofolder/7c1e', kind: 'nofolder', minutesAgo: 60 * 24 * 3, turns: [['Чем fork отличается от clone в pi?', '`fork` копирует историю **до** выбранного сообщения пользователя, `clone` — всю ветку. Оба создают новый файл сессии со ссылкой `parentSession`.']] })
@@ -386,6 +396,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'system.revealDataFolder': () => ok(null),
   'system.openExternal': ({ url }) => {
     console.log(`[mock] open ${url}`);
+    return ok(null);
+  },
+  'system.openLink': ({ url }) => {
+    console.log(`[mock] open link ${url}`);
     return ok(null);
   },
   'updates.check': async () => {

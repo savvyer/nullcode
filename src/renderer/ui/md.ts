@@ -1,11 +1,27 @@
 /**
  * Every piece of model text becomes a text node; no HTML string is ever parsed, and HTML in the
- * text is shown as written. Links and images are shown as their text with the URL as a tooltip and
- * do not navigate or load (the window never leaves the app origin).
+ * text is shown as written. Images are never loaded. A click on an http(s) link or image opens it
+ * in the default browser through the main process; the window itself never leaves the app origin.
  */
 import { h, type ComponentChild } from 'preact';
 import { useRef } from 'preact/hooks';
+import { isWebUrl } from '../../shared/browser.ts';
+import { call } from '../bridge.ts';
 import { parseGrowing, type MarkdownPrefix, type Token, type Tokens } from '../logic/markdown.ts';
+import { toast } from './state.ts';
+
+function openLink(e: MouseEvent, url: string): void {
+  e.preventDefault();
+  if (e.type === 'auxclick' && e.button !== 1) return;
+  void call('system.openLink', { url }).then((r) => {
+    if (!r.ok) toast(r.error);
+  });
+}
+
+function link(key: number, href: string, children: ComponentChild): ComponentChild {
+  if (!isWebUrl(href)) return h('span', { key, class: 'lnk', title: href }, children);
+  return h('a', { key, class: 'lnk', href, title: href, onClick: (e: MouseEvent) => openLink(e, href), onAuxClick: (e: MouseEvent) => openLink(e, href) }, children);
+}
 
 function inline(tokens: Token[] | undefined): ComponentChild[] {
   return (tokens ?? []).map((t, key) => {
@@ -26,9 +42,9 @@ function inline(tokens: Token[] | undefined): ComponentChild[] {
       case 'br':
         return h('br', { key });
       case 'link':
-        return h('span', { key, class: 'lnk', title: t.href }, inline(t.tokens));
+        return link(key, t.href, inline(t.tokens));
       case 'image':
-        return h('span', { key, class: 'lnk', title: t.href }, t.text || t.href);
+        return link(key, t.href, t.text || t.href);
       case 'checkbox':
         return h('input', { key, type: 'checkbox', checked: t.checked, disabled: true });
       default:
