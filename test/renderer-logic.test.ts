@@ -12,7 +12,6 @@ import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/lo
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
-import { parsePartialJson } from '../src/renderer/logic/partial-json.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
@@ -156,18 +155,6 @@ test('streaming deltas build text and thinking incrementally; unchanged items ke
   assert.equal(t.thinkDur['7:0'], 500);
 });
 
-test('parsePartialJson closes open strings and drops members that cannot stand yet', () => {
-  assert.deepEqual(parsePartialJson('{"path":"a.txt","content":"line 1\\nli'), { path: 'a.txt', content: 'line 1\nli' });
-  assert.deepEqual(parsePartialJson('{"path":"a.txt","cont'), { path: 'a.txt' });
-  assert.deepEqual(parsePartialJson('{"path":"a.txt","content":'), { path: 'a.txt' });
-  assert.deepEqual(parsePartialJson('{"a":"x\\'), { a: 'x' });
-  assert.deepEqual(parsePartialJson('{"a":"\\u00e9\\u00'), { a: '\u00e9' });
-  assert.deepEqual(parsePartialJson('{"ok":tru'), {});
-  assert.deepEqual(parsePartialJson('{"edits":[{"oldText":"a","newT'), { edits: [{ oldText: 'a' }] });
-  assert.deepEqual(parsePartialJson('{"s":"{[,"'), { s: '{[,' });
-  assert.equal(parsePartialJson(''), undefined);
-});
-
 test('a tool call shows its arguments while the model streams them', () => {
   let t = applyEvent(emptyTranscript(), { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } }, 0);
   t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 0, id: 'w1', toolName: 'write' } }, 0);
@@ -178,8 +165,19 @@ test('a tool call shows its arguments while the model streams them', () => {
   assert.ok(t.items[0]?.kind === 'tool' && t.items[0].status === 'pending');
   assert.deepEqual(t.items[0].args, { path: 'a.txt', content: 'hel' });
   t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_end', contentIndex: 0, toolCall: { type: 'toolCall', id: 'w1', name: 'write', arguments: { path: 'a.txt', content: 'hello' } } } }, 30);
-  assert.ok(t.items[0]?.kind === 'tool' && t.items[0].argsJson === '');
+  assert.ok(t.items[0]?.kind === 'tool');
   assert.deepEqual(t.items[0].args, { path: 'a.txt', content: 'hello' });
+  assert.deepEqual(t.argStreams, {});
+});
+
+test('a stopped turn drops the arguments still streaming', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 0, id: 'w1', toolName: 'write' } }, 0);
+  t = applyEvent(t, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', contentIndex: 0, delta: '{"path":"a' } }, 10);
+  t = applyEvent(t, { type: 'agent_settled', aborted: true }, 20);
+  assert.equal(t.argStreams, null);
+  assert.ok(t.items[0]?.kind === 'tool' && t.items[0].status === 'cancelled');
+  assert.deepEqual(t.items[0].args, { path: 'a' });
 });
 
 test('abort cancels running tools; provider errors, retries and compaction become items', () => {

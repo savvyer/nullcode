@@ -14,7 +14,7 @@ import { ErrorCard, FallbackItemView } from './items.ts';
 import { openMenu } from './menu.ts';
 import { confirmAsk } from './modals.ts';
 import { closePanel, collapsed, collapsedGroups, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
-import { Resizer } from './widgets.ts';
+import { Resizer, useStickToBottom } from './widgets.ts';
 
 /** The actions under a message; hidden while the agent works (re-renders alone when that flips). */
 function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode | null {
@@ -71,21 +71,7 @@ function Empty({ s }: ViewProps): VNode {
 }
 
 function Transcript({ s }: ViewProps): VNode {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let stick = true;
-    const onScroll = () => { stick = el.scrollHeight - el.scrollTop - el.clientHeight < 90; };
-    el.addEventListener('scroll', onScroll);
-    const mo = new MutationObserver(() => { if (stick) el.scrollTop = el.scrollHeight; });
-    mo.observe(el, { childList: true, subtree: true, characterData: true });
-    el.scrollTop = el.scrollHeight;
-    return () => {
-      mo.disconnect();
-      el.removeEventListener('scroll', onScroll);
-    };
-  }, [s]);
+  const ref = useStickToBottom(90, true, s);
   const t = s.t.value;
   const busy = s.busy.value;
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;

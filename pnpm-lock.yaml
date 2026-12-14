@@ -175,6 +175,9 @@ importers:
         specifier: 1.8.0
         version: 1.8.0(google-auth-library@10.9.1)(ws@8.23.0)
     devDependencies:
+      '@earendil-works/pi-ai':
+        specifier: 1.8.0
+        version: 1.8.0(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.0)
       '@preact/signals':
         specifier: 2.11.4
         version: 2.11.4(preact@11.3.0)
@@ -1497,7 +1500,7 @@ snapshots:
       '@protobufjs/path': 1.1.2
       '@protobufjs/pool': 1.1.0
       '@protobufjs/utf8': 1.1.2
-      '@types/node': 24.19.2
+      '@types/node': 24.19.4
       long: 5.3.2
 
   proxy-agent-negotiate@1.1.0: {}

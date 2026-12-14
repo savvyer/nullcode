@@ -71,6 +71,11 @@ test('pi extensions are ESM with a default export and import only node: builtins
   }
 });
 
+test('pi-ai, bundled into the renderer, has the version of pi', async () => {
+  const pkg = JSON.parse(await readFile(path.join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+  assert.equal(pkg.devDependencies['@earendil-works/pi-ai'], pkg.dependencies['@earendil-works/pi-coding-agent']);
+});
+
 test('a download is tried again after a server error, and not after a missing file', async () => {
   let hits = 0;
   const server = createServer((req, res) => {
