@@ -16,12 +16,12 @@
  * Providers the user added (`ADDED_PROVIDERS_FILE`, written by src/main/catalog/catalog.ts) are
  * registered whole here, each with its key or a placeholder: pi offers no model of a provider
  * without a key, and a server without auth ignores it. Registered one by one, a provider pi rejects
- * leaves the others and models.json working.
+ * leaves the others and models.json working. llama.cpp is pi's own provider (llama.ts).
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
-import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, PROVIDERS } from '../../src/shared/api.ts';
+import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, LLAMA_CPP, PROVIDERS } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { isRecord } from '../../src/shared/guards.ts';
 
@@ -38,6 +38,9 @@ type KeyStash = { [KEYS]?: Map<string, string> };
 export function literalConfigValue(key: string): string {
   return key.replace(/[$!]/g, '$$$&');
 }
+
+/** A key taken out of the environment, by its variable (llama.ts). */
+export const storedKey = (variable: string): string | undefined => (globalThis as KeyStash)[KEYS]?.get(variable);
 
 export default function runtimeEnv(pi: ExtensionAPI): void {
   const stash = globalThis as KeyStash;
@@ -63,15 +66,19 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
   }
 }
 
-function readAdded(): Record<string, ProviderConfig> {
+/** `ADDED_PROVIDERS_FILE` as the catalog wrote it; empty without one. */
+export function readAddedFile(): Record<string, unknown> {
   const dir = process.env['PI_CODING_AGENT_DIR'];
   if (!dir) return {};
-  let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path.join(dir, ADDED_PROVIDERS_FILE), 'utf8'));
+    const raw: unknown = JSON.parse(readFileSync(path.join(dir, ADDED_PROVIDERS_FILE), 'utf8'));
+    return isRecord(raw) ? raw : {};
   } catch {
     return {};
   }
-  if (!isRecord(raw)) return {};
-  return Object.fromEntries(Object.entries(raw).filter(([id]) => isAddedProvider(id))) as Record<string, ProviderConfig>;
+}
+
+/** The providers to register whole; llama.cpp's entry is only its address (llama.ts). */
+function readAdded(): Record<string, ProviderConfig> {
+  return Object.fromEntries(Object.entries(readAddedFile()).filter(([id]) => isAddedProvider(id) && id !== LLAMA_CPP)) as Record<string, ProviderConfig>;
 }

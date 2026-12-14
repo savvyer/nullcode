@@ -20,7 +20,8 @@ import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/f
 import type { NullcodeBridge } from '../../shared/ipc.ts';
 import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
-import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, parseCompatibleList, parseLlamaList, type ListedModel } from '../../main/catalog/added.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, modelInfos, parseCompatibleList, type ListedModel } from '../../main/catalog/added.ts';
+import type { PiModelEntry } from '../../main/catalog/map.ts';
 import { parentOf } from '../logic/completer.ts';
 import { mergeServers, parseMcpImport } from '../../main/mcp-import.ts';
 import type { McpServerInfo } from '../../shared/mcp.ts';
@@ -77,16 +78,16 @@ const catalogModels = [
   otherModel('openrouter', 'openai/gpt-6-luna', 'OpenAI: GPT-6 Luna', 400_000),
   otherModel('huggingface', 'moonshotai/Kimi-K2.7-Code', 'Kimi K2.7 Code', 262_144),
 ];
-/** What the mock's llama.cpp router and OpenAI-compatible servers list (their /models formats). */
-const LLAMA_LIST = parseLlamaList({ data: [
-  { id: 'qwen4-35b-text-288k', status: { value: 'loaded', args: ['--ctx-size', '294912'] }, architecture: { input_modalities: ['text'], output_modalities: ['text'] }, context_length: 1048576 },
-  { id: 'qwen4-35b-vision-96k', status: { value: 'unloaded', args: ['--ctx-size', '98304'] }, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } },
-] });
+/** pi's models of the mock's llama.cpp router, and what its OpenAI-compatible server lists. */
+const LLAMA_LIST: PiModelEntry[] = [
+  { id: 'qwen4-35b-text-288k', name: 'qwen4-35b-text-288k', api: 'openai-completions', baseUrl: 'http://192.168.1.20:9931/v1', reasoning: true, thinkingLevelMap: { minimal: null, low: 'low', medium: 'medium', high: null, xhigh: 'xhigh' }, input: ['text'], contextWindow: 294912, maxTokens: 294912, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { id: 'qwen4-35b-vision-96k', name: 'qwen4-35b-vision-96k', api: 'openai-completions', baseUrl: 'http://192.168.1.20:9931/v1', reasoning: false, input: ['text', 'image'], contextWindow: 98304, maxTokens: 98304, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+];
 const COMPATIBLE_LIST = parseCompatibleList({ data: [
   { id: 'gemini-4-carbon', context_length: 1000000, model_spec: { maxCompletionTokens: 65536, capabilities: { supportsReasoning: true, reasoningEffortOptions: ['low', 'medium', 'high'], supportsVision: true } } },
   { id: 'llama-4-maverick', object: 'model' },
 ] });
-const listed = new Map<string, ListedModel[]>(params.has('nokey') ? [] : [[LLAMA_CPP, LLAMA_LIST], ['custom-0a1b2c3d', COMPATIBLE_LIST]]);
+const listed = new Map<string, ListedModel[]>(params.has('nokey') ? [] : [['custom-0a1b2c3d', COMPATIBLE_LIST]]);
 let catalog: CatalogState = {
   ...(params.has('offline')
     ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
@@ -97,10 +98,9 @@ let catalog: CatalogState = {
 /** The catalog with the added providers' models rebuilt, as main's `ModelCatalog` does. */
 function withAdded(next: Omit<CatalogState, 'models'>): CatalogState {
   const configs = addedConfigs(
-    next.llama && { ...next.llama, listed: listed.get(LLAMA_CPP) ?? [] },
     next.compatible.map((p) => ({ ...p, listed: listed.get(p.id) ?? [] })),
   );
-  return { ...next, models: [...catalogModels, ...addedModelInfos(configs)] };
+  return { ...next, models: [...catalogModels, ...modelInfos(LLAMA_CPP, next.llama ? LLAMA_LIST : []), ...addedModelInfos(configs)] };
 }
 
 /** Runs main's own input checks, so the mock rejects what the app rejects. */
@@ -559,7 +559,6 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const clean = checked(() => cleanLlama(input));
     if (!clean.ok) return clean;
     if (key) keys.set(LLAMA_CPP, { last4: key.slice(-4), savedAt: new Date().toISOString() });
-    listed.set(LLAMA_CPP, LLAMA_LIST);
     catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
     emit('catalog.updated', catalog);
     return ok({ catalog, secrets: secretsStatus() });

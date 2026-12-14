@@ -1,18 +1,14 @@
 /**
  * Added providers (src/shared/api.ts `LLAMA_CPP`, `COMPATIBLE_ID`): checking what the user entered,
- * reading the servers' model lists, and the provider configs runtime-env registers with pi. Pure
- * and free of Node APIs, like map.ts: the renderer mock builds its catalog with it.
+ * reading the OpenAI-compatible servers' model lists, and the provider configs runtime-env registers
+ * with pi. Pure and free of Node APIs, like map.ts: the renderer mock builds its catalog with it.
  *
- * - llama.cpp: `GET <server>/models`, which a router and a single-model server both answer, and
- *   `/props` when it lists unloaded models (are they loaded on request?); pi talks to `<server>/v1`. Models, context and compat follow pi's own llama.cpp provider
- *   (extensions/llama/provider.js `toPiModel`, pi 1.8.0), which `--no-extensions` keeps out. Thinking
- *   is not declared: pi then sends no thinking parameters, and the server's own setting
- *   (`--reasoning-effort`, the chat template) decides, while its reasoning still reaches pi.
  * - OpenAI-compatible: `GET <baseUrl>/models`. Fields some servers add are read when present
  *   (context, output limit, reasoning, vision); the user's `CompatibleSettings` win over them.
+ * - llama.cpp is pi's own provider: nullcode only keeps the address and shows the models pi lists.
  * - A provider config never holds a key: runtime-env adds it from the environment.
  */
-import { LLAMA_CPP, LLAMA_CPP_NAME, MAX_SETTINGS_BYTES, MODEL_FIELDS, MODEL_REF, type CompatibleInput, type CompatibleSettings, type LlamaInput } from '../../shared/api.ts';
+import { MAX_SETTINGS_BYTES, MODEL_FIELDS, MODEL_REF, type CompatibleInput, type CompatibleSettings, type LlamaInput } from '../../shared/api.ts';
 import { AppFailure } from '../../shared/errors.ts';
 import { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -44,7 +40,6 @@ const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 const MAX_TOKENS_LIMIT = 100_000_000;
 const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const LLAMA_COMPAT = { supportsStore: false, supportsReasoningEffort: false, supportsUsageInStreaming: true, supportsStrictMode: false, maxTokensField: 'max_tokens' };
 
 const validModelId = (id: unknown): id is string => typeof id === 'string' && MODEL_REF.test(`x/${id}`);
 const positive = (value: unknown): number | undefined => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined);
@@ -164,42 +159,6 @@ function unique(models: ListedModel[]): ListedModel[] {
   return [...new Map(models.map((m) => [m.id, m])).values()];
 }
 
-/** llama.cpp's context: the loaded size, the `--ctx-size` it starts with, then the trained size (pi's `contextWindowOf`). */
-function llamaContext(entry: Record<string, unknown>): number | undefined {
-  const meta = isRecord(entry['meta']) ? entry['meta'] : {};
-  const status = isRecord(entry['status']) ? entry['status'] : {};
-  const args = Array.isArray(status['args']) ? status['args'] : [];
-  let configured: number | undefined;
-  for (let i = 0; i < args.length - 1; i++) {
-    if (args[i] === '--ctx-size' || args[i] === '-c' || args[i] === '-ctx') configured = positive(Number(args[i + 1]));
-  }
-  return positive(meta['n_ctx']) ?? configured ?? positive(meta['n_ctx_train']) ?? positive(entry['context_length']);
-}
-
-/** Whether a llama.cpp list holds models a request must load first (then `autoload` matters). */
-export function hasUnloaded(body: unknown): boolean {
-  return dataOf(body).some((e) => isRecord(e['status']) && e['status']['value'] === 'unloaded');
-}
-
-/**
- * Drops decision-only models (they cannot chat), models that failed to load, and unloaded ones
- * when the router does not load models on request (`--no-models-autoload`), as pi's own provider does.
- */
-export function parseLlamaList(body: unknown, autoload = true): ListedModel[] {
-  const out: ListedModel[] = [];
-  for (const entry of dataOf(body)) {
-    const architecture = isRecord(entry['architecture']) ? entry['architecture'] : {};
-    const inputs = Array.isArray(architecture['input_modalities']) ? architecture['input_modalities'] : [];
-    const outputs = Array.isArray(architecture['output_modalities']) ? architecture['output_modalities'] : [];
-    if (outputs.includes('decisions') && !outputs.includes('text')) continue;
-    const status = isRecord(entry['status']) ? entry['status'] : {};
-    if (status['failed'] === true || (!autoload && status['value'] === 'unloaded')) continue;
-    const contextWindow = llamaContext(entry);
-    out.push({ id: entry['id'] as string, ...(contextWindow ? { contextWindow } : {}), ...(inputs.includes('image') ? { image: true } : {}) });
-  }
-  return unique(out);
-}
-
 /**
  * Reads the fields that OpenAI's list lacks but some servers add: `context_length` (OpenRouter
  * style, Venice), `max_model_len` (vLLM), and Venice's `model_spec` (output limit, reasoning and
@@ -224,16 +183,6 @@ export function parseCompatibleList(body: unknown): ListedModel[] {
     out.push(model);
   }
   return unique(out);
-}
-
-export function llamaConfig(input: LlamaInput, listed: readonly ListedModel[]): AddedProviderConfig {
-  const baseUrl = `${input.baseUrl}/v1`;
-  const models = listed.map((m): AddedModel => {
-    const contextWindow = m.contextWindow ?? DEFAULT_CONTEXT;
-    // llama.cpp shares the context between prompt and reply, as pi's provider assumes.
-    return { id: m.id, name: m.id, api: 'openai-completions', baseUrl, reasoning: false, input: m.image ? ['text', 'image'] : ['text'], contextWindow, maxTokens: contextWindow, cost: { ...FREE }, compat: { ...LLAMA_COMPAT } };
-  });
-  return { name: LLAMA_CPP_NAME, baseUrl, api: 'openai-completions', models };
 }
 
 /** Levels → pi's `thinkingLevelMap`: listed ones send their own name, the rest are hidden. */
@@ -269,18 +218,24 @@ export function compatibleConfig(p: CompatibleInput & { settings: CompatibleSett
   return { name: p.name, baseUrl: p.baseUrl, api: 'openai-completions', models };
 }
 
-/** pi's configs of the added providers, by id: llama.cpp first, then the OpenAI-compatible ones. */
+/** pi's configs of the OpenAI-compatible providers, by id. */
 export function addedConfigs(
-  llama: (LlamaInput & { listed: readonly ListedModel[] }) | null,
   compatible: ReadonlyArray<CompatibleInput & { id: string; settings: CompatibleSettings; listed: readonly ListedModel[] }>,
 ): Record<string, AddedProviderConfig> {
-  return Object.fromEntries([
-    ...(llama ? [[LLAMA_CPP, llamaConfig(llama, llama.listed)] as const] : []),
-    ...compatible.map((p) => [p.id, compatibleConfig(p, p.listed)] as const),
-  ]);
+  return Object.fromEntries(compatible.map((p) => [p.id, compatibleConfig(p, p.listed)] as const));
 }
 
 /** Picker entries of the added providers' models. Their price is unknown (pi gets 0), so none is marked free. */
 export function addedModelInfos(configs: Record<string, AddedProviderConfig>): ModelInfo[] {
-  return Object.entries(configs).flatMap(([id, c]) => c.models.map((m) => ({ ...toModelInfo(m, null, id), free: false })));
+  return Object.entries(configs).flatMap(([id, c]) => modelInfos(id, c.models));
+}
+
+export function modelInfos(provider: string, models: readonly PiModelEntry[]): ModelInfo[] {
+  return models.map((m) => ({ ...toModelInfo(m, null, provider), free: false }));
+}
+
+/** pi's llama.cpp models as nullcode keeps them; entries without what the picker reads are dropped. */
+export function llamaModels(value: unknown): PiModelEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((m): m is PiModelEntry => isRecord(m) && validModelId(m['id']) && typeof m['name'] === 'string' && Array.isArray(m['input']) && isRecord(m['cost']));
 }

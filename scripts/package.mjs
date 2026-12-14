@@ -41,7 +41,7 @@ const CACHE = path.join(DIST, 'cache');
 const DOWNLOAD_TIMEOUT_MS = 600_000;
 
 /**
- * What the app loads from pi's packages, checked on pi 1.8.0: its self-contained bundle, the model
+ * What the app loads from pi's packages, checked on pi 1.10.0: its self-contained bundle, the model
  * data the catalog reads (src/main/backend.ts), and the modules the bundle loads from outside
  * itself: jiti (extensions), quickjs-wasi's wasm (codemode), photon (image resizing). The bundle's
  * other outside imports are optional (Bedrock, WebSocket speedups). `null` copies the whole package.

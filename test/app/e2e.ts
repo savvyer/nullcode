@@ -376,6 +376,13 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(await until(() => byText('.modal.confirm button', /^Удалить$/), 'the confirmation'), 'confirm');
       await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.length === 0 && !$('.sess-list .sess'), 'no sessions left');
       return true;`);
+    await page('connecting llama.cpp lists the models with their thinking levels, as pi reports them', `
+      const r = await window.nullcode.call('llama.save', { baseUrl: ${JSON.stringify(process.env['E2E_LLAMA_URL'])} });
+      if (!r.ok) throw new Error(r.error.message);
+      if (r.value.catalog.llama.error) throw new Error(r.value.catalog.llama.error.message);
+      const model = r.value.catalog.models.find((m) => m.ref === 'llama.cpp/qwen');
+      if (String(model?.effortLevels) !== 'off,low,xhigh') throw new Error('levels: ' + model?.effortLevels);
+      return true;`);
   }
 
   if (options.scenario === 'real') {

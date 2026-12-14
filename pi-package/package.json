@@ -5,6 +5,7 @@
   "pi": {
     "extensions": [
       "./extensions/runtime-env.js",
+      "./extensions/llama.js",
       "./extensions/checkpoints.js",
       "./extensions/tasks.js",
       "./extensions/subagents.js",

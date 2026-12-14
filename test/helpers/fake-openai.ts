@@ -1,4 +1,6 @@
 /**
+ * Also a llama.cpp router with one loaded model, `qwen`, whose template has the levels low and xhigh.
+ *
  * Usage reports roughly what a provider would: prompt tokens ≈ request JSON length / 4, so the
  * context grows with the conversation.
  */
@@ -12,7 +14,9 @@ interface ChatMessage { role: string; content?: unknown; tool_calls?: Array<{ id
 
 export interface FakeServer {
   url: string;
-  requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined }>;
+  requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined; templateKwargs: unknown }>;
+  /** What was asked of it as a llama.cpp router (`GET /models`, `/props`). */
+  llama: Array<{ path: string; authorization: string | undefined }>;
   /** Replies waiting for `release()`. */
   readonly held: number;
   release(): void;
@@ -138,6 +142,7 @@ export interface ScriptReply {
 /** @param script Answers every request instead of the built-in scenarios. */
 export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: ScriptReply) => Promise<void> | void): Promise<FakeServer> {
   const requests: FakeServer['requests'] = [];
+  const llama: FakeServer['llama'] = [];
   let holds: Array<() => void> = [];
   const server: Server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/page') {
@@ -152,6 +157,15 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"real":true}');
       return;
     }
+    const route = req.url?.split('?')[0];
+    if (req.method === 'GET' && (route === '/models' || route === '/props')) {
+      llama.push({ path: req.url!, authorization: req.headers.authorization });
+      const body = route === '/models'
+        ? { data: [{ id: 'qwen', object: 'model', status: { value: 'loaded' }, meta: { n_ctx: 65536 }, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }
+        : { chat_template_caps: { reasoning_effort_levels: ['low', 'xhigh'] } };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      return;
+    }
     if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
       res.writeHead(404).end();
       return;
@@ -160,7 +174,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const sent = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
     const body = { ...sent, messages: sent.messages.filter((m) => !m.tool_call_id?.startsWith(AUTOLOAD) && !m.tool_calls?.some((c) => c.id?.startsWith(AUTOLOAD))) };
     const firstUser = body.messages.find((m) => m.role === 'user');
-    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization });
+    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization, templateKwargs: (body as { chat_template_kwargs?: unknown }).chat_template_kwargs });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
     const last = lastUser(body.messages);
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
@@ -238,6 +252,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
+    llama,
     get held() {
       return holds.length;
     },

@@ -46,7 +46,7 @@ export interface Harness {
 }
 
 /** pi as a plain Node child process (`node <entry> <args>`), in place of the app's utility process. */
-function nodeLauncher(nodePath: string): PiLauncher {
+export function nodeLauncher(nodePath: string): PiLauncher {
   return (options) => {
     const child = spawn(nodePath, [options.entry, ...options.args], {
       cwd: options.cwd,

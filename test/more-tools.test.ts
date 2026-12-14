@@ -40,6 +40,7 @@ before(async () => {
     });
     const text = messageText(last?.content);
     if (last?.role === 'user' && text.startsWith('SEARCH ')) out.call('tool_search', { query: text.slice(7) });
+    else if (last?.role === 'user' && text === 'FIND') out.call('codemode', { code: 'return await api({ query: "subagents" })' });
     else if (last?.role === 'user' && text === 'SPAWN') out.call('subagent', { prompt: 'CHILD look', background: false });
     else out.text('ok');
   });
@@ -149,11 +150,13 @@ test('codemode only declares codemode alone; its scripts find the subagent tools
   await harness.settings.updateAgent({ codemode: 'only', subagentDepth: 1 });
   const { sessionId } = await harness.service.create(project);
   const [first] = await turn(sessionId, 'hi');
+  const [, answered] = await turn(sessionId, 'FIND');
   await harness.settings.updateAgent({ codemode: 'on' });
   assert.deepEqual(first!.tools, ['codemode']);
   assert.deepEqual(section(first!), ['subagents']);
-  assert.match(first!.system, /To use one, find it with searchTools\(\) in a codemode script\./);
-  assert.match(first!.declarations, /searchTools/);
+  assert.match(first!.system, /To use one, find it with api\(\) in a codemode script\./);
+  assert.match(first!.declarations, /api\(/);
+  assert.match(answered!.results.join('\n'), /subagent_send/);
 });
 
 test('a session that found the subagent tools declares only codemode once codemode only is set', async () => {

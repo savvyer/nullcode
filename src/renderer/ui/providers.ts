@@ -112,7 +112,7 @@ export function LlamaRow(): VNode {
       <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} placeholder=${addedKeyPlaceholder(saved)} value=${key} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy} action=${llama ? 'save' : 'add'} />
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} info=${llama} />`
-      : html`<div class="p-note">${L('Сервер или роутер llama.cpp. Модели и их контекст он сообщает сам.', 'A llama.cpp server or router. It reports its models and their context itself.')}</div>`}
+      : html`<div class="p-note">${L('Сервер llama.cpp в режиме router. Модели и их контекст он сообщает сам.', 'A llama.cpp server in router mode. It reports its models and their context itself.')}</div>`}
     <${InlineError} error=${error} />
   </div>`;
 }

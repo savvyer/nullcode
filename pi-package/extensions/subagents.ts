@@ -33,7 +33,7 @@ import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory,
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { isSubagentFile } from '../../src/main/fs-util.ts';
-import { modelRef, parseModelRef } from '../../src/shared/api.ts';
+import { LLAMA_CPP, modelRef, parseModelRef } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { isRecord } from '../../src/shared/guards.ts';
@@ -251,6 +251,8 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
   }
   const factories: InlineExtension[] = [
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
+    // pi's llama.cpp provider is built in, which a subagent does not load: it takes its caller's.
+    { name: 'nullcode-llama', factory: (pi) => { const provider = env.registry.getProvider(LLAMA_CPP); if (provider) pi.registerProvider(provider); } },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
@@ -299,7 +301,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
 /**
  * pi's `tools` and `excludeTools` for a subagent that has exactly `tools` and may load `onDemand`.
  * A plain `tools` list is an allowlist, and pi declares every tool on one whenever its registry
- * changes and does not restore what the transcript declared (pi 1.8.0), so nothing could wait
+ * changes and does not restore what the transcript declared (pi 1.10.0), so nothing could wait
  * for `tool_search` or stay loaded when the subagent is continued. `+name` entries with every other
  * tool excluded give the same tools without either. The top-level session registers every tool a
  * subagent can have.
@@ -331,7 +333,7 @@ function ensureSession(child: Child): Promise<ChildSession> {
   if (child.opening) return child.opening;
   const file = child.snapshot.file;
   if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
-  // Without the folder pi 1.8.0 puts the subagent's own subagents in the cwd's default session folder.
+  // Without the folder pi 1.10.0 puts the subagent's own subagents in the cwd's default session folder.
   const sessionManager = child.loaded ?? SessionManager.open(file, path.dirname(file));
   child.loaded = null;
   child.opening = openSession(child.snapshot.id, child.config, child.env, sessionManager)

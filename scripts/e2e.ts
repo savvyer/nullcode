@@ -67,6 +67,7 @@ async function runScenario(scenario: string): Promise<boolean> {
     await writeFile(path.join(userData, 'catalog.json'), JSON.stringify({ version: 1, fetchedAt: new Date().toISOString(), list: [model] }));
     Object.assign(settings, { defaultModel: 'nc-e2e', defaultEffort: 'off' });
     env['OPENCODE_API_KEY'] = 'e2e-key-not-real';
+    env['E2E_LLAMA_URL'] = server.url.replace(/\/v1$/, '');
   }
   if (scenario === 'real') env['OPENCODE_API_KEY'] = process.env['OPENCODE_API_KEY'];
   await writeFile(path.join(userData, 'settings.json'), JSON.stringify(settings));

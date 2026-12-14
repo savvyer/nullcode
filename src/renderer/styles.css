@@ -62,7 +62,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .grp-tog .ic { width: 11px; height: 11px; opacity: 0; transition: transform .15s; }
 .grp-tog:hover .ic, .grp-tog:focus-visible .ic, .grp.shut .grp-tog .ic { opacity: 1; }
 .grp-n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Small icon buttons that show on hover of their row (group + and …, session …). */
+/* Small icon buttons that show on hover of their row (group … and +, session …). */
 .mini-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); opacity: 0; }
 .mini-btn:hover { background: var(--hover); color: var(--fg); }
 .mini-btn:focus-visible, .grp-h:hover .mini-btn, .sess-row:hover .mini-btn { opacity: 1; }
