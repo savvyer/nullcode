@@ -182,8 +182,8 @@ function Sidebar(): VNode {
         <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
           <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
         </button>
-        <button class="mini-btn grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
         <button class="mini-btn grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
+        <button class="mini-btn grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
       </div>
       ${render(g.nodes)}
     </div>`;
