@@ -195,6 +195,31 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   assert.equal(restarted.find(`${LLAMA_CPP}/qwen`), undefined);
 });
 
+test('a llama.cpp model\'s thinking levels are read once it has answered, when the router has it loaded', async () => {
+  const dir = path.join(tmp, 'answered');
+  await mkdir(dir);
+  let loaded = false;
+  let asked = 0;
+  const listLlama = async (address: string) => {
+    asked++;
+    return [{ id: 'qwen', name: 'qwen', api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: loaded, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }];
+  };
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch: async () => new Response('{}'), listLlama });
+  await catalog.init();
+  await catalog.saveLlama(catalog.prepareLlama({ baseUrl: 'http://127.0.0.1:9931' }));
+  let restarts = 0;
+  catalog.on('modelsJsonChanged', () => restarts++);
+  assert.equal(catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning, false, 'unloaded: unknown');
+
+  await catalog.answered({ provider: 'opencode-go', id: 'qwen' });
+  assert.equal(asked, 1, 'another provider\'s model asks nothing');
+  loaded = true;
+  await catalog.answered({ provider: LLAMA_CPP, id: 'qwen' });
+  assert.deepEqual([asked, restarts, catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning], [2, 1, true]);
+  await catalog.answered({ provider: LLAMA_CPP, id: 'qwen' });
+  assert.equal(asked, 2, 'known by now');
+});
+
 test('pi answers with an added provider, with its key or without one', async () => {
   let key: string | null = null;
   server = await startFakeOpenAI((_req, out) => out.text('done'));
@@ -256,6 +281,14 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
       for (const request of router.requests) assert.deepEqual(request.templateKwargs, { enable_thinking: true, reasoning_effort: 'xhigh' });
       assert.deepEqual([...new Set([...router.llama, ...router.requests].map((c) => c.authorization))], [sent], 'the key on every request');
       assert.ok(!(await llama.service.commands(sessionId)).some((c) => c.name === 'llama'), 'pi\'s terminal command is not offered');
+    }
+    router.requests.length = 0;
+    await llama.settings.update({ defaultEffort: 'off' });
+    const { sessionId } = await llama.service.create(project);
+    await llama.service.prompt(sessionId, 'SPAWN', []);
+    await until(() => router.requests.length >= 4 && llama.service.status(sessionId) === 'idle', 'the replies with thinking off');
+    for (const request of router.requests) {
+      assert.deepEqual([request.templateKwargs, request.reasoningEffort], [{ enable_thinking: false }, 'none'], 'off also against a server preset, subagents too');
     }
     await assert.rejects(list('http://127.0.0.1:1', null), 'a server that does not answer is an error, not an empty list');
     for (const file of ['auth.json', 'models-store.json']) assert.doesNotMatch(await readFile(path.join(llama.paths.agentDir, file), 'utf8').catch(() => ''), /sk-llama/, 'no key in a file');

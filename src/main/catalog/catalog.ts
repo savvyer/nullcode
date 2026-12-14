@@ -177,6 +177,25 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return this.#commit();
   }
 
+  /** Asks pi for llama.cpp's list again: pi learns a model's thinking levels only while it is loaded. */
+  async refreshLlama(): Promise<CatalogState> {
+    const llama = this.#llama;
+    if (!llama) return this.#state;
+    await this.#fetchList(llama);
+    // Not when it was removed or changed meanwhile.
+    return this.#llama === llama ? this.#commit() : this.#state;
+  }
+
+  /**
+   * A model just answered, so the llama.cpp router has it loaded: only now does its `/props` say how
+   * it thinks, and pi never loads a model to ask. Fetches the list while none is known for it.
+   */
+  async answered(model: { provider: string; id: string }): Promise<void> {
+    const llama = this.#llama;
+    if (!llama || model.provider !== LLAMA_CPP || llama.listed.find((m) => m.id === model.id)?.reasoning) return;
+    await this.refreshLlama();
+  }
+
   async removeLlama(): Promise<CatalogState> {
     this.#llama = null;
     return this.#commit();

@@ -286,6 +286,8 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const show = () => {
     setQuery('');
     setOpen(true);
+    // What is loaded in llama.cpp changes outside the app; the list updates the open popover.
+    if (catalog?.llama) void call('llama.refresh');
   };
   const choose = (ref: string) => {
     setOpen(false);
