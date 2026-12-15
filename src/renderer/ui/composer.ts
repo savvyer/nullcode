@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { parseModelRef } from '../../shared/api.ts';
+import { LLAMA_CPP, parseModelRef } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { reg, sorted, svc } from '../ctx.ts';
@@ -292,6 +292,10 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const choose = (ref: string) => {
     setOpen(false);
     if (ref !== cur) void agent.setModel(s, ref);
+    const { provider, id } = parseModelRef(ref);
+    if (provider === LLAMA_CPP && (app.model(ref)?.effortLevels.length ?? 0) <= 1) {
+      void call('llama.load', { id }).then((r) => { if (!r.ok) toast(r.error); });
+    }
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

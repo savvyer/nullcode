@@ -1,15 +1,17 @@
 /**
  * What pi's built-in llama.cpp provider needs inside nullcode. The models, their context and
  * thinking levels and the requests are all pi's; this only hands it the server's address and key,
- * makes it fetch its list, which pi never does in RPC mode by itself, and says "off" in a way a
- * server preset cannot contradict.
+ * makes it fetch its list, which pi never does in RPC mode by itself, loads a model on request
+ * (pi reads a model's thinking levels only while it is loaded), and says "off" in a way a server
+ * preset cannot contradict.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { addedKeyEnv, LLAMA_CPP } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
-import { NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
+import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { isRecord } from '../../src/shared/guards.ts';
-import { LLAMA_MODELS_COMMAND, LLAMA_URL_ENV, type LlamaModelsReply } from '../../src/shared/llama.ts';
+import { LLAMA_LOAD_TIMEOUT_MS, LLAMA_MODELS_COMMAND, LLAMA_URL_ENV, type LlamaModelsReply } from '../../src/shared/llama.ts';
 import { readAddedFile, storedKey } from './runtime-env.ts';
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -74,10 +76,11 @@ export default function llama(pi: ExtensionAPI): void {
   pi.registerCommand(LLAMA_MODELS_COMMAND, {
     description: 'Fetch the llama.cpp model list',
     handler: async (args, ctx) => {
-      const [nonce] = args.trim().split(' ');
+      const [nonce, load] = args.trim().split(' ');
       if (!nonce || !NONCE.test(nonce)) return;
       let reply: LlamaModelsReply;
       try {
+        if (load) await loadModel(String(decodeArg(load)));
         const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
         const before = fetched;
         for (let attempt = 0; attempt < FETCH_ATTEMPTS && fetched === before; attempt++) {
@@ -94,6 +97,37 @@ export default function llama(pi: ExtensionAPI): void {
       ctx.ui.notify(replyMessage(nonce, reply));
     },
   });
+}
+
+/** As pi's `/llama` loads a model: asks the router, then waits until it runs. Loaded already is done. */
+async function loadModel(id: string): Promise<void> {
+  const address = process.env[LLAMA_URL_ENV];
+  if (!address) throw new Error('no llama.cpp address');
+  const key = storedKey(addedKeyEnv(LLAMA_CPP));
+  const headers: Record<string, string> = key ? { authorization: `Bearer ${key}` } : {};
+  const signal = AbortSignal.timeout(LLAMA_LOAD_TIMEOUT_MS);
+  const ask = async (path: string, body?: unknown): Promise<unknown> => {
+    const init = body === undefined ? { headers, signal } : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body), signal };
+    const response = await fetch(`${address}${path}`, init);
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    return response.json();
+  };
+  const status = async (): Promise<Record<string, unknown> | undefined> => {
+    const list = await ask('/models');
+    const entry = isRecord(list) && Array.isArray(list['data']) ? (list['data'] as unknown[]).find((m) => isRecord(m) && m['id'] === id) : undefined;
+    return isRecord(entry) && isRecord(entry['status']) ? entry['status'] : undefined;
+  };
+  const running = (s: Record<string, unknown> | undefined) => s?.['value'] === 'loaded' || s?.['value'] === 'sleeping';
+  const first = await status();
+  if (!first) throw new Error(`${id} is not on the server`);
+  if (running(first)) return;
+  await ask('/models/load', { model: id });
+  for (let wait = 250; ; wait = Math.min(wait * 2, 2_000)) {
+    await sleep(wait, undefined, { signal });
+    const current = await status();
+    if (running(current)) return;
+    if (current?.['failed'] === true) throw new Error(`${id} did not load${typeof current['exit_code'] === 'number' ? ` (exit code ${current['exit_code']})` : ''}`);
+  }
 }
 
 function storedAddress(): string | undefined {

@@ -203,37 +203,31 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
 /** A model as pi lists it, with what the picker reads. */
 const piModel = (address: string, id: string, over: Record<string, unknown> = {}) => ({ id, name: id, api: 'openai-completions', baseUrl: `${address}/v1`, reasoning: false, input: ['text'], contextWindow: 65536, maxTokens: 65536, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, ...over });
 
-test('a llama.cpp model\'s thinking levels are read once it has answered, when the router has it loaded', async () => {
-  const dir = path.join(tmp, 'answered');
+test('choosing a llama.cpp model with unknown thinking levels has pi load it, then reads the list', async () => {
+  const dir = path.join(tmp, 'load');
   await mkdir(dir);
+  const asked: Array<string | undefined> = [];
   let loaded = false;
-  let asked = 0;
-  const listLlama = async (address: string) => {
-    asked++;
-    return [piModel(address, 'qwen', { reasoning: loaded }), piModel(address, 'plain')];
+  const listLlama = async (address: string, _key: string | null, load?: string) => {
+    asked.push(load);
+    if (load === 'broken') throw new Error('broken did not load');
+    if (load === 'qwen') loaded = true;
+    return [piModel(address, 'qwen', { reasoning: loaded }), piModel(address, 'broken')];
   };
   const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'pi', 'models.json'), builtinsDir: null, fetch: async () => new Response('{}'), listLlama });
   await catalog.init();
   await catalog.saveLlama(catalog.prepareLlama({ baseUrl: 'http://127.0.0.1:9931' }));
   let restarts = 0;
   catalog.on('modelsJsonChanged', () => restarts++);
-  assert.equal(catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning, false, 'unloaded: unknown');
 
-  const reply = (model: string, over: { provider?: string; stopReason?: 'stop' | 'error' | 'aborted' } = {}) => catalog.answered({ provider: LLAMA_CPP, model, stopReason: 'stop', ...over });
-  await reply('qwen', { provider: 'opencode-go' });
-  await reply('qwen', { stopReason: 'error' });
-  await reply('qwen', { stopReason: 'aborted' });
-  assert.equal(asked, 1, 'another provider\'s reply, and one that may not have loaded the model, ask nothing');
-  loaded = true;
-  await reply('qwen');
-  assert.deepEqual([asked, restarts, catalog.find(`${LLAMA_CPP}/qwen`)?.reasoning], [2, 1, true]);
-  await reply('qwen');
-  assert.equal(asked, 2, 'known by now');
-  await Promise.all([reply('plain'), reply('plain')]);
-  await reply('plain');
-  assert.equal(asked, 3, 'a model without thinking is asked about once');
+  const state = await catalog.loadLlama('qwen');
+  assert.deepEqual([asked, restarts, state.models.find((m) => m.id === 'qwen')?.effortLevels.length !== 1], [[undefined, 'qwen'], 1, true], 'loaded, listed; pi restarts with its levels');
+  await catalog.loadLlama('qwen');
+  assert.equal(asked.length, 2, 'known levels: nothing to load');
+  await assert.rejects(catalog.loadLlama('broken'), /broken did not load/);
+  await assert.rejects(catalog.loadLlama('missing'), /unknown llama.cpp model/);
   await Promise.all([catalog.refreshLlama(), catalog.refreshLlama(), catalog.refreshLlama()]);
-  assert.equal(asked, 5, 'calls during a fetch share one more');
+  assert.equal(asked.length, 5, 'calls during a fetch share one more');
 });
 
 test('pi answers with an added provider, with its key or without one', async () => {
@@ -332,6 +326,40 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
       await host.stopAll();
       slow.closeAllConnections();
       slow.close();
+    }
+
+    // A model is loaded in the router before the list, which then has its levels.
+    const status: Record<string, { value: string; failed?: boolean; exit_code?: number }> = { qwen: { value: 'unloaded' }, broken: { value: 'unloaded' } };
+    const posts: string[] = [];
+    const router2 = createServer((req, res) => {
+      const route = req.url!.split('?')[0];
+      if (req.method === 'POST' && route === '/models/load') {
+        let body = '';
+        req.on('data', (chunk: Buffer) => (body += chunk));
+        req.on('end', () => {
+          const { model } = JSON.parse(body) as { model: string };
+          posts.push(`${model} ${req.headers.authorization}`);
+          status[model] = { value: 'loading' };
+          setTimeout(() => (status[model] = model === 'broken' ? { value: 'unloaded', failed: true, exit_code: 1 } : { value: 'loaded' }), 300);
+          res.end('{"success":true}');
+        });
+        return;
+      }
+      if (route === '/models') return res.end(JSON.stringify({ data: Object.entries(status).map(([id, s]) => ({ id, status: s, architecture: {} })) }));
+      if (route === '/props') return res.end(JSON.stringify(req.url!.includes('model=') ? { chat_template_caps: { reasoning_effort_levels: ['low', 'high'] } } : { models_autoload: true }));
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => router2.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = `http://127.0.0.1:${(router2.address() as AddressInfo).port}`;
+      assert.deepEqual(supportedLevels(llamaModels(await list(address, 'sk-load')).find((m) => m.id === 'qwen')!), ['off'], 'unloaded: unknown');
+      const models = llamaModels(await list(address, 'sk-load', 'qwen'));
+      assert.deepEqual([posts, supportedLevels(models.find((m) => m.id === 'qwen')!)], [['qwen Bearer sk-load'], ['off', 'low', 'high']]);
+      await list(address, 'sk-load', 'qwen');
+      assert.equal(posts.length, 1, 'loaded already: no load');
+      await assert.rejects(list(address, null, 'broken'), /broken did not load \(exit code 1\)/);
+    } finally {
+      router2.close();
     }
     for (const file of ['auth.json', 'models-store.json']) assert.doesNotMatch(await readFile(path.join(llama.paths.agentDir, file), 'utf8').catch(() => ''), /sk-llama/, 'no key in a file');
   } finally {
