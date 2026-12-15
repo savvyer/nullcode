@@ -91,7 +91,8 @@ export function browserStep(origin: string, results: string[]): { call: Record<s
     { action: 'screenshot', args: {}, expect: /^Screenshot of the viewport at http/ },
     { action: 'network', args: { all: true }, expect: /^(?![\s\S]*nullcode-dialog)[\s\S]*\/page/ },
     { action: 'navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
-    { action: 'evaluate', args: { expression: 'String(confirm("Strict?"))' }, expect: /"false"/ },
+    // The page reports the dismissal without waiting for an answer, so `console` may come first: the pause lets it arrive.
+    { action: 'evaluate', args: { expression: 'const strict = String(confirm("Strict?")); new Promise((done) => setTimeout(() => done(strict), 1000))' }, expect: /"false"/ },
     { action: 'console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
   const step = steps[results.length];

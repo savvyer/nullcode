@@ -6,7 +6,7 @@ import { viewState } from '../ctx.ts';
 import { T } from '../i18n.ts';
 import { isLive, type SessionView, type SubagentsService } from '../types.ts';
 import { IC } from '../ui/icons.ts';
-import { SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
+import { openSubagent, SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
@@ -53,5 +53,16 @@ export function subagents(ctx: Context): void {
   });
   ctx.register('ui.items', 'tool:subagent', SubagentCard);
   ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, SubagentResultView);
-  ctx.register('ui.panels', SUBAGENT_PANEL, { label: T('Субагент', 'Subagent'), icon: IC.term, tab: false, component: SubagentPanel });
+  const label = T('Субагент', 'Subagent');
+  ctx.register('ui.panels', SUBAGENT_PANEL, {
+    label,
+    icon: IC.term,
+    order: 15,
+    tabs: (s) => {
+      const o = openSubagent(s).value;
+      return o ? [{ id: SUBAGENT_PANEL, title: o.title || label }] : [];
+    },
+    close: (s) => { openSubagent(s).value = null; },
+    component: SubagentPanel,
+  });
 }

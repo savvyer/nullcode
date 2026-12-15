@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
-import { svc } from '../ctx.ts';
+import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript.ts';
@@ -14,13 +14,14 @@ import { I, IC } from './icons.ts';
 import { Markdown } from './md.ts';
 import { str } from './items.ts';
 import { ItemBody } from './shell.ts';
-import { openPanel } from './state.ts';
+import { showPanel } from './panels.ts';
 import { Status } from './widgets.ts';
 
 export const SUBAGENT_PANEL = 'subagent';
 
-export interface OpenSubagent { view: SessionView; id: string | null; file: string | null; title: string }
-export const openSubagent = signal<OpenSubagent | null>(null);
+export interface OpenSubagent { id: string | null; file: string | null; title: string }
+/** The subagent whose tab is open in the session. */
+export const openSubagent = viewState(() => signal<OpenSubagent | null>(null));
 
 /** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
 interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
@@ -75,8 +76,8 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
   const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
   const d = cardData(t, snap);
   const open = () => {
-    openSubagent.value = { view: s, id: d.id, file: d.file, title: d.title };
-    openPanel(SUBAGENT_PANEL);
+    openSubagent(s).value = { id: d.id, file: d.file, title: d.title };
+    showPanel(s, SUBAGENT_PANEL);
   };
   return html`<div class=${'tool sub ' + d.status}>
     <div class="sub-h">
@@ -124,9 +125,9 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
 /** Entries of the open subagent's file read so far, and where to continue. */
 interface Loaded { file: string; entries: SessionEntry[]; next: number }
 
-export function SubagentPanel({ s }: ViewProps): VNode {
+export function SubagentPanel({ s }: ViewProps): VNode | null {
   const subs = svc('subagents');
-  const o = openSubagent.value;
+  const o = openSubagent(s).value;
   const openId = o?.id ?? '';
   const snap = useSnapshot(s, openId, (m) => (openId ? m.get(openId) : undefined));
   const file = snap?.file ?? o?.file ?? null;
@@ -153,7 +154,7 @@ export function SubagentPanel({ s }: ViewProps): VNode {
     return () => clearTimeout(timer);
   }, [file, progress]);
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
-  if (!o || o.view !== s) return html`<div class="p-empty">${L('Откройте субагента из его карточки в чате.', 'Open a subagent from its card in the chat.')}</div>`;
+  if (!o) return null;
   const running = snap?.status === 'running';
   // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);

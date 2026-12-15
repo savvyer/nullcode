@@ -4,9 +4,12 @@ import { CHECKPOINT_ENTRY, REVERT_ENTRY, type CheckpointInfo } from '../../share
 import { call } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { T } from '../i18n.ts';
+import { store } from '../store.ts';
 import { type CheckpointsService, type LiveView } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
 import { IC } from '../ui/icons.ts';
+import { showPanel } from '../ui/panels.ts';
+import { persist } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
 /** Old file contents kept for the changes panel (most recently used last). */
@@ -54,5 +57,20 @@ export function changes(ctx: Context): void {
   });
   ctx.on('turn/settled', ({ view }) => soon(view));
 
-  ctx.register('ui.panels', 'diff', { label: T('Изменения', 'Changes'), icon: IC.diff, order: 10, component: ChangesPanel });
+  /** The tab is open, in every session. */
+  const tab = signal<boolean>(store.get('nc.changesTab', false));
+  persist(tab, 'nc.changesTab');
+  const label = T('Изменения', 'Changes');
+  ctx.register('ui.panels', 'diff', {
+    label,
+    icon: IC.diff,
+    order: 10,
+    tabs: () => (tab.value ? [{ id: 'diff', title: label }] : []),
+    open: (s) => {
+      tab.value = true;
+      showPanel(s, 'diff');
+    },
+    close: () => { tab.value = false; },
+    component: ChangesPanel,
+  });
 }

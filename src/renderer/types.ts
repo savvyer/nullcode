@@ -169,8 +169,34 @@ export interface SettingsDialogService {
 export interface ItemProps { it: Item; s: SessionView }
 export interface ViewProps { s: SessionView }
 
-/** A right-panel view (`ui.panels`); every panel with `tab !== false` gets a top bar tab. */
-export interface PanelDef { label: Tx; icon: string; order?: number; tab?: boolean; component: ComponentType<ViewProps>; /** A dot on the tab (something new while another panel is shown). */ dot?: () => boolean }
+/** An open tab of a right-sidebar panel. */
+export interface PanelTab {
+  id: string;
+  title: Tx | string;
+  tip?: string;
+  /** False: another tab of the same panel is the one its component shows. */
+  current?: boolean;
+  loading?: boolean;
+  /** The agent works in this tab. */
+  agent?: { label: string; busy: boolean };
+  /** Something new happened here while another tab was shown. */
+  dot?: boolean;
+}
+/** A tool of the right sidebar (`ui.panels`). Its component shows the panel's current tab and is mounted only while there is one. */
+export interface PanelDef {
+  label: Tx;
+  icon: string;
+  order?: number;
+  /** The open tabs in this session. */
+  tabs(s: SessionView): PanelTab[];
+  /** Opens a tab from the "+" menu and the list of an empty sidebar; without it the panel is not offered there. */
+  open?(s: SessionView): void;
+  /** Whether `open` can work now; a tool that is not ready needs a started session. */
+  ready?(s: SessionView): boolean;
+  select?(s: SessionView, id: string): void;
+  close(s: SessionView, id: string): void;
+  component: ComponentType<ViewProps>;
+}
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
 /** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */

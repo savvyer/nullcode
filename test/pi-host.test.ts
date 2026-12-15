@@ -24,6 +24,12 @@ import { until } from './helpers/until.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BIN = path.join(ROOT, 'resources', 'bin', `${process.platform}-${process.arch}`);
 
+// Before `tempDir`: hooks run in this order, and Windows does not remove the folder while a pi runs in it.
+after(async () => {
+  await harness?.close();
+  await server?.close();
+});
+
 const tmp = await tempDir('nullcode-host-');
 const netLog = path.join(tmp, 'net.log');
 let project = '';
@@ -75,24 +81,9 @@ before(async () => {
   }
 });
 
-after(async () => {
-  await harness?.close();
-  await server?.close();
-});
-
 async function waitForEvent(sessionId: string, type: PiEvent['type'], timeoutMs = 30_000): Promise<PiEvent> {
   return (await service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === type, timeoutMs)).event;
 }
-
-const alive = (pid: number | undefined) => {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 let keylessId = '';
 
@@ -298,7 +289,6 @@ test('the index lists the saved session with its title and finds its text', asyn
 test('an idle pi stops after the timeout and restarts transparently from its file; entries can be fetched incrementally', async () => {
   assert.equal(settings.get().idleStopMinutes, 15, 'default timeout');
   const first = service.processOf(editId)!;
-  const pid = first.child.pid;
   const before = await service.entries(editId);
   const crashes = events.filter((e) => e.name === 'pi.crashed').length;
   clock.advance(14 * 60_000);
@@ -308,14 +298,14 @@ test('an idle pi stops after the timeout and restarts transparently from its fil
   clock.advance(2 * 60_000);
   await service.sweepIdle();
   assert.equal(service.status(editId), 'stopped');
-  assert.equal(alive(pid), false, 'the process exited');
+  assert.equal(first.phase, 'exited', 'the process exited');
   assert.equal(events.filter((e) => e.name === 'pi.crashed').length, crashes, 'an idle stop is not a crash');
   assert.ok(events.slice(mark).some((e) => e.name === 'session.status' && (e.payload as EventMap['session.status']).sessionId === editId && (e.payload as EventMap['session.status']).status === 'stopped'));
   assert.equal(service.list().find((s) => s.id === editId)?.status, 'stopped');
 
   const after = await service.entries(editId);
   assert.equal(service.status(editId), 'idle', 'the next call started pi again');
-  assert.notEqual(service.processOf(editId)?.child.pid, pid);
+  assert.notEqual(service.processOf(editId), first);
   assert.deepEqual(after.entries.map((e) => e.id), before.entries.map((e) => e.id), 'same session file');
   assert.equal(after.leafId, before.leafId);
   assert.equal(service.processOf(editId)?.state?.model?.id, 'nc-test', 'same model after the restart');
@@ -389,7 +379,7 @@ test('an Agent settings change restarts running pi processes; calls wait for the
   const state = await service.state(id);
   assert.equal(state.sessionId, id);
   assert.notEqual(service.processOf(id), proc, 'a new process runs the session');
-  assert.equal(alive(proc.child.pid), false);
+  assert.equal(proc.phase, 'exited');
   assert.equal(JSON.parse(await readFile(path.join(harness.paths.agentDir, 'settings.json'), 'utf8')).retry.maxRetries, 4);
   await settings.updateAgent(null);
   await service.state(id);
@@ -429,11 +419,11 @@ test('delete stops sessions and removes their files; a folder of a session witho
   const branch = index.get(branchId);
   assert.ok(branch && samePath(branch.cwd, saved.cwd), 'the branch shares the folder');
   const branchFile = branch.file;
-  const pid = service.processOf(branchId)?.child.pid;
+  const branchProc = service.processOf(branchId);
   await service.delete([branchId]);
   assert.equal(existsSync(branchFile), false, 'branch file deleted');
   assert.equal(existsSync(saved.cwd), true, 'the folder stays while a session still uses it');
-  assert.equal(alive(pid), false, 'pi stopped');
+  if (branchProc) assert.equal(branchProc.phase, 'exited', 'pi stopped');
 
   const dataDir = sessionDataDir(harness.paths.sessionsDir, noFolderId);
   await mkdir(path.join(dataDir, 'subagents'), { recursive: true });
@@ -532,15 +522,16 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
 });
 
 test('restartAll keeps sessions and shutdown leaves no processes', async () => {
-  const before = host.processes.map((p) => p.sessionId);
-  const pids = host.processes.map((p) => p.child.pid);
+  // Processes, not pids: Windows may give the pid of an exited process to a new one.
+  const old = host.processes;
+  const before = old.map((p) => p.sessionId);
   await service.restartAll();
   assert.deepEqual(host.processes.map((p) => p.sessionId).sort(), before.sort());
-  for (const pid of pids) assert.equal(alive(pid), false, `old pid ${pid} gone after restart`);
-  const current = host.processes.map((p) => p.child.pid);
+  for (const p of old) assert.equal(p.phase, 'exited', `old pid ${p.child.pid} gone after restart`);
+  const current = host.processes;
   await service.shutdown();
   assert.equal(host.processes.length, 0);
-  for (const pid of current) assert.equal(alive(pid), false, `pid ${pid} gone after shutdown`);
+  for (const p of current) assert.equal(p.phase, 'exited', `pid ${p.child.pid} gone after shutdown`);
 });
 
 // Last: every pi process of this file has exited, so the log is complete.

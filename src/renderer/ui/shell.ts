@@ -13,7 +13,8 @@ import { I, IC } from './icons.ts';
 import { ErrorCard, FallbackItemView } from './items.ts';
 import { openMenu } from './menu.ts';
 import { confirmAsk } from './modals.ts';
-import { closePanel, collapsed, collapsedGroups, PANEL_W, panel, panelMax, panelOpen, panelW, SIDE_W, sideW, sidebarOpen, togglePanel } from './state.ts';
+import { Panel, PanelToggle } from './panels.ts';
+import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOpen } from './state.ts';
 import { Resizer, useStickToBottom } from './widgets.ts';
 
 /** The actions under a message; hidden while the agent works (re-renders alone when that flips). */
@@ -221,42 +222,21 @@ function Crumbs({ s }: ViewProps): VNode {
 }
 
 function TopBar({ s }: ViewProps): VNode {
-  const panels = sorted(reg('ui.panels')).filter(([, p]) => p.tab !== false);
   return html`<header class="top">
     <button class="icon-btn menu-btn" aria-label=${L('Сессии', 'Sessions')} onClick=${() => { sidebarOpen.value = true; }}><${I} d=${IC.menu} /></button>
     <div class="top-title"><${Crumbs} s=${s} /></div>
-    ${panels.length > 0 && html`<div class="tabs" role="tablist">
-      ${panels.map(([id, p]) => {
-        const on = panelOpen.value && panel.value === id;
-        return html`<button key=${id} role="tab" aria-selected=${on} class=${'tab' + (on ? ' on' : '')} title=${tx(p.label)} onClick=${() => togglePanel(id)}><${I} d=${p.icon} /><span class="tab-label">${tx(p.label)}</span>${!on && p.dot?.() && html`<span class="tab-dot" aria-label=${L('есть новое', 'new activity')}></span>`}</button>`;
-      })}
-    </div>`}
+    ${!panelOpen.value && html`<${PanelToggle} s=${s} />`}
   </header>`;
-}
-
-function Panel({ s }: ViewProps): VNode | null {
-  const p = reg('ui.panels').get(panel.value);
-  if (!p) return null;
-  const max = panelMax.value;
-  const maxLabel = max ? L('Свернуть в боковую панель (Esc)', 'Collapse to side panel (Esc)') : L('Развернуть на весь экран', 'Expand to full screen');
-  return html`<aside class=${'panel' + (max ? ' max' : '')} aria-label=${tx(p.label)}>
-    ${!max && html`<${Resizer} side="l" sig=${panelW} lim=${PANEL_W} label=${L('Ширина правой панели', 'Right panel width')} />`}
-    <div class="p-head"><b>${tx(p.label)}</b><span class="grow"></span>
-      <button class="icon-btn" title=${maxLabel} aria-label=${maxLabel} aria-pressed=${max} onClick=${() => { panelMax.value = !max; }}><${I} d=${max ? IC.collapse : IC.expand} /></button>
-      <button class="icon-btn" title=${L('Закрыть панель', 'Close panel')} aria-label=${L('Закрыть панель', 'Close panel')} onClick=${closePanel}><${I} d=${IC.x} /></button></div>
-    <div class="p-body"><${p.component} s=${s} /></div>
-  </aside>`;
 }
 
 export function App(): VNode {
   const sessions = svc('sessions');
   const s = sessions.active.value;
-  const showPanel = panelOpen.value && !!reg('ui.panels').get(panel.value);
-  return html`<div class=${'shell' + (showPanel ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
+  return html`<div class=${'shell' + (panelOpen.value ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
     <${Sidebar} />
     <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>
     <main class="main"><${TopBar} s=${s} /><${Transcript} s=${s} /><${Composer} s=${s} /></main>
-    ${showPanel && html`<${Panel} s=${s} />`}
+    ${panelOpen.value && html`<${Panel} s=${s} />`}
     ${sorted(reg('ui.overlays')).map(([k, o]) => html`<${o.component} key=${k} />`)}
   </div>`;
 }

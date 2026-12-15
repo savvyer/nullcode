@@ -16,10 +16,11 @@ import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
-import { isLive, type LiveView, type ViewProps } from '../types.ts';
+import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { confirmAsk } from './modals.ts';
 import { I, IC } from './icons.ts';
 import { openMenu, type MenuItem } from './menu.ts';
+import { showPanel } from './panels.ts';
 import { MOD, toast } from './state.ts';
 import { Field, Toggle } from './widgets.ts';
 
@@ -33,7 +34,26 @@ function apply(view: LiveView, r: Result<BrowserState>): boolean {
   return r.ok;
 }
 
-const tabTitle = (t: BrowserTabState): string => t.title || (t.url === 'about:blank' || !t.url ? L('Новая вкладка', 'New tab') : t.url.replace(/^https?:\/\//, ''));
+export const tabTitle = (t: BrowserTabState): string => t.title || (t.url === 'about:blank' || !t.url ? L('Новая вкладка', 'New tab') : t.url.replace(/^https?:\/\//, ''));
+export const agentLabel = (st: BrowserState): string => (st.agentBusy ? L('Агент управляет страницей', 'The agent is driving the page') : L('Вкладка агента', 'The agent\'s tab'));
+
+export function openPage(s: SessionView): void {
+  if (!isLive(s)) return;
+  void call('browser.openTab', { sessionId: s.id }).then((r) => {
+    if (!apply(s, r)) return;
+    showPanel(s, 'browser');
+    requestAnimationFrame(() => document.getElementById('br-address')?.focus());
+  });
+}
+
+export function selectPage(s: SessionView, tabId: string): void {
+  if (isLive(s)) void call('browser.selectTab', { sessionId: s.id, tabId }).then((r) => apply(s, r));
+}
+
+export function closePage(s: SessionView, tabId: string): void {
+  if (isLive(s)) void call('browser.closeTab', { sessionId: s.id, tabId }).then((r) => apply(s, r));
+}
+
 const deviceLabel = (e: Emulation): string => {
   if (e.device === 'responsive') return L('Адаптивный', 'Responsive');
   const def = DEVICES.find((d) => d.id === e.device);
@@ -122,7 +142,7 @@ export function BrowserSettings(): VNode {
   };
   return html`
     <section class="set-sec">
-      <${Field} id="browser" label=${L('Инструменты агента', 'Agent tools')} hint=${L('Инструмент browser: агент открывает страницы во вкладке «Браузер», кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser tool: the agent opens pages in the Browser tab, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Инструменты агента', 'Agent tools')} on=${!!on} disabled=${on === null} onChange=${(v: boolean) => void set(v)} /><//>
+      <${Field} id="browser" label=${L('Инструменты агента', 'Agent tools')} hint=${L('Инструмент browser: агент открывает страницы во вкладках правой панели, кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser tool: the agent opens pages in tabs of the right panel, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Инструменты агента', 'Agent tools')} on=${!!on} disabled=${on === null} onChange=${(v: boolean) => void set(v)} /><//>
       <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><button id="browser-clear" class="btn sm" onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}</button><//>
     </section>`;
 }
@@ -175,39 +195,35 @@ function MocksButton({ view, tab, st }: { view: LiveView; tab: BrowserTabState; 
   return html`<button class="icon-btn br-mocks" title=${label} aria-label=${label} onClick=${list}><${I} d=${IC.swap} /><span>${st.mocks.length}</span></button>`;
 }
 
-export function BrowserPanel({ s }: ViewProps): VNode {
-  if (!isLive(s)) return html`<div class="p-empty">${L('Браузер появится, когда начнётся сессия: отправьте первое сообщение.', 'The browser opens once the session has started: send the first message.')}</div>`;
-  return html`<${LivePanel} key=${s.id} view=${s} />`;
+export function BrowserPanel({ s }: ViewProps): VNode | null {
+  const st = svc('browser').of(s).value;
+  // A first page is listed a moment before it becomes the active one.
+  const tab = st.tabs.find((t) => t.id === st.activeTabId);
+  return isLive(s) && tab ? html`<${LivePanel} key=${s.id} view=${s} st=${st} tab=${tab} />` : null;
 }
 
-function LivePanel({ view }: { view: LiveView }): VNode {
-  const service = svc('browser');
-  const st = service.of(view).value;
+function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: BrowserTabState }): VNode {
   const area = useRef<HTMLDivElement>(null);
   const { rect, covered } = usePageArea(area);
   const [address, setAddress] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
-  const tab = st?.tabs.find((t) => t.id === st.activeTabId) ?? null;
 
   // The native view follows the page area; it is hidden while covered and when the panel goes away.
   useEffect(() => {
     void call('browser.setView', { sessionId: rect && !covered ? view.id : null, area: rect && !covered ? rect : null });
   }, [rect?.x, rect?.y, rect?.width, rect?.height, covered, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
-  useEffect(() => setAddress(null), [tab?.id, tab?.url]);
+  useEffect(() => setAddress(null), [tab.id, tab.url]);
 
-  if (!st) return html`<div class="p-empty">…</div>`;
   const em = st.emulation;
   const go = async (target: string) => {
     if (!target.trim()) return;
-    if (tab) apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
-    else apply(view, await call('browser.openTab', { sessionId: view.id, url: target }));
+    apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
     setAddress(null);
   };
-  const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => tab && void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
-  const newTab = () => void call('browser.openTab', { sessionId: view.id }).then((r) => { if (apply(view, r)) requestAnimationFrame(() => document.getElementById('br-address')?.focus()); });
+  const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
-  const more = (e: MouseEvent) => tab && openMenu(e, L('Ещё', 'More'), [
+  const more = (e: MouseEvent) => openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
     { label: T('Инструменты разработчика', 'Developer tools'), icon: IC.term, run: () => void call('browser.devtools', { sessionId: view.id, tabId: tab.id }) },
     { label: T('Очистить данные браузера…', 'Clear browser data…'), icon: IC.trash, danger: true, run: askClearBrowserData },
@@ -215,46 +231,29 @@ function LivePanel({ view }: { view: LiveView }): VNode {
   const vp = emulatedViewport(em);
   const frame = vp && rect ? fitDevice(rect, vp) : null;
 
-  const agentLabel = st.agentBusy ? L('Агент управляет страницей', 'The agent is driving the page') : L('Вкладка агента', 'The agent\'s tab');
-
   return html`<div class="br">
-    <div class="br-tabs" role="tablist" aria-label=${L('Вкладки браузера', 'Browser tabs')}>
-      ${st.tabs.map((t) => html`<div key=${t.id} role="tab" aria-selected=${t.id === st.activeTabId} class=${'br-tab' + (t.id === st.activeTabId ? ' on' : '') + (t.loading ? ' loading' : '')} title=${`${tabTitle(t)}\n${t.url}`}>
-        <button class="br-tab-b" onClick=${() => void call('browser.selectTab', { sessionId: view.id, tabId: t.id }).then((r) => apply(view, r))}>
-          ${t.id === st.agentTabId && html`<span class=${'br-agent' + (st.agentBusy ? ' busy' : '')} title=${agentLabel} aria-label=${agentLabel}></span>`}
-          <span class="br-tab-t">${tabTitle(t)}</span>
-        </button>
-        <button class="br-tab-x" aria-label=${L('Закрыть вкладку', 'Close tab')} title=${L('Закрыть вкладку', 'Close tab')} onClick=${() => void call('browser.closeTab', { sessionId: view.id, tabId: t.id }).then((r) => apply(view, r))}><${I} d=${IC.x} /></button>
-      </div>`)}
-      <button class="icon-btn br-new" title=${L('Новая вкладка', 'New tab')} aria-label=${L('Новая вкладка', 'New tab')} onClick=${newTab}><${I} d=${IC.plus} /></button>
-    </div>
-    ${st.dialog && tab ? html`<${DialogBar} key=${`${tab.id}:${st.dialog?.message ?? ''}`} view=${view} tab=${tab} st=${st} />`
-    : custom && tab ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
+    ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
+    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
-      <button class="icon-btn" disabled=${!tab?.canGoBack} title=${L('Назад', 'Back')} aria-label=${L('Назад', 'Back')} onClick=${() => nav('back')}><${I} d=${IC.back} /></button>
-      <button class="icon-btn" disabled=${!tab?.canGoForward} title=${L('Вперёд', 'Forward')} aria-label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')}><${I} d=${IC.forward} /></button>
-      ${tab?.loading
+      <button class="icon-btn" disabled=${!tab.canGoBack} title=${L('Назад', 'Back')} aria-label=${L('Назад', 'Back')} onClick=${() => nav('back')}><${I} d=${IC.back} /></button>
+      <button class="icon-btn" disabled=${!tab.canGoForward} title=${L('Вперёд', 'Forward')} aria-label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')}><${I} d=${IC.forward} /></button>
+      ${tab.loading
         ? html`<button class="icon-btn" title=${L('Остановить', 'Stop')} aria-label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')}><${I} d=${IC.x} /></button>`
-        : html`<button class="icon-btn" disabled=${!tab} title=${L('Обновить', 'Reload')} aria-label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')}><${I} d=${IC.refresh} /></button>`}
-      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab?.url ?? ''); }}>
-        <input id="br-address" value=${address ?? (tab && tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
+        : html`<button class="icon-btn" title=${L('Обновить', 'Reload')} aria-label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')}><${I} d=${IC.refresh} /></button>`}
+      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
+        <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
           onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Escape') { setAddress(null); (e.target as HTMLInputElement).blur(); } }} />
       </form>
-      ${tab && html`<${MocksButton} view=${view} tab=${tab} st=${st} />`}
-      <button class=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} disabled=${!tab} title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => tab && deviceMenu(e, view, tab, em, () => setCustom(true))}>
+      <${MocksButton} view=${view} tab=${tab} st=${st} />
+      <button class=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))}>
         <${I} d=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} /><span>${deviceLabel(em)}</span><${I} d=${IC.chevDown} />
       </button>
-      <button class=${'icon-btn' + (st.picking ? ' on' : '')} disabled=${!tab} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} aria-label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick}><${I} d=${IC.pointer} /></button>
-      <button class="icon-btn" disabled=${!tab} title=${L('Ещё', 'More')} aria-label=${L('Ещё', 'More')} onClick=${more}><${I} d=${IC.more} /></button>
+      <button class=${'icon-btn' + (st.picking ? ' on' : '')} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} aria-label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick}><${I} d=${IC.pointer} /></button>
+      <button class="icon-btn" title=${L('Ещё', 'More')} aria-label=${L('Ещё', 'More')} onClick=${more}><${I} d=${IC.more} /></button>
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
-      ${!tab && html`<div class="br-empty">
-        <${I} d=${IC.globe} />
-        <p>${L('Откройте адрес выше или попросите агента проверить страницу.', 'Open an address above or ask the agent to check a page.')}</p>
-        <p class="muted">${L('Отдельный профиль без ваших cookies: всё хранится в памяти до выхода из nullcode.', 'A separate profile without your cookies: everything stays in memory until nullcode quits.')}</p>
-      </div>`}
-      ${tab && covered && html`<div class="br-empty muted">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
-      ${tab && frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
+      ${covered && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
+      ${frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
         <div class="br-size" style=${{ top: `${frame.y - rect.y + frame.height + 6}px` }}>${vp!.width} × ${vp!.height}${frame.scale < 1 ? ` · ${Math.round(frame.scale * 100)}%` : ''}</div>`}
     </div>
   </div>`;
