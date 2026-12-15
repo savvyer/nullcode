@@ -292,9 +292,9 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const choose = (ref: string) => {
     setOpen(false);
     if (ref !== cur) void agent.setModel(s, ref);
-    // pi reads a llama.cpp model's thinking levels only while it is loaded: the levels appear once it is.
-    if (parseModelRef(ref).provider === LLAMA_CPP) {
-      void call('llama.load', { model: ref }).then((r) => { if (!r.ok) toast(r.error); });
+    const { provider, id } = parseModelRef(ref);
+    if (provider === LLAMA_CPP && (app.model(ref)?.effortLevels.length ?? 0) <= 1) {
+      void call('llama.load', { id }).then((r) => { if (!r.ok) toast(r.error); });
     }
   };
   const onKey = (e: KeyboardEvent) => {

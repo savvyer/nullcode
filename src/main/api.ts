@@ -213,7 +213,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       return { catalog: await d.catalog.saveLlama(input), secrets: await d.secrets.status() };
     }),
     'llama.refresh': on(none, () => d.catalog.refreshLlama()),
-    'llama.load': on(obj({ model: modelRef }), (a) => d.catalog.loadLlama(a.model)),
+    'llama.load': on(obj({ id: str({ min: 1, max: 256 }) }), (a) => d.catalog.loadLlama(a.id)),
     'llama.remove': on(none, async () => {
       const catalog = await d.catalog.removeLlama();
       await forgetProvider(LLAMA_CPP);

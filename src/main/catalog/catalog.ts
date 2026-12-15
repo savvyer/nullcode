@@ -20,7 +20,6 @@ import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, type ListedModel, llamaModels, modelInfos, parseCompatibleList, storedList } from './added.ts';
-import { loadLlamaModel } from './llama.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
@@ -49,7 +48,7 @@ export interface CatalogOptions {
   /** An added provider's key, for its model list request. */
   keyOf?: (provider: string) => Promise<string | null>;
   /** pi's llama.cpp models at an address (llama.ts). */
-  listLlama?: (address: string, key: string | null) => Promise<unknown[]>;
+  listLlama?: (address: string, key: string | null, load?: string) => Promise<unknown[]>;
 }
 
 interface StoredLlama extends LlamaInput, FetchStatus { listed: PiModelEntry[] }
@@ -185,7 +184,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   /**
-   * Asks pi for llama.cpp's list again: pi learns a model's thinking levels only while it is loaded.
+   * Asks pi for llama.cpp's list again: what is loaded changes outside the app.
    * Calls during a fetch share one more after it, as it may have started before what they saw.
    */
   refreshLlama(): Promise<CatalogState> {
@@ -208,24 +207,17 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return this.#llama === llama ? this.#commit() : this.#state;
   }
 
-  /**
-   * Loads a llama.cpp model whose thinking levels pi has not seen, then fetches the list: pi reads
-   * them only from a loaded model, and remembers them once read. With the router's autoload the
-   * first message would load it anyway.
-   */
-  async loadLlama(ref: string): Promise<CatalogState> {
+  /** Has pi load a llama.cpp model whose thinking levels it has not seen, then list them. */
+  async loadLlama(id: string): Promise<CatalogState> {
     const llama = this.#llama;
-    const { provider, id } = parseModelRef(ref);
-    const model = provider === LLAMA_CPP ? llama?.listed.find((m) => m.id === id) : undefined;
-    if (!llama || !model) throw new AppFailure('not-found', `unknown llama.cpp model ${ref}`);
+    const model = llama?.listed.find((m) => m.id === id);
+    if (!llama || !model) throw new AppFailure('not-found', `unknown llama.cpp model ${id}`);
     if (model.reasoning) return this.#state;
-    const key = (await this.#options.keyOf?.(LLAMA_CPP)) ?? null;
-    try {
-      await loadLlamaModel(this.#options.fetch, llama.baseUrl, key, id);
-    } catch (error) {
-      throw new AppFailure('network', `${llama.baseUrl}: ${errorMessage(error)}`);
-    }
-    return this.refreshLlama();
+    await this.#fetchList(llama, id);
+    if (this.#llama !== llama) return this.#state;
+    const state = await this.#commit();
+    if (llama.error) throw new AppFailure(llama.error.code, llama.error.message);
+    return state;
   }
 
   /**
@@ -265,7 +257,8 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return [...(this.#llama ? [this.#llama] : []), ...this.#compatible];
   }
 
-  async #fetchList(p: StoredLlama | StoredCompatible): Promise<void> {
+  /** @param load A llama.cpp model to load first. */
+  async #fetchList(p: StoredLlama | StoredCompatible, load?: string): Promise<void> {
     const compatible = 'id' in p;
     const source = compatible ? `${p.baseUrl}/models` : p.baseUrl;
     try {
@@ -276,7 +269,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
         p.listed = parseCompatibleList(body);
       } else {
         if (!this.#options.listLlama) throw new Error('pi is not available');
-        p.listed = llamaModels(await this.#options.listLlama(p.baseUrl, key));
+        p.listed = llamaModels(await this.#options.listLlama(p.baseUrl, key, load));
       }
       p.fetchedAt = new Date().toISOString();
       p.error = null;

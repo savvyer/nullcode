@@ -140,12 +140,12 @@ export class PiProcess {
    * @param command Command line without the nonce, e.g. `/nc-checkpoints`.
    * @returns The reply JSON text, or a failure when pi answered without a reply.
    */
-  async callExtension(command: string, args: string[] = []): Promise<Result<string>> {
+  async callExtension(command: string, args: string[] = [], timeoutMs?: number): Promise<Result<string>> {
     const nonce = `${this.handle}x${Math.random().toString(36).slice(2, 10)}`;
     let reply: string | null = null;
     this.#replyWaiters.set(nonce, (text) => { reply = text; });
     try {
-      const result = await this.request('prompt', { message: [command, nonce, ...args].join(' ') });
+      const result = await this.request('prompt', { message: [command, nonce, ...args].join(' ') }, timeoutMs);
       if (!result.ok) return result;
       // pi writes the command's notify line before the `handled` response line, and lines are
       // handled in order, so the reply is already here if the command produced one.

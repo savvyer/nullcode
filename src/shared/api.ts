@@ -452,8 +452,8 @@ export interface CallMap {
   'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
   /** Fetches llama.cpp's list alone, as pi's `/model` does each time it opens. */
   'llama.refresh': { arg: undefined; result: CatalogState };
-  /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list (`model`: its ref). */
-  'llama.load': { arg: { model: string }; result: CatalogState };
+  /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list. */
+  'llama.load': { arg: { id: string }; result: CatalogState };
   /** Disconnects llama.cpp and drops its key. */
   'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
