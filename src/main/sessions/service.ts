@@ -637,7 +637,10 @@ export class SessionService extends Emitter<EventMap> {
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): LaunchSpec {
     const state = proc.state;
-    const model = this.#runnable(state?.model ?? rec.spec.model, state?.thinkingLevel ?? rec.spec.model.level);
+    // pi clamps the level of a model without thinking to off, which nobody chose: a restart that
+    // brings the model its levels (llama.cpp's appear once it is loaded) must not switch them off.
+    const level = state?.model && !state.model.reasoning ? this.#d.settings.get().defaultEffort : state?.thinkingLevel ?? rec.spec.model.level;
+    const model = this.#runnable(state?.model ?? rec.spec.model, level);
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session };
   }

@@ -44,6 +44,7 @@ export const CALL_NAMES = [
   'models.list',
   'models.refresh',
   'llama.save',
+  'llama.refresh',
   'llama.remove',
   'compatible.save',
   'compatible.settings',

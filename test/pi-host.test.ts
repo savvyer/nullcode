@@ -395,6 +395,20 @@ test('an Agent settings change restarts running pi processes; calls wait for the
   await service.state(id);
 });
 
+test('a restart that brings a model its thinking levels gives it the default effort, not the clamped off', async () => {
+  const models = path.join(harness.paths.agentDir, 'models.json');
+  const before = await readFile(models, 'utf8');
+  await settings.update({ defaultEffort: 'high' });
+  const { sessionId, state } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'high' });
+  assert.equal(state.thinkingLevel, 'off', 'no levels yet');
+  await writeFile(models, fakeModelsJson(server.url, { reasoning: true }));
+  await service.restartAll();
+  assert.equal((await service.state(sessionId)).thinkingLevel, 'high');
+  await writeFile(models, before);
+  await service.restartAll();
+  await service.delete([sessionId]);
+});
+
 test('delete stops sessions and removes their files; a folder of a session without one goes with its last session; unsaved ones just vanish', async () => {
   apiKey = 'test-key-not-real';
   const noFolder = await service.createNoFolder({ model: 'opencode-go/nc-test', effort: 'off' });

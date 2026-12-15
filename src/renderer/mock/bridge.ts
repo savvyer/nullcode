@@ -554,6 +554,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(500);
     return ok(catalog);
   },
+  'llama.refresh': () => ok(catalog),
   'llama.save': async ({ key, ...input }) => {
     await sleep(400);
     const clean = checked(() => cleanLlama(input));

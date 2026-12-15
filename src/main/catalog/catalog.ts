@@ -16,6 +16,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ADDED_PROVIDERS_FILE, COMPATIBLE_ID, LLAMA_CPP, MAX_COMPATIBLE_PROVIDERS, OPENCODE_GO, parseModelRef, PROVIDERS, type CatalogState, type CompatibleInput, type CompatibleSettings, type FetchStatus, type LlamaInput, type ModelInfo } from '../../shared/api.ts';
 import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts';
+import type { AssistantMessage } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
@@ -65,6 +66,10 @@ export interface CatalogEvents {
 
 export class ModelCatalog extends Emitter<CatalogEvents> {
   readonly #options: CatalogOptions;
+  #llamaFetch: Promise<CatalogState> | null = null;
+  #llamaAgain: Promise<CatalogState> | null = null;
+  /** llama.cpp models already asked about after a reply. */
+  readonly #llamaAsked = new Set<string>();
   /** `signature` of the llama.cpp list last written. */
   #llamaList = signature([]);
   /** pi's bundled models by provider, then id. */
@@ -173,13 +178,54 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   /** Connects llama.cpp (or changes its address) with what `prepareLlama` returned, and fetches its list. */
   async saveLlama(clean: LlamaInput): Promise<CatalogState> {
     this.#llama = { ...clean, listed: this.#llama?.baseUrl === clean.baseUrl ? this.#llama.listed : [], fetchedAt: null, error: null };
-    await this.#fetchList(this.#llama);
-    return this.#commit();
+    this.#llamaAsked.clear();
+    return this.refreshLlama();
   }
 
   async removeLlama(): Promise<CatalogState> {
     this.#llama = null;
+    this.#llamaAsked.clear();
     return this.#commit();
+  }
+
+  /**
+   * Asks pi for llama.cpp's list again: pi learns a model's thinking levels only while it is loaded.
+   * Calls during a fetch share one more after it, as it may have started before what they saw.
+   */
+  refreshLlama(): Promise<CatalogState> {
+    if (!this.#llamaFetch) {
+      return (this.#llamaFetch = this.#fetchLlama().finally(() => {
+        this.#llamaFetch = null;
+      }));
+    }
+    return (this.#llamaAgain ??= this.#llamaFetch.catch(() => undefined).then(() => {
+      this.#llamaAgain = null;
+      return this.refreshLlama();
+    }));
+  }
+
+  async #fetchLlama(): Promise<CatalogState> {
+    const llama = this.#llama;
+    if (!llama) return this.#state;
+    await this.#fetchList(llama);
+    // Not when it was removed or changed meanwhile.
+    return this.#llama === llama ? this.#commit() : this.#state;
+  }
+
+  /**
+   * A model that answered is loaded in the llama.cpp router: only now does its `/props` say how it
+   * thinks, and pi never loads a model to ask. Fetches the list once for a model without thinking
+   * levels, which may have none at all.
+   */
+  async answered({ provider, model, stopReason }: Pick<AssistantMessage, 'provider' | 'model' | 'stopReason'>): Promise<void> {
+    const llama = this.#llama;
+    // A failed or stopped reply may not have loaded it.
+    if (!llama || provider !== LLAMA_CPP || !model || stopReason === 'error' || stopReason === 'aborted') return;
+    if (this.#llamaAsked.has(model) || llama.listed.find((m) => m.id === model)?.reasoning) return;
+    // Before the fetch: every step of a tool loop answers.
+    this.#llamaAsked.add(model);
+    await this.refreshLlama();
+    if (llama.error) this.#llamaAsked.delete(model);
   }
 
   /**

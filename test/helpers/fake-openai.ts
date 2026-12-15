@@ -14,7 +14,7 @@ interface ChatMessage { role: string; content?: unknown; tool_calls?: Array<{ id
 
 export interface FakeServer {
   url: string;
-  requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined; templateKwargs: unknown }>;
+  requests: Array<{ model: string; messages: ChatMessage[]; authorization: string | undefined; templateKwargs: unknown; reasoningEffort: unknown }>;
   /** What was asked of it as a llama.cpp router (`GET /models`, `/props`). */
   llama: Array<{ path: string; authorization: string | undefined }>;
   /** Replies waiting for `release()`. */
@@ -174,7 +174,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const sent = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
     const body = { ...sent, messages: sent.messages.filter((m) => !m.tool_call_id?.startsWith(AUTOLOAD) && !m.tool_calls?.some((c) => c.id?.startsWith(AUTOLOAD))) };
     const firstUser = body.messages.find((m) => m.role === 'user');
-    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization, templateKwargs: (body as { chat_template_kwargs?: unknown }).chat_template_kwargs });
+    requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization, templateKwargs: (body as { chat_template_kwargs?: unknown }).chat_template_kwargs, reasoningEffort: (body as { reasoning_effort?: unknown }).reasoning_effort });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
     const last = lastUser(body.messages);
     const scenario = textOf(firstUser?.content).includes('SCENARIO_EDIT');
