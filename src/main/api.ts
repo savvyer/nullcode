@@ -32,7 +32,7 @@ export interface ApiDeps {
   settings: AppSettingsStore;
   secrets: SecretStore;
   mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove'>;
-  catalog: Pick<ModelCatalog, 'refreshLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
+  catalog: Pick<ModelCatalog, 'refreshLlama' | 'loadLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
   subagents: SubagentService;
@@ -213,6 +213,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       return { catalog: await d.catalog.saveLlama(input), secrets: await d.secrets.status() };
     }),
     'llama.refresh': on(none, () => d.catalog.refreshLlama()),
+    'llama.load': on(obj({ model: modelRef }), (a) => d.catalog.loadLlama(a.model)),
     'llama.remove': on(none, async () => {
       const catalog = await d.catalog.removeLlama();
       await forgetProvider(LLAMA_CPP);
