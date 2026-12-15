@@ -124,7 +124,7 @@ export function SubagentResultView({ it, s }: ItemProps): VNode {
 /** Entries of the open subagent's file read so far, and where to continue. */
 interface Loaded { file: string; entries: SessionEntry[]; next: number }
 
-export function SubagentPanel({ s }: ViewProps): VNode {
+export function SubagentPanel({ s }: ViewProps): VNode | null {
   const subs = svc('subagents');
   const o = openSubagent.value;
   const openId = o?.id ?? '';
@@ -153,7 +153,7 @@ export function SubagentPanel({ s }: ViewProps): VNode {
     return () => clearTimeout(timer);
   }, [file, progress]);
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
-  if (!o || o.view !== s) return html`<div class="p-empty">${L('Откройте субагента из его карточки в чате.', 'Open a subagent from its card in the chat.')}</div>`;
+  if (!o) return null;
   const running = snap?.status === 'running';
   // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);

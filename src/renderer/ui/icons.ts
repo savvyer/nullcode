@@ -10,6 +10,8 @@ export const IC = {
   search: circ(11, 11, 6.5) + 'M20 20l-4.2-4.2',
   /** Plus over minus in a rounded square, as Claude Code's diff button. */
   diff: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 7.5v5M9.5 10h5M9.5 15.5h5',
+  /** A window with its right side marked: the right sidebar. */
+  panel: 'M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM16 9v6',
   term: 'M4 7l5 5-5 5M12 18h8',
   branch: circ(6, 5, 2) + circ(6, 19, 2) + circ(18, 7, 2) + 'M6 7v10M18 9c0 5-7 4-11 8.4',
   up: 'M12 19V5M6 11l6-6 6 6',

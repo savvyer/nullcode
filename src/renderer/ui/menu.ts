@@ -10,6 +10,7 @@ export interface MenuItem {
   label: Tx | string;
   icon: string;
   danger?: boolean;
+  disabled?: boolean;
   /** Text at the right (a size, a shortcut). */
   hint?: string;
   /** The current choice of a list: a check mark instead of the icon. */
@@ -45,14 +46,14 @@ export function Menu(): VNode | null {
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     setPos({ x: Math.max(4, Math.min(m.x, innerWidth - w - 4)), y: m.y + h > innerHeight - 4 ? Math.max(4, m.y - h - 8) : m.y });
-    el.querySelector<HTMLButtonElement>('button')?.focus();
+    el.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   }, [m]);
   useEffect(() => {
     if (!m) return;
     const close = () => { menu.value = null; };
     const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
     const onKey = (e: KeyboardEvent) => {
-      const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+      const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
       const at = items.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === 'Escape') {
         close();
@@ -82,7 +83,7 @@ export function Menu(): VNode | null {
   return html`<div class="menu" role="menu" aria-label=${m.label} ref=${box} style=${style} onContextMenu=${(e: MouseEvent) => e.preventDefault()}>
     ${m.items.map((it, i) => {
       const head = it.section && (i === 0 || tx(m.items[i - 1]!.section ?? '') !== tx(it.section)) ? html`<div class="menu-h" role="presentation">${tx(it.section)}</div>` : null;
-      return html`${head}<button key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} class=${it.danger ? 'danger' : ''} onClick=${() => { menu.value = null; it.run(); }}><${I} d=${it.checked ? IC.check : it.icon} cls=${it.checked === false ? 'off' : ''} /><span class="menu-l">${tx(it.label)}</span>${it.hint && html`<span class="menu-hint">${it.hint}</span>`}</button>`;
+      return html`${head}<button key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} class=${it.danger ? 'danger' : ''} disabled=${it.disabled} onClick=${() => { menu.value = null; it.run(); }}><${I} d=${it.checked ? IC.check : it.icon} cls=${it.checked === false ? 'off' : ''} /><span class="menu-l">${tx(it.label)}</span>${it.hint && html`<span class="menu-hint">${it.hint}</span>`}</button>`;
     })}
   </div>`;
 }

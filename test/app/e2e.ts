@@ -182,9 +182,18 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => !$('.modal.settings'), 'the dialog to close');
       return true;`);
     await page('the changes panel opens and is empty', `
-      click(byText('.tabs .tab', /Изменения|Changes/), 'the Changes tab');
+      click($('.top button[aria-label="Открыть панель"]'), 'the panel button');
+      const list = await until(() => $('aside.panel .p-list'), 'the list of tools');
+      const tools = $$('button', list);
+      if (tools.map((b) => text($('span', b))).join(',') !== 'Изменения,Браузер') throw new Error('tools ' + tools.map(text));
+      if (!tools[1].disabled) throw new Error('the browser is offered before the session starts');
+      click($('aside.panel .ptab-add'), 'the + button');
+      click(await until(() => byText('.menu button', /Изменения/), 'Changes in the + menu'), 'Changes');
       await until(() => $('aside.panel') && /Правок в этой сессии пока нет|No edits/.test(text($('aside.panel'))), 'the empty changes panel');
+      click($('aside.panel .ptab.on .ptab-x'), 'the close button of the Changes tab');
+      await until(() => $('aside.panel .p-list') && !$('aside.panel .ptab'), 'the list of tools again');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
+      await until(() => !$('aside.panel'), 'the panel to close');
       return true;`);
     await page('search opens with ⌘K and answers a query', `
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
@@ -241,7 +250,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     }
     check('the clipboard holds the reply', copied === 'Edited.', `clipboard is "${copied.slice(0, 60)}"`);
     await page('the changes panel shows the edit', `
-      click(byText('.tabs .tab', /Изменения/), 'the Changes tab');
+      click($('.top button[aria-label="Открыть панель"]'), 'the panel button');
+      click(await until(() => byText('aside.panel .p-list button', /Изменения/), 'the list of tools'), 'Changes');
       const panel = await until(() => $('aside.panel'), 'the panel');
       await until(() => /hello\\.txt/.test(text(panel)) && $('.diff', panel), 'the diff of hello.txt');
       return true;`);
@@ -296,7 +306,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
         return /BROWSER_OK/.test(t) && idle();
       }, () => 'BROWSER_OK; transcript: ' + text($('.col')).slice(-600), 90000);
       const panel = await until(() => $('aside.panel .br'), 'the Browser panel');
-      await until(() => $('.br-tab.on .br-agent', panel), "the agent tab, shown");
+      await until(() => $('aside.panel .ptab.on .ptab-agent'), "the agent tab, shown");
       await until(() => /iPhone 15/.test(text($('.br-device', panel))), 'the device button showing iPhone 15');
       await until(() => /393 × 852/.test(text($('.br-size', panel))), 'the device size under the page');
       ${OWN}
