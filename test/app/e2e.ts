@@ -306,7 +306,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
         return /BROWSER_OK/.test(t) && idle();
       }, () => 'BROWSER_OK; transcript: ' + text($('.col')).slice(-600), 90000);
       const panel = await until(() => $('aside.panel .br'), 'the Browser panel');
-      await until(() => $('aside.panel .ptab.on .ptab-agent'), "the agent tab, shown");
+      await until(() => $('aside.panel .ptab.on .dot.agent'), "the agent tab, shown");
       await until(() => /iPhone 15/.test(text($('.br-device', panel))), 'the device button showing iPhone 15');
       await until(() => /393 × 852/.test(text($('.br-size', panel))), 'the device size under the page');
       ${OWN}

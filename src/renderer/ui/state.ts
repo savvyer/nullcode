@@ -16,11 +16,9 @@ export function persist<T>(sig: Signal<T>, key: string, toJson: (value: T) => un
   });
 }
 
-/** Right sidebar: the panel of the last chosen tab, whether the sidebar is open (restored only on wide windows, where it does not cover the chat), and full-screen mode. */
+/** Right sidebar: the panel last chosen in any session (a session not looked at yet starts with it), whether the sidebar is open (restored only on wide windows, where it does not cover the chat), and full-screen mode. */
 export const panel = signal<string>(store.get('nc.panel', 'diff'));
 export const panelOpen = signal<boolean>(store.get('nc.panelOpen', false) && (typeof window === 'undefined' || window.innerWidth > 1100));
-/** The Changes tab is open, in every session. */
-export const changesTab = signal<boolean>(store.get('nc.changesTab', false));
 export const panelMax = signal(false);
 /** Narrow windows: the sidebar slides over the transcript. */
 export const sidebarOpen = signal(false);
@@ -37,15 +35,12 @@ export const toasts = signal<Array<{ id: number; text: string | AppError }>>([])
 
 persist(panel, 'nc.panel');
 persist(panelOpen, 'nc.panelOpen');
-persist(changesTab, 'nc.changesTab');
 persist(sideW, 'nc.sideW');
 persist(panelW, 'nc.panelW');
 persist(collapsed, 'nc.collapsed', (set) => [...set]);
 persist(collapsedGroups, 'nc.collapsedGroups', (set) => [...set]);
 
-/** Opens the right sidebar, on the tab of panel `id` when given. */
-export function openPanel(id?: string): void {
-  if (id) panel.value = id;
+export function openPanel(): void {
   panelOpen.value = true;
   sidebarOpen.value = false;
 }

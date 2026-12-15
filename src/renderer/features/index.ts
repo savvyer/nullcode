@@ -8,6 +8,7 @@ import { changes } from './changes.ts';
 import { mcp } from './mcp.ts';
 import { messageActions } from './message-actions.ts';
 import { modelFavorites } from './model-favorites.ts';
+import { panels } from './panels.ts';
 import { projectTrust } from './project-trust.ts';
 import { providers } from './providers.ts';
 import { sessionSidebar } from './session-sidebar.ts';
@@ -41,4 +42,5 @@ export const FEATURES: Feature[] = [
   messageActions,
   attachments,
   modelFavorites,
+  panels,
 ];

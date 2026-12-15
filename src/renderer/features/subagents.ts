@@ -59,10 +59,10 @@ export function subagents(ctx: Context): void {
     icon: IC.term,
     order: 15,
     tabs: (s) => {
-      const o = openSubagent.value;
-      return o?.view === s ? [{ id: SUBAGENT_PANEL, title: o.title || label }] : [];
+      const o = openSubagent(s).value;
+      return o ? [{ id: SUBAGENT_PANEL, title: o.title || label }] : [];
     },
-    close: () => { openSubagent.value = null; },
+    close: (s) => { openSubagent(s).value = null; },
     component: SubagentPanel,
   });
 }
