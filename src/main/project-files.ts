@@ -1,15 +1,15 @@
 /** Which of the resources pi finds may reach the agent (rule: src/main/pi/AGENTS.md). Also used by pi's extensions. */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isPathInside, samePath } from './fs-util.ts';
+import { homeFolder, isPathInside, samePath } from './fs-util.ts';
 
 /**
  * The top of the repository `cwd` is in, else `cwd`. A home folder kept in git does not count: it
  * would make every folder in it part of one project.
  */
 function projectRoot(cwd: string): string {
-  const home = realpathSync(os.homedir());
+  const home = homeFolder();
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     if (dir !== cwd && samePath(dir, home)) return cwd;
     if (existsSync(path.join(dir, '.git'))) return dir;

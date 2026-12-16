@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { copyPiRuntime, copyTree } from '../pi/runtime.ts';
+import { copyPiRuntime, copyTree, piRuntimeVersion } from '../pi/runtime.ts';
 
 const PI_PACKAGE = 'pi-package';
 const ENTRY = ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'];
@@ -32,7 +32,7 @@ async function hashFiles(dir: string, hash: ReturnType<typeof createHash>): Prom
  * @param source `piPackageDir`: pi-coding-agent's folder; `piPackage`: the built pi-package/.
  */
 export async function prepareRuntime(dir: string, source: { piPackageDir: string; piPackage: string }): Promise<SandboxRuntime> {
-  const hash = createHash('sha256').update(await readFile(path.join(source.piPackageDir, 'package.json')));
+  const hash = createHash('sha256').update(await piRuntimeVersion(source.piPackageDir));
   await hashFiles(source.piPackage, hash);
   const name = hash.digest('hex').slice(0, 16);
   const target = path.join(dir, name);

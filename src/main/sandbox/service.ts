@@ -16,14 +16,13 @@
  * nothing else removes or replaces it, unless the folders it must see change.
  */
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ADDED_PROVIDERS_FILE } from '../../shared/api.ts';
 import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import { HOST_ALIAS, hostUrls, loopbackPort, type SandboxStatus } from '../../shared/sandbox.ts';
-import { isPathInside, pathKey, writeFileAtomic } from '../fs-util.ts';
+import { homeFolder, isPathInside, pathKey, writeFileAtomic } from '../fs-util.ts';
 import type { DataPaths } from '../paths.ts';
 import type { PiHost } from '../pi/host.ts';
 import { gitOrNull } from '../worktrees.ts';
@@ -100,8 +99,6 @@ export async function projectFolders(project: string, secret: readonly string[])
 export class SandboxService {
   readonly #o: SandboxServiceOptions;
   readonly #dataId: string;
-  /** As project folders are kept: /home may be a link. */
-  readonly #home = realpathSync(os.homedir());
   readonly #image: { name: string; file: string };
   readonly #forwards = new Forwards();
   /** Published relay ports of the containers that run, by container; null with the host's network. */
@@ -116,9 +113,8 @@ export class SandboxService {
   constructor(options: SandboxServiceOptions) {
     this.#o = options;
     this.#dataId = dataId(options.paths.userData);
-    const user = os.userInfo();
-    // Windows has no ids (-1); files there belong to the user whoever writes them in a container.
-    const file = dockerfile(process.versions.node, user.uid >= 0 ? user.uid : 1000, user.gid >= 0 ? user.gid : 1000);
+    // Windows has no ids; files there belong to the user whoever writes them in a container.
+    const file = dockerfile(process.versions.node, process.getuid?.() ?? 1000, process.getgid?.() ?? 1000);
     this.#image = { name: imageName(file), file };
     options.host.on('status', ({ process: proc }) => {
       if (proc.phase === 'exited' && proc.options.container) this.#stopSoon(proc.options.container);
@@ -231,7 +227,7 @@ export class SandboxService {
 
   async #mounts(sandbox: Sandbox): Promise<Mount[]> {
     return [
-      ...(await projectFolders(sandbox.project, [this.#home, this.#o.paths.userData])).map((src) => ({ src, dst: guestPath(src) })),
+      ...(await projectFolders(sandbox.project, [homeFolder(), this.#o.paths.userData])).map((src) => ({ src, dst: guestPath(src) })),
       { src: sandbox.root, dst: guestPath(sandbox.root) },
       { src: this.#o.paths.sandboxRuntimeDir, dst: RUNTIME_MOUNT, readonly: true },
     ];

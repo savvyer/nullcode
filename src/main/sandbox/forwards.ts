@@ -36,7 +36,7 @@ function connect(relayPort: number, port: number): Promise<net.Socket | null> {
   });
 }
 
-interface Forward { container: string; servers: net.Server[]; ready: Promise<boolean> }
+interface Forward { container: string; relayPort: number; servers: net.Server[]; ready: Promise<boolean> }
 
 /** Resolves to false when another program has the port, and to null when this machine lacks the address (no IPv6). */
 function listen(server: net.Server, port: number, host: string): Promise<boolean | null> {
@@ -57,6 +57,12 @@ export class Forwards {
     const probe = await connect(relayPort, port);
     if (!probe) return 'none';
     probe.destroy();
+    const other = this.#open.get(port);
+    if (other && other.container !== container) {
+      const alive = await connect(other.relayPort, port);
+      if (alive) alive.destroy();
+      else this.#remove(port, other);
+    }
     return result(this.#open.get(port) ?? this.#add(container, relayPort, port));
   }
 
@@ -72,8 +78,9 @@ export class Forwards {
           return;
         }
         inner.on('error', () => inner.destroy());
-        inner.on('close', () => client.destroy());
-        client.on('close', () => inner.destroy());
+        // What one side sent before it closed still reaches the other.
+        inner.on('close', () => client.destroySoon());
+        client.on('close', () => inner.destroySoon());
         client.pipe(inner);
         inner.pipe(client);
       });
@@ -83,7 +90,7 @@ export class Forwards {
       if (!listening) this.#remove(port, forward);
       return listening;
     });
-    const forward: Forward = { container, servers, ready };
+    const forward: Forward = { container, relayPort, servers, ready };
     this.#open.set(port, forward);
     return forward;
   }

@@ -29,8 +29,8 @@ net.createServer({ allowHalfOpen: true }, (client) => {
       server.pipe(client);
     });
     server.on('error', () => client.destroy());
-    server.on('close', () => client.destroy());
-    client.on('close', () => server.destroy());
+    server.on('close', () => client.destroySoon());
+    client.on('close', () => server.destroySoon());
   };
   client.on('data', onData);
 }).listen(${RELAY_PORT}, '0.0.0.0');

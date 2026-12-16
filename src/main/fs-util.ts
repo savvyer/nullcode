@@ -1,7 +1,8 @@
 /** No `electron` import, so tests can load this module. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
@@ -84,6 +85,17 @@ export function pathKey(file: string, platform: NodeJS.Platform = process.platfo
 /** Whether two paths have the same `pathKey` (lexical; case-folded on Windows). */
 export function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
   return pathKey(a, platform) === pathKey(b, platform);
+}
+
+/** The home folder as pi and git report paths in it: without links. */
+export function homeFolder(): string {
+  const home = os.homedir();
+  try {
+    return realpathSync(home);
+  } catch {
+    // It need not exist (a service user).
+    return home;
+  }
 }
 
 /**

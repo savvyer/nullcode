@@ -82,9 +82,14 @@ export class Docker {
   /**
    * Whether containers can share this machine's network. Docker Engine on Linux runs them on the
    * machine itself; Docker Desktop and the engines of macOS and Windows run them in a virtual one.
+   * Throws for rootless Docker: there the container's user is not the user of the project's files,
+   * and its "host" network is not the machine's.
    */
   async isNative(): Promise<boolean> {
-    return process.platform === 'linux' && (await this.must(['info', '--format', '{{.OperatingSystem}}'])) !== 'Docker Desktop';
+    if (process.platform !== 'linux') return false;
+    const info = await this.must(['info', '--format', '{{.OperatingSystem}}\n{{.SecurityOptions}}']);
+    if (/\brootless\b/.test(info.slice(info.indexOf('\n')))) throw new Error('Docker runs in rootless mode, which the sandbox does not support');
+    return info.split('\n')[0] !== 'Docker Desktop';
   }
 
   async status(): Promise<SandboxStatus['docker']> {

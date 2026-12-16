@@ -110,44 +110,53 @@ test('a container gets the whole repository of a project, never the home folder'
 });
 
 test('a forward takes both loopback addresses, and gives the port back once the container\'s server ends', async () => {
-  // Stands in for the relay (src/main/sandbox/image.ts) with one server behind it.
-  let alive = true;
-  const relay = net.createServer((socket) => {
-    socket.once('data', () => {
-      if (!alive) return socket.destroy();
-      socket.write(Buffer.from([1]));
-      socket.write('hello');
-    });
-    socket.on('error', () => {});
-  }).listen(0, '127.0.0.1');
-  await once(relay, 'listening');
-  const relayPort = (relay.address() as net.AddressInfo).port;
+  /** Stands in for a container's relay (src/main/sandbox/image.ts) with one server behind it. */
+  const container = async (name: string) => {
+    const state = { name, alive: true, port: 0, close: () => relay.close() };
+    const relay = net.createServer((socket) => {
+      socket.once('data', () => {
+        if (!state.alive) return socket.destroy();
+        socket.write(Buffer.from([1]));
+        socket.write(`hello from ${name}`);
+      });
+      socket.on('error', () => {});
+    }).listen(0, '127.0.0.1');
+    await once(relay, 'listening');
+    state.port = (relay.address() as net.AddressInfo).port;
+    return state;
+  };
+  const a = await container('a');
+  const b = await container('b');
   const port = await freePort();
   const forwards = new Forwards();
-  assert.deepEqual(await Promise.all([forwards.ensure('c', relayPort, port), forwards.ensure('c', relayPort, port)]), ['ok', 'ok']);
-  assert.equal(await forwards.ensure('other', relayPort, port), 'busy');
+  assert.deepEqual(await Promise.all([forwards.ensure('a', a.port, port), forwards.ensure('a', a.port, port)]), ['ok', 'ok']);
+  assert.equal(await forwards.ensure('b', b.port, port), 'busy');
   const read = async (host: string) => {
     const socket = net.connect(port, host);
     const [data] = await Promise.race([once(socket, 'data'), once(socket, 'close')]);
     socket.destroy();
     return String(data);
   };
-  assert.equal(await read('127.0.0.1'), 'hello');
+  assert.equal(await read('127.0.0.1'), 'hello from a');
   const interfaces = os.networkInterfaces();
   if (Object.values(interfaces).some((list) => list?.some((a) => a.address === '::1'))) {
-    assert.equal(await read('::1'), 'hello');
+    assert.equal(await read('::1'), 'hello from a');
     const taken = net.createServer().listen(0, '::1');
     await once(taken, 'listening');
-    assert.equal(await forwards.ensure('c', relayPort, (taken.address() as net.AddressInfo).port), 'busy');
+    assert.equal(await forwards.ensure('a', a.port, (taken.address() as net.AddressInfo).port), 'busy');
     taken.close();
   }
-  alive = false;
-  assert.notEqual(await read('127.0.0.1'), 'hello');
+  a.alive = false;
+  assert.equal(await forwards.ensure('b', b.port, port), 'ok', 'another sandbox gets the port once its owner\'s server ended');
+  assert.equal(await read('127.0.0.1'), 'hello from b');
+  b.alive = false;
+  assert.ok(!(await read('127.0.0.1')).startsWith('hello'));
   const own = net.createServer().listen(port, '127.0.0.1');
   await once(own, 'listening');
   own.close();
   forwards.close();
-  relay.close();
+  a.close();
+  b.close();
 });
 
 test('the first prompt moves a session into its project\'s sandbox; forks and restarts stay there', { skip: process.platform === 'win32' && 'pi runs on the host here, with a container\'s paths' }, async () => {

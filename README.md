@@ -61,9 +61,9 @@ Each open session runs its own pi process (about 45 MB). An idle process stops a
 
 ## Sandbox
 
-With the Sandbox checkbox under the composer, set before the first message, a session's pi and everything it runs work in a Linux container instead of on your machine. It needs [Docker](https://docs.docker.com/get-started/get-docker/) with Linux containers (Docker Desktop, OrbStack or Docker Engine) installed and running; the first session builds the image (Debian with Node, git, gh, ripgrep, fd and Python; about 600 MB), which takes a few minutes.
+With the Sandbox checkbox under the composer, set before the first message, a session's pi and everything it runs work in a Linux container instead of on your machine. It needs [Docker](https://docs.docker.com/get-started/get-docker/) with Linux containers (Docker Desktop, OrbStack or Docker Engine, not in rootless mode) installed and running; the first session builds the image (Debian with Node, git, gh, ripgrep, fd and Python; about 600 MB), which takes a few minutes.
 
-- **One container per project**, shared by its sandboxed sessions; sessions without a folder share one. What the agent installs (`sudo apt-get install`, global npm packages) stays in it. It stops with the last pi in it. A click on the Sandbox mark resets it: the container goes with everything installed, chats and files stay.
+- **One container per project**, shared by its sandboxed sessions; sessions without a folder share one. What the agent installs (`sudo apt-get install`, global npm packages) stays in it. It stops soon after the last pi in it. A click on the Sandbox mark resets it: the container goes with everything installed, chats and files stay.
 - **What it sees**: the project folder (its whole repository), read and write, and its own chats and worktrees. Not the rest of your disk, your environment variables, your ssh keys, or the chats of sessions outside the sandbox. A folder that holds your home folder cannot be sandboxed.
 - **Worktree** is checked together with it, because `node_modules` installed in Linux does not work on macOS or Windows; clear it to work in the project folder itself.
 - **GitHub**: off by default. Settings → Agent → Sandbox gives sandboxed agents the token of your `gh` login, with everything it allows; git then reaches GitHub over https. Commits carry your name from the global git config.

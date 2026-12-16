@@ -32,13 +32,24 @@ export async function copyTree(from: string, to: string): Promise<void> {
   }
 }
 
-/** Copies pi with what it loads into a `node_modules` folder, for the package and for containers. */
-export async function copyPiRuntime(piPackageDir: string, modules: string): Promise<void> {
-  // pi's dependencies, as pi itself resolves them (pnpm keeps them next to it).
+/** pi and its dependencies, as pi itself resolves them (pnpm keeps them next to it). */
+async function runtimePackages(piPackageDir: string): Promise<Array<{ pkg: string; parts: readonly string[]; manifest: string }>> {
   const piDir = await realpath(piPackageDir).catch(() => piPackageDir);
-  for (const [pkg, paths] of PI_RUNTIME) {
+  return PI_RUNTIME.map(([pkg, paths]) => {
     const manifest = findPackageFile(piDir, pkg, 'package.json');
     if (!manifest) throw new Error(`${pkg} is not installed next to pi`);
-    for (const part of paths ?? ['.']) await copyTree(path.join(path.dirname(manifest), part), path.join(modules, ...pkg.split('/'), part));
+    return { pkg, parts: paths ?? ['.'], manifest };
+  });
+}
+
+/** Changes with the version of anything `copyPiRuntime` copies. */
+export async function piRuntimeVersion(piPackageDir: string): Promise<string> {
+  return (await Promise.all((await runtimePackages(piPackageDir)).map((p) => readFile(p.manifest, 'utf8')))).join('\n');
+}
+
+/** Copies pi with what it loads into a `node_modules` folder, for the package and for containers. */
+export async function copyPiRuntime(piPackageDir: string, modules: string): Promise<void> {
+  for (const { pkg, parts, manifest } of await runtimePackages(piPackageDir)) {
+    for (const part of parts) await copyTree(path.join(path.dirname(manifest), part), path.join(modules, ...pkg.split('/'), part));
   }
 }
