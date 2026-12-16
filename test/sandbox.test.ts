@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { after, before, test } from 'node:test';
 import { llamaLister } from '../src/main/catalog/llama.ts';
 import { appResources } from '../src/main/paths.ts';
 import { Docker, findTool } from '../src/main/sandbox/docker.ts';
+import { Forwards } from '../src/main/sandbox/forwards.ts';
 import { guestPath, hostPath } from '../src/main/sandbox/guest-path.ts';
 import { containerLauncher } from '../src/main/sandbox/launcher.ts';
 import { Places, sandboxName } from '../src/main/sandbox/places.ts';
@@ -99,12 +101,53 @@ test('paths on Windows, names, mounts and addresses', () => {
 
 test('a container gets the whole repository of a project, never the home folder', async () => {
   const repo = await makeRepo(path.join(tmp, 'mono'));
-  assert.deepEqual(await projectFolders(path.join(repo, 'sub')), [repo]);
+  assert.deepEqual(await projectFolders(path.join(repo, 'sub'), []), [repo]);
   gitSync(repo, 'worktree', 'add', '-q', '-b', 'linked', path.join(tmp, 'linked'));
-  assert.deepEqual(await projectFolders(path.join(tmp, 'linked')), [path.join(tmp, 'linked'), path.join(repo, '.git')]);
-  // A home folder under git is not the repository of the projects in it.
-  assert.deepEqual(await projectFolders(path.join(repo, 'sub'), repo), [path.join(repo, 'sub')]);
-  await assert.rejects(projectFolders(repo, path.join(repo, 'sub')), /home folder/);
+  assert.deepEqual(await projectFolders(path.join(tmp, 'linked'), []), [path.join(tmp, 'linked'), path.join(repo, '.git')]);
+  // A repository around the home folder or the app's data is not mounted.
+  assert.deepEqual(await projectFolders(path.join(repo, 'sub'), [path.join(tmp, 'home'), path.join(repo, 'data')]), [path.join(repo, 'sub')]);
+  await assert.rejects(projectFolders(repo, [path.join(repo, 'data')]), /would see all of it/);
+});
+
+test('a forward takes both loopback addresses, and gives the port back once the container\'s server ends', async () => {
+  // Stands in for the relay (src/main/sandbox/image.ts) with one server behind it.
+  let alive = true;
+  const relay = net.createServer((socket) => {
+    socket.once('data', () => {
+      if (!alive) return socket.destroy();
+      socket.write(Buffer.from([1]));
+      socket.write('hello');
+    });
+    socket.on('error', () => {});
+  }).listen(0, '127.0.0.1');
+  await once(relay, 'listening');
+  const relayPort = (relay.address() as net.AddressInfo).port;
+  const port = await freePort();
+  const forwards = new Forwards();
+  assert.deepEqual(await Promise.all([forwards.ensure('c', relayPort, port), forwards.ensure('c', relayPort, port)]), ['ok', 'ok']);
+  assert.equal(await forwards.ensure('other', relayPort, port), 'busy');
+  const read = async (host: string) => {
+    const socket = net.connect(port, host);
+    const [data] = await Promise.race([once(socket, 'data'), once(socket, 'close')]);
+    socket.destroy();
+    return String(data);
+  };
+  assert.equal(await read('127.0.0.1'), 'hello');
+  const interfaces = os.networkInterfaces();
+  if (Object.values(interfaces).some((list) => list?.some((a) => a.address === '::1'))) {
+    assert.equal(await read('::1'), 'hello');
+    const taken = net.createServer().listen(0, '::1');
+    await once(taken, 'listening');
+    assert.equal(await forwards.ensure('c', relayPort, (taken.address() as net.AddressInfo).port), 'busy');
+    taken.close();
+  }
+  alive = false;
+  assert.notEqual(await read('127.0.0.1'), 'hello');
+  const own = net.createServer().listen(port, '127.0.0.1');
+  await once(own, 'listening');
+  own.close();
+  forwards.close();
+  relay.close();
 });
 
 test('the first prompt moves a session into its project\'s sandbox; forks and restarts stay there', { skip: process.platform === 'win32' && 'pi runs on the host here, with a container\'s paths' }, async () => {
@@ -223,7 +266,7 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   await run('echo tool > ~/.local/bin/mine');
   const name = containers!.container(sandbox);
   await h.service.close(sessionId);
-  await docker.must(['container', 'stop', '--time', '1', name]);
+  await docker.must(['container', 'stop', '-t', '1', name]);
   assert.match(await run('cat ~/.local/bin/mine'), /^tool/);
   await h.service.resetSandbox(sessionId);
   assert.match(await run('cat ~/.local/bin/mine 2>&1; git log --format=%s -1'), /No such file[\s\S]*from the container/);

@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { isPathInside, samePath } from './fs-util.ts';
 
-const SHARED_SKILLS = /[\\/]\.agents[\\/]skills[\\/]/;
-
 /**
  * The top of the repository `cwd` is in, else `cwd`. A home folder kept in git does not count: it
  * would make every folder in it part of one project.
@@ -25,7 +23,10 @@ function projectRoot(cwd: string): string {
  * settings name elsewhere stays.
  */
 export function projectFiles(cwd: string, agentDir: string): { context(file: string): boolean; skill(file: string): boolean } {
-  const roots = [projectRoot(cwd), agentDir];
+  const root = projectRoot(cwd);
+  const roots = [root, agentDir];
+  const shared = [os.homedir()];
+  for (let dir = root; dir !== path.dirname(dir); dir = path.dirname(dir)) shared.push(path.dirname(dir));
   const own = (file: string) => roots.some((root) => isPathInside(root, file));
-  return { context: own, skill: (file) => own(file) || !SHARED_SKILLS.test(file) };
+  return { context: own, skill: (file) => own(file) || !shared.some((dir) => isPathInside(path.join(dir, '.agents', 'skills'), file)) };
 }

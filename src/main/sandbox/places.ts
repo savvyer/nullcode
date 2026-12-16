@@ -91,13 +91,15 @@ export class Places {
 
   /** The sandbox of a project, made on first use. */
   async sandboxOf(project: string): Promise<Place> {
-    const found = [...this.#sandboxes.values()].find((p) => samePath(p.sandbox!.project, project));
+    const find = () => [...this.#sandboxes.values()].find((p) => samePath(p.sandbox!.project, project));
+    const found = find();
     if (found) return found;
     const name = sandboxName(project);
-    const place = this.#add(name, project);
-    for (const dir of [place.sessionsDir, place.agentDir, place.worktrees.dir]) await mkdir(dir, { recursive: true });
-    await writeFileAtomic(path.join(place.sandbox!.root, RECORD), JSON.stringify({ project }));
-    return place;
+    const root = path.join(this.#sandboxesDir, name);
+    // Before it can be found: a container made meanwhile would lack them.
+    for (const dir of ['sessions', 'pi', 'worktrees']) await mkdir(path.join(root, dir), { recursive: true });
+    await writeFileAtomic(path.join(root, RECORD), JSON.stringify({ project }));
+    return find() ?? this.#add(name, project);
   }
 
   #worktreesOf(cwd: string): WorktreeStore {

@@ -6,7 +6,7 @@ import { isLive, type AgentService, type ComposerAttachment, type SessionView } 
 import { CtxMeter, EffortPicker, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
-import { worktreePref } from '../ui/worktree.ts';
+import { canMove, worktreePref } from '../ui/worktree.ts';
 
 export function agentLoop(ctx: Context): void {
   const app = ctx.need('app');
@@ -37,7 +37,7 @@ export function agentLoop(ctx: Context): void {
         ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : a.kind === 'element' ? { kind: 'element', token: a.token } : { kind: 'chat', sessionId: a.sessionId })),
         ...mentions.map((path): PromptAttachment => ({ kind: 'file', path })),
       ];
-      const sandbox = wantsSandbox();
+      const sandbox = canMove(v) && wantsSandbox();
       if (sandbox) void announceFirstBuild();
       // Only the requests: the main process decides whether the session can and should move.
       const r = await call('turn.prompt', { sessionId: v.id, text, ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });

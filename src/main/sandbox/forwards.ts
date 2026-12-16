@@ -16,6 +16,7 @@ function connect(relayPort: number, port: number): Promise<net.Socket | null> {
     const give = (value: net.Socket | null) => {
       clearTimeout(timer);
       socket.off('close', onClose);
+      socket.off('end', onClose);
       socket.off('readable', onReadable);
       if (!value) socket.destroy();
       resolve(value);
@@ -28,49 +29,72 @@ function connect(relayPort: number, port: number): Promise<net.Socket | null> {
     const timer = setTimeout(() => give(null), CONNECT_TIMEOUT_MS);
     socket.on('error', () => {});
     socket.on('close', onClose);
+    // The relay hangs up; a half-open socket does not close by itself then.
+    socket.on('end', onClose);
     socket.on('readable', onReadable);
     socket.write(`${port}\n`);
   });
 }
 
+interface Forward { container: string; servers: net.Server[]; ready: Promise<boolean> }
+
+/** Resolves to false when another program has the port, and to null when this machine lacks the address (no IPv6). */
+function listen(server: net.Server, port: number, host: string): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    server.once('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'EADDRNOTAVAIL' || error.code === 'EAFNOSUPPORT' ? null : false));
+    server.listen({ port, host, ipv6Only: true }, () => resolve(true));
+  });
+}
+
 export class Forwards {
   /** By port. */
-  readonly #open = new Map<number, { container: string; server: net.Server }>();
+  readonly #open = new Map<number, Forward>();
 
   async ensure(container: string, relayPort: number, port: number): Promise<ForwardResult> {
-    if (this.#open.get(port)?.container === container) return 'ok';
+    const result = async (forward: Forward): Promise<ForwardResult> => (forward.container === container && (await forward.ready) ? 'ok' : 'busy');
+    const open = this.#open.get(port);
+    if (open?.container === container) return result(open);
     const probe = await connect(relayPort, port);
     if (!probe) return 'none';
     probe.destroy();
-    const existing = this.#open.get(port);
-    if (existing) return existing.container === container ? 'ok' : 'busy';
-    const server = net.createServer({ allowHalfOpen: true }, (client) => {
+    return result(this.#open.get(port) ?? this.#add(container, relayPort, port));
+  }
+
+  #add(container: string, relayPort: number, port: number): Forward {
+    // Both addresses: `localhost` is either, and a program on the other one would be shown instead.
+    const servers = ['127.0.0.1', '::1'].map(() => net.createServer({ allowHalfOpen: true }, (client) => {
       client.on('error', () => client.destroy());
       void connect(relayPort, port).then((inner) => {
-        if (!inner) return client.destroy();
+        if (!inner) {
+          // The server in the container ended: the port is the user's again.
+          this.#remove(port, forward);
+          client.destroy();
+          return;
+        }
         inner.on('error', () => inner.destroy());
         inner.on('close', () => client.destroy());
         client.on('close', () => inner.destroy());
         client.pipe(inner);
         inner.pipe(client);
       });
+    }));
+    const ready = Promise.all([listen(servers[0]!, port, '127.0.0.1'), listen(servers[1]!, port, '::1')]).then(([v4, v6]) => {
+      const listening = v4 === true && v6 !== false;
+      if (!listening) this.#remove(port, forward);
+      return listening;
     });
-    this.#open.set(port, { container, server });
-    const listening = await new Promise<boolean>((resolve) => {
-      server.once('error', () => resolve(false));
-      server.listen(port, '127.0.0.1', () => resolve(true));
-    });
-    if (listening) return 'ok';
-    this.#open.delete(port);
-    return 'busy';
+    const forward: Forward = { container, servers, ready };
+    this.#open.set(port, forward);
+    return forward;
+  }
+
+  #remove(port: number, forward: Forward): void {
+    for (const server of forward.servers) server.close();
+    if (this.#open.get(port) === forward) this.#open.delete(port);
   }
 
   /** Ends the forwards of a container, or all. */
   close(container?: string): void {
-    for (const [port, f] of this.#open) {
-      if (container !== undefined && f.container !== container) continue;
-      f.server.close();
-      this.#open.delete(port);
-    }
+    for (const [port, forward] of this.#open) if (container === undefined || forward.container === container) this.#remove(port, forward);
   }
 }

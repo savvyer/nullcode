@@ -16,6 +16,7 @@
  * nothing else removes or replaces it, unless the folders it must see change.
  */
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,8 +36,8 @@ import { prepareRuntime, type SandboxRuntime } from './runtime.ts';
 
 const RUNTIME_MOUNT = '/opt/nullcode';
 const IMAGE_TIMEOUT_MS = 20 * 60_000;
-/** A restart stops pi and starts it again at once: its container must not stop in between. */
-const STOP_DELAY_MS = 30_000;
+/** Longer than a prepared container may wait for its pi: for git to make a worktree, then for pi's start limit. */
+const STOP_DELAY_MS = 2 * 60_000;
 export const LABEL = { data: 'nullcode.data', config: 'nullcode.config' } as const;
 /**
  * What pi knows about models, in the agent dir. `models-store.json` is pi's own: llama.cpp's models as
@@ -82,20 +83,25 @@ export function mountArgs(mounts: readonly Mount[]): string[] {
 
 /**
  * The folders of the project a container gets. A repository is mounted whole; a linked worktree or
- * submodule keeps its git data elsewhere, which comes too. A home folder never comes along because
- * it is a repository itself.
+ * submodule keeps its git data elsewhere, which comes too.
+ * @param secret Folders a sandbox must never see whole (the home folder, userData): a repository
+ *   around one of them is not mounted, only the project folder in it.
  */
-export async function projectFolders(project: string, home: string = os.homedir()): Promise<string[]> {
-  if (isPathInside(project, home)) throw new AppFailure('sandbox-failed', `${project} holds the home folder: a sandbox would see all of it`);
+export async function projectFolders(project: string, secret: readonly string[]): Promise<string[]> {
+  const holds = (folder: string) => secret.find((s) => isPathInside(folder, s));
+  const held = holds(project);
+  if (held) throw new AppFailure('sandbox-failed', `${project} holds ${held}: a sandbox would see all of it`);
   const found = await gitOrNull(project, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
   const [root, common] = found?.split('\n').map((line) => path.resolve(line)) ?? [];
-  if (!root || !common || isPathInside(root, home)) return [project];
+  if (!root || !common || holds(root)) return [project];
   return isPathInside(root, common) ? [root] : [root, common];
 }
 
 export class SandboxService {
   readonly #o: SandboxServiceOptions;
   readonly #dataId: string;
+  /** As project folders are kept: /home may be a link. */
+  readonly #home = realpathSync(os.homedir());
   readonly #image: { name: string; file: string };
   readonly #forwards = new Forwards();
   /** Published relay ports of the containers that run, by container; null with the host's network. */
@@ -142,21 +148,22 @@ export class SandboxService {
     const sandbox = place.sandbox;
     if (!sandbox) throw new Error('the host is not a sandbox');
     const name = this.container(sandbox);
-    clearTimeout(this.#stopTimers.get(name));
-    this.#stopTimers.delete(name);
+    this.#holdRunning(name);
     try {
       const [runtime, native] = await Promise.all([(this.#runtime ??= this.#makeRuntime()), (this.#native ??= this.#o.docker.isNative())]);
       const reach = native ? (text: string) => text : hostUrls;
-      await Promise.all([this.#syncAgentDir(place, reach), this.#serial(name, () => this.#ensureRunning(name, sandbox, native))]);
+      await this.#serial(name, () => Promise.all([this.#syncAgentDir(place, reach), this.#ensureRunning(name, sandbox, native)]));
       return { container: name, reach, entry: `${RUNTIME_MOUNT}/${runtime.entry}`, piPackage: `${RUNTIME_MOUNT}/${runtime.piPackage}` };
     } catch (error) {
-      this.#stopSoon(name);
       // Another engine may answer the next time.
       this.#native = null;
       if (error instanceof AppFailure) throw error;
       const docker = await this.#o.docker.status().catch(() => 'stopped' as const);
       if (docker !== 'ready') throw new AppFailure('docker-unavailable', UNAVAILABLE[docker]);
       throw new AppFailure('sandbox-failed', errorMessage(error));
+    } finally {
+      // Its pi may never start; while one runs the timer does nothing.
+      this.#stopSoon(name);
     }
   }
 
@@ -176,7 +183,10 @@ export class SandboxService {
     }));
     const [ours, theirs] = await Promise.all([from, place.agentDir].map(async (dir) => (await readdir(dir).catch(() => [])).filter((name) => USER_FILES.test(name))));
     for (const name of theirs!) await rm(path.join(place.agentDir, name), { recursive: true, force: true });
-    for (const name of ours!) await cp(path.join(from, name), path.join(place.agentDir, name), { recursive: true, dereference: true });
+    for (const name of ours!) {
+      await cp(path.join(from, name), path.join(place.agentDir, name), { recursive: true, dereference: true })
+        .catch((error: unknown) => console.error(`nullcode: ${name} of pi's folder is not whole in the sandbox: ${errorMessage(error)}`));
+    }
   }
 
   #serial<T>(name: string, step: () => Promise<T>): Promise<T> {
@@ -193,7 +203,8 @@ export class SandboxService {
     ]);
     const config = createHash('sha256').update(JSON.stringify([mounts, native])).digest('hex').slice(0, 16);
     const [running, made] = found.code === 0 ? found.stdout.split(' ') : [];
-    const current = made === config;
+    // One in use is kept even when its folders changed: a new one would end the agents in it.
+    const current = made === config || (made !== undefined && this.#used(name));
     if (current && running === 'true' && this.#running.has(name)) return;
     if (!current) {
       if (made !== undefined) await docker.must(['container', 'rm', '-f', name]);
@@ -220,7 +231,7 @@ export class SandboxService {
 
   async #mounts(sandbox: Sandbox): Promise<Mount[]> {
     return [
-      ...(await projectFolders(sandbox.project)).map((src) => ({ src, dst: guestPath(src) })),
+      ...(await projectFolders(sandbox.project, [this.#home, this.#o.paths.userData])).map((src) => ({ src, dst: guestPath(src) })),
       { src: sandbox.root, dst: guestPath(sandbox.root) },
       { src: this.#o.paths.sandboxRuntimeDir, dst: RUNTIME_MOUNT, readonly: true },
     ];
@@ -249,14 +260,19 @@ export class SandboxService {
     return this.#o.host.processes.some((p) => p.options.container === name);
   }
 
-  #stopSoon(name: string): void {
+  #holdRunning(name: string): void {
     clearTimeout(this.#stopTimers.get(name));
+    this.#stopTimers.delete(name);
+  }
+
+  #stopSoon(name: string): void {
+    this.#holdRunning(name);
     this.#stopTimers.set(name, setTimeout(() => {
       this.#stopTimers.delete(name);
       void this.#serial(name, async () => {
         if (this.#used(name) || !this.#running.has(name)) return;
         this.#forget(name);
-        await this.#o.docker.must(['container', 'stop', '--time', '2', name]);
+        await this.#o.docker.must(['container', 'stop', '-t', '2', name]);
       }).catch((error: unknown) => console.error(`nullcode: stopping a sandbox failed: ${errorMessage(error)}`));
     }, STOP_DELAY_MS).unref());
   }
@@ -289,7 +305,7 @@ export class SandboxService {
   async sweep(): Promise<void> {
     const r = await this.#o.docker.run(['container', 'ls', '--format', '{{.Names}}', '--filter', `label=${LABEL.data}=${this.#dataId}`]).catch(() => null);
     await Promise.all((r?.code === 0 ? r.stdout.split('\n').filter(Boolean) : []).map((name) => this.#serial(name, async () => {
-      if (!this.#used(name) && !this.#running.has(name)) await this.#o.docker.run(['container', 'stop', '--time', '2', name]);
+      if (!this.#used(name) && !this.#running.has(name)) await this.#o.docker.run(['container', 'stop', '-t', '2', name]);
     })));
   }
 
@@ -299,6 +315,6 @@ export class SandboxService {
     this.#forwards.close();
     const names = [...this.#running.keys()];
     this.#running.clear();
-    if (names.length > 0) this.#o.docker.detach(['container', 'stop', '--time', '2', ...names]);
+    if (names.length > 0) this.#o.docker.detach(['container', 'stop', '-t', '2', ...names]);
   }
 }
