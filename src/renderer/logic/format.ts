@@ -64,3 +64,27 @@ export function fmtWhen(iso: string, now: number, lang: Language): string {
   const label = `${date.getDate()} ${MONTHS[lang][date.getMonth()]}`;
   return date.getFullYear() === today.getFullYear() ? label : `${label} ${date.getFullYear()}`;
 }
+
+const AGO_UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [['year', 365 * 86_400_000], ['month', 30 * 86_400_000], ['day', 86_400_000], ['hour', 3_600_000], ['minute', 60_000]];
+const AGO: Record<Language, Intl.RelativeTimeFormat> = { ru: new Intl.RelativeTimeFormat('ru'), en: new Intl.RelativeTimeFormat('en') };
+
+/** Message times: `just now`, `1 minute ago`, `2 hours ago` / `только что`, `1 минуту назад`. */
+export function fmtAgo(at: number, now: number, lang: Language): string {
+  const diff = now - at;
+  for (const [unit, ms] of AGO_UNITS) if (diff >= ms) return AGO[lang].format(-Math.floor(diff / ms), unit);
+  return lang === 'en' ? 'just now' : 'только что';
+}
+
+const DAY_MONTH: Record<Language, Intl.DateTimeFormat> = {
+  ru: new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long' }),
+  en: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }),
+};
+
+/** Full local time: `16 December 2026, 5:33pm` / `16 декабря 2026, 17:33`. */
+export function fmtFullTime(at: number, lang: Language): string {
+  const d = new Date(at);
+  const h = d.getHours();
+  const min = String(d.getMinutes()).padStart(2, '0');
+  const time = lang === 'en' ? `${h % 12 || 12}:${min}${h < 12 ? 'am' : 'pm'}` : `${h}:${min}`;
+  return `${DAY_MONTH[lang].format(d)} ${d.getFullYear()}, ${time}`;
+}

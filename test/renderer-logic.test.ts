@@ -10,7 +10,7 @@ import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
 import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
-import { fmtDuration, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
+import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
@@ -133,6 +133,11 @@ test('a transcript rebuilt from entries matches the live one and carries entry i
   assert.ok(user.kind === 'user' && /^[0-9a-f]{8}$/.test(user.entryId ?? ''));
   assert.ok(saved.items.filter((i) => i.kind === 'text').every((i) => i.kind === 'text' && i.entryId !== null));
   assert.ok(saved.items.filter((i) => i.kind === 'thinking').every((i) => i.kind === 'thinking' && i.durationMs !== null), 'durations survive the rebuild');
+  const times = (items: Item[]) => items.flatMap((i) => (i.kind === 'user' || i.kind === 'text' ? [i.at] : []));
+  assert.ok(times(live.items).every((at) => at !== null));
+  assert.deepEqual(times(saved.items), times(live.items), 'messages keep their times');
+  const bare = fromEntries([{ type: 'message', id: 'a', parentId: null, timestamp: '2026-12-16T17:33:00.000Z', message: { role: 'user', content: 'hi' } }], 'a').items[0];
+  assert.equal(bare?.kind === 'user' && bare.at, Date.UTC(2026, 11, 16, 17, 33), 'the entry time when the message has none');
   const toolIds = (items: Item[]) => items.filter((i) => i.kind === 'tool').map((i) => i.id);
   assert.deepEqual(toolIds(saved.items), toolIds(live.items), 'tool items keep their keys');
   assert.deepEqual(fromEntries(fixture.entries.entries, null).items, []);
@@ -375,6 +380,20 @@ test('formatting of tokens, sizes, durations and sidebar times', () => {
   assert.equal(fmtWhen(new Date(now - 5 * 60_000).toISOString(), now, 'en'), '5m');
   assert.equal(fmtWhen(new Date(now - 2 * 3_600_000).toISOString(), now, 'ru'), '2 ч');
   assert.equal(fmtWhen(new Date(now - 24 * 3_600_000).toISOString(), now, 'ru'), 'вчера');
+});
+
+test('message times: relative with plurals, and the full local time', () => {
+  const now = new Date(2026, 11, 16, 17, 33).getTime();
+  const min = 60_000;
+  const en: Array<[number, string]> = [[-5000, 'just now'], [59_999, 'just now'], [min, '1 minute ago'], [59 * min, '59 minutes ago'], [60 * min, '1 hour ago'], [1440 * min, '1 day ago'], [45 * 1440 * min, '1 month ago'], [800 * 1440 * min, '2 years ago']];
+  for (const [age, text] of en) assert.equal(fmtAgo(now - age, now, 'en'), text);
+  assert.equal(fmtAgo(now, now, 'ru'), 'только что');
+  assert.equal(fmtAgo(now - min, now, 'ru'), '1 минуту назад');
+  assert.equal(fmtAgo(now - 5 * min, now, 'ru'), '5 минут назад');
+  assert.equal(fmtFullTime(now, 'en'), '16 December 2026, 5:33pm');
+  assert.equal(fmtFullTime(now, 'ru'), '16 декабря 2026, 17:33');
+  assert.equal(fmtFullTime(new Date(2026, 0, 2, 0, 5).getTime(), 'en'), '2 January 2026, 12:05am');
+  assert.equal(fmtFullTime(new Date(2026, 0, 2, 12, 0).getTime(), 'en'), '2 January 2026, 12:00pm');
 });
 
 test('every error code has Russian and English text', () => {
