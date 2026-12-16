@@ -17,8 +17,9 @@ import { baseOf } from './format.ts';
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
 export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image' | 'element'; name: string; path: string; /** An element block whose picture travels as one of the message's images. */ picture?: boolean }
 
-export interface UserItem { kind: 'user'; id: string; entryId: string | null; text: string; chips: Chip[] }
-export interface TextItem { kind: 'text'; id: string; entryId: string | null; text: string; streaming: boolean }
+/** `at`: when the message was made, epoch ms. */
+export interface UserItem { kind: 'user'; id: string; entryId: string | null; at: number | null; text: string; chips: Chip[] }
+export interface TextItem { kind: 'text'; id: string; entryId: string | null; at: number | null; text: string; streaming: boolean }
 export interface ThinkingItem { kind: 'thinking'; id: string; text: string; live: boolean; durationMs: number | null; startedAt: number | null }
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'cancelled';
 export interface ToolItem {
@@ -69,7 +70,7 @@ export interface Transcript {
    * stream costs time linear in its length: fold only the latest transcript while it streams.
    */
   argStreams: Record<string, StreamingJsonParser> | null;
-  /** Timestamp of the streaming assistant message (keys thinking durations). */
+  /** Timestamp of the streaming assistant message (keys thinking durations, dates its text). */
   messageTs: number | null;
   streaming: boolean;
   /** Provider usage (total tokens) reported so far for the response that is streaming; may be partial. */
@@ -143,12 +144,12 @@ export function resultImages(value: unknown): string[] {
   return Array.isArray(content) ? content.map(pictureUrl).filter((u) => u !== null) : [];
 }
 
-function userItem(id: string, entryId: string | null, message: UserMessage): UserItem {
+function userItem(id: string, entryId: string | null, message: UserMessage, at: number | null): UserItem {
   const parsed = parseUserText(messageText(message.content));
   const images = Array.isArray(message.content) ? message.content.filter((c) => c.type === 'image').length : 0;
   const imageChips = parsed.chips.filter((c) => c.kind === 'image' || c.picture).length;
   for (let i = imageChips; i < images; i++) parsed.chips.push({ kind: 'image', name: `image ${i + 1}`, path: '' });
-  return { kind: 'user', id, entryId, text: parsed.text, chips: parsed.chips };
+  return { kind: 'user', id, entryId, at, text: parsed.text, chips: parsed.chips };
 }
 
 const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
@@ -200,12 +201,18 @@ export function contextTokens(t: Pick<Transcript, 'streaming' | 'live' | 'ctx'>,
 
 const thinkKey = (message: AssistantMessage, index: number) => (message.timestamp !== undefined ? `${message.timestamp}:${index}` : null);
 
+/** When an entry's message was made: its own time, as the live events report it, else the time pi saved it. */
+function entryTime(entry: SessionEntry, message: UserMessage | AssistantMessage): number | null {
+  const at = message.timestamp ?? Date.parse(entry.timestamp);
+  return Number.isFinite(at) ? at : null;
+}
+
 /** Items of an assistant message; `idOf(index)` names text and thinking items. */
-function assistantItems(message: AssistantMessage, idOf: (index: number) => string, entryId: string | null, thinkDur: Record<string, number>): Item[] {
+function assistantItems(message: AssistantMessage, idOf: (index: number) => string, entryId: string | null, at: number | null, thinkDur: Record<string, number>): Item[] {
   const out: Item[] = [];
   message.content.forEach((block, index) => {
     if (block.type === 'text') {
-      if (block.text) out.push({ kind: 'text', id: idOf(index), entryId, text: block.text, streaming: false });
+      if (block.text) out.push({ kind: 'text', id: idOf(index), entryId, at, text: block.text, streaming: false });
     } else if (block.type === 'thinking') {
       if (block.thinking || block.redacted) {
         const key = thinkKey(message, index);
@@ -248,8 +255,8 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   const known = builtEntries.get(entry);
   if (known && known.sawUser === sawUser && known.durations.length === durations.length && known.durations.every((d, i) => d === durations[i])) return known.items;
   let items: Item[] = [];
-  if (message?.role === 'user') items = [userItem(`e:${entry.id}`, entry.id, message)];
-  else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, thinkDur), ...endItems(message, `e:${entry.id}:end`)];
+  if (message?.role === 'user') items = [userItem(`e:${entry.id}`, entry.id, message, entryTime(entry, message))];
+  else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, entryTime(entry, message), thinkDur), ...endItems(message, `e:${entry.id}:end`)];
   else if (entry.type === 'compaction') {
     const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
     items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '', live: false }];
@@ -419,7 +426,7 @@ class Fold {
   }
 }
 
-const newText = (id: string): TextItem => ({ kind: 'text', id, entryId: null, text: '', streaming: true });
+const newText = (at: number | null) => (id: string): TextItem => ({ kind: 'text', id, entryId: null, at, text: '', streaming: true });
 const newThinking = (now: number) => (id: string): ThinkingItem => ({ kind: 'thinking', id, text: '', live: true, durationMs: null, startedAt: now });
 
 function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now: number): void {
@@ -428,15 +435,15 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
   const ev = e.assistantMessageEvent;
   switch (ev.type) {
     case 'text_start':
-      f.block(ev.contentIndex, newText);
+      f.block(ev.contentIndex, newText(f.t.messageTs ?? now));
       return;
     case 'text_delta': {
-      const id = f.block(ev.contentIndex, newText);
+      const id = f.block(ev.contentIndex, newText(f.t.messageTs ?? now));
       if (ev.delta) f.update<TextItem>(id, (i) => ({ ...i, text: i.text + ev.delta }));
       return;
     }
     case 'text_end': {
-      const id = f.block(ev.contentIndex, newText);
+      const id = f.block(ev.contentIndex, newText(f.t.messageTs ?? now));
       f.update<TextItem>(id, (i) => ({ ...i, text: ev.content ?? i.text }));
       return;
     }
@@ -495,7 +502,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const message = event.message;
       if (message.role === 'user') {
         f.set('streaming', true);
-        f.add((id) => userItem(id, null, message));
+        f.add((id) => userItem(id, null, message, message.timestamp ?? now));
       } else if (message.role === 'assistant') {
         f.set('blocks', {});
         f.set('messageTs', message.timestamp ?? null);
@@ -528,7 +535,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         const live = known !== undefined && f.indexOf(known) >= 0 ? known : null;
         if (block.type === 'text') {
           if (live) f.update<TextItem>(live, (i) => ({ ...i, text: block.text, streaming: false }));
-          else if (block.text) f.add((id) => ({ kind: 'text', id, entryId: null, text: block.text, streaming: false }));
+          else if (block.text) f.add((id) => ({ kind: 'text', id, entryId: null, at: message.timestamp ?? now, text: block.text, streaming: false }));
         } else if (block.type === 'thinking') {
           if (live) f.update<ThinkingItem>(live, (i) => ({ ...i, text: block.thinking, live: false, durationMs: i.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null) }));
           else if (block.thinking) f.add((id) => ({ kind: 'thinking', id, text: block.thinking, live: false, durationMs: null, startedAt: null }));
