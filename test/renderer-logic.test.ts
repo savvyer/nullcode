@@ -15,7 +15,7 @@ import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type 
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
-import { modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
+import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
 import { markRead, markUnread, pruneUnread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
@@ -511,4 +511,11 @@ test('providers in settings: connected first, then the rest, each by name', () =
     { name: 'anthropic', connected: false },
   ];
   assert.deepEqual(providerRowOrder(rows, 'en').map((r) => r.name), ['Hugging Face', 'Venice', 'anthropic', 'llama.cpp', 'OpenCode Go · OpenCode Zen']);
+});
+
+test('a level the model lacks is shown as the one pi uses instead', () => {
+  assert.equal(clampLevel(['low', 'high'], 'high'), 'high');
+  assert.equal(clampLevel(['low', 'high'], 'medium'), 'high', 'the next higher one first');
+  assert.equal(clampLevel(['off', 'low', 'medium'], 'max'), 'medium', 'else the next lower one');
+  assert.equal(clampLevel([], 'high'), 'off');
 });

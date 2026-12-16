@@ -1,4 +1,4 @@
-/** The checkbox before a session's first message, and its mark after it (src/shared/sandbox.ts). */
+/** The toggle before a session's first message, and its mark after it (src/shared/sandbox.ts). */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
@@ -13,18 +13,19 @@ import { I, IC } from './icons.ts';
 import { openMenu } from './menu.ts';
 import { confirmAsk } from './modals.ts';
 import { persist, toast } from './state.ts';
+import { PickToggle } from './widgets.ts';
 import { canMove, worktreePref } from './worktree.ts';
 
 const PREF_KEY = 'nc.sandbox';
 
-/** Kept across sessions and launches, as the Worktree checkbox is. */
+/** Kept across sessions and launches, as the Worktree toggle is. */
 const sandboxPref = signal<boolean>(store.get(PREF_KEY, false));
 persist(sandboxPref, PREF_KEY);
 
 /** Docker as last seen; null until the first answer. */
 const status = signal<SandboxStatus | null>(null);
 let checking = false;
-/** Docker is often started after the app: the checkbox must come alive without a click. */
+/** Docker is often started after the app: the toggle must come alive without a click. */
 const RECHECK_MS = 3000;
 
 async function check(): Promise<void> {
@@ -34,14 +35,14 @@ async function check(): Promise<void> {
   if (r.ok && JSON.stringify(r.value) !== JSON.stringify(status.value)) status.value = r.value;
 }
 
-/** Why the checkbox is off, or null when it can be used (also before the first answer: the main process checks again). */
+/** Why the toggle is off, or null when it can be used (also before the first answer: the main process checks again). */
 function unavailable(): string | null {
   const docker = status.value?.docker ?? 'ready';
   if (docker === 'ready') return null;
   return docker === 'windows' ? L('Docker должен работать с Linux-контейнерами', 'Docker must run Linux containers') : L('Docker должен быть запущен', 'Docker must be running');
 }
 
-/** What the next first prompt asks for: the checkbox as it is shown. */
+/** What the next first prompt asks for: the toggle as it is shown. */
 export const wantsSandbox = (): boolean => sandboxPref.value && unavailable() === null;
 
 function setSandbox(on: boolean): void {
@@ -72,12 +73,12 @@ export function SandboxToggle({ s }: ComposerSlotProps): VNode | null {
   const summary = s.id ? svc('sessions').summary(s.id) : undefined;
   if (summary?.sandbox) {
     const show = (e: MouseEvent) => openMenu(e, L('Песочница', 'Sandbox'), [{ label: T('Сбросить песочницу', 'Reset the sandbox'), icon: IC.trash, run: () => askReset(summary.id) }]);
-    return html`<button class="pick wt" title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} aria-haspopup="menu" onClick=${show}><${I} d=${IC.shield} /><span>${L('Sandbox', 'Sandbox')}</span></button>`;
+    return html`<button class="pick wt" data-shrink="label" aria-label=${L('Sandbox', 'Sandbox')} title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} aria-haspopup="menu" onClick=${show}><${I} d=${IC.shield} /><span>${L('Sandbox', 'Sandbox')}</span></button>`;
   }
-  return canMove(s) ? html`<${Checkbox} />` : null;
+  return canMove(s) ? html`<${NewSessionToggle} />` : null;
 }
 
-function Checkbox(): VNode {
+function NewSessionToggle(): VNode {
   const reason = unavailable();
   useEffect(() => {
     void check();
@@ -90,7 +91,5 @@ function Checkbox(): VNode {
     };
   }, []);
   const title = reason ?? L('Агент работает в Linux-контейнере Docker, одном на проект: видит только папку проекта и ставит пакеты туда, а не на ваш компьютер.', 'The agent works in a Linux container of Docker, one per project: it sees only the project folder and installs packages there, not on your computer.');
-  return html`<label class=${'pick wt' + (reason ? ' static off' : '')} title=${title}>
-    <input type="checkbox" checked=${sandboxPref.value && !reason} disabled=${reason !== null} onChange=${(e: Event) => setSandbox((e.target as HTMLInputElement).checked)} />
-    <span>${L('Sandbox', 'Sandbox')}</span></label>`;
+  return html`<${PickToggle} label=${L('Sandbox', 'Sandbox')} icon=${IC.shield} title=${title} on=${wantsSandbox()} locked=${reason !== null} onChange=${setSandbox} />`;
 }

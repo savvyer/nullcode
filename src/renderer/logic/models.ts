@@ -1,4 +1,5 @@
 import { LLAMA_CPP, LLAMA_CPP_NAME, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
+import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 
 export interface ProviderLabel { id: string; name: string }
 
@@ -46,4 +47,10 @@ export function modelGroups(models: readonly ModelInfo[], filter: PickerFilter, 
 /** Settings → Providers: connected providers first, then the rest; each part by name. */
 export function providerRowOrder<T extends { name: string; connected: boolean }>(rows: readonly T[], locale: string): T[] {
   return [...rows].sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name, locale, { sensitivity: 'base' }));
+}
+
+/** The level pi uses when the model lacks the wanted one (pi-ai `clampThinkingLevel`): the next higher, else the next lower. */
+export function clampLevel(levels: readonly ThinkingLevel[], wanted: ThinkingLevel): ThinkingLevel {
+  const at = THINKING_LEVELS.indexOf(wanted);
+  return [...THINKING_LEVELS.slice(at), ...THINKING_LEVELS.slice(0, at).reverse()].find((l) => levels.includes(l)) ?? 'off';
 }

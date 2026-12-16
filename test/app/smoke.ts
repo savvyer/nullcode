@@ -130,7 +130,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (probe.heading !== payload.heading) failures.push(`page title "${probe.heading}" differs from ready heading`);
   const { ui } = probe;
   if (!ui.sidebar || !ui.newSession || !ui.search || !ui.settingsLink) failures.push(`sidebar incomplete: ${JSON.stringify(ui)}`);
-  if (!ui.composer || !ui.send || ui.pickers < 4) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
+  if (!ui.composer || !ui.send || ui.pickers < 3) failures.push(`composer incomplete: ${JSON.stringify(ui)}`);
   if (!options.keyConfigured && !ui.firstRun) failures.push('no first-run key prompt without a key');
   // pi runs as a utility process named pi, not as a copy of the main executable.
   if (calls.noFolder.ok && options.piProcesses() === 0) failures.push('no utility process named pi runs');

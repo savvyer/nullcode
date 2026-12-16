@@ -10,21 +10,7 @@ import { errorText } from '../logic/errors.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import { I, IC } from './icons.ts';
 import { searchOpen, settingsOpen, toast, toasts } from './state.ts';
-
-/** Esc closes a dialog before any other Esc handler (capture phase). */
-function useEscape(open: boolean, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [open]);
-}
+import { useEscape } from './widgets.ts';
 
 export function SettingsModal(): VNode | null {
   const box = useRef<HTMLDivElement>(null);
