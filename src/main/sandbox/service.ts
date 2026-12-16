@@ -20,6 +20,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ADDED_PROVIDERS_FILE } from '../../shared/api.ts';
 import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import { HOST_ALIAS, hostUrls, loopbackPort, type SandboxStatus } from '../../shared/sandbox.ts';
 import { isPathInside, pathKey, writeFileAtomic } from '../fs-util.ts';
@@ -37,8 +38,11 @@ const IMAGE_TIMEOUT_MS = 20 * 60_000;
 /** A restart stops pi and starts it again at once: its container must not stop in between. */
 const STOP_DELAY_MS = 30_000;
 export const LABEL = { data: 'nullcode.data', config: 'nullcode.config' } as const;
-/** pi's files in the agent dir that may name servers on this machine. */
-const ADDRESS_FILES = ['models.json', 'nullcode-providers.json'];
+/**
+ * What pi knows about models, in the agent dir. `models-store.json` is pi's own: llama.cpp's models as
+ * the app had pi fetch them (src/main/catalog/llama.ts); without it pi knows none at its start.
+ */
+const MODEL_FILES = ['models.json', ADDED_PROVIDERS_FILE, 'models-store.json'];
 
 export interface SandboxServiceOptions {
   docker: Docker;
@@ -159,7 +163,7 @@ export class SandboxService {
   }
 
   async #copyModels(place: Place, reach: SandboxLaunch['reach']): Promise<void> {
-    for (const name of ADDRESS_FILES) {
+    for (const name of MODEL_FILES) {
       const text = await readFile(path.join(this.#o.agentDir, name), 'utf8').catch(() => null);
       await writeFileAtomic(path.join(place.agentDir, name), text === null ? '{}' : reach(text));
     }

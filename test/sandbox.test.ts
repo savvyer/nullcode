@@ -10,11 +10,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { llamaLister } from '../src/main/catalog/llama.ts';
+import { appResources } from '../src/main/paths.ts';
 import { Docker, findTool } from '../src/main/sandbox/docker.ts';
 import { guestPath, hostPath } from '../src/main/sandbox/guest-path.ts';
 import { containerLauncher } from '../src/main/sandbox/launcher.ts';
 import { Places, sandboxName } from '../src/main/sandbox/places.ts';
 import { mountArgs, projectFolders, SandboxService } from '../src/main/sandbox/service.ts';
+import { ADDED_PROVIDERS_FILE, LLAMA_CPP } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { hostUrls, loopbackPort } from '../src/shared/sandbox.ts';
@@ -224,6 +227,18 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   assert.match(await run('cat ~/.local/bin/mine'), /^tool/);
   await h.service.resetSandbox(sessionId);
   assert.match(await run('cat ~/.local/bin/mine 2>&1; git log --format=%s -1'), /No such file[\s\S]*from the container/);
+
+  // llama.cpp on the host's loopback: pi knows its models only from the list the app had it fetch.
+  const router = server.url.replace(/\/v1$/, '');
+  const { piEntry, piPackage } = appResources({ outDir: path.join(tmp, 'b', 'out'), resourcesDir: tmp });
+  const list = llamaLister({ launch: nodeLauncher(process.execPath), piEntry, piPackage, env: { base: { PATH: process.env['PATH'] ?? '', HOME: tmp }, agentDir: h.paths.agentDir, sessionsDir: h.paths.sessionsDir, worktreesDir: h.paths.worktreesDir, platform: process.platform } });
+  assert.equal((await list(router, null)).length, 1);
+  await writeFile(path.join(h.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [LLAMA_CPP]: { baseUrl: router } }));
+  const local = await h.service.create(repo, { model: `${LLAMA_CPP}/qwen`, effort: 'low' });
+  const asked = server.requests.length;
+  await turn(h, local.sessionId, 'hi', { sandbox: true });
+  assert.equal(server.requests[asked]?.model, 'qwen');
+  assert.equal(h.service.sandboxOf(local.sessionId), sandbox);
 
   // Without a folder: the same container for all such sessions.
   const loose = await h.service.createNoFolder();
