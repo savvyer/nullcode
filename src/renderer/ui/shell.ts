@@ -2,7 +2,7 @@ import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import { Component, type ComponentType, type VNode } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { reg, sorted, svc } from '../ctx.ts';
+import { CTX, reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
@@ -72,7 +72,10 @@ function Empty({ s }: ViewProps): VNode {
 }
 
 function Transcript({ s }: ViewProps): VNode {
-  const ref = useStickToBottom(90, true, s);
+  const [sent, setSent] = useState(0);
+  // Whoever sends a message wants to see it and the answer, even from further up.
+  useEffect(() => CTX.on('prompt/sent', ({ view }) => { if (view === s) setSent((n) => n + 1); }), [s]);
+  const ref = useStickToBottom(true, s, sent);
   const t = s.t.value;
   const busy = s.busy.value;
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
