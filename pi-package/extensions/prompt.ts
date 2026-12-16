@@ -16,10 +16,15 @@
  * The section exists because `tool_search` alone would leave the model searching for tools it was
  * never told about. MCP servers are named by pi's own `mcp_servers` section.
  */
+import { existsSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { ExtensionAPI, ExtensionContext, NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent';
 import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../../src/shared/prompt.ts';
 import { CODEMODE_TOOL, groupsToLoad, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, TOOL_SEARCH, type ToolGroup } from '../../src/shared/more-tools.ts';
 import { isRecord } from '../../src/shared/guards.ts';
+import { isPathInside, samePath } from '../../src/main/fs-util.ts';
+import { requireEnv } from './env.ts';
 
 /** The groups the session's `more_tools` section names, as its transcript has it. */
 function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
@@ -30,6 +35,33 @@ function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
     if (recorded !== undefined) section = recorded;
   }
   return TOOL_GROUPS.filter((group) => section?.includes(`\n- ${group.name}: `));
+}
+
+/**
+ * The top of the repository `cwd` is in, else `cwd`. A home folder kept in git does not count: it
+ * would make every folder in it part of one project.
+ */
+function projectRoot(cwd: string): string {
+  const home = realpathSync(os.homedir());
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    if (dir !== cwd && samePath(dir, home)) return cwd;
+    if (existsSync(path.join(dir, '.git'))) return dir;
+    if (dir === path.dirname(dir)) return cwd;
+  }
+}
+
+const SHARED_SKILLS = /[\\/]\.agents[\\/]skills[\\/]/;
+
+/**
+ * Leaves out the context files and skills of folders above the project. pi reads AGENTS.md in all of
+ * them, the home folder included, and, outside a repository, their `.agents/skills`; it has no
+ * setting for either. A skill the project's own settings name elsewhere stays.
+ */
+function keepProjectFiles(options: NormalizedBuildSystemPromptOptions, cwd: string): void {
+  const roots = [projectRoot(cwd), requireEnv('PI_CODING_AGENT_DIR')];
+  const own = (file: string) => roots.some((root) => isPathInside(root, file));
+  options.contextFiles = options.contextFiles.filter((file) => own(file.path));
+  options.skills = options.skills.filter((skill) => own(skill.filePath) || !SHARED_SKILLS.test(skill.filePath));
 }
 
 /** @param subagent The session is a subagent's: its replies go to the agent that started it. */
@@ -86,6 +118,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
   // what the other extensions' handlers added.
   pi.on('before_agent_start', (event, ctx) => {
     const options = event.systemPromptOptions;
+    keepProjectFiles(options, ctx.cwd);
     // A subagent given only the web tools has neither, and nothing to keep out.
     if (options.selectedTools.includes('bash') || options.selectedTools.includes('read')) options.promptGuidelines.push(OUTPUT_RULE);
     offerMoreTools(options, ctx);

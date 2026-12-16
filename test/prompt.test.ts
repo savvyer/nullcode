@@ -147,6 +147,43 @@ test('a worktree session is still told where it works', async () => {
   assert.match(first!.system, ENV);
 });
 
+test('skills and context files come from the project and the app\'s own folder, never from the home folder or a folder above the project', async () => {
+  const skill = async (dir: string, name: string) => {
+    await mkdir(path.join(dir, name), { recursive: true });
+    await writeFile(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: A test skill\n---\nDo things.\n`);
+  };
+  // The harness makes `tmp` the home folder.
+  const above = path.join(tmp, 'above');
+  const repo = await makeRepo(path.join(above, 'mono'));
+  const pkg = path.join(repo, 'pkg');
+  const plain = path.join(above, 'plain');
+  await Promise.all([mkdir(path.join(pkg, '.pi'), { recursive: true }), mkdir(path.join(plain, '.pi'), { recursive: true })]);
+  const files = [[tmp, 'IN-HOME'], [above, 'IN-ABOVE'], [repo, 'IN-REPO'], [pkg, 'IN-PKG'], [plain, 'IN-PLAIN'], [harness.paths.agentDir, 'IN-APP']] as const;
+  for (const [dir, text] of files) await writeFile(path.join(dir, 'AGENTS.md'), text);
+  await skill(path.join(tmp, '.agents', 'skills'), 'home-skill');
+  await skill(path.join(above, '.agents', 'skills'), 'above-skill');
+  await skill(path.join(repo, '.agents', 'skills'), 'repo-skill');
+  await skill(path.join(pkg, '.pi', 'skills'), 'pkg-skill');
+  await skill(path.join(harness.paths.agentDir, 'skills'), 'app-skill');
+  const marks = (req: Req) => ['IN-APP', 'IN-HOME', 'IN-ABOVE', 'IN-REPO', 'IN-PKG', 'IN-PLAIN', 'home-skill', 'above-skill', 'repo-skill', 'pkg-skill', 'app-skill'].filter((mark) => req.system.includes(mark));
+
+  const inRepo = await realpath(pkg);
+  await harness.settings.setTrust(inRepo, true);
+  const { sessionId } = await harness.service.create(inRepo);
+  const all = await turn(sessionId, 'SPAWN');
+  const expected = ['IN-APP', 'IN-REPO', 'IN-PKG', 'repo-skill', 'pkg-skill', 'app-skill'];
+  assert.deepEqual(marks(all[0]!), expected);
+  assert.deepEqual(marks(all.find((r) => r.first.startsWith('CHILD'))!), expected, 'a subagent');
+
+  await harness.settings.setTrust(await realpath(plain), true);
+  const [outside] = await turn((await harness.service.create(await realpath(plain))).sessionId, 'hi');
+  assert.deepEqual(marks(outside!), ['IN-APP', 'IN-PLAIN', 'app-skill'], 'a project outside a repository');
+  // A home folder kept in git is not the repository of the projects in it.
+  await makeRepo(tmp);
+  const [dotfiles] = await turn((await harness.service.create(await realpath(plain))).sessionId, 'hi');
+  assert.deepEqual(marks(dotfiles!), ['IN-APP', 'IN-PLAIN', 'app-skill'], 'a home folder under git');
+});
+
 test('a subagent gets the preamble without the reply ceiling and the same rules, then what it is told as a subagent and its own systemPrompt', async () => {
   const { sessionId } = await harness.service.create(project);
   const all = await turn(sessionId, 'SPAWN');

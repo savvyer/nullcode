@@ -109,10 +109,11 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     gitBash: () => ({ status: 'not-needed' }),
     paths,
     resources: { piEntry, piPackage, binDir: options.binDir ?? null },
-    // HOME is temporary: pi reads ~/.agents/skills.
+    // The home folder is temporary (USERPROFILE on Windows): pi looks for skills in it.
     baseEnv: {
       PATH: process.env['PATH'] ?? '',
       HOME: options.root,
+      USERPROFILE: options.root,
       ...GIT_ENV,
       ...(options.netLog ? { NODE_OPTIONS: `--import=${pathToFileURL(path.join(import.meta.dirname, 'net-log.ts')).href}`, NETLOG_FILE: options.netLog } : {}),
     },
