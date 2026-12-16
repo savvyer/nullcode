@@ -174,4 +174,5 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
   webTools: bool,
   browserTools: bool,
+  sandboxGithub: bool,
 };

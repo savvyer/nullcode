@@ -15,6 +15,7 @@ import { errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import type { SessionSummary } from '../shared/api.ts';
 import { WORKTREE_BRANCH_PREFIX, worktreeName, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
+import { hostPath } from './sandbox/guest-path.ts';
 import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
 
 /** A worktree name nullcode makes (`worktreeName`). */
@@ -33,8 +34,10 @@ export interface WorktreeRef extends SessionWorktree {
 interface WorktreeRecord { repo: string; branch: string; owner: string | null }
 
 function parseRecord(value: unknown): WorktreeRecord | null {
-  if (!isRecord(value) || typeof value['repo'] !== 'string' || !path.isAbsolute(value['repo']) || typeof value['branch'] !== 'string') return null;
-  return { repo: value['repo'], branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
+  if (!isRecord(value) || typeof value['repo'] !== 'string' || typeof value['branch'] !== 'string') return null;
+  const repo = hostPath(value['repo']);
+  if (!path.isAbsolute(repo)) return null;
+  return { repo, branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
 }
 
 export function newWorktreeName(label: string): string {
@@ -50,12 +53,17 @@ export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: Readonly
 
 export class WorktreeStore {
   readonly #dir: string;
+  readonly #sandboxed: boolean;
   /** Records by name; null for a name without a readable record. Read once, then kept by `add` and `remove`. */
   readonly #records = new Map<string, WorktreeRecord | null>();
 
-  /** @param dir `<userData>/worktrees` (realpath form, as pi reports cwds). */
-  constructor(dir: string) {
+  /**
+   * @param dir `<userData>/worktrees` (realpath form, as pi reports cwds), or a sandbox's.
+   * @param options `sandboxed`: a container uses the worktrees too, and its subagents make some.
+   */
+  constructor(dir: string, options: { sandboxed?: boolean } = {}) {
     this.#dir = dir;
+    this.#sandboxed = options.sandboxed === true;
   }
 
   get dir(): string {
@@ -104,7 +112,9 @@ export class WorktreeStore {
     await writeFileAtomic(this.#record(name), JSON.stringify(record));
     this.#records.set(name, record);
     try {
-      await git(repo, ['worktree', 'add', '-b', branch, root, base ?? 'HEAD']);
+      // The container knows a Windows checkout by another path, so git's links between the two must be relative (git 2.48).
+      const links = this.#sandboxed && process.platform === 'win32' ? ['--relative-paths'] : [];
+      await git(repo, ['worktree', 'add', ...links, '-b', branch, root, base ?? 'HEAD']);
     } catch (error) {
       await rm(this.#record(name), { force: true });
       this.#records.delete(name);

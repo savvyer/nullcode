@@ -16,6 +16,10 @@ export interface DataPaths {
   legacyNoFolderDir: string;
   /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
   worktreesDir: string;
+  /** One folder per sandboxed project, laid out like userData (src/main/sandbox/places.ts). */
+  sandboxesDir: string;
+  /** pi and nullcode's extensions as files, for the containers (src/main/sandbox/runtime.ts). */
+  sandboxRuntimeDir: string;
   appSettingsFile: string;
   secretsFile: string;
   catalogCacheFile: string;
@@ -35,6 +39,8 @@ export function dataPaths(userData: string): DataPaths {
     noFolderDir: path.join(userData, 'nofolder'),
     legacyNoFolderDir: path.join(userData, 'justchats'),
     worktreesDir: path.join(userData, 'worktrees'),
+    sandboxesDir: path.join(userData, 'sandboxes'),
+    sandboxRuntimeDir: path.join(userData, 'sandbox-runtime'),
     appSettingsFile: path.join(userData, 'settings.json'),
     secretsFile: path.join(userData, 'secrets.json'),
     catalogCacheFile: path.join(userData, 'catalog.json'),

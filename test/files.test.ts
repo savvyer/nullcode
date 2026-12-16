@@ -153,9 +153,10 @@ test('handlers validate before touching services and only accept known projects'
   const noFolderCwd = path.join(tmp, 'nofolder', 'y');
   const handlers = createHandlers({
     // Lookups only: the session list says which worktree folders are known.
-    sessions: { list: () => [{ kind: 'project', cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }, { kind: 'nofolder', cwd: noFolderCwd, worktree: null }] } as never,
+    sessions: { list: () => [{ kind: 'project', cwd: worktreeCwd, worktree: { root: worktreeCwd, branch: 'nullcode/x' } }, { kind: 'nofolder', cwd: noFolderCwd, worktree: null }], sessionsDirOf: () => path.join(project, 'no-sessions') } as never,
     index: { list: () => [{ kind: 'project', cwd: project, project, worktree: null }] } as never,
-    worktrees: { projectOf: (p: string) => p } as never,
+    places: { projectOf: (p: string) => p } as never,
+    sandbox: stub as never,
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
     mcp: stub as never,
@@ -163,7 +164,6 @@ test('handlers validate before touching services and only accept known projects'
     files: stub as never,
     checkpoints: stub as never,
     subagents: stub as never,
-    sessionsDir: path.join(project, 'no-sessions'),
     systemInfo: () => { throw new Error('unused'); },
     checkForUpdate: () => { throw new Error('unused'); },
     pickFolder: async () => null,

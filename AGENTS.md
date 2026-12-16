@@ -5,7 +5,7 @@
 ## Rules
 
 - **Toolchain.** Use the installed Node (`.nvmrc`) and pnpm (`packageManager`); never install another Node or package manager. The Node version is the one inside Electron: an Electron update changes `.nvmrc`, `engines.node` and `node-version` in `build.yml` to it (`scripts/node-version.mjs` checks them).
-- **Dependencies.** Exact versions only, no git or URL sources. Never loosen `minimumReleaseAge` or add exclusions without asking. Add a dependency only when it deletes real code. Update pi and Electron by hand (pi-ai, which the renderer bundles, at pi's version), on every pi update re-check src/main/pi/AGENTS.md, and on every Electron update re-check the Linux package dependencies (`LINUX_LIBS` in scripts/installers.mjs).
+- **Dependencies.** Exact versions only, no git or URL sources. Never loosen `minimumReleaseAge` or add exclusions without asking. Add a dependency only when it deletes real code. Update pi and Electron by hand (pi-ai, which the renderer bundles, at pi's version), on every pi update re-check src/main/pi/AGENTS.md, and on every Electron update re-check the Linux package dependencies (`LINUX_LIBS` in scripts/installers.mjs) and that Docker Hub has `node:<Electron's Node>-bookworm-slim` (src/main/sandbox/image.ts).
 - **pi isolation.** Every pi run, including tests and one-off `--help`, gets `PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`; tests also get a temp `HOME`. Never touch `~/.pi`.
 - **Keys.** No API key is available to agents; never ask for one. Keys reach pi only as environment variables, never through a file or argv.
 - **Security.** Do not weaken the window's security settings or CSP; new capabilities go through the bridge, which validates every argument.
@@ -15,7 +15,7 @@
   - External programs in tests read no machine config: test/helpers/git.ts does it for git; isolate a new one the same way.
 - **Code.** Erasable TypeScript only, so Node runs tests without a compiler. Tests use `node:test` only. A comment answers "why": a reason or constraint the code cannot show, written at the place it applies to. Never restate what names, types or the code already say; delete such comments on sight.
 - **Docs.** AGENTS.md files hold only rules and facts that cannot be read from the code and apply to more than one place; no overviews. Update them and README together with the code they describe.
-- **Gate.** `pnpm gate` must pass before a push (CI runs it too); for packaging changes also `node scripts/package.mjs --test` and that package's smoke (a release build has no smoke mode). Report only checks you actually ran.
+- **Gate.** `pnpm gate` must pass before a push (CI runs it too); for sandbox changes also, with Docker running, `node scripts/e2e.ts --scenario sandbox` (test/sandbox.test.ts skips its container test without Docker); for packaging changes also `node scripts/package.mjs --test` and that package's smoke (a release build has no smoke mode). Report only checks you actually ran.
 
 ## Git
 

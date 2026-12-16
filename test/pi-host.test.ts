@@ -446,7 +446,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   const start = async (requested: boolean, text: string) => {
     const id = (await service.create(repo, model)).sessionId;
     const settled = waitForEvent(id, 'agent_settled');
-    await service.prompt(id, text, [], requested);
+    await service.prompt(id, text, [], { worktree: requested });
     await settled;
     await index.refresh();
     return id;
@@ -470,7 +470,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   // A later prompt stays in the worktree; the session restarts there from its file.
   await service.close(asked);
   const again = waitForEvent(asked, 'agent_settled');
-  await service.prompt(asked, 'and now?', [], true);
+  await service.prompt(asked, 'and now?', [], { worktree: true });
   await again;
   assert.equal(service.processOf(asked)?.state?.sessionFile, saved.file);
 
@@ -478,7 +478,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   const both = (await service.create(repo, model)).sessionId;
   const bothSettled = waitForEvent(both, 'agent_settled');
   // The second may meet pi before it reports streaming (busy): only the worktree count matters here.
-  await Promise.allSettled([service.prompt(both, 'twice one', [], true), service.prompt(both, 'twice two', [], true)]);
+  await Promise.allSettled([service.prompt(both, 'twice one', [], { worktree: true }), service.prompt(both, 'twice two', [], { worktree: true })]);
   await bothSettled;
   assert.equal((await readdir(harness.paths.worktreesDir)).filter((n) => n.startsWith('twice-')).length, 2, 'one worktree folder and its record');
 
@@ -493,7 +493,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   const id = await (async () => {
     const sid = (await service.create(plain, model)).sessionId;
     const settled = waitForEvent(sid, 'agent_settled');
-    await service.prompt(sid, 'x', [], true);
+    await service.prompt(sid, 'x', [], { worktree: true });
     await settled;
     await index.refresh();
     return sid;

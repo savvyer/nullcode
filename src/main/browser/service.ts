@@ -20,6 +20,7 @@ import { wrapUntrusted } from '../../shared/web.ts';
 import { sessionDataDir } from '../session-paths.ts';
 import { writeFileAtomic } from '../fs-util.ts';
 import { HARDENED_PREFERENCES, lockDownSession } from '../web-security.ts';
+import type { ForwardResult } from '../sandbox/forwards.ts';
 import { PageDriver, type Images, type PickedInfo } from './page.ts';
 import { drawFrame } from './picture.ts';
 import { describeEmulation, runTool, type ToolHost, type ToolTab } from './tools.ts';
@@ -88,9 +89,20 @@ export interface BrowserEvents {
   picked: { sessionId: string; element: PickedElement };
 }
 
+export interface BrowserServiceOptions {
+  window: () => BrowserWindow | null;
+  /** The sessions folder a session's files are in. */
+  sessionsDirOf: (sessionId: string) => string;
+  /** Makes a loopback URL reach a sandboxed session's container (src/main/sandbox/forwards.ts); null when there is nothing to do. */
+  forward: (sessionId: string, url: string) => Promise<ForwardResult | null>;
+}
+
+/** Patterns have no port: these match every port. */
+const LOOPBACK_URLS = ['http', 'https', 'ws', 'wss'].flatMap((scheme) => ['localhost', '*.localhost', '127.0.0.1', '[::1]'].map((host) => `${scheme}://${host}/*`));
+
 export class BrowserService extends Emitter<BrowserEvents> {
   readonly #window: () => BrowserWindow | null;
-  readonly #sessionsDir: string;
+  readonly #options: BrowserServiceOptions;
   #ses: Session | null = null;
   #sessions = new Map<string, SessionTabs>();
   /** The session whose active tab is shown, and the panel's page area. */
@@ -101,10 +113,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
   #tabSeq = 0;
   #pendingEmit = new Map<string, boolean>();
 
-  constructor(options: { window: () => BrowserWindow | null; sessionsDir: string }) {
+  constructor(options: BrowserServiceOptions) {
     super();
     this.#window = options.window;
-    this.#sessionsDir = options.sessionsDir;
+    this.#options = options;
   }
 
   /** The browser's Electron session, locked down on first use. */
@@ -112,8 +124,17 @@ export class BrowserService extends Emitter<BrowserEvents> {
     if (this.#ses) return this.#ses;
     const ses = electronSession.fromPartition(BROWSER_PARTITION);
     lockDownSession(ses);
-    // A token is accepted only from its own tab: another tab that learned it cannot ask there.
-    ses.webRequest.onBeforeRequest({ urls: [`${DIALOG_SCHEME}://*/*`] }, (details, callback) => {
+    // Electron keeps one listener per event.
+    ses.webRequest.onBeforeRequest({ urls: [`${DIALOG_SCHEME}://*/*`, ...LOOPBACK_URLS] }, (details, callback) => {
+      if (!details.url.startsWith(`${DIALOG_SCHEME}:`)) {
+        // Every request, not only pages: a page's API often has a port of its own.
+        const owner = [...this.#sessions.values()].find((s) => s.tabs.some((t) => !t.wc.isDestroyed() && t.wc.id === details.webContentsId));
+        void (owner ? this.#options.forward(owner.id, details.url) : Promise.resolve(null))
+          .catch(() => null)
+          .then((result) => callback({ cancel: result === 'busy' }));
+        return;
+      }
+      // A token is accepted only from its own tab: another tab that learned it cannot ask there.
       const tab = this.#dialogTab(details.url);
       callback({ cancel: !tab || tab.wc.isDestroyed() || tab.wc.id !== details.webContentsId });
     });
@@ -387,6 +408,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
     s.busy++;
     this.#emit(sessionId);
     try {
+      const url = request.action === 'navigate' || request.action === 'tabs' ? request.args['url'] : undefined;
+      if (typeof url === 'string' && (await this.#options.forward(sessionId, url)) === 'busy') {
+        return { ok: false, message: `${url}: another program on the user's computer (or another sandbox) uses this port, so the browser cannot show yours. Start the server on another port.` };
+      }
       return await runTool(this.#host(sessionId), request.action, request.args, request.images);
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
@@ -429,7 +454,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
         await this.#setEmulation(sessionId, tab as Tab, e);
       },
       writeImage: async (data, mimeType) => {
-        const file = path.join(sessionDataDir(this.#sessionsDir, sessionId), 'browser', `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
+        const file = path.join(sessionDataDir(this.#options.sessionsDirOf(sessionId), sessionId), 'browser', `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
         await writeFileAtomic(file, data);
         return file;
       },

@@ -5,8 +5,8 @@
  * tools next to it, and Electron's fuses set (`FUSES`).
  *
  * The app holds the build output and only the files of pi's packages that pi's bundle loads at
- * runtime (`PI_RUNTIME`). Nothing is unpacked: pi runs from the archive in a utility process, its
- * extensions and workers load from it, and no executable lives inside it.
+ * runtime (`PI_RUNTIME`, src/main/pi/runtime.ts). Nothing is unpacked: pi runs from the archive in
+ * a utility process, its extensions and workers load from it, and no executable lives inside it.
  *
  * `--test` packages a test build (scripts/build.mjs `test`) into dist/test/ instead: the same
  * package, fuses and signature, whose main process adds the smoke and e2e modes. CI checks that one
@@ -29,6 +29,7 @@ import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 import { writeAsar } from './asar.mjs';
+import { PI_RUNTIME, PI_RUNTIME_SKIPPED } from '../src/main/pi/runtime.ts';
 import { fuseBinary, setFuses } from './fuses.mjs';
 import { findPackageFile } from '../src/main/paths.ts';
 
@@ -39,21 +40,6 @@ const DIST = path.join(ROOT, 'dist');
 const STAGE = path.join(DIST, 'stage');
 const CACHE = path.join(DIST, 'cache');
 const DOWNLOAD_TIMEOUT_MS = 600_000;
-
-/**
- * What the app loads from pi's packages, checked on pi 1.10.0: its self-contained bundle, the model
- * data the catalog reads (src/main/backend.ts), and the modules the bundle loads from outside
- * itself: jiti (extensions), quickjs-wasi's wasm (codemode), photon (image resizing). The bundle's
- * other outside imports are optional (Bedrock, WebSocket speedups). `null` copies the whole package.
- * @type {Array<[pkg: string, paths: string[] | null]>}
- */
-const PI_RUNTIME = [
-  ['@earendil-works/pi-coding-agent', ['package.json', 'dist/bundle']],
-  ['@earendil-works/pi-ai', ['package.json', 'dist/providers/data']],
-  ['jiti', null],
-  ['quickjs-wasi', null],
-  ['@silvia-odwyer/photon-node', null],
-];
 
 /**
  * Electron's fuses (scripts/fuses.mjs). pi runs as a utility process, which needs no RunAsNode.
@@ -154,9 +140,9 @@ async function prune(dir) {
     for (const entry of await readdir(at, { withFileTypes: true })) {
       const full = path.join(at, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === '.bin') await rm(full, { recursive: true, force: true });
+        if (/** @type {readonly string[]} */ (PI_RUNTIME_SKIPPED.dirs).includes(entry.name)) await rm(full, { recursive: true, force: true });
         else await walk(full);
-      } else if (/\.(map|d\.ts|d\.mts|d\.cts)$/.test(entry.name)) {
+      } else if (PI_RUNTIME_SKIPPED.files.test(entry.name)) {
         await rm(full, { force: true });
       }
     }

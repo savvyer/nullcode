@@ -5,14 +5,15 @@ import { pathToFileURL } from 'node:url';
 import { build } from '../../scripts/build.mjs';
 import { isAddedProvider, parseModelRef, type ModelInfo } from '../../src/shared/api.ts';
 import { Emitter } from '../../src/shared/emitter.ts';
+import { AppFailure } from '../../src/shared/errors.ts';
 import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
 import { CheckpointService } from '../../src/main/checkpoints.ts';
 import { FileService } from '../../src/main/files.ts';
 import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts';
 import { PiHost, type PiLauncher } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
-import { SessionService, type Clock } from '../../src/main/sessions/service.ts';
-import { WorktreeStore } from '../../src/main/worktrees.ts';
+import { SessionService, type Clock, type SessionServiceDeps } from '../../src/main/sessions/service.ts';
+import { Places } from '../../src/main/sandbox/places.ts';
 import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
 import { McpStore } from '../../src/main/mcp.ts';
@@ -32,10 +33,21 @@ export interface HarnessOptions {
   clock?: Clock;
   /** File that gets every connection and DNS lookup of the pi processes (helpers/net-log.ts). */
   netLog?: string;
+  /** Starts pi; by default a plain Node process (`nodeLauncher`). */
+  launch?: PiLauncher;
+  /** Containers of sandboxed sessions; without it a sandbox cannot start. */
+  sandbox?: (parts: { host: PiHost; paths: DataPaths; resources: { piEntry: string; piPackage: string; piPackageDir: string } }) => SessionServiceDeps['sandbox'];
 }
+
+const noSandbox: SessionServiceDeps['sandbox'] = {
+  prepare: async () => { throw new AppFailure('docker-unavailable', 'no Docker in this test'); },
+  reset: async () => {},
+  githubToken: async () => null,
+};
 
 export interface Harness {
   paths: DataPaths;
+  places: Places;
   settings: AppSettingsStore;
   index: SessionIndex;
   host: PiHost;
@@ -83,9 +95,9 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
-  const worktrees = new WorktreeStore(paths.worktreesDir);
-  const index = new SessionIndex(paths.sessionsDir, paths, {}, worktrees);
-  const host = new PiHost({ launch: nodeLauncher(process.execPath), stopGraceMs: 2000 });
+  const places = new Places(paths);
+  const index = new SessionIndex(places, paths);
+  const host = new PiHost({ launch: options.launch ?? nodeLauncher(process.execPath), stopGraceMs: 2000 });
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
     envKeys: async (): Promise<Record<string, string>> => {
       const key = options.apiKey();
@@ -96,11 +108,12 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const mcp = new McpStore(paths.mcpServersFile, fakeCrypto());
   await mcp.load();
   const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
-  const { piEntry, piPackage } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
+  const { piEntry, piPackage, piPackageDir } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
   const service = new SessionService({
     host,
     index,
-    worktrees,
+    places,
+    sandbox: options.sandbox?.({ host, paths, resources: { piEntry, piPackage, piPackageDir } }) ?? noSandbox,
     settings,
     files: new FileService(options.fdPath ?? null),
     secrets,
@@ -120,9 +133,10 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     platform: process.platform,
     ...(options.clock ? { clock: options.clock } : {}),
   });
-  const checkpoints = new CheckpointService(paths.sessionsDir, (id) => service.ensure(id));
+  const checkpoints = new CheckpointService((id) => service.sessionsDirOf(id), (id) => service.ensure(id));
   return {
     paths,
+    places,
     settings,
     index,
     host,

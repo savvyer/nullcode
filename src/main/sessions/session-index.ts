@@ -1,9 +1,10 @@
 /**
- * Index of pi session files `<userData>/sessions/*.jsonl` (flat; pi has no RPC listing). The
- * sessions' data folders next to them (src/shared/session-data.ts) are not looked at.
+ * Index of pi session files `<userData>/sessions/*.jsonl` and those of the sandboxes
+ * (src/main/sandbox/places.ts); each folder is flat, and pi has no RPC listing. The sessions' data
+ * folders next to them (src/shared/session-data.ts) are not looked at.
  * Each file keeps its parser state, so a file that grew is parsed only from where the last parse
  * ended (src/main/sessions/parse.ts) and an unchanged one (same mtime and size) not at all. The
- * watcher re-stats only the files it reports; `refresh()` without files rescans the directory.
+ * watcher re-stats only the files it reports; `refresh()` without files rescans the folders.
  * Search text is not kept in the index: `search` loads it per file on demand into a bounded LRU
  * cache.
  */
@@ -16,7 +17,8 @@ import { errorMessage } from '../../shared/errors.ts';
 import type { SessionWorktree } from '../../shared/worktrees.ts';
 import { isPathInside, pathKey } from '../fs-util.ts';
 import { isNoFolder, type NoFolderPaths } from '../paths.ts';
-import type { WorktreeStore } from '../worktrees.ts';
+import type { Places } from '../sandbox/places.ts';
+import { hostPath } from '../sandbox/guest-path.ts';
 import { parseSessionFile, readSessionText, type ParsedSession, type SessionParseState } from './parse.ts';
 
 export interface IndexedSession extends ParsedSession {
@@ -25,6 +27,8 @@ export interface IndexedSession extends ParsedSession {
   /** Folder the session is listed under: its project for a worktree session, else the cwd. */
   project: string;
   worktree: SessionWorktree | null;
+  /** It runs in its project's container. */
+  sandbox: boolean;
   /** Parent session id resolved from `parentFile`. */
   parentId: string | null;
 }
@@ -46,28 +50,26 @@ export interface SearchLimits {
 }
 
 export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
-  readonly #sessionsDir: string;
-  /** `pathKey` of the sessions dir, for comparing parents of reported files. */
-  readonly #sessionsKey: string;
+  readonly #places: Pick<Places, 'all' | 'of' | 'worktreeOf'>;
   readonly #noFolder: NoFolderPaths;
-  readonly #worktrees: Pick<WorktreeStore, 'of'>;
   readonly #limits: SearchLimits;
   #files = new Map<string, CacheEntry>();
   #byId = new Map<string, IndexedSession>();
   #sorted: IndexedSession[] | null = null;
   #text = new Map<string, { mtimeMs: number; text: string; lower: string }>();
   #textSize = 0;
-  #watcher: FSWatcher | null = null;
+  /** By `pathKey` of the folder; null until `watch()`. */
+  #watchers: Map<string, FSWatcher> | null = null;
+  readonly #reported = new Set<string>();
+  #reportedAll = false;
   #timer: NodeJS.Timeout | null = null;
   /** Work for the running refresh: everything, or these files (by path key). */
   #pending: 'all' | Map<string, string> = new Map();
   #refreshing: Promise<boolean> | null = null;
 
-  constructor(sessionsDir: string, noFolder: NoFolderPaths, limits: Partial<SearchLimits> = {}, worktrees: Pick<WorktreeStore, 'of'> = { of: () => null }) {
+  constructor(places: Pick<Places, 'all' | 'of' | 'worktreeOf'>, noFolder: NoFolderPaths, limits: Partial<SearchLimits> = {}) {
     super();
-    this.#worktrees = worktrees;
-    this.#sessionsDir = sessionsDir;
-    this.#sessionsKey = pathKey(sessionsDir);
+    this.#places = places;
     this.#noFolder = noFolder;
     this.#limits = { perSession: limits.perSession ?? 512 * 1024, total: limits.total ?? 32 * 1024 * 1024 };
   }
@@ -84,13 +86,14 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
 
   /**
    * Re-reads session files. Calls during a refresh join it; their work runs before it resolves.
-   * @param files Absolute session files to re-stat (new, grown or deleted); omitted rescans the whole directory.
+   * @param files Absolute session files to re-stat (new, grown or deleted); omitted rescans every folder.
    * @returns Whether anything changed (and `changed` was emitted).
    */
   refresh(files?: readonly string[]): Promise<boolean> {
     if (!files) this.#pending = 'all';
     else if (this.#pending !== 'all') {
-      for (const file of files) if (file.endsWith('.jsonl') && pathKey(path.dirname(file)) === this.#sessionsKey) this.#pending.set(pathKey(file), path.resolve(file));
+      const dirs = new Set(this.#places.all().map((p) => pathKey(p.sessionsDir)));
+      for (const file of files) if (file.endsWith('.jsonl') && dirs.has(pathKey(path.dirname(file)))) this.#pending.set(pathKey(file), path.resolve(file));
     }
     this.#refreshing ??= this.#drain().finally(() => {
       this.#refreshing = null;
@@ -99,37 +102,45 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   }
 
   /**
-   * Watches the sessions dir (its own entries only: writes in the data folders are not session
-   * changes) and re-stats the reported transcripts 250 ms after the last change.
+   * Watches the sessions folders (their own entries only: writes in the data folders are not
+   * session changes) and re-stats the reported transcripts 250 ms after the last change. Called
+   * again, it adds the folders of sandboxes made since.
    */
   async watch(): Promise<void> {
-    if (this.#watcher) return;
-    await mkdir(this.#sessionsDir, { recursive: true });
-    const changed = new Set<string>();
-    let all = false;
-    try {
-      this.#watcher = watch(this.#sessionsDir, (_event, name) => {
-        if (!name) all = true;
-        else if (name.endsWith('.jsonl')) changed.add(path.join(this.#sessionsDir, name));
-        else return;
-        if (this.#timer) clearTimeout(this.#timer);
-        this.#timer = setTimeout(() => {
-          const files = all ? undefined : [...changed];
-          changed.clear();
-          all = false;
-          void this.refresh(files);
-        }, 250);
-      });
-      this.#watcher.on('error', (error) => console.error(`nullcode: session watcher failed: ${error.message}`));
-    } catch (error) {
-      // Watching unsupported here: refreshes after turns still keep the list current.
-      console.error(`nullcode: cannot watch sessions: ${errorMessage(error)}`);
+    const watchers = (this.#watchers ??= new Map());
+    for (const { sessionsDir } of this.#places.all()) {
+      const key = pathKey(sessionsDir);
+      if (watchers.has(key)) continue;
+      try {
+        await mkdir(sessionsDir, { recursive: true });
+        // Closed or watched by another call meanwhile.
+        if (this.#watchers !== watchers || watchers.has(key)) continue;
+        const watcher = watch(sessionsDir, (_event, name) => this.#onReport(sessionsDir, name));
+        watcher.on('error', (error) => console.error(`nullcode: session watcher failed: ${error.message}`));
+        watchers.set(key, watcher);
+      } catch (error) {
+        // Watching unsupported here: refreshes after turns still keep the list current.
+        console.error(`nullcode: cannot watch sessions: ${errorMessage(error)}`);
+      }
     }
   }
 
+  #onReport(dir: string, name: string | null): void {
+    if (!name) this.#reportedAll = true;
+    else if (name.endsWith('.jsonl')) this.#reported.add(path.join(dir, name));
+    else return;
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      const files = this.#reportedAll ? undefined : [...this.#reported];
+      this.#reported.clear();
+      this.#reportedAll = false;
+      void this.refresh(files);
+    }, 250);
+  }
+
   close(): void {
-    this.#watcher?.close();
-    this.#watcher = null;
+    for (const watcher of this.#watchers?.values() ?? []) watcher.close();
+    this.#watchers = null;
     if (this.#timer) clearTimeout(this.#timer);
   }
 
@@ -214,11 +225,13 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   async #scan(): Promise<boolean> {
     const seen = new Set<string>();
     let changed = false;
-    let files: string[] = [];
-    try {
-      files = (await readdir(this.#sessionsDir, { withFileTypes: true })).filter((d) => d.isFile() && d.name.endsWith('.jsonl')).map((d) => path.join(this.#sessionsDir, d.name));
-    } catch {
-      // No sessions dir yet: empty index.
+    const files: string[] = [];
+    for (const { sessionsDir } of this.#places.all()) {
+      try {
+        for (const d of await readdir(sessionsDir, { withFileTypes: true })) if (d.isFile() && d.name.endsWith('.jsonl')) files.push(path.join(sessionsDir, d.name));
+      } catch {
+        // No such folder yet.
+      }
     }
     for (const file of files) seen.add(pathKey(file));
     // Stats run concurrently in small groups; parsing happens only for changed files.
@@ -263,14 +276,19 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     for (const entry of this.#files.values()) {
       const s = entry.session;
       if (!s) continue;
-      const kind = isNoFolder(this.#noFolder, s.cwd) ? 'nofolder' : 'project';
-      const tree = this.#worktrees.of(s.cwd);
+      const sandbox = this.#places.of(path.dirname(s.file)).sandbox !== null;
+      const here = (p: string) => (sandbox ? hostPath(p) : p);
+      const cwd = here(s.cwd);
+      const kind = isNoFolder(this.#noFolder, cwd) ? 'nofolder' : 'project';
+      const tree = this.#places.worktreeOf(cwd);
       byId.set(s.id, {
         ...s,
+        cwd,
         kind,
-        project: tree?.project ?? s.cwd,
+        project: tree?.project ?? cwd,
         worktree: tree && { root: tree.root, branch: tree.branch },
-        parentId: s.parentFile ? (byFile.get(pathKey(s.parentFile)) ?? null) : null,
+        sandbox,
+        parentId: s.parentFile ? (byFile.get(pathKey(here(s.parentFile))) ?? null) : null,
       });
     }
     this.#byId = byId;

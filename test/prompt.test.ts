@@ -44,7 +44,7 @@ before(async () => {
 /** The requests of one turn. */
 async function turn(sessionId: string, text: string, worktree = false): Promise<Req[]> {
   const from = requests.length;
-  await harness.service.prompt(sessionId, text, [], worktree);
+  await harness.service.prompt(sessionId, text, [], { worktree });
   await until(() => requests.length > from && harness.service.status(sessionId) === 'idle', `the turn "${text}"`);
   return requests.slice(from);
 }

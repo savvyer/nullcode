@@ -96,6 +96,7 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
       subagentDepth: DEFAULT_SUBAGENT_DEPTH,
       webTools: true,
       browserTools: true,
+      sandboxGithub: false,
     },
   );
 });

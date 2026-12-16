@@ -153,7 +153,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
   const firstUser = entries.find((e) => e.type === 'message' && (e as { message: AgentMessage }).message.role === 'user');
   const s: MockSession = {
     summary: {
-      id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, ...placeOf(o.cwd, o.worktree), kind: o.kind ?? 'project', parentId: o.parentId ?? null,
+      id, title: o.title, name: null, firstMessage: firstUser ? o.title : null, ...placeOf(o.cwd, o.worktree), sandbox: false, kind: o.kind ?? 'project', parentId: o.parentId ?? null,
       createdAt: iso(o.minutesAgo + 2), modifiedAt: iso(o.minutesAgo), messageCount: entries.filter((e) => e.type === 'message').length,
       model: parseModelRef(DEFAULT_MODEL), thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
     },
@@ -495,7 +495,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const at = s.entries.findIndex((e) => e.id === since);
     return at < 0 ? fail('pi-error', `get_entries: Entry not found: ${since}`) : ok({ entries: s.entries.slice(at + 1), leafId: s.leafId });
   },
-  'turn.prompt': ({ sessionId, text, attachments, worktree }) => {
+  'turn.prompt': ({ sessionId, text, attachments, worktree, sandbox }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
     const { provider } = parseModelRef(s.model);
@@ -504,6 +504,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (!s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project') {
       if (wantsWorktree(worktree === true, gitOf(s.summary.project))) s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
     }
+    if (!s.summary.persisted && sandbox) s.summary = { ...s.summary, sandbox: true };
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
     void replay(s, blocks + text);
     return ok({ disposition: 'started' as const });
@@ -649,6 +650,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
     settings = { ...settings, trust: { ...settings.trust, [path]: trusted ? 'trusted' : 'denied' } };
     return ok(projectInfo(path));
   },
+  'sandbox.status': () => ok({ docker: params.has('nodocker') ? 'missing' as const : 'ready' as const, image: false }),
+  'sandbox.reset': () => ok(null),
   'projects.git': ({ path }) => ok(gitOf(path)),
   'projects.openTerminal': ({ path }) => {
     console.log(`[mock] terminal in ${path}`);

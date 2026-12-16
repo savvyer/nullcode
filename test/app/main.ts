@@ -14,11 +14,11 @@ import { KEY_OWNERS } from '../../src/shared/api.ts';
 import { defaultMode, OUT_DIR, startApp, type RunMode } from '../../src/main/app.ts';
 import { appResources } from '../../src/main/paths.ts';
 import { utilityLauncher } from '../../src/main/pi/utility.ts';
-import { E2E_TIMEOUT_MS, runE2e, type E2eScenario } from './e2e.ts';
+import { e2eTimeoutMs, runE2e, type E2eScenario } from './e2e.ts';
 import { checkLaunchLifecycle } from './lifecycle-check.ts';
 import { runSmokeChecks, SMOKE_TIMEOUT_MS, type AppFacts } from './smoke.ts';
 
-const E2E_SCENARIOS: readonly E2eScenario[] = ['keyless', 'turn', 'real'];
+const E2E_SCENARIOS: readonly E2eScenario[] = ['keyless', 'turn', 'sandbox', 'real'];
 const systemClipboard = { read: () => clipboard.readText(), write: (text: string) => clipboard.writeText(text) };
 
 function appFacts(): AppFacts {
@@ -44,8 +44,8 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
       fixedKeys: Object.fromEntries(KEY_OWNERS.flatMap((p) => (env[p.env] ? [[p.env, env[p.env]!]] : []))),
       check: {
         label: 'e2e',
-        deadlineMs: E2E_TIMEOUT_MS,
-        deadlineMessage: `not finished after ${E2E_TIMEOUT_MS} ms`,
+        deadlineMs: e2eTimeoutMs(scenario),
+        deadlineMessage: `not finished after ${e2eTimeoutMs(scenario)} ms`,
         echoErrorsAfterReady: true,
         run: (contents) => runE2e(contents, { scenario, project, clipboard: systemClipboard, log: (line) => console.log(line) }),
       },

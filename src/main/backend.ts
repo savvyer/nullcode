@@ -9,7 +9,7 @@ import path from 'node:path';
 import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
-import { BROWSER_REPLY_COMMAND } from '../shared/browser.ts';
+import { BROWSER_REPLY_COMMAND, type BrowserReply } from '../shared/browser.ts';
 import { encodeArg } from '../shared/extension-rpc.ts';
 import { BrowserService } from './browser/service.ts';
 import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts';
@@ -27,7 +27,11 @@ import { utilityLauncher } from './pi/utility.ts';
 import { backendName, SecretStore, type SecretCrypto } from './secrets.ts';
 import { McpStore } from './mcp.ts';
 import { SessionIndex } from './sessions/session-index.ts';
-import { WorktreeStore } from './worktrees.ts';
+import { Docker, githubToken } from './sandbox/docker.ts';
+import { containerLauncher } from './sandbox/launcher.ts';
+import { guestPath } from './sandbox/guest-path.ts';
+import { Places } from './sandbox/places.ts';
+import { SandboxService } from './sandbox/service.ts';
 import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
@@ -61,6 +65,7 @@ interface Services {
   index: SessionIndex;
   sessions: SessionService;
   browser: BrowserService;
+  sandbox: SandboxService;
 }
 
 export function startBackend(options: BackendOptions): Backend {
@@ -86,6 +91,7 @@ export function startBackend(options: BackendOptions): Backend {
       services.index.close();
       services.browser.shutdown();
       await services.sessions.shutdown();
+      services.sandbox.shutdown();
     },
   };
 }
@@ -127,8 +133,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
       env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
     }),
   });
-  const worktrees = new WorktreeStore(paths.worktreesDir);
-  const index = new SessionIndex(paths.sessionsDir, paths, {}, worktrees);
+  const places = new Places(paths);
+  const index = new SessionIndex(places, paths);
   // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme
   // follow it; applied as soon as the settings load, so the open window switches early.
   const applyTheme = () => { nativeTheme.themeSource = settings.get().theme; };
@@ -137,18 +143,31 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
-  const host = new PiHost({ launch: utilityLauncher(resources.piBridge) });
+  const docker = new Docker(process.env);
+  const onHost = utilityLauncher(resources.piBridge);
+  const inContainer = containerLauncher(docker);
+  const host = new PiHost({ launch: (start) => (start.container ? inContainer : onHost)(start) });
+  const sandbox = new SandboxService({ docker, host, userData: paths.userData, runtimeDir: paths.sandboxRuntimeDir, agentDir: paths.agentDir, resources });
   keepAwake(host, () => {
     // The system stays up; the display may still turn off.
     const id = powerSaveBlocker.start('prevent-app-suspension');
     return () => { powerSaveBlocker.stop(id); };
   });
   const files = new FileService(fdPath);
-  const browser = new BrowserService({ window: options.window, sessionsDir: paths.sessionsDir });
-  const sessions = new SessionService({
+  const browser = new BrowserService({
+    window: options.window,
+    sessionsDirOf: (id) => sessions.sessionsDirOf(id),
+    forward: async (id, url) => {
+      const own = sessions.sandboxOf(id);
+      return own && sandbox.forward(own, url);
+    },
+  });
+  const github = () => githubToken(process.env);
+  const sessions: SessionService = new SessionService({
     host,
     index,
-    worktrees,
+    places,
+    sandbox: { prepare: (place) => sandbox.prepare(place), reset: (own) => sandbox.reset(own), githubToken: github },
     settings,
     files,
     secrets,
@@ -162,10 +181,12 @@ async function startServices(options: BackendOptions): Promise<Services> {
     platform: process.platform,
   });
   await sessions.syncPiSettings();
+  // Not for a user without sandboxes: it runs the docker command.
+  if (places.all().length > 1) void sandbox.sweep().catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
   // Chosen now, before bridge calls run; removed in the background.
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
-  const checkpoints = new CheckpointService(paths.sessionsDir, (id) => sessions.ensure(id));
-  const subagents = new SubagentService(paths.sessionsDir, (id) => sessions.processOf(id), (id) => sessions.ensure(id));
+  const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
+  const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
@@ -186,7 +207,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const handlers = createHandlers({
     sessions,
     index,
-    worktrees,
+    places,
+    sandbox: { status: () => sandbox.status(), githubToken: github },
     settings,
     secrets,
     mcp,
@@ -194,7 +216,6 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     subagents,
-    sessionsDir: paths.sessionsDir,
     systemInfo,
     checkForUpdate: () => {
       const s = systemInfo();
@@ -228,9 +249,11 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Tool calls of the agents: the reply goes back as an extension command (src/shared/browser.ts).
   host.on('browser', ({ process: proc, request }) => {
     const sessionId = proc.sessionId;
+    // A picture is a file pi reads, by the name it has there.
+    const named = (value: BrowserReply): BrowserReply => (proc.options.container && value.ok && value.image ? { ...value, image: { ...value.image, file: guestPath(value.image.file) } } : value);
     const reply = sessionId ? browser.handle(sessionId, request) : Promise.resolve({ ok: false as const, message: 'the session has no id yet' });
     void reply
-      .then((value) => proc.callExtension(`/${BROWSER_REPLY_COMMAND}`, [request.id, encodeArg(value)]))
+      .then((value) => proc.callExtension(`/${BROWSER_REPLY_COMMAND}`, [request.id, encodeArg(named(value))]))
       .then((result) => { if (!result.ok && proc.phase === 'ready') console.error(`nullcode: browser reply failed: ${result.error.message}`); })
       .catch((error: unknown) => console.error(`nullcode: browser reply failed: ${errorMessage(error)}`));
   });
@@ -241,7 +264,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Last resort if the process exits without the async shutdown (crash in main, app.exit).
   process.on('exit', () => host.killAllSync());
 
-  return { handlers, secrets, index, sessions, browser };
+  return { handlers, secrets, index, sessions, browser, sandbox };
 }
 
 function readPiVersion(packageDir: string): string {

@@ -10,16 +10,16 @@ import { AppFailure } from '../shared/errors.ts';
 import { pathKey } from './fs-util.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { AppSettingsStore } from './settings.ts';
-import type { WorktreeStore } from './worktrees.ts';
+import type { Places } from './sandbox/places.ts';
 
 export class ProjectRegistry {
   readonly #settings: Pick<AppSettingsStore, 'trustOf'>;
   readonly #index: Pick<SessionIndex, 'list'>;
-  readonly #worktrees: Pick<WorktreeStore, 'projectOf'>;
+  readonly #worktrees: Pick<Places, 'projectOf'>;
   /** Folders picked in this run, most recent first. */
   #picked: string[] = [];
 
-  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>, worktrees: Pick<WorktreeStore, 'projectOf'>) {
+  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>, worktrees: Pick<Places, 'projectOf'>) {
     this.#settings = settings;
     this.#index = index;
     this.#worktrees = worktrees;

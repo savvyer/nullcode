@@ -6,6 +6,7 @@ import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, Th
 import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
+import type { SandboxStatus } from './sandbox.ts';
 import type { GitInfo, SessionWorktree } from './worktrees.ts';
 
 /** Where Git for Windows is downloaded (the Windows agent's bash is Git Bash). */
@@ -210,6 +211,8 @@ export interface SessionSummary {
   /** Folder the sidebar groups the session under: `cwd`, or for a worktree session the project folder it was made from. */
   project: string;
   worktree: SessionWorktree | null;
+  /** pi and its tools run in the project's container (src/shared/sandbox.ts). */
+  sandbox: boolean;
   /** `project`: cwd is a project folder; `nofolder`: the session's own empty folder under userData (src/main/paths.ts `isNoFolder`). */
   kind: 'project' | 'nofolder';
   /** Session this one was forked or cloned from (null when the parent is unknown or deleted). */
@@ -335,9 +338,11 @@ export interface AgentSettings {
   webTools: boolean;
   /** nullcode's own: the `browser` tool of the built-in browser (pi-package/extensions/browser.ts, `NULLCODE_BROWSER`), not in subagents. */
   browserTools: boolean;
+  /** nullcode's own: sandboxed sessions get the token of the user's `gh` login (`GH_TOKEN`). */
+  sandboxGithub: boolean;
 }
 
-/** pi 1.10.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools` and `browserTools` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.10.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools`, `browserTools` and `sandboxGithub` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,
@@ -351,6 +356,7 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   subagentDepth: DEFAULT_SUBAGENT_DEPTH,
   webTools: true,
   browserTools: true,
+  sandboxGithub: false,
 });
 
 /** A file picked with the "+" dialog; content stays in the main process until the prompt. */
@@ -433,9 +439,10 @@ export interface CallMap {
   /**
    * Sends a prompt; while pi streams the main process queues it as a follow-up. `worktree` is the
    * composer's checkbox: the first prompt of a project session moves it into its own worktree
-   * when `wantsWorktree` (src/shared/worktrees.ts) says so.
+   * when `wantsWorktree` (src/shared/worktrees.ts) says so. `sandbox` is the other checkbox: the
+   * first prompt moves the session into its project's container.
    */
-  'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
+  'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean; sandbox?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
   'turn.abort': { arg: { sessionId: string }; result: null };
   'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
   'turn.setModel': { arg: { sessionId: string; model: string }; result: PiState };
@@ -485,6 +492,11 @@ export interface CallMap {
   'projects.git': { arg: { path: string }; result: GitInfo };
   /** The system terminal in a project folder or a worktree session's folder. */
   'projects.openTerminal': { arg: { path: string }; result: null };
+
+  /** Whether sandboxed sessions can run now (asks the docker command). */
+  'sandbox.status': { arg: undefined; result: SandboxStatus };
+  /** Removes the container of a sandboxed session's project with what is installed in it; chats and files stay. `busy` while an agent works there. */
+  'sandbox.reset': { arg: { sessionId: string }; result: null };
 
   /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };

@@ -18,6 +18,11 @@ export type AppErrorCode =
   | 'timeout'
   | 'git-bash-missing'
   | 'worktree-failed'
+  /** No Docker to run a sandboxed session with; `detail.docker` says why (`SandboxStatus`). */
+  | 'docker-unavailable'
+  | 'sandbox-failed'
+  /** Access to GitHub was asked for, but `gh` is missing or not logged in. */
+  | 'github-login'
   /** A bundled tool (fd, rg) is missing; run scripts/fetch-tools.mjs. */
   | 'tool-missing'
   | 'too-large'

@@ -15,7 +15,9 @@ import { taskListFile } from './session-paths.ts';
 import type { FileService } from './files.ts';
 import { readJson, samePath } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
-import { gitInfo, type WorktreeStore } from './worktrees.ts';
+import { gitInfo } from './worktrees.ts';
+import type { Places } from './sandbox/places.ts';
+import type { SandboxStatus } from '../shared/sandbox.ts';
 import type { SecretStore } from './secrets.ts';
 import type { McpStore } from './mcp.ts';
 import { MAX_MCP_IMPORT, MCP_SERVER_NAME } from '../shared/mcp.ts';
@@ -28,7 +30,8 @@ import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, jsonObject, 
 export interface ApiDeps {
   sessions: SessionService;
   index: SessionIndex;
-  worktrees: WorktreeStore;
+  places: Pick<Places, 'projectOf'>;
+  sandbox: { status(): Promise<SandboxStatus>; githubToken(): Promise<string | null> };
   settings: AppSettingsStore;
   secrets: SecretStore;
   mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove'>;
@@ -36,8 +39,6 @@ export interface ApiDeps {
   files: FileService;
   checkpoints: CheckpointService;
   subagents: SubagentService;
-  /** `<userData>/sessions` (src/shared/session-data.ts). */
-  sessionsDir: string;
   systemInfo: () => SystemInfo;
   checkForUpdate: () => Promise<UpdateCheck>;
   /** null when cancelled. */
@@ -116,7 +117,7 @@ const modelChoice = { model: optional(modelRef), effort: optional(thinkingLevel)
 const agentPatch = patchOf(AGENT_FIELDS);
 
 export function createHandlers(d: ApiDeps): Handlers {
-  const projects = new ProjectRegistry(d.settings, d.index, d.worktrees);
+  const projects = new ProjectRegistry(d.settings, d.index, d.places);
   /** A project folder the user picked or that has sessions. */
   const knownProject: Check<string> = (value, name) => projects.resolve(absPath(value, name));
   /** A project folder, or the folder a worktree session or a session without a project folder works in (saved or not). */
@@ -177,10 +178,10 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
     'turn.prompt': on(
-      obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)), worktree: optional(bool) }),
+      obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)), worktree: optional(bool), sandbox: optional(bool) }),
       async (a) => {
         if (!a.text.trim() && !a.attachments?.length) throw new AppFailure('invalid-argument', 'empty prompt');
-        return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? [], a.worktree === true);
+        return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? [], { worktree: a.worktree === true, sandbox: a.sandbox === true });
       },
     ),
     'turn.abort': on(session, async (a) => {
@@ -253,6 +254,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'settings.set': on(patchOf(SETTINGS_FIELDS), (patch) => d.settings.update(patch)),
     'agentSettings.get': on(none, async () => agentState()),
     'agentSettings.set': on(agentPatch, async (patch) => {
+      if (patch.sandboxGithub && !(await d.sandbox.githubToken())) throw new AppFailure('github-login', 'gh is not installed or not logged in to github.com');
       await d.settings.updateAgent(patch);
       return agentState();
     }),
@@ -273,6 +275,12 @@ export function createHandlers(d: ApiDeps): Handlers {
     'projects.git': on(obj({ path: workFolder }), async (a) => gitInfo(a.path)),
     'projects.openTerminal': on(obj({ path: workFolder }), async (a) => {
       await d.openTerminal(a.path);
+      return null;
+    }),
+
+    'sandbox.status': on(none, () => d.sandbox.status()),
+    'sandbox.reset': on(session, async (a) => {
+      await d.sessions.resetSandbox(a.sessionId);
       return null;
     }),
 
@@ -302,7 +310,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'subagents.entries': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.subagents.entries(a.file, a.from ?? 0)),
 
     // Read from the file, so a session without a running process shows its list too.
-    'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.sessionsDir, a.sessionId)))?.tasks ?? []),
+    'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.sessions.sessionsDirOf(a.sessionId), a.sessionId)))?.tasks ?? []),
 
     'browser.state': on(session, async (a) => d.browser.state(a.sessionId)),
     'browser.openTab': on(obj({ sessionId, url: optional(str({ min: 1, max: 4096, trim: true })) }), (a) => d.browser.openTab(a.sessionId, a.url ?? null)),
