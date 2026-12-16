@@ -27,9 +27,8 @@ import { utilityLauncher } from './pi/utility.ts';
 import { backendName, SecretStore, type SecretCrypto } from './secrets.ts';
 import { McpStore } from './mcp.ts';
 import { SessionIndex } from './sessions/session-index.ts';
-import { Docker, githubToken } from './sandbox/docker.ts';
+import { Docker } from './sandbox/docker.ts';
 import { containerLauncher } from './sandbox/launcher.ts';
-import { guestPath } from './sandbox/guest-path.ts';
 import { Places } from './sandbox/places.ts';
 import { SandboxService } from './sandbox/service.ts';
 import { SessionService } from './sessions/service.ts';
@@ -147,7 +146,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const onHost = utilityLauncher(resources.piBridge);
   const inContainer = containerLauncher(docker);
   const host = new PiHost({ launch: (start) => (start.container ? inContainer : onHost)(start) });
-  const sandbox = new SandboxService({ docker, host, userData: paths.userData, runtimeDir: paths.sandboxRuntimeDir, agentDir: paths.agentDir, resources });
+  const sandbox = new SandboxService({ docker, host, paths, resources });
   keepAwake(host, () => {
     // The system stays up; the display may still turn off.
     const id = powerSaveBlocker.start('prevent-app-suspension');
@@ -157,17 +156,16 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const browser = new BrowserService({
     window: options.window,
     sessionsDirOf: (id) => sessions.sessionsDirOf(id),
-    forward: async (id, url) => {
+    forward: (id, url) => {
       const own = sessions.sandboxOf(id);
       return own && sandbox.forward(own, url);
     },
   });
-  const github = () => githubToken(process.env);
   const sessions: SessionService = new SessionService({
     host,
     index,
     places,
-    sandbox: { prepare: (place) => sandbox.prepare(place), reset: (own) => sandbox.reset(own), githubToken: github },
+    sandbox,
     settings,
     files,
     secrets,
@@ -208,7 +206,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     sessions,
     index,
     places,
-    sandbox: { status: () => sandbox.status(), githubToken: github },
+    sandbox,
     settings,
     secrets,
     mcp,
@@ -250,7 +248,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   host.on('browser', ({ process: proc, request }) => {
     const sessionId = proc.sessionId;
     // A picture is a file pi reads, by the name it has there.
-    const named = (value: BrowserReply): BrowserReply => (proc.options.container && value.ok && value.image ? { ...value, image: { ...value.image, file: guestPath(value.image.file) } } : value);
+    const named = (value: BrowserReply): BrowserReply => (value.ok && value.image ? { ...value, image: { ...value.image, file: proc.toPi(value.image.file) } } : value);
     const reply = sessionId ? browser.handle(sessionId, request) : Promise.resolve({ ok: false as const, message: 'the session has no id yet' });
     void reply
       .then((value) => proc.callExtension(`/${BROWSER_REPLY_COMMAND}`, [request.id, encodeArg(named(value))]))

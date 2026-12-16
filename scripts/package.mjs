@@ -19,7 +19,7 @@
  * safe storage key across rebuilds, while an ad-hoc signature changes with every build.
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -29,9 +29,8 @@ import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 import { writeAsar } from './asar.mjs';
-import { PI_RUNTIME, PI_RUNTIME_SKIPPED } from '../src/main/pi/runtime.ts';
+import { copyPiRuntime } from '../src/main/pi/runtime.ts';
 import { fuseBinary, setFuses } from './fuses.mjs';
-import { findPackageFile } from '../src/main/paths.ts';
 
 export const TARGETS = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64'];
 const NAME = APP_NAME;
@@ -116,38 +115,9 @@ async function stageApp({ test }) {
   await cp(path.join(ROOT, 'LICENSE'), path.join(app, 'LICENSE'));
 
   const modules = path.join(app, 'node_modules');
-  const piDir = await realpath(path.join(ROOT, 'node_modules', '@earendil-works', 'pi-coding-agent'));
-  for (const [pkg, paths] of PI_RUNTIME) {
-    // pi's dependencies, as pi itself resolves them (pnpm keeps them next to it).
-    const manifestFile = findPackageFile(piDir, pkg, 'package.json');
-    if (!manifestFile) throw new Error(`${pkg} is not installed next to pi`);
-    const from = path.dirname(manifestFile);
-    const to = path.join(modules, ...pkg.split('/'));
-    for (const part of paths ?? ['.']) await cp(path.join(from, part), path.join(to, part), { recursive: true, dereference: true });
-  }
-  await prune(modules);
+  await copyPiRuntime(path.join(ROOT, 'node_modules', '@earendil-works', 'pi-coding-agent'), modules);
   if (!existsSync(path.join(modules, '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'))) throw new Error('pi rpc-entry.js is missing from the app');
   return app;
-}
-
-/**
- * Removes what the app never loads.
- * @param {string} dir
- */
-async function prune(dir) {
-  /** @param {string} at */
-  const walk = async (at) => {
-    for (const entry of await readdir(at, { withFileTypes: true })) {
-      const full = path.join(at, entry.name);
-      if (entry.isDirectory()) {
-        if (/** @type {readonly string[]} */ (PI_RUNTIME_SKIPPED.dirs).includes(entry.name)) await rm(full, { recursive: true, force: true });
-        else await walk(full);
-      } else if (PI_RUNTIME_SKIPPED.files.test(entry.name)) {
-        await rm(full, { force: true });
-      }
-    }
-  };
-  await walk(dir);
 }
 
 /**

@@ -16,17 +16,17 @@
  * nothing else removes or replaces it, unless the folders it must see change.
  */
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { mkdir, readFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ADDED_PROVIDERS_FILE } from '../../shared/api.ts';
 import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import { HOST_ALIAS, hostUrls, loopbackPort, type SandboxStatus } from '../../shared/sandbox.ts';
 import { isPathInside, pathKey, writeFileAtomic } from '../fs-util.ts';
+import type { DataPaths } from '../paths.ts';
 import type { PiHost } from '../pi/host.ts';
-import { gitInfo } from '../worktrees.ts';
-import type { Docker } from './docker.ts';
+import { gitOrNull } from '../worktrees.ts';
+import { githubToken, type Docker } from './docker.ts';
 import { Forwards, type ForwardResult } from './forwards.ts';
 import { guestPath } from './guest-path.ts';
 import { dockerfile, imageName, RELAY, RELAY_PORT } from './image.ts';
@@ -43,14 +43,19 @@ export const LABEL = { data: 'nullcode.data', config: 'nullcode.config' } as con
  * the app had pi fetch them (src/main/catalog/llama.ts); without it pi knows none at its start.
  */
 const MODEL_FILES = ['models.json', ADDED_PROVIDERS_FILE, 'models-store.json'];
+/** What the user may have put into the agent dir. The rest stays out: pi keeps credentials there too. */
+const USER_FILES = /^((AGENTS(\.override)?|CLAUDE|SYSTEM|APPEND_SYSTEM)\.md|skills|prompts)$/i;
+
+const UNAVAILABLE = {
+  missing: 'the docker command was not found',
+  stopped: 'Docker is not running',
+  windows: 'Docker runs Windows containers; switch it to Linux containers',
+} as const;
 
 export interface SandboxServiceOptions {
   docker: Docker;
   host: PiHost;
-  userData: string;
-  runtimeDir: string;
-  /** The host's agent dir, whose model files are copied. */
-  agentDir: string;
+  paths: Pick<DataPaths, 'userData' | 'agentDir' | 'sandboxRuntimeDir'>;
   resources: { piPackageDir: string; piPackage: string };
 }
 
@@ -82,17 +87,10 @@ export function mountArgs(mounts: readonly Mount[]): string[] {
  */
 export async function projectFolders(project: string, home: string = os.homedir()): Promise<string[]> {
   if (isPathInside(project, home)) throw new AppFailure('sandbox-failed', `${project} holds the home folder: a sandbox would see all of it`);
-  const { root } = await gitInfo(project);
-  const top = root && !isPathInside(root, home) ? root : project;
-  if (root !== top) return [top];
-  const common = await gitOutput(project, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  return common && !isPathInside(top, common) ? [top, path.resolve(common)] : [top];
-}
-
-function gitOutput(cwd: string | undefined, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile('git', args, { ...(cwd ? { cwd } : {}), timeout: 15_000, windowsHide: true }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
-  });
+  const found = await gitOrNull(project, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
+  const [root, common] = found?.split('\n').map((line) => path.resolve(line)) ?? [];
+  if (!root || !common || isPathInside(root, home)) return [project];
+  return isPathInside(root, common) ? [root] : [root, common];
 }
 
 export class SandboxService {
@@ -107,10 +105,11 @@ export class SandboxService {
   readonly #queue = new Map<string, Promise<unknown>>();
   #runtime: Promise<SandboxRuntime> | null = null;
   #building: Promise<void> | null = null;
+  #native: Promise<boolean> | null = null;
 
   constructor(options: SandboxServiceOptions) {
     this.#o = options;
-    this.#dataId = dataId(options.userData);
+    this.#dataId = dataId(options.paths.userData);
     const user = os.userInfo();
     // Windows has no ids (-1); files there belong to the user whoever writes them in a container.
     const file = dockerfile(process.versions.node, user.uid >= 0 ? user.uid : 1000, user.gid >= 0 ? user.gid : 1000);
@@ -122,6 +121,11 @@ export class SandboxService {
 
   container(sandbox: Sandbox): string {
     return `nullcode-${this.#dataId}-${sandbox.name}`;
+  }
+
+  /** The token of the user's `gh` login, or null without one. */
+  githubToken(): Promise<string | null> {
+    return githubToken(process.env);
   }
 
   async status(): Promise<SandboxStatus> {
@@ -141,32 +145,38 @@ export class SandboxService {
     clearTimeout(this.#stopTimers.get(name));
     this.#stopTimers.delete(name);
     try {
-      const runtime = await (this.#runtime ??= this.#makeRuntime());
-      const native = await this.#o.docker.isNative();
+      const [runtime, native] = await Promise.all([(this.#runtime ??= this.#makeRuntime()), (this.#native ??= this.#o.docker.isNative())]);
       const reach = native ? (text: string) => text : hostUrls;
-      await this.#copyModels(place, reach);
-      await this.#serial(name, () => this.#ensureRunning(name, sandbox, native));
+      await Promise.all([this.#syncAgentDir(place, reach), this.#serial(name, () => this.#ensureRunning(name, sandbox, native))]);
       return { container: name, reach, entry: `${RUNTIME_MOUNT}/${runtime.entry}`, piPackage: `${RUNTIME_MOUNT}/${runtime.piPackage}` };
     } catch (error) {
       this.#stopSoon(name);
+      // Another engine may answer the next time.
+      this.#native = null;
       if (error instanceof AppFailure) throw error;
       const docker = await this.#o.docker.status().catch(() => 'stopped' as const);
-      if (docker !== 'ready') throw new AppFailure('docker-unavailable', docker === 'missing' ? 'the docker command was not found' : docker === 'windows' ? 'Docker runs Windows containers; switch it to Linux containers' : 'Docker is not running', { docker });
+      if (docker !== 'ready') throw new AppFailure('docker-unavailable', UNAVAILABLE[docker]);
       throw new AppFailure('sandbox-failed', errorMessage(error));
     }
   }
 
   #makeRuntime(): Promise<SandboxRuntime> {
-    const made = mkdir(this.#o.runtimeDir, { recursive: true }).then(() => prepareRuntime(this.#o.runtimeDir, this.#o.resources));
+    const made = mkdir(this.#o.paths.sandboxRuntimeDir, { recursive: true }).then(() => prepareRuntime(this.#o.paths.sandboxRuntimeDir, this.#o.resources));
     made.catch(() => { this.#runtime = null; });
     return made;
   }
 
-  async #copyModels(place: Place, reach: SandboxLaunch['reach']): Promise<void> {
-    for (const name of MODEL_FILES) {
-      const text = await readFile(path.join(this.#o.agentDir, name), 'utf8').catch(() => null);
-      await writeFileAtomic(path.join(place.agentDir, name), text === null ? '{}' : reach(text));
-    }
+  /** Makes the sandbox's agent dir show what the host's does, but for settings.json (`syncPiSettings`). */
+  async #syncAgentDir(place: Place, reach: SandboxLaunch['reach']): Promise<void> {
+    const from = this.#o.paths.agentDir;
+    await Promise.all(MODEL_FILES.map(async (name) => {
+      const [text, old] = await Promise.all([from, place.agentDir].map((dir) => readFile(path.join(dir, name), 'utf8').catch(() => null)));
+      const next = text === null || text === undefined ? '{}' : reach(text);
+      if (next !== old) await writeFileAtomic(path.join(place.agentDir, name), next);
+    }));
+    const [ours, theirs] = await Promise.all([from, place.agentDir].map(async (dir) => (await readdir(dir).catch(() => [])).filter((name) => USER_FILES.test(name))));
+    for (const name of theirs!) await rm(path.join(place.agentDir, name), { recursive: true, force: true });
+    for (const name of ours!) await cp(path.join(from, name), path.join(place.agentDir, name), { recursive: true, dereference: true });
   }
 
   #serial<T>(name: string, step: () => Promise<T>): Promise<T> {
@@ -177,13 +187,16 @@ export class SandboxService {
 
   async #ensureRunning(name: string, sandbox: Sandbox, native: boolean): Promise<void> {
     const { docker } = this.#o;
-    const mounts = await this.#mounts(sandbox);
+    const [mounts, found] = await Promise.all([
+      this.#mounts(sandbox),
+      docker.run(['container', 'inspect', '--format', `{{.State.Running}} {{index .Config.Labels "${LABEL.config}"}}`, name]),
+    ]);
     const config = createHash('sha256').update(JSON.stringify([mounts, native])).digest('hex').slice(0, 16);
-    const found = await docker.run(['container', 'inspect', '--format', `{{.State.Running}} {{index .Config.Labels "${LABEL.config}"}}`, name]);
     const [running, made] = found.code === 0 ? found.stdout.split(' ') : [];
-    if (running === 'true' && made === config && this.#running.has(name)) return;
-    if (made !== undefined && made !== config) await docker.must(['container', 'rm', '-f', name]);
-    if (made !== config) {
+    const current = made === config;
+    if (current && running === 'true' && this.#running.has(name)) return;
+    if (!current) {
+      if (made !== undefined) await docker.must(['container', 'rm', '-f', name]);
       await (this.#building ??= this.#buildImage().finally(() => { this.#building = null; }));
       await docker.must([
         'container', 'create', '--init', '--name', name,
@@ -193,7 +206,7 @@ export class SandboxService {
         ...mountArgs(mounts), this.#image.name, ...(native ? ['sleep', 'infinity'] : ['node', '-e', RELAY]),
       ]);
     }
-    if (running !== 'true' || made !== config) await docker.must(['container', 'start', name]);
+    if (!current || running !== 'true') await docker.must(['container', 'start', name]);
     const port = native ? null : Number(/:(\d+)$/m.exec(await docker.must(['container', 'port', name, `${RELAY_PORT}/tcp`]))?.[1]);
     if (port === 0 || Number.isNaN(port)) throw new Error(`container ${name} published no port`);
     await this.#setUpGit(name);
@@ -209,7 +222,7 @@ export class SandboxService {
     return [
       ...(await projectFolders(sandbox.project)).map((src) => ({ src, dst: guestPath(src) })),
       { src: sandbox.root, dst: guestPath(sandbox.root) },
-      { src: this.#o.runtimeDir, dst: RUNTIME_MOUNT, readonly: true },
+      { src: this.#o.paths.sandboxRuntimeDir, dst: RUNTIME_MOUNT, readonly: true },
     ];
   }
 
@@ -218,7 +231,7 @@ export class SandboxService {
    * user allowed it) for ssh addresses too: no ssh key is in the container.
    */
   async #setUpGit(name: string): Promise<void> {
-    const [userName, email] = await Promise.all(['user.name', 'user.email'].map((key) => gitOutput(undefined, ['config', '--global', key])));
+    const [userName, email] = await Promise.all(['user.name', 'user.email'].map((key) => gitOrNull(os.homedir(), ['config', '--global', key])));
     const script = [
       'set -e',
       'g() { git config --global "$@"; }',
@@ -265,7 +278,7 @@ export class SandboxService {
   }
 
   /** Makes a loopback URL a page of a sandboxed session asks for reach the container; null for other URLs. */
-  async forward(sandbox: Sandbox, url: string): Promise<ForwardResult | null> {
+  forward(sandbox: Sandbox, url: string): Promise<ForwardResult> | null {
     const port = loopbackPort(url);
     const name = this.container(sandbox);
     const relay = this.#running.get(name);

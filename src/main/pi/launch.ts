@@ -78,6 +78,9 @@ export function buildListerArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackage
   return ['--session-dir', spec.sessionDir, '--no-session', '--no-approve', '--no-skills', '--no-context-files', '--no-extensions', '-e', 'builtin:llama.cpp', '-e', extension('runtime-env.js'), '-e', extension('llama.js')];
 }
 
+/** PATH's spelling in `env`: Windows names are case-insensitive, and its own is `Path`. */
+export const pathVariable = (env: NodeJS.ProcessEnv): string => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+
 export interface EnvInput {
   base: NodeJS.ProcessEnv;
   /** pi agent dir (`<userData>/pi`). */
@@ -137,8 +140,7 @@ export function buildPiEnv(input: EnvInput): Record<string, string> {
   env[BROWSER_ENV] = input.browser ? '1' : '0';
   if (input.mcp && input.mcp.length > 0) env[MCP_ENV] = JSON.stringify(input.mcp);
   if (input.binDir) {
-    // Windows env keys are case-insensitive; reuse whatever spelling the parent had ("Path").
-    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+    const pathKey = pathVariable(env);
     const delimiter = input.platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
     // pi puts <agent-dir>/bin ahead of this for bash commands and looks there first for fd/rg;
     // offline pi never fills it, so the bundled tools win.

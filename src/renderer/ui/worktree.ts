@@ -38,14 +38,17 @@ async function loadGit(folder: string, minAge = 0): Promise<void> {
   gitInfos.value = new Map(gitInfos.value).set(folder, r.value);
 }
 
+/** A session that has a message can no longer move into a worktree or a sandbox. */
+export function canMove(s: ComposerSlotProps['s']): boolean {
+  return !(s.id && svc('sessions').summary(s.id)?.persisted) && !s.t.value.items.some((i) => i.kind === 'user');
+}
+
 /** Reads what BranchPicker keeps loaded: a fresh session's folder is the project folder. */
 export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
   const project = s.project.value;
   const summary = s.id ? svc('sessions').summary(s.id) : undefined;
-  // A session that has a message can no longer move.
-  const fresh = !summary?.persisted && !s.t.value.items.some((i) => i.kind === 'user');
   const git = project ? gitInfos.value.get(project) : undefined;
-  if (summary?.worktree || !project || !fresh || !git || !canWorktree(git)) return null;
+  if (summary?.worktree || !project || !canMove(s) || !git || !canWorktree(git)) return null;
   const forced = onOtherBranch(git);
   const title = forced
     ? L(`Сейчас в папке проекта ветка ${git.branch ?? '(без ветки)'}, а не ${git.defaultBranch}: в ней, возможно, работает другой агент. Сессия получит свой worktree от ${git.defaultBranch}.`,

@@ -73,7 +73,8 @@ export class Places {
       sandbox: { name, root, project },
       sessionsDir: path.join(root, 'sessions'),
       agentDir: path.join(root, 'pi'),
-      worktrees: new WorktreeStore(path.join(root, 'worktrees'), { sandboxed: true }),
+      // A container knows a Windows checkout by another path, so absolute links would break there.
+      worktrees: new WorktreeStore(path.join(root, 'worktrees'), { relativeLinks: process.platform === 'win32' }),
     };
     this.#sandboxes.set(pathKey(place.sessionsDir), place);
     return place;

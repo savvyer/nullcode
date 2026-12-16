@@ -18,7 +18,7 @@ export type AppErrorCode =
   | 'timeout'
   | 'git-bash-missing'
   | 'worktree-failed'
-  /** No Docker to run a sandboxed session with; `detail.docker` says why (`SandboxStatus`). */
+  /** No Docker to run a sandboxed session with. */
   | 'docker-unavailable'
   | 'sandbox-failed'
   /** Access to GitHub was asked for, but `gh` is missing or not logged in. */

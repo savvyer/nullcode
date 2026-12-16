@@ -17,7 +17,7 @@ import { readJson, samePath } from './fs-util.ts';
 import { ProjectRegistry } from './projects.ts';
 import { gitInfo } from './worktrees.ts';
 import type { Places } from './sandbox/places.ts';
-import type { SandboxStatus } from '../shared/sandbox.ts';
+import type { SandboxService } from './sandbox/service.ts';
 import type { SecretStore } from './secrets.ts';
 import type { McpStore } from './mcp.ts';
 import { MAX_MCP_IMPORT, MCP_SERVER_NAME } from '../shared/mcp.ts';
@@ -31,7 +31,7 @@ export interface ApiDeps {
   sessions: SessionService;
   index: SessionIndex;
   places: Pick<Places, 'projectOf'>;
-  sandbox: { status(): Promise<SandboxStatus>; githubToken(): Promise<string | null> };
+  sandbox: Pick<SandboxService, 'status' | 'githubToken'>;
   settings: AppSettingsStore;
   secrets: SecretStore;
   mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove'>;

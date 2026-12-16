@@ -53,17 +53,17 @@ export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: Readonly
 
 export class WorktreeStore {
   readonly #dir: string;
-  readonly #sandboxed: boolean;
+  readonly #relativeLinks: boolean;
   /** Records by name; null for a name without a readable record. Read once, then kept by `add` and `remove`. */
   readonly #records = new Map<string, WorktreeRecord | null>();
 
   /**
    * @param dir `<userData>/worktrees` (realpath form, as pi reports cwds), or a sandbox's.
-   * @param options `sandboxed`: a container uses the worktrees too, and its subagents make some.
+   * @param options `relativeLinks`: git's links between a worktree and its repository are relative (git 2.48).
    */
-  constructor(dir: string, options: { sandboxed?: boolean } = {}) {
+  constructor(dir: string, options: { relativeLinks?: boolean } = {}) {
     this.#dir = dir;
-    this.#sandboxed = options.sandboxed === true;
+    this.#relativeLinks = options.relativeLinks === true;
   }
 
   get dir(): string {
@@ -91,10 +91,6 @@ export class WorktreeStore {
     return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner };
   }
 
-  projectOf(cwd: string): string {
-    return this.of(cwd)?.project ?? cwd;
-  }
-
   /**
    * @param cwd The project folder (realpath), the checkout's top level or a folder inside it.
    * @param repo The checkout's top level (`GitInfo.root`).
@@ -112,9 +108,7 @@ export class WorktreeStore {
     await writeFileAtomic(this.#record(name), JSON.stringify(record));
     this.#records.set(name, record);
     try {
-      // The container knows a Windows checkout by another path, so git's links between the two must be relative (git 2.48).
-      const links = this.#sandboxed && process.platform === 'win32' ? ['--relative-paths'] : [];
-      await git(repo, ['worktree', 'add', ...links, '-b', branch, root, base ?? 'HEAD']);
+      await git(repo, ['worktree', 'add', ...(this.#relativeLinks ? ['--relative-paths'] : []), '-b', branch, root, base ?? 'HEAD']);
     } catch (error) {
       await rm(this.#record(name), { force: true });
       this.#records.delete(name);
@@ -193,7 +187,7 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
-const gitOrNull = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
+export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
 
 export async function gitInfo(dir: string): Promise<GitInfo> {
   const [root, head, branch, remoteHead, local] = await Promise.all([

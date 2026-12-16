@@ -13,12 +13,12 @@ import { I, IC } from './icons.ts';
 import { openMenu } from './menu.ts';
 import { confirmAsk } from './modals.ts';
 import { persist, toast } from './state.ts';
-import { worktreePref } from './worktree.ts';
+import { canMove, worktreePref } from './worktree.ts';
 
 const PREF_KEY = 'nc.sandbox';
 
 /** Kept across sessions and launches, as the Worktree checkbox is. */
-export const sandboxPref = signal<boolean>(store.get(PREF_KEY, false));
+const sandboxPref = signal<boolean>(store.get(PREF_KEY, false));
 persist(sandboxPref, PREF_KEY);
 
 /** Docker as last seen; null until the first answer. */
@@ -74,9 +74,7 @@ export function SandboxToggle({ s }: ComposerSlotProps): VNode | null {
     const show = (e: MouseEvent) => openMenu(e, L('Песочница', 'Sandbox'), [{ label: T('Сбросить песочницу', 'Reset the sandbox'), icon: IC.trash, run: () => askReset(summary.id) }]);
     return html`<button class="pick wt" title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} aria-haspopup="menu" onClick=${show}><${I} d=${IC.shield} /><span>${L('Sandbox', 'Sandbox')}</span></button>`;
   }
-  // A session that has a message can no longer move.
-  if (summary?.persisted || s.t.value.items.some((i) => i.kind === 'user')) return null;
-  return html`<${Checkbox} />`;
+  return canMove(s) ? html`<${Checkbox} />` : null;
 }
 
 function Checkbox(): VNode {

@@ -33,11 +33,12 @@ import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, Se
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isPathInside, pathKey, samePath } from '../fs-util.ts';
-import { PiHost, type PiProcess, type StartOptions } from '../pi/host.ts';
+import { PiHost, type PiProcess } from '../pi/host.ts';
 import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
-import { guestPath } from '../sandbox/guest-path.ts';
+import { projectFiles } from '../project-files.ts';
+import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import type { Place, Places, Sandbox } from '../sandbox/places.ts';
-import type { SandboxService } from '../sandbox/service.ts';
+import type { SandboxLaunch, SandboxService } from '../sandbox/service.ts';
 import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import type { McpStore } from '../mcp.ts';
@@ -65,7 +66,7 @@ export interface SessionServiceDeps {
   paths: NoFolderPaths;
   places: Places;
   /** Containers of sandboxed sessions, and the token their `gh` and git get when the user allows it. */
-  sandbox: Pick<SandboxService, 'prepare' | 'reset'> & { githubToken(): Promise<string | null> };
+  sandbox: Pick<SandboxService, 'prepare' | 'reset' | 'githubToken'>;
   resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
@@ -105,15 +106,14 @@ interface ProcRecord {
   restartPending: boolean;
 }
 
-/** The spec as pi in a container gets it. */
-function inContainer(spec: LaunchSpec, piPackage: string): LaunchSpec {
+/** The spec with the paths pi gets. */
+function named(spec: LaunchSpec, toPi: (file: string) => string): LaunchSpec {
   return {
     ...spec,
-    piPackage,
-    cwd: guestPath(spec.cwd),
-    sessionDir: guestPath(spec.sessionDir),
-    session: spec.session && 'file' in spec.session ? { file: guestPath(spec.session.file) } : spec.session,
-    ...(spec.worktree ? { worktree: { ...spec.worktree, root: guestPath(spec.worktree.root), project: guestPath(spec.worktree.project) } } : {}),
+    cwd: toPi(spec.cwd),
+    sessionDir: toPi(spec.sessionDir),
+    session: spec.session && 'file' in spec.session ? { file: toPi(spec.session.file) } : spec.session,
+    ...(spec.worktree ? { worktree: { ...spec.worktree, root: toPi(spec.worktree.root), project: toPi(spec.worktree.project) } } : {}),
   };
 }
 
@@ -313,6 +313,7 @@ export class SessionService extends Emitter<EventMap> {
     const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
     const saved = this.#d.index.get(sessionId);
     const file = proc?.state?.sessionFile ?? saved?.file;
+    const sessionsDir = this.sessionsDirOf(sessionId);
     this.#parked.delete(sessionId);
     this.#forkParents.delete(sessionId);
     if (proc) {
@@ -320,7 +321,6 @@ export class SessionService extends Emitter<EventMap> {
       await this.#d.host.stop(proc);
     }
     const cwd = saved?.cwd ?? spec?.cwd;
-    const sessionsDir = saved ? path.dirname(saved.file) : (spec?.sessionDir ?? this.#d.places.host.sessionsDir);
     const ownDir = cwd && isNoFolder(this.#d.paths, cwd) ? cwd : null;
     const worktree = cwd ? (this.#d.places.worktreeOf(cwd)?.root ?? null) : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
@@ -372,16 +372,15 @@ export class SessionService extends Emitter<EventMap> {
    * @returns pi's disposition; `no-api-key` when no key is configured.
    */
   async prompt(sessionId: string, text: string, attachments: PromptAttachment[], move: { worktree?: boolean; sandbox?: boolean } = {}): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
-    const proc = await this.#maybeMove(await this.#ensure(sessionId), text, { worktree: move.worktree === true, sandbox: move.sandbox === true });
+    const proc = await this.#maybeMove(await this.#ensure(sessionId), text, move);
     const { spec } = this.#record(proc);
-    const sandboxed = proc.options.container !== undefined;
-    if (this.#d.platform === 'win32' && !sandboxed && !this.#d.settings.agent().shellPath) {
+    if (this.#d.platform === 'win32' && !proc.options.container && !this.#d.settings.agent().shellPath) {
       const bash = this.#d.gitBash();
       if (bash.status === 'missing') throw new AppFailure('git-bash-missing', 'Git Bash is required on Windows', { installUrl: bash.installUrl });
     }
     const { message, images } = await this.#d.files.buildPrompt(text, attachments, {
       cwd: spec.cwd,
-      shownPath: sandboxed ? guestPath : (file) => file,
+      shownPath: (file) => proc.toPi(file),
       transcript: async (id) => {
         const s = this.#d.index.get(id);
         const body = await this.#d.index.transcript(id, FILE_LIMITS.chatChars);
@@ -445,9 +444,12 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   async commands(sessionId: string): Promise<PiSlashCommand[]> {
-    const { commands } = unwrap(await (await this.#ensure(sessionId)).request('get_commands', {}));
+    const proc = await this.#ensure(sessionId);
+    const { commands } = unwrap(await proc.request('get_commands', {}));
     // pi's `/llama` works only in its terminal UI; a prompt of the user's by that name stays.
-    return commands.filter((c) => !INTERNAL_COMMAND.test(c.name) && !(c.name === 'llama' && c.source === 'extension'));
+    const files = projectFiles(this.#record(proc).spec.cwd, this.#d.places.host.agentDir);
+    return commands.filter((c) => !INTERNAL_COMMAND.test(c.name) && !(c.name === 'llama' && c.source === 'extension')
+      && !(c.source === 'skill' && c.sourceInfo?.path && !files.skill(hostPath(c.sourceInfo.path))));
   }
 
   respondUi(sessionId: string, response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
@@ -531,7 +533,7 @@ export class SessionService extends Emitter<EventMap> {
    * @param requested The composer's checkboxes.
    * @returns The process the prompt goes to.
    */
-  #maybeMove(proc: PiProcess, text: string, requested: { worktree: boolean; sandbox: boolean }): Promise<PiProcess> {
+  #maybeMove(proc: PiProcess, text: string, requested: { worktree?: boolean; sandbox?: boolean }): Promise<PiProcess> {
     const { spec } = this.#record(proc);
     const state = proc.state;
     const here = this.#d.places.of(spec.sessionDir);
@@ -547,14 +549,12 @@ export class SessionService extends Emitter<EventMap> {
     if (state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
     return this.#hold(state.sessionId, (async () => {
       const place = toSandbox ? await this.#d.places.sandboxOf(noFolder ? this.#d.paths.noFolderDir : (spec.worktree?.project ?? spec.cwd)) : here;
-      if (toSandbox) {
-        // First, so that without Docker the session stays where it is.
-        await this.#d.sandbox.prepare(place);
-        await this.#d.index.watch();
-      }
+      // First, so that without Docker the session stays where it is.
+      const launch = toSandbox ? await this.#d.sandbox.prepare(place) : undefined;
+      if (toSandbox) await this.#d.index.watch();
       const git = mayBranch ? await gitInfo(spec.cwd) : null;
       let cwd = spec.cwd;
-      if (git?.root && wantsWorktree(requested.worktree, git)) {
+      if (git?.root && wantsWorktree(requested.worktree === true, git)) {
         try {
           cwd = await place.worktrees.add(spec.cwd, git.root, newWorktreeName(text), git.defaultBranch);
         } catch (error) {
@@ -563,7 +563,7 @@ export class SessionService extends Emitter<EventMap> {
         }
       }
       if (cwd === spec.cwd && place === here) return proc;
-      const next = await this.#restart(proc, { cwd, place });
+      const next = await this.#restart(proc, { cwd, place, launch });
       this.emit('sessions.changed', {});
       return next;
     })());
@@ -586,9 +586,9 @@ export class SessionService extends Emitter<EventMap> {
     const sandbox = this.sandboxOf(sessionId);
     if (!sandbox) throw new AppFailure('not-found', 'the session has no sandbox');
     await this.#reconfiguring;
-    const inside = () => [...this.#procs].filter(([, rec]) => this.#d.places.of(rec.spec.sessionDir).sandbox === sandbox).map(([proc]) => proc);
-    for (const proc of inside()) if (proc.busy || proc.compacting) throw new AppFailure('busy', 'stop the agents in this sandbox before resetting it');
-    await Promise.all(inside().map((proc) => {
+    const inside = [...this.#procs].filter(([, rec]) => this.#d.places.of(rec.spec.sessionDir).sandbox === sandbox).map(([proc]) => proc);
+    for (const proc of inside) if (proc.busy || proc.compacting) throw new AppFailure('busy', 'stop the agents in this sandbox before resetting it');
+    await Promise.all(inside.map((proc) => {
       this.#retire(proc, true);
       return this.#d.host.stop(proc);
     }));
@@ -641,49 +641,45 @@ export class SessionService extends Emitter<EventMap> {
     };
   }
 
-  /** Starts a process; `synced`: pi's settings.json on the host was just written (by `restartAll`). */
-  async #spawn(spec: LaunchSpec, synced = false): Promise<PiProcess> {
+  /**
+   * Starts a process.
+   * @param synced pi's settings.json on the host was just written (by `restartAll`).
+   * @param launch The container, when it was just prepared.
+   */
+  async #spawn(spec: LaunchSpec, synced = false, launch?: SandboxLaunch): Promise<PiProcess> {
     const place = this.#d.places.of(spec.sessionDir);
     const agent = this.#d.settings.agent();
-    // With codemode off, tool_search declares the tools of a server on demand.
-    const [apiKeys, mcp] = await Promise.all([this.#d.secrets.envKeys(), this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode')]);
-    const common = { apiKeys, subagentDepth: agent.subagentDepth, web: agent.webTools, browser: agent.browserTools };
-    let start: StartOptions;
-    if (place.sandbox) {
-      const launch = await this.#d.sandbox.prepare(place);
-      await this.syncPiSettings(place);
-      const token = agent.sandboxGithub ? await this.#d.sandbox.githubToken() : null;
-      start = {
-        container: launch.container,
-        entry: launch.entry,
-        cwd: guestPath(spec.cwd),
-        args: buildPiArgs(inContainer(spec, launch.piPackage)),
-        env: {
-          ...buildPiEnv({
-            ...common,
-            // Nothing of the host's environment: it may hold secrets, and its PATH means nothing there.
-            base: {},
-            agentDir: guestPath(place.agentDir),
-            sessionsDir: guestPath(place.sessionsDir),
-            worktreesDir: guestPath(place.worktrees.dir),
-            binDir: null,
-            platform: 'linux',
-            mcp: JSON.parse(launch.reach(JSON.stringify(mcp))) as McpLaunchServer[],
-          }),
-          GIT_TERMINAL_PROMPT: '0',
-          ...(token ? { GH_TOKEN: token } : {}),
-        },
-      };
-    } else {
-      if (!synced) await this.syncPiSettings();
-      start = {
-        entry: this.#d.resources.piEntry,
-        cwd: spec.cwd,
-        args: buildPiArgs(spec),
-        env: buildPiEnv({ ...common, base: this.#d.baseEnv, agentDir: place.agentDir, sessionsDir: place.sessionsDir, worktreesDir: place.worktrees.dir, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
-      };
-    }
-    const proc = unwrap(await this.#d.host.start(start));
+    const [apiKeys, mcp, box, token] = await Promise.all([
+      this.#d.secrets.envKeys(),
+      // With codemode off, tool_search declares the tools of a server on demand.
+      this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode'),
+      place.sandbox ? (launch ?? this.#d.sandbox.prepare(place)) : null,
+      place.sandbox && agent.sandboxGithub ? this.#d.sandbox.githubToken() : null,
+      place.sandbox || !synced ? this.syncPiSettings(place) : null,
+    ]);
+    const toPi = box ? guestPath : (file: string) => file;
+    const env = buildPiEnv({
+      apiKeys,
+      subagentDepth: agent.subagentDepth,
+      web: agent.webTools,
+      browser: agent.browserTools,
+      agentDir: toPi(place.agentDir),
+      sessionsDir: toPi(place.sessionsDir),
+      worktreesDir: toPi(place.worktrees.dir),
+      // Nothing of the host's environment enters a container: it may hold secrets, and its PATH means nothing there.
+      ...(box
+        ? { base: {}, binDir: null, platform: 'linux', mcp: JSON.parse(box.reach(JSON.stringify(mcp))) as McpLaunchServer[] }
+        : { base: this.#d.baseEnv, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
+    });
+    if (box) env['GIT_TERMINAL_PROMPT'] = '0';
+    if (token) env['GH_TOKEN'] = token;
+    const proc = unwrap(await this.#d.host.start({
+      entry: box?.entry ?? this.#d.resources.piEntry,
+      cwd: toPi(spec.cwd),
+      args: buildPiArgs(named({ ...spec, piPackage: box?.piPackage ?? spec.piPackage }, toPi)),
+      env,
+      ...(box ? { container: box.container } : {}),
+    }));
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
     this.#procs.set(proc, { spec, lastActive: this.#clock.now(), restartPending: false });
     this.armIdle();
@@ -796,7 +792,7 @@ export class SessionService extends Emitter<EventMap> {
    * Launch flags (trust, codemode, extensions) follow the current settings.
    * @param synced pi's settings.json was just written.
    */
-  async #restart(proc: PiProcess, change: { model?: LaunchModel; cwd?: string; place?: Place }, synced = false): Promise<PiProcess> {
+  async #restart(proc: PiProcess, change: { model?: LaunchModel; cwd?: string; place?: Place; launch?: SandboxLaunch | undefined }, synced = false): Promise<PiProcess> {
     const previousId = proc.sessionId;
     const run = (async () => {
       // Parked first: if the new process fails to start, the next call on the session starts it again.
@@ -805,7 +801,7 @@ export class SessionService extends Emitter<EventMap> {
       const spec = this.#spec(change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session, change.place ?? this.#d.places.of(resume.sessionDir));
       if ((change.cwd || change.place) && previousId) this.#parked.set(previousId, spec);
       await this.#d.host.stop(proc);
-      return this.#spawn(spec, synced);
+      return this.#spawn(spec, synced, change.launch);
     })();
     const next = previousId ? await this.#hold(previousId, run) : await run;
     if (previousId && next.sessionId && next.sessionId !== previousId) this.emit('session.replaced', { previousId, sessionId: next.sessionId, reason: 'restart' });

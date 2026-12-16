@@ -3,30 +3,31 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathVariable } from '../pi/launch.ts';
 import type { SandboxStatus } from '../../shared/sandbox.ts';
 
 export interface CommandResult { code: number; stdout: string; stderr: string }
 
 /** Where the installers put programs that an app started from the Finder or a launcher does not have on its PATH. */
-function extraDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
-  if (platform === 'win32') return [path.win32.join(env['ProgramFiles'] ?? 'C:\\Program Files', 'Docker', 'Docker', 'resources', 'bin'), path.win32.join(env['ProgramFiles'] ?? 'C:\\Program Files', 'GitHub CLI')];
+function extraDirs(): string[] {
+  if (process.platform === 'win32') {
+    const programs = process.env['ProgramFiles'] ?? 'C:\\Program Files';
+    return [path.join(programs, 'Docker', 'Docker', 'resources', 'bin'), path.join(programs, 'GitHub CLI')];
+  }
   const home = os.homedir();
   return ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', `${home}/.orbstack/bin`, `${home}/.docker/bin`, `${home}/.rd/bin`, `${home}/.local/bin`, '/Applications/Docker.app/Contents/Resources/bin'];
 }
 
 /** The environment with those folders at the end of PATH: docker looks up its credential helpers there too. */
-export function toolEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
-  const delimiter = platform === 'win32' ? ';' : ':';
-  return { ...env, [key]: [env[key], ...extraDirs(platform, env)].filter(Boolean).join(delimiter) };
+function toolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const key = pathVariable(env);
+  return { ...env, [key]: [env[key], ...extraDirs()].filter(Boolean).join(path.delimiter) };
 }
 
 /** Looked up here and not by `spawn`, which on POSIX uses the parent's PATH when the child's lacks the program. */
-export function findTool(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | null {
-  const api = platform === 'win32' ? path.win32 : path.posix;
-  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
-  for (const dir of (env[key] ?? '').split(api.delimiter)) {
-    const file = api.join(dir, platform === 'win32' ? `${name}.exe` : name);
+export function findTool(name: string, env: NodeJS.ProcessEnv): string | null {
+  for (const dir of (env[pathVariable(env)] ?? '').split(path.delimiter)) {
+    const file = path.join(dir, process.platform === 'win32' ? `${name}.exe` : name);
     if (dir && existsSync(file)) return file;
   }
   return null;

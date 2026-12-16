@@ -11,7 +11,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -21,6 +20,7 @@ import { Docker } from '../src/main/sandbox/docker.ts';
 import { dataId, LABEL } from '../src/main/sandbox/service.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { startFakeOpenAI, type ScriptReply, type ScriptRequest } from '../test/helpers/fake-openai.ts';
+import { freePort } from '../test/helpers/free-port.ts';
 import { makeRepo } from '../test/helpers/git.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -42,16 +42,6 @@ function baseEnv(home: string): NodeJS.ProcessEnv {
   // "create keychain" dialog that blocks the run.
   if (process.platform !== 'darwin') env['HOME'] = home;
   return env;
-}
-
-/** A port no program here uses now. */
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as net.AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
 }
 
 /** The agent of the `sandbox` scenario: starts a server in the container and opens it in the built-in browser. */

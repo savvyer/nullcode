@@ -176,8 +176,11 @@ test('skills and context files come from the project and the app\'s own folder, 
   assert.deepEqual(marks(all.find((r) => r.first.startsWith('CHILD'))!), expected, 'a subagent');
 
   await harness.settings.setTrust(await realpath(plain), true);
-  const [outside] = await turn((await harness.service.create(await realpath(plain))).sessionId, 'hi');
+  const plainSession = (await harness.service.create(await realpath(plain))).sessionId;
+  const [outside] = await turn(plainSession, 'hi');
   assert.deepEqual(marks(outside!), ['IN-APP', 'IN-PLAIN', 'app-skill'], 'a project outside a repository');
+  const listed = (await harness.service.commands(plainSession)).flatMap((c) => (c.source === 'skill' ? [c.name] : []));
+  assert.deepEqual(listed, ['skill:app-skill'], 'nor are they offered as commands');
   // A home folder kept in git is not the repository of the projects in it.
   await makeRepo(tmp);
   const [dotfiles] = await turn((await harness.service.create(await realpath(plain))).sessionId, 'hi');

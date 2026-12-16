@@ -277,8 +277,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
       const s = entry.session;
       if (!s) continue;
       const sandbox = this.#places.of(path.dirname(s.file)).sandbox !== null;
-      const here = (p: string) => (sandbox ? hostPath(p) : p);
-      const cwd = here(s.cwd);
+      const cwd = hostPath(s.cwd);
       const kind = isNoFolder(this.#noFolder, cwd) ? 'nofolder' : 'project';
       const tree = this.#places.worktreeOf(cwd);
       byId.set(s.id, {
@@ -288,7 +287,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
         project: tree?.project ?? cwd,
         worktree: tree && { root: tree.root, branch: tree.branch },
         sandbox,
-        parentId: s.parentFile ? (byFile.get(pathKey(here(s.parentFile))) ?? null) : null,
+        parentId: s.parentFile ? (byFile.get(pathKey(hostPath(s.parentFile))) ?? null) : null,
       });
     }
     this.#byId = byId;

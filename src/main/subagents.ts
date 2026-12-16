@@ -11,7 +11,7 @@ import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { SessionEntry } from '../shared/pi-types.ts';
 import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
 import { isSubagentFile } from './fs-util.ts';
-import type { PiProcess } from './pi/host.ts';
+import { hostSnapshot, type PiProcess } from './pi/host.ts';
 import { readLines, record } from './sessions/parse.ts';
 import { unwrap } from './sessions/service.ts';
 
@@ -49,13 +49,13 @@ export class SubagentService {
 
   /** Runs a command on one subagent (ids are checked by the bridge and the extension). */
   async #action(proc: PiProcess, command: string, arg: string): Promise<SubagentSnapshot> {
-    return proc.hostSnapshot((await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot);
+    return hostSnapshot((await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot);
   }
 
   /** All depths. */
   async list(sessionId: string): Promise<SubagentSnapshot[]> {
     const proc = this.#processOf(sessionId);
-    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents.map((s) => proc.hostSnapshot(s)) : [];
+    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents.map(hostSnapshot) : [];
   }
 
   /** Stops a subagent's current run; it can be continued with `send`. */

@@ -38,6 +38,7 @@ export class Forwards {
   readonly #open = new Map<number, { container: string; server: net.Server }>();
 
   async ensure(container: string, relayPort: number, port: number): Promise<ForwardResult> {
+    if (this.#open.get(port)?.container === container) return 'ok';
     const probe = await connect(relayPort, port);
     if (!probe) return 'none';
     probe.destroy();

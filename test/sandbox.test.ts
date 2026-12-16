@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import { AppFailure } from '../src/shared/errors.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { hostUrls, loopbackPort } from '../src/shared/sandbox.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
+import { freePort } from './helpers/free-port.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
 import { nodeLauncher, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -160,9 +161,8 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
     apiKey: () => 'test-key',
     launch: (options) => (options.container ? containerLauncher(docker) : nodeLauncher(process.execPath))(options),
     sandbox: ({ host, paths, resources }) => {
-      containers = new SandboxService({ docker, host, userData: paths.userData, runtimeDir: paths.sandboxRuntimeDir, agentDir: paths.agentDir, resources });
-      const service = containers;
-      return { prepare: (place) => service.prepare(place), reset: (sandbox) => service.reset(sandbox), githubToken: async () => null };
+      containers = new SandboxService({ docker, host, paths, resources });
+      return containers;
     },
   });
   const h = inDocker;
@@ -171,6 +171,9 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   const secret = path.join(tmp, 'secret.txt');
   await writeFile(secret, 'SECRET');
   await writeFile(path.join(h.paths.sessionsDir, 'other.jsonl'), 'OTHER CHAT');
+  await mkdir(path.join(h.paths.agentDir, 'skills', 'app-skill'), { recursive: true });
+  await writeFile(path.join(h.paths.agentDir, 'skills', 'app-skill', 'SKILL.md'), '---\nname: app-skill\ndescription: A test skill\n---\n');
+  await writeFile(path.join(h.paths.agentDir, 'AGENTS.md'), 'IN-APP');
   const { sessionId } = await h.service.create(repo);
   const run = async (command: string, move = {}) => {
     await turn(h, sessionId, `RUN ${command}`, move);
@@ -178,6 +181,8 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   };
 
   const first = await run('uname -s; id -u; pwd; cat /proc/self/status | grep Umask; env | grep -c -E "test-key|OPENCODE" ; true', { sandbox: true, worktree: true });
+  const { system } = requests.at(-1)!;
+  assert.ok(system.includes('IN-APP') && system.includes('app-skill'), 'what the user put into the app\'s pi folder');
   await h.index.refresh();
   const { cwd, worktree } = h.index.get(sessionId)!;
   assert.match(first, /^Linux$/m);
@@ -196,12 +201,7 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   if (process.platform !== 'win32') assert.deepEqual([made.uid, made.mode & 0o777], [os.userInfo().uid, 0o644]);
 
   // A server in the container, on this machine's port of the same number.
-  const free = await new Promise<number>((resolve) => {
-    const s = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as net.AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
+  const free = await freePort();
   const sandbox = h.service.sandboxOf(sessionId)!;
   // With the host's network there is nothing to forward.
   const native = await docker.isNative();

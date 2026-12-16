@@ -13,6 +13,7 @@ import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts
 import { PiHost, type PiLauncher } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock, type SessionServiceDeps } from '../../src/main/sessions/service.ts';
+import { piChild } from '../../src/main/sandbox/launcher.ts';
 import { Places } from '../../src/main/sandbox/places.ts';
 import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
@@ -60,22 +61,7 @@ export interface Harness {
 /** pi as a plain Node child process (`node <entry> <args>`), in place of the app's utility process. */
 export function nodeLauncher(nodePath: string): PiLauncher {
   return (options) => {
-    const child = spawn(nodePath, [options.entry, ...options.args], {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    return {
-      get pid() { return child.pid; },
-      stdin: child.stdin,
-      stdout: child.stdout,
-      stderr: child.stderr,
-      terminate: () => { child.kill('SIGTERM'); },
-      kill: () => { child.kill('SIGKILL'); },
-      onExit: (listener) => { child.once('exit', (code, signal) => listener(code, signal)); },
-      onError: (listener) => { child.once('error', listener); },
-    };
+    return piChild(spawn(nodePath, [options.entry, ...options.args], { cwd: options.cwd, env: options.env, stdio: 'pipe', windowsHide: true }));
   };
 }
 

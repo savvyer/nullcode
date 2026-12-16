@@ -94,14 +94,13 @@ export interface BrowserServiceOptions {
   /** The sessions folder a session's files are in. */
   sessionsDirOf: (sessionId: string) => string;
   /** Makes a loopback URL reach a sandboxed session's container (src/main/sandbox/forwards.ts); null when there is nothing to do. */
-  forward: (sessionId: string, url: string) => Promise<ForwardResult | null>;
+  forward: (sessionId: string, url: string) => Promise<ForwardResult> | null;
 }
 
 /** Patterns have no port: these match every port. */
 const LOOPBACK_URLS = ['http', 'https', 'ws', 'wss'].flatMap((scheme) => ['localhost', '*.localhost', '127.0.0.1', '[::1]'].map((host) => `${scheme}://${host}/*`));
 
 export class BrowserService extends Emitter<BrowserEvents> {
-  readonly #window: () => BrowserWindow | null;
   readonly #options: BrowserServiceOptions;
   #ses: Session | null = null;
   #sessions = new Map<string, SessionTabs>();
@@ -115,7 +114,6 @@ export class BrowserService extends Emitter<BrowserEvents> {
 
   constructor(options: BrowserServiceOptions) {
     super();
-    this.#window = options.window;
     this.#options = options;
   }
 
@@ -129,9 +127,9 @@ export class BrowserService extends Emitter<BrowserEvents> {
       if (!details.url.startsWith(`${DIALOG_SCHEME}:`)) {
         // Every request, not only pages: a page's API often has a port of its own.
         const owner = [...this.#sessions.values()].find((s) => s.tabs.some((t) => !t.wc.isDestroyed() && t.wc.id === details.webContentsId));
-        void (owner ? this.#options.forward(owner.id, details.url) : Promise.resolve(null))
-          .catch(() => null)
-          .then((result) => callback({ cancel: result === 'busy' }));
+        const forwarded = owner ? this.#options.forward(owner.id, details.url) : null;
+        if (forwarded) void forwarded.catch(() => null).then((result) => callback({ cancel: result === 'busy' }));
+        else callback({});
         return;
       }
       // A token is accepted only from its own tab: another tab that learned it cannot ask there.
@@ -324,7 +322,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
       }
     }
     if (!visible || !shown) return;
-    const win = this.#window();
+    const win = this.#options.window();
     if (!win || win.isDestroyed()) return;
     const vp = emulatedViewport(visible.emulation);
     const bounds = vp ? fitDevice(shown.area, vp) : shown.area;
@@ -359,7 +357,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
   /** A null session or area hides every view. */
   setView(sessionId: string | null, area: Rect | null): void {
     // The renderer measures CSS pixels; views are placed in window points, which differ by its zoom.
-    const win = this.#window();
+    const win = this.#options.window();
     const zoom = win && !win.isDestroyed() ? win.webContents.getZoomFactor() : 1;
     const points = area && { x: Math.round(area.x * zoom), y: Math.round(area.y * zoom), width: Math.round(area.width * zoom), height: Math.round(area.height * zoom) };
     this.#shown = sessionId && points && points.width > 0 && points.height > 0 ? { sessionId, area: points } : null;
