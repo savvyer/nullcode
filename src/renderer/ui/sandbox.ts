@@ -2,6 +2,8 @@
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
+import { useEffect } from 'preact/hooks';
+import type { SandboxStatus } from '../../shared/sandbox.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
@@ -19,21 +21,39 @@ const PREF_KEY = 'nc.sandbox';
 export const sandboxPref = signal<boolean>(store.get(PREF_KEY, false));
 persist(sandboxPref, PREF_KEY);
 
-async function setSandbox(on: boolean): Promise<void> {
+/** Docker as last seen; null until the first answer. */
+const status = signal<SandboxStatus | null>(null);
+let checking = false;
+/** Docker is often started after the app: the checkbox must come alive without a click. */
+const RECHECK_MS = 3000;
+
+async function check(): Promise<void> {
+  if (checking) return;
+  checking = true;
+  const r = await call('sandbox.status').finally(() => { checking = false; });
+  if (r.ok && JSON.stringify(r.value) !== JSON.stringify(status.value)) status.value = r.value;
+}
+
+/** Why the checkbox is off, or null when it can be used (also before the first answer: the main process checks again). */
+function unavailable(): string | null {
+  const docker = status.value?.docker ?? 'ready';
+  if (docker === 'ready') return null;
+  return docker === 'windows' ? L('Docker должен работать с Linux-контейнерами', 'Docker must run Linux containers') : L('Docker должен быть запущен', 'Docker must be running');
+}
+
+/** What the next first prompt asks for: the checkbox as it is shown. */
+export const wantsSandbox = (): boolean => sandboxPref.value && unavailable() === null;
+
+function setSandbox(on: boolean): void {
   sandboxPref.value = on;
-  if (!on) return;
   // Packages installed in the container are for Linux: in the project folder they would replace the user's own.
-  worktreePref.value = true;
-  const r = await call('sandbox.status');
-  if (r.ok && r.value.docker === 'ready') return;
-  sandboxPref.value = false;
-  toast(r.ok ? { code: 'docker-unavailable', message: '' } : r.error);
+  if (on) worktreePref.value = true;
 }
 
 /** The first session waits for the image, which takes minutes. */
 export async function announceFirstBuild(): Promise<void> {
-  const r = await call('sandbox.status');
-  if (r.ok && r.value.docker === 'ready' && !r.value.image) toast(L('Готовлю песочницу: в первый раз это займёт пару минут', 'Preparing the sandbox: the first time takes a few minutes'));
+  await check();
+  if (status.value?.docker === 'ready' && !status.value.image) toast(L('Готовлю песочницу: в первый раз это займёт пару минут', 'Preparing the sandbox: the first time takes a few minutes'));
 }
 
 function askReset(sessionId: string): void {
@@ -56,7 +76,23 @@ export function SandboxToggle({ s }: ComposerSlotProps): VNode | null {
   }
   // A session that has a message can no longer move.
   if (summary?.persisted || s.t.value.items.some((i) => i.kind === 'user')) return null;
-  return html`<label class="pick wt" title=${L('Агент работает в Linux-контейнере Docker, одном на проект: видит только папку проекта и ставит пакеты туда, а не на ваш компьютер.', 'The agent works in a Linux container of Docker, one per project: it sees only the project folder and installs packages there, not on your computer.')}>
-    <input type="checkbox" checked=${sandboxPref.value} onChange=${(e: Event) => void setSandbox((e.target as HTMLInputElement).checked)} />
+  return html`<${Checkbox} />`;
+}
+
+function Checkbox(): VNode {
+  const reason = unavailable();
+  useEffect(() => {
+    void check();
+    const again = () => void check();
+    window.addEventListener('focus', again);
+    const timer = setInterval(() => { if (!document.hidden && unavailable()) again(); }, RECHECK_MS);
+    return () => {
+      window.removeEventListener('focus', again);
+      clearInterval(timer);
+    };
+  }, []);
+  const title = reason ?? L('Агент работает в Linux-контейнере Docker, одном на проект: видит только папку проекта и ставит пакеты туда, а не на ваш компьютер.', 'The agent works in a Linux container of Docker, one per project: it sees only the project folder and installs packages there, not on your computer.');
+  return html`<label class=${'pick wt' + (reason ? ' static off' : '')} title=${title}>
+    <input type="checkbox" checked=${sandboxPref.value && !reason} disabled=${reason !== null} onChange=${(e: Event) => setSandbox((e.target as HTMLInputElement).checked)} />
     <span>${L('Sandbox', 'Sandbox')}</span></label>`;
 }

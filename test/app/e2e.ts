@@ -140,7 +140,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click($('input', boxes[1]), 'the Sandbox checkbox');
       await until(() => $('input', boxes[0]).checked && $('input', boxes[1]).checked, 'both checked');
       await sleep(1500);
-      if (!$('input', boxes[1]).checked) throw new Error('the checkbox cleared itself: is Docker running?');
+      if (!$('input', boxes[1]).checked) throw new Error('the checkbox is off: ' + boxes[1].title);
       return true;`);
     await page('the agent runs in the container, and the built-in browser shows its server', `
       await send('SANDBOX');

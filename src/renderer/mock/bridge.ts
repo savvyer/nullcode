@@ -3,6 +3,7 @@
  *
  * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`, `?theme=light|dark`,
  * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
+ * `?nodocker` (Docker is not running),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
@@ -650,7 +651,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     settings = { ...settings, trust: { ...settings.trust, [path]: trusted ? 'trusted' : 'denied' } };
     return ok(projectInfo(path));
   },
-  'sandbox.status': () => ok({ docker: params.has('nodocker') ? 'missing' as const : 'ready' as const, image: false }),
+  'sandbox.status': () => ok({ docker: params.has('nodocker') ? 'stopped' as const : 'ready' as const, image: false }),
   'sandbox.reset': () => ok(null),
   'projects.git': ({ path }) => ok(gitOf(path)),
   'projects.openTerminal': ({ path }) => {
