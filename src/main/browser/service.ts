@@ -8,6 +8,7 @@
  * - Tabs belong to a session until it is deleted or the app quits; they outlive its pi process.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage, session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
@@ -18,7 +19,7 @@ import { AppFailure, errorMessage } from '../../shared/errors.ts';
 import type { ImageContent } from '../../shared/pi-types.ts';
 import { wrapUntrusted } from '../../shared/web.ts';
 import { sessionDataDir } from '../session-paths.ts';
-import { writeFileAtomic } from '../fs-util.ts';
+import { samePath, writeFileAtomic } from '../fs-util.ts';
 import { HARDENED_PREFERENCES, lockDownSession } from '../web-security.ts';
 import type { ForwardResult } from '../sandbox/forwards.ts';
 import { PageDriver, type Images, type PickedInfo } from './page.ts';
@@ -452,7 +453,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
         await this.#setEmulation(sessionId, tab as Tab, e);
       },
       writeImage: async (data, mimeType) => {
-        const file = path.join(sessionDataDir(this.#options.sessionsDirOf(sessionId), sessionId), 'browser', `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
+        const sessionsDir = this.#options.sessionsDirOf(sessionId);
+        const dir = path.join(sessionDataDir(sessionsDir, sessionId), 'browser');
+        await mkdir(dir, { recursive: true });
+        // A container may have put a link to a folder of the host's in its place.
+        if (!samePath(await realpath(dir), path.join(await realpath(sessionsDir), path.relative(sessionsDir, dir)))) throw new Error('the session\'s folder is a link');
+        const file = path.join(dir, `${randomBytes(8).toString('hex')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
         await writeFileAtomic(file, data);
         return file;
       },

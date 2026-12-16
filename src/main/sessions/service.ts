@@ -312,7 +312,7 @@ export class SessionService extends Emitter<EventMap> {
   async #deleteOne(sessionId: string): Promise<{ file: string | null; ownDir: string | null; worktree: string | null }> {
     await this.#starting.get(sessionId)?.catch(() => {});
     const proc = this.processOf(sessionId);
-    const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
+    const spec = this.#specOf(sessionId);
     const saved = this.#d.index.get(sessionId);
     const file = proc?.state?.sessionFile ?? saved?.file;
     const sessionsDir = this.sessionsDirOf(sessionId);
@@ -323,11 +323,14 @@ export class SessionService extends Emitter<EventMap> {
       await this.#d.host.stop(proc);
     }
     const cwd = saved?.cwd ?? spec?.cwd;
-    const ownDir = cwd && isNoFolder(this.#d.paths, cwd) ? cwd : null;
-    const worktree = cwd ? (this.#d.places.worktreeOf(cwd)?.root ?? null) : null;
+    // A container writes its transcripts: their cwd counts only within its own place.
+    const { sandbox, worktrees } = this.#d.places.of(sessionsDir);
+    const ownDir = cwd && isNoFolder(this.#d.paths, cwd) && (!sandbox || samePath(sandbox.project, this.#d.paths.noFolderDir)) ? cwd : null;
+    const worktree = cwd ? (worktrees.of(cwd)?.root ?? null) : null;
     // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
     await rm(sessionDataDir(sessionsDir, sessionId), { recursive: true, force: true });
-    if (!file || !isPathInside(sessionsDir, file)) return { file: null, ownDir, worktree };
+    // Directly in it: a container names the file, and a folder in between may be its link to elsewhere.
+    if (!file || !samePath(path.dirname(file), sessionsDir)) return { file: null, ownDir, worktree };
     await rm(file, { force: true });
     return { file, ownDir, worktree };
   }
@@ -562,7 +565,9 @@ export class SessionService extends Emitter<EventMap> {
       const git = mayBranch || left ? await gitInfo(from) : null;
       const asked = requested.worktree === true || left !== null;
       let cwd = from;
-      if (git?.root && wantsWorktree(asked, git)) {
+      // A container that got only the project folder of a larger repository has no git data for a worktree.
+      const seen = place.sandbox?.folders;
+      if (git?.root && (!seen || seen.some((folder) => isPathInside(folder, git.root!))) && wantsWorktree(asked, git)) {
         try {
           cwd = await place.worktrees.add(from, git.root, newWorktreeName(text), git.defaultBranch);
         } catch (error) {
@@ -575,19 +580,22 @@ export class SessionService extends Emitter<EventMap> {
       if (left) await this.#removeWorktrees(unusedWorktrees([left], this.list()));
       this.emit('sessions.changed', {});
       return next;
-    })().catch((error: unknown) => {
+    })().finally(() => {
       rec.moving = false;
+      // After a failure: otherwise the process was replaced.
       this.#restartIfPending(proc);
-      throw error;
-    }).finally(() => { rec.moving = false; }));
+    }));
+  }
+
+  #specOf(sessionId: string): LaunchSpec | undefined {
+    const proc = this.processOf(sessionId);
+    return (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
   }
 
   /** The sessions folder a session's files are in (saved or not). */
   sessionsDirOf(sessionId: string): string {
-    const proc = this.processOf(sessionId);
-    const spec = (proc && this.#procs.get(proc)?.spec) ?? this.#parked.get(sessionId);
     const file = this.#d.index.get(sessionId)?.file;
-    return spec?.sessionDir ?? (file ? path.dirname(file) : this.#d.places.host.sessionsDir);
+    return this.#specOf(sessionId)?.sessionDir ?? (file ? path.dirname(file) : this.#d.places.host.sessionsDir);
   }
 
   sandboxOf(sessionId: string): Sandbox | null {
@@ -645,7 +653,7 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   #spec(cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session'], place: Place): LaunchSpec {
-    const worktree = this.#d.places.worktreeOf(cwd);
+    const worktree = place.worktrees.of(cwd);
     let trust: LaunchSpec['trust'] = 'none';
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
     if (existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
@@ -677,7 +685,7 @@ export class SessionService extends Emitter<EventMap> {
       subagentDepth: agent.subagentDepth,
       web: agent.webTools,
       browser: agent.browserTools,
-      agentDir: toPi(place.agentDir),
+      agentDir: box?.agentDir ?? place.agentDir,
       sessionsDir: toPi(place.sessionsDir),
       worktreesDir: toPi(place.worktrees.dir),
       // Nothing of the host's environment enters a container: it may hold secrets, and its PATH means nothing there.

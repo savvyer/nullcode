@@ -132,7 +132,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
       env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
     }),
   });
-  const places = new Places(paths);
+  const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
   const index = new SessionIndex(places, paths);
   // The window's native parts (title bar, scrollbars, dialogs) and the page's prefers-color-scheme
   // follow it; applied as soon as the settings load, so the open window switches early.
@@ -146,7 +146,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const onHost = utilityLauncher(resources.piBridge);
   const inContainer = containerLauncher(docker);
   const host = new PiHost({ launch: (start) => (start.container ? inContainer : onHost)(start) });
-  const sandbox = new SandboxService({ docker, host, paths, resources });
+  const sandbox: SandboxService = new SandboxService({ docker, host, paths, resources });
   keepAwake(host, () => {
     // The system stays up; the display may still turn off.
     const id = powerSaveBlocker.start('prevent-app-suspension');

@@ -7,10 +7,9 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { copyPiRuntime, copyTree, piRuntimeVersion } from '../pi/runtime.ts';
+import { copyPiRuntime, copyTree, PI_ENTRY, piRuntimeVersion } from '../pi/runtime.ts';
 
 const PI_PACKAGE = 'pi-package';
-const ENTRY = ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'];
 
 export interface SandboxRuntime {
   /** Relative to the runtime folder, with `/`. */
@@ -44,5 +43,5 @@ export async function prepareRuntime(dir: string, source: { piPackageDir: string
     await rename(draft, target);
   }
   for (const other of await readdir(dir)) if (other !== name) await rm(path.join(dir, other), { recursive: true, force: true });
-  return { entry: [name, ...ENTRY].join('/'), piPackage: `${name}/${PI_PACKAGE}` };
+  return { entry: [name, 'node_modules', ...PI_ENTRY].join('/'), piPackage: `${name}/${PI_PACKAGE}` };
 }

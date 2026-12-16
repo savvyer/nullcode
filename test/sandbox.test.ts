@@ -3,9 +3,8 @@
  * sandbox's. Those in a real container run where Docker runs Linux containers, and build the image.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import net from 'node:net';
 import os from 'node:os';
@@ -13,13 +12,14 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { llamaLister } from '../src/main/catalog/llama.ts';
 import { isPathInside } from '../src/main/fs-util.ts';
-import { appResources } from '../src/main/paths.ts';
+import { appResources, dataPaths } from '../src/main/paths.ts';
 import { Docker, findTool } from '../src/main/sandbox/docker.ts';
 import { Forwards } from '../src/main/sandbox/forwards.ts';
 import { guestPath, hostPath } from '../src/main/sandbox/guest-path.ts';
 import { containerLauncher } from '../src/main/sandbox/launcher.ts';
-import { Places, sandboxName } from '../src/main/sandbox/places.ts';
-import { mountArgs, projectFolders, SandboxService } from '../src/main/sandbox/service.ts';
+import { Places, projectFolders, sandboxName, type SandboxGit } from '../src/main/sandbox/places.ts';
+import { mountArgs, SandboxService } from '../src/main/sandbox/service.ts';
+import { git } from '../src/main/worktrees.ts';
 import { ADDED_PROVIDERS_FILE, LLAMA_CPP } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
 import { messageText } from '../src/shared/pi-types.ts';
@@ -73,7 +73,7 @@ before(async () => {
         if (failPrepare) throw failPrepare;
         await slowPrepare;
         await writeFile(path.join(place.agentDir, 'models.json'), fakeModelsJson(server.url));
-        return { container: 'fake', entry: resources.piEntry, piPackage: resources.piPackage, reach: (text) => text };
+        return { container: 'fake', entry: resources.piEntry, piPackage: resources.piPackage, agentDir: place.agentDir, reach: (text) => text };
       },
       reset: async () => {},
       githubToken: async () => 'gh-token',
@@ -111,6 +111,114 @@ test('a container gets the whole repository of a project, never the home folder'
   // A repository around the home folder or the app's data is not mounted.
   assert.deepEqual(await projectFolders(path.join(repo, 'sub'), [path.join(tmp, 'home'), path.join(repo, 'data')]), [path.join(repo, 'sub')]);
   await assert.rejects(projectFolders(repo, [path.join(repo, 'data')]), /would see all of it/);
+});
+
+const onHost: SandboxGit = (_place, cwd, args) => git(cwd, args);
+
+test('what an agent writes into its sandbox does not choose the folders of the next container', async () => {
+  const root = path.join(tmp, 'pinned');
+  const paths = dataPaths(path.join(root, 'userData'));
+  await mkdir(paths.agentDir, { recursive: true });
+  const piPackage = path.join(root, 'package');
+  await mkdir(piPackage);
+  await writeFile(path.join(piPackage, 'x.js'), '');
+  const repo = await makeRepo(path.join(root, 'repo'));
+  const outside = path.join(root, 'outside');
+  await mkdir(outside);
+
+  let created: string[] = [];
+  let stopped = '';
+  const fake = {
+    status: async () => (stopped ? 'stopped' : 'ready'),
+    isNative: async () => true,
+    run: async () => ({ code: 1, stdout: '', stderr: stopped || 'no such container' }),
+    must: async (args: string[]) => { if (args[1] === 'create') created = args; return ''; },
+  } as unknown as Docker;
+  const { piPackageDir } = appResources({ outDir: root, resourcesDir: root });
+  const service = () => new SandboxService({ docker: fake, host: { on: () => {}, processes: [] } as unknown as Harness['host'], paths, resources: { piPackageDir, piPackage } });
+  const mounts = () => created.flatMap((arg, i) => (created[i - 1] === '--mount' ? [arg] : []));
+
+  const place = await new Places(paths, onHost).sandboxOf(repo);
+  let sandboxes = service();
+  await sandboxes.prepare(place);
+  const first = mounts();
+  assert.equal(first.length, 5);
+  for (const folder of [repo, place.sessionsDir, place.worktrees.dir]) assert.ok(first.some((m) => m.includes(`src=${folder},`) && !m.includes('readonly')), folder);
+  for (const folder of [place.agentDir, paths.sandboxRuntimeDir]) assert.ok(first.some((m) => m.includes(`src=${folder},`) && m.endsWith(',readonly')), folder);
+  assert.ok(!first.some((m) => m.includes(`src=${place.sandbox!.root},`)), 'the sandbox\'s own record is out of its sight');
+
+  // Its container runs, though the image of this name is not there (an app update changed it).
+  await assert.rejects(sandboxes.git(place, repo, ['status']), (error) => !(error instanceof AppFailure));
+  await assert.rejects(service().git(place, repo, ['status']), /image of the sandbox is not built/);
+  // Docker stopped under a running container: not git's own refusal, after which a worktree's record would go.
+  for (stopped of ['failed to connect to the docker API at unix:///x', 'Cannot connect to the Docker daemon at unix:///x', 'Error response from daemon: container x is not running']) {
+    await sandboxes.git(place, repo, ['status']).then(() => assert.fail(), (error) => assert.equal(error.error?.code, 'docker-unavailable', stopped));
+    stopped = '';
+    await sandboxes.prepare(place);
+  }
+
+  // The same after the app starts again: the folders are recorded.
+  gitSync(repo, 'config', 'core.worktree', outside);
+  const again = new Places(paths, onHost).of(place.sessionsDir);
+  assert.deepEqual(again.sandbox!.folders, [repo]);
+  sandboxes = service();
+  created = [];
+  await assert.rejects(sandboxes.prepare(again), (error) => error instanceof AppFailure && error.error.code === 'sandbox-moved' && error.message.includes(outside));
+  assert.deepEqual(created, []);
+  // The user allows what the refusal named, whatever git says by then.
+  await sandboxes.reset(again.sandbox!);
+  assert.deepEqual(again.sandbox!.folders, [outside, path.join(repo, '.git')]);
+  gitSync(repo, 'config', '--unset', 'core.worktree');
+  await assert.rejects(sandboxes.prepare(again), /now names/);
+
+  // A folder another sandbox replaced with a link.
+  const inner = path.join(root, 'inner');
+  await mkdir(inner);
+  const linked = await new Places(paths, onHost).sandboxOf(inner);
+  await rename(inner, `${inner}-old`);
+  await symlink(outside, inner, 'junction');
+  await assert.rejects(sandboxes.prepare(linked), /is now a link/);
+
+  // A record under another sandbox's name.
+  await writeFile(path.join(place.sandbox!.root, 'sandbox.json'), JSON.stringify({ project: outside }));
+  assert.equal(new Places(paths, onHost).of(place.sessionsDir).sandbox, null);
+});
+
+test('worktree records of a sandbox reach only the project\'s own nullcode branches, and wait for Docker', async () => {
+  const root = path.join(tmp, 'records');
+  const paths = dataPaths(path.join(root, 'userData'));
+  const repo = await makeRepo(path.join(root, 'repo'));
+  const other = await makeRepo(path.join(root, 'other'));
+  gitSync(other, 'branch', 'nullcode/b');
+  let down = false;
+  const ran: string[] = [];
+  const inContainer: SandboxGit = async (_place, cwd, args) => {
+    if (down) throw new AppFailure('docker-unavailable', 'Docker is not running');
+    ran.push(cwd);
+    return git(cwd, args);
+  };
+  const place = await new Places(paths, inContainer).sandboxOf(repo);
+  const { dir } = place.worktrees;
+  await writeFile(path.join(dir, 'a.json'), JSON.stringify({ repo, branch: 'main' }));
+  await writeFile(path.join(dir, 'b.json'), JSON.stringify({ repo: other, branch: 'nullcode/b' }));
+  assert.deepEqual(new Places(paths, inContainer).allWorktrees(), []);
+
+  const cwd = await place.worktrees.add(repo, repo, 'mine-a1b2c3', 'main');
+  // Its git data now names another repository: git must not be led there.
+  await writeFile(path.join(cwd, '.git'), `gitdir: ${path.join(other, '.git')}\n`);
+  const later = new Places(paths, inContainer);
+  const [ref] = later.allWorktrees();
+  assert.equal(ref?.branch, 'nullcode/mine-a1b2c3');
+  down = true;
+  await later.removeWorktree(ref!);
+  assert.equal(existsSync(cwd), false);
+  assert.equal(later.allWorktrees().length, 1, 'the record stays for the next start');
+  down = false;
+  await later.removeWorktree(ref!);
+  assert.deepEqual(later.allWorktrees(), []);
+  assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/*'), '');
+  assert.match(gitSync(other, 'branch', '--list', 'nullcode/*'), /nullcode\/b/);
+  assert.ok(ran.every((where) => where === repo));
 });
 
 test('a forward takes both loopback addresses, and gives the port back once the container\'s server ends', async () => {
@@ -201,7 +309,7 @@ test('the first prompt moves a session into its project\'s sandbox; forks and re
   const host = await harness.service.create(repo);
   await turn(harness, host.sessionId, 'on the host');
   assert.equal(harness.service.sandboxOf(host.sessionId), null);
-  assert.equal(new Places(harness.paths).all().filter((p) => p.sandbox?.project === repo).length, 1);
+  assert.equal(new Places(harness.paths, onHost).all().filter((p) => p.sandbox?.project === repo).length, 1);
 
   await harness.service.resetSandbox(fork.sessionId);
   assert.equal(harness.service.status(fork.sessionId), 'stopped');
@@ -220,14 +328,12 @@ test('a session survives a settings change while its sandbox is prepared, and le
 
   let prepared = () => {};
   slowPrepare = new Promise((resolve) => { prepared = resolve; });
-  const before = requests.length;
-  const prompted = harness.service.prompt(sessionId, 'hi', [], { sandbox: true });
+  const prompted = turn(harness, sessionId, 'hi', { sandbox: true });
   await harness.settings.updateAgent({ maxRetries: 2 });
   await new Promise((resolve) => setTimeout(resolve, 200));
   prepared();
   slowPrepare = null;
   await prompted;
-  await until(() => requests.length > before && harness.service.status(sessionId) === 'idle', 'the turn');
   await harness.index.refresh();
   const { sandbox, worktree } = harness.index.get(sessionId)!;
   assert.ok(sandbox && worktree && isPathInside(harness.service.sandboxOf(sessionId)!.root, worktree.root));
@@ -285,6 +391,23 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
 
   assert.match(await run('pkill -f "[n]ode"; sleep 1; echo alive'), /alive/, 'ending its own servers leaves the container running');
 
+  // The app's git for this project runs in the container, with the hooks the agent left there.
+  const marker = path.join(repo, 'hook-ran');
+  await run(`printf '#!/bin/sh\\nuname -s > "${guestPath(marker)}"\\n' > "${guestPath(repo)}/.git/hooks/post-checkout"; chmod +x "${guestPath(repo)}/.git/hooks/post-checkout"`);
+  const hooked = await h.service.create(repo);
+  await turn(h, hooked.sessionId, 'hi', { sandbox: true, worktree: true });
+  assert.equal((await readFile(marker, 'utf8')).trim(), 'Linux');
+  await rm(path.join(repo, '.git', 'hooks', 'post-checkout'));
+  await h.index.refresh();
+  const second = h.index.get(hooked.sessionId)!.worktree!;
+  await h.service.delete([hooked.sessionId]);
+  assert.ok(!existsSync(second.root));
+  assert.equal(gitSync(repo, 'branch', '--list', second.branch), '');
+
+  const hidden = await run(`cat "${guestPath(h.service.sandboxOf(sessionId)!.root)}/sandbox.json" 2>&1; touch /opt/nullcode-pi/x 2>&1; ls -A ~/.nullcode/pi`);
+  assert.match(hidden, /No such file[\s\S]*Read-only file system/);
+  assert.ok(hidden.includes('skills') && !hidden.includes('.new.'), hidden);
+
   // A server in the container, on this machine's port of the same number.
   const free = await freePort();
   const sandbox = h.service.sandboxOf(sessionId)!;
@@ -297,7 +420,7 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   pages.forEach((page, i) => assert.ok(page.startsWith(`HELLO /${i} `) && page.length > 300_000));
   if (!native) {
     const taken = net.createServer().listen(0, '127.0.0.1');
-    await new Promise((resolve) => taken.once('listening', resolve));
+    await once(taken, 'listening');
     const busy = (taken.address() as net.AddressInfo).port;
     await run(`(setsid node -e 'require("http").createServer((q,r)=>r.end("x")).listen(${busy},"127.0.0.1")' >/dev/null 2>&1 &) ; sleep 1; echo started`);
     assert.equal(await containers!.forward(sandbox, `http://localhost:${busy}/`), 'busy');
@@ -329,6 +452,6 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   const loose = await h.service.createNoFolder();
   await turn(h, loose.sessionId, 'RUN pwd', { sandbox: true });
   assert.ok(answers.at(-1)!.includes(guestPath(h.paths.noFolderDir)), answers.at(-1));
-  assert.equal(execFileSync(findTool('docker', { PATH: process.env['PATH'] ?? '' }) ?? 'docker', ['container', 'inspect', '--format', '{{json .Config.Env}}', name], { encoding: 'utf8' }).includes('test-key'), false);
+  assert.ok(!(await docker.must(['container', 'inspect', '--format', '{{json .Config.Env}}', name])).includes('test-key'));
   assert.ok((await readFile(h.index.get(sessionId)!.file, 'utf8')).includes('from the container'));
 });

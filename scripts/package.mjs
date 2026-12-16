@@ -29,7 +29,7 @@ import { build, ICON_DIR, ROOT } from './build.mjs';
 import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 import { writeAsar } from './asar.mjs';
-import { copyPiRuntime } from '../src/main/pi/runtime.ts';
+import { copyPiRuntime, PI_ENTRY } from '../src/main/pi/runtime.ts';
 import { fuseBinary, setFuses } from './fuses.mjs';
 
 export const TARGETS = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64'];
@@ -116,7 +116,7 @@ async function stageApp({ test }) {
 
   const modules = path.join(app, 'node_modules');
   await copyPiRuntime(path.join(ROOT, 'node_modules', '@earendil-works', 'pi-coding-agent'), modules);
-  if (!existsSync(path.join(modules, '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'))) throw new Error('pi rpc-entry.js is missing from the app');
+  if (!existsSync(path.join(modules, ...PI_ENTRY))) throw new Error('pi rpc-entry.js is missing from the app');
   return app;
 }
 

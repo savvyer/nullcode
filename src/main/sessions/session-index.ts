@@ -9,7 +9,7 @@
  * cache.
  */
 import { watch, type FSWatcher } from 'node:fs';
-import { mkdir, readdir, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { SearchHit } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
@@ -50,7 +50,7 @@ export interface SearchLimits {
 }
 
 export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
-  readonly #places: Pick<Places, 'all' | 'of' | 'worktreeOf'>;
+  readonly #places: Pick<Places, 'all' | 'of'>;
   readonly #noFolder: NoFolderPaths;
   readonly #limits: SearchLimits;
   #files = new Map<string, CacheEntry>();
@@ -67,7 +67,7 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
   #pending: 'all' | Map<string, string> = new Map();
   #refreshing: Promise<boolean> | null = null;
 
-  constructor(places: Pick<Places, 'all' | 'of' | 'worktreeOf'>, noFolder: NoFolderPaths, limits: Partial<SearchLimits> = {}) {
+  constructor(places: Pick<Places, 'all' | 'of'>, noFolder: NoFolderPaths, limits: Partial<SearchLimits> = {}) {
     super();
     this.#places = places;
     this.#noFolder = noFolder;
@@ -252,11 +252,13 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     const cached = this.#files.get(key);
     let info;
     try {
-      info = await stat(file);
+      info = await lstat(file);
     } catch {
       // Deleted (or not created yet).
       return this.#files.delete(key);
     }
+    // As in `#scan`: a container may have made it a link to a file of the host's.
+    if (!info.isFile()) return this.#files.delete(key);
     if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size && cached.ino === info.ino) return false;
     const from = cached && cached.ino === info.ino && cached.state ? cached.state : undefined;
     let parsed = null;
@@ -276,17 +278,17 @@ export class SessionIndex extends Emitter<{ changed: Record<string, never> }> {
     for (const entry of this.#files.values()) {
       const s = entry.session;
       if (!s) continue;
-      const sandbox = this.#places.of(path.dirname(s.file)).sandbox !== null;
+      const place = this.#places.of(path.dirname(s.file));
       const cwd = hostPath(s.cwd);
       const kind = isNoFolder(this.#noFolder, cwd) ? 'nofolder' : 'project';
-      const tree = this.#places.worktreeOf(cwd);
+      const tree = place.worktrees.of(cwd);
       byId.set(s.id, {
         ...s,
         cwd,
         kind,
         project: tree?.project ?? cwd,
         worktree: tree && { root: tree.root, branch: tree.branch },
-        sandbox,
+        sandbox: place.sandbox !== null,
         parentId: s.parentFile ? (byFile.get(pathKey(hostPath(s.parentFile))) ?? null) : null,
       });
     }

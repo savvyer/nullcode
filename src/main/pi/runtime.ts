@@ -16,6 +16,9 @@ const PI_RUNTIME: ReadonlyArray<readonly [pkg: string, paths: readonly string[] 
   ['@silvia-odwyer/photon-node', null],
 ];
 
+/** What starts pi, in a `node_modules` folder `copyPiRuntime` made. */
+export const PI_ENTRY = ['@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'rpc-entry.js'];
+
 /** Never loaded. */
 const SKIPPED_DIRS = ['node_modules', '.bin'];
 const SKIPPED_FILES = /\.(map|d\.ts|d\.mts|d\.cts)$/;

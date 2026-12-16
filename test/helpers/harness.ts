@@ -14,7 +14,8 @@ import { PiHost, type PiLauncher } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock, type SessionServiceDeps } from '../../src/main/sessions/service.ts';
 import { piChild } from '../../src/main/sandbox/launcher.ts';
-import { Places } from '../../src/main/sandbox/places.ts';
+import { Places, type SandboxGit } from '../../src/main/sandbox/places.ts';
+import { git } from '../../src/main/worktrees.ts';
 import { GIT_ENV } from './git.ts';
 import { AppSettingsStore } from '../../src/main/settings.ts';
 import { McpStore } from '../../src/main/mcp.ts';
@@ -36,8 +37,8 @@ export interface HarnessOptions {
   netLog?: string;
   /** Starts pi; by default a plain Node process (`nodeLauncher`). */
   launch?: PiLauncher;
-  /** Containers of sandboxed sessions; without it a sandbox cannot start. */
-  sandbox?: (parts: { host: PiHost; paths: DataPaths; resources: { piEntry: string; piPackage: string; piPackageDir: string } }) => SessionServiceDeps['sandbox'];
+  /** Containers of sandboxed sessions; without it a sandbox cannot start, and without its `git` the host's runs. */
+  sandbox?: (parts: { host: PiHost; paths: DataPaths; resources: { piEntry: string; piPackage: string; piPackageDir: string } }) => SessionServiceDeps['sandbox'] & { git?: SandboxGit };
 }
 
 const noSandbox: SessionServiceDeps['sandbox'] = {
@@ -81,7 +82,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await writeFile(path.join(paths.agentDir, 'models.json'), options.modelsJson);
   const settings = new AppSettingsStore(paths.appSettingsFile, 'en');
   await settings.load();
-  const places = new Places(paths);
+  const places = new Places(paths, (place, cwd, args) => (sandbox.git ? sandbox.git(place, cwd, args) : git(cwd, args)));
   const index = new SessionIndex(places, paths);
   const host = new PiHost({ launch: options.launch ?? nodeLauncher(process.execPath), stopGraceMs: 2000 });
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
@@ -95,11 +96,12 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   await mcp.load();
   const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
   const { piEntry, piPackage, piPackageDir } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
+  const sandbox: SessionServiceDeps['sandbox'] & { git?: SandboxGit } = options.sandbox?.({ host, paths, resources: { piEntry, piPackage, piPackageDir } }) ?? noSandbox;
   const service = new SessionService({
     host,
     index,
     places,
-    sandbox: options.sandbox?.({ host, paths, resources: { piEntry, piPackage, piPackageDir } }) ?? noSandbox,
+    sandbox,
     settings,
     files: new FileService(options.fdPath ?? null),
     secrets,
