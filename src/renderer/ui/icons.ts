@@ -14,6 +14,7 @@ export const IC = {
   panel: 'M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM16 9v6',
   term: 'M4 7l5 5-5 5M12 18h8',
   branch: circ(6, 5, 2) + circ(6, 19, 2) + circ(18, 7, 2) + 'M6 7v10M18 9c0 5-7 4-11 8.4',
+  fork: circ(6, 5, 2) + circ(18, 5, 2) + circ(12, 19, 2) + 'M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5',
   up: 'M12 19V5M6 11l6-6 6 6',
   stop: rect(7, 7, 10, 10),
   chev: 'M9 6l6 6-6 6',

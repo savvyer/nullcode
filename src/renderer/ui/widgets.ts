@@ -1,7 +1,7 @@
 import type { Signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useCallback, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { call } from '../bridge.ts';
 import { L, tx } from '../i18n.ts';
 import type { AppError } from '../../shared/errors.ts';
@@ -55,11 +55,77 @@ export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTM
   }, reset);
 }
 
+/** Esc closes a dialog before any other Esc handler (capture phase). */
+export function useEscape(open: boolean, close: () => void): void {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+}
+
+/** A cut name shows at least this much; with less, the row takes its next step. */
+const NAME_MIN = 56;
+
+/**
+ * Keeps a row of controls on one line: `data-fit` is the first step that fits, and a control's
+ * `data-shrink` says what it gives up at each (styles.css, .c-below). Measured, not a container
+ * query, because the names in the row have any length.
+ */
+export function useFitRow(): (row: HTMLElement | null) => void {
+  const detach = useRef<(() => void) | null>(null);
+  return useCallback((row: HTMLElement | null) => {
+    detach.current?.();
+    detach.current = null;
+    if (!row) return;
+    /** Whether the controls fit at this step. */
+    const step = (n: number) => {
+      row.dataset['fit'] = String(n);
+      return (row.lastElementChild?.getBoundingClientRect().right ?? 0) <= row.getBoundingClientRect().right + 0.5;
+    };
+    const fit = () => {
+      if (step(0) || step(1)) return;
+      // Its own floor for each control, so that a short name stays whole while a long one is cut.
+      const floors = [...row.querySelectorAll<HTMLElement>('[data-shrink^="name"]')].map((el) => {
+        const name = el.querySelector('.pick-t')?.clientWidth ?? 0;
+        return [el, Math.ceil(el.getBoundingClientRect().width - Math.max(0, name - NAME_MIN))] as const;
+      });
+      for (const [el, floor] of floors) el.style.setProperty('--fit-min', `${floor}px`);
+      if (!step(2)) step(3);
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(row);
+    // The controls re-render on their own, without the composer. A popover in the row takes none of its width.
+    const mo = new MutationObserver((records) => {
+      if (records.some(({ target: t }) => !(t instanceof Element ? t : t.parentElement)?.closest('.mp-pop'))) fit();
+    });
+    mo.observe(row, { childList: true, subtree: true, characterData: true });
+    detach.current = () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, []);
+}
+
+/** An on/off choice as a borderless button of the composer row; `locked`: shown, but not the user's to change. */
+export function PickToggle({ on, label, icon, title, locked, onChange }: { on: boolean; label: string; icon: string; title: string; locked?: boolean; onChange: (v: boolean) => void }): VNode {
+  const state = on ? L('включён', 'on') : L('выключен', 'off');
+  // aria-disabled, not disabled: the tooltip and focus still tell why it is locked.
+  return html`<button class=${'pick wt' + (locked ? ' static' : '')} data-shrink="label" aria-label=${label} aria-pressed=${on} aria-disabled=${!!locked} title=${`${label}: ${state}\n${title}`}
+    onClick=${() => { if (!locked) onChange(!on); }}><${I} d=${icon} /><span>${label}</span></button>`;
+}
+
 /** Option of `Pick`: `[value, label]`, or a group `[groupLabel, options, true]`. */
 export type PickOption = [string, string] | [string, Array<[string, string]>, true];
 
 export function Pick({ id, label, value, text, icon, options, onChange, title }: { id: string; label: string; value: string; text: string; icon?: string; options: PickOption[]; onChange: (v: string) => void; title?: string }): VNode {
-  return html`<label class="pick" title=${title ?? label}>
+  return html`<label class="pick" data-shrink="name-icon" title=${title ?? label}>
     ${icon && html`<${I} d=${icon} />`}<span class="pick-t">${text}</span><${I} d=${IC.chevDown} cls="chev" />
     <select id=${id} aria-label=${label} value=${value} onChange=${(e: Event) => onChange((e.target as HTMLSelectElement).value)}>
       ${options.map((o) => (o.length === 3 ? html`<optgroup label=${o[0]}>${o[1].map(([v, l]) => html`<option value=${v}>${l}</option>`)}</optgroup>` : html`<option value=${o[0]}>${o[1]}</option>`))}
@@ -121,12 +187,14 @@ export function Resizer({ side, sig, lim, label }: { side: 'r' | 'l'; sig: Signa
   const commit = (v: number) => {
     sig.value = clamp(v);
   };
+  // The layout may show less than the signal holds, to leave the chat its minimum width.
+  const shown = (el: HTMLElement) => el.parentElement!.offsetWidth;
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
     const x0 = e.clientX;
-    const w0 = sig.value;
     const el = e.currentTarget as HTMLElement;
+    const w0 = shown(el);
     el.setPointerCapture(e.pointerId);
     setActive(true);
     document.body.classList.add('resizing');
@@ -148,8 +216,9 @@ export function Resizer({ side, sig, lim, label }: { side: 'r' | 'l'; sig: Signa
   function key(e: KeyboardEvent) {
     const grow = side === 'r' ? 'ArrowRight' : 'ArrowLeft';
     const shrink = side === 'r' ? 'ArrowLeft' : 'ArrowRight';
-    if (e.key === grow) commit(sig.value + 16);
-    else if (e.key === shrink) commit(sig.value - 16);
+    const w = shown(e.currentTarget as HTMLElement);
+    if (e.key === grow) commit(w + 16);
+    else if (e.key === shrink) commit(w - 16);
     else if (e.key === 'Home') commit(lim.def);
     else return;
     e.preventDefault();

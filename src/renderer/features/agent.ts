@@ -3,7 +3,7 @@ import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
 import { addLocal, answerUi } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type SessionView } from '../types.ts';
-import { CtxMeter, EffortPicker, ModelPicker } from '../ui/composer.ts';
+import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
 import { canMove, worktreePref } from '../ui/worktree.ts';
@@ -78,7 +78,6 @@ export function agentLoop(ctx: Context): void {
   };
   ctx.provide('agent', agent);
   ctx.register('ui.composer', 'model', { place: 'below', order: 70, component: ModelPicker });
-  ctx.register('ui.composer', 'effort', { place: 'below', order: 80, component: EffortPicker });
   ctx.register('ui.composer', 'context', { place: 'below', order: 90, component: CtxMeter });
   ctx.register('ui.keys', 'stop', {
     combo: 'escape',

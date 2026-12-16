@@ -134,13 +134,14 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     return true;`);
 
   if (options.scenario === 'sandbox') {
-    await page('the Sandbox checkbox follows Worktree and turns it on', `
-      const boxes = await until(() => { const b = $$('.c-below .wt'); return b.length === 2 && b; }, 'both checkboxes');
-      if (boxes.map((b) => b.textContent.trim()).join() !== 'Worktree,Sandbox') throw new Error('checkboxes ' + boxes.map((b) => b.textContent));
-      click($('input', boxes[1]), 'the Sandbox checkbox');
-      await until(() => $('input', boxes[0]).checked && $('input', boxes[1]).checked, 'both checked');
+    await page('the Sandbox toggle turns Worktree on with it', `
+      const boxes = await until(() => { const b = $$('.c-below .wt'); return b.length === 2 && b; }, 'both toggles');
+      if (boxes.map((b) => b.textContent.trim()).join() !== 'Worktree,Sandbox') throw new Error('toggles ' + boxes.map((b) => b.textContent));
+      const on = (b) => b.getAttribute('aria-pressed') === 'true';
+      click(boxes[1], 'the Sandbox toggle');
+      await until(() => on(boxes[0]) && on(boxes[1]), 'both on');
       await sleep(1500);
-      if (!$('input', boxes[1]).checked) throw new Error('the checkbox is off: ' + boxes[1].title);
+      if (!on(boxes[1])) throw new Error('the toggle is off: ' + boxes[1].title);
       return true;`);
     await page('the agent runs in the container, and the built-in browser shows its server', `
       await send('SANDBOX');
@@ -154,7 +155,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     await page('the session is marked, its worktree is in the sandbox, its changes are listed', `
       const s = await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.find((x) => x.persisted), 'the saved session');
       if (!s.sandbox || !s.worktree || !s.worktree.root.includes('sandboxes')) throw new Error(JSON.stringify(s));
-      if ($('.c-below .wt input') || !byText('.c-below button.wt', /Sandbox/)) throw new Error('the mark: ' + $('.c-below').innerHTML);
+      if ($('.c-below .wt[aria-pressed]') || !byText('.c-below button.wt', /Sandbox/)) throw new Error('the mark: ' + $('.c-below').innerHTML);
       const cps = (await window.nullcode.call('checkpoints.list', { sessionId: s.id })).value;
       if (cps.length !== 1 || cps[0].relPath !== 'made.txt') throw new Error('changes ' + JSON.stringify(cps));
       return true;`);
@@ -170,6 +171,26 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   }
 
   if (options.scenario === 'keyless') {
+    await page('the pickers stay on one line in a narrow chat, and take their labels back in a wide one', `
+      const row = $('.c-below');
+      const over = () => row.lastElementChild.getBoundingClientRect().right - row.getBoundingClientRect().right;
+      const state = () => 'width ' + row.offsetWidth + ', step ' + row.dataset.fit + ', ' + over() + ' px over';
+      await until(() => $('.wt', row), 'a toggle');
+      row.style.width = '360px';
+      await until(() => row.dataset.fit !== '0' && over() <= 0.5, () => 'the narrow row: ' + state());
+      row.style.width = '700px';
+      await until(() => row.dataset.fit === '0' && over() <= 0.5, () => 'the wide row: ' + state());
+      row.style.width = '';
+      return true;`);
+    await page('the model menu sets the effort level and gives the focus back', `
+      const button = $('.mp > button');
+      click(button, 'the model button');
+      const other = await until(() => $('.mp-lvs button[aria-pressed="false"]'), 'another level');
+      const label = text(other);
+      click(other, 'the level');
+      await until(() => !$('.mp-pop') && text($('.mp-lv')) === label, () => 'the level ' + label + ' on the button: ' + text(button));
+      if (document.activeElement !== button) throw new Error('the focus is on ' + document.activeElement.tagName);
+      return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
@@ -270,7 +291,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
       return true;`);
     await page('the context meter shows the size of the last request', `
-      const v = text($('.c-below .ctx span'));
+      const v = $('.c-below .ctx').title;
       const n = Number((v.split(' / ')[0] || '').replace('k', 'e3'));
       if (!(n > 100)) throw new Error('meter shows ' + v);
       return true;`);

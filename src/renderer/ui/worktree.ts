@@ -1,4 +1,4 @@
-/** The main process decides (src/shared/worktrees.ts); the checkbox is only the user's request. */
+/** The main process decides (src/shared/worktrees.ts); the toggle is only the user's request. */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
@@ -12,11 +12,11 @@ import type { ComposerSlotProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { openMenu } from './menu.ts';
 import { persist, toast } from './state.ts';
-import { copyText } from './widgets.ts';
+import { copyText, PickToggle } from './widgets.ts';
 
 const PREF_KEY = 'nc.worktree';
 
-/** The checkbox, kept across sessions and launches as Claude Code keeps it. */
+/** The toggle, kept across sessions and launches as Claude Code keeps it. */
 export const worktreePref = signal<boolean>(store.get(PREF_KEY, false));
 persist(worktreePref, PREF_KEY);
 
@@ -55,9 +55,7 @@ export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
       `The project folder is on ${git.branch ?? 'a detached HEAD'}, not ${git.defaultBranch}: another agent may be working there. The session gets its own worktree from ${git.defaultBranch}.`)
     : L(`Сессия работает в своей копии репозитория (git worktree) на новой ветке от ${git.defaultBranch ?? 'HEAD'}, и параллельные сессии не правят одни и те же файлы.`,
       `The session works in its own copy of the repository (git worktree) on a new branch from ${git.defaultBranch ?? 'HEAD'}, so parallel sessions do not edit the same files.`);
-  return html`<label class=${'pick wt' + (forced ? ' static' : '')} title=${title}>
-    <input type="checkbox" checked=${forced || worktreePref.value} disabled=${forced} onChange=${(e: Event) => { worktreePref.value = (e.target as HTMLInputElement).checked; }} />
-    <span>${L('Worktree', 'Worktree')}</span></label>`;
+  return html`<${PickToggle} label=${L('Worktree', 'Worktree')} icon=${IC.fork} title=${title} on=${forced || worktreePref.value} locked=${forced} onChange=${(v: boolean) => { worktreePref.value = v; }} />`;
 }
 
 /** The branch of the folder the session works in, read again after each turn and on return to the window: the user or the agent may switch it. */
@@ -91,6 +89,6 @@ export function BranchPicker({ s }: ComposerSlotProps): VNode | null {
     { label: T('Открыть в терминале', 'Open in terminal'), icon: IC.term, run: () => void terminal() },
   ]);
   const text = branch ?? L('без ветки', 'detached');
-  return html`<button class="pick git-br" title=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} aria-haspopup="menu" onClick=${show}>
+  return html`<button class="pick git-br" data-shrink="name-icon" title=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} aria-haspopup="menu" onClick=${show}>
     <${I} d=${IC.branch} /><span class="pick-t">${text}</span></button>`;
 }

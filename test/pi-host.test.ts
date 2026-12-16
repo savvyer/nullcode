@@ -453,7 +453,7 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   };
 
   const inPlace = await start(false, 'hello in place');
-  assert.ok(samePath(index.get(inPlace)?.cwd ?? '', repo), 'on the default branch without the checkbox the session works in place');
+  assert.ok(samePath(index.get(inPlace)?.cwd ?? '', repo), 'on the default branch without the toggle the session works in place');
 
   const requests = server.requests.length;
   const asked = await start(true, 'Fix the login form');
@@ -484,10 +484,10 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
 
   gitSync(repo, 'switch', '-q', '-c', 'feat/other-agent');
   const auto = await start(false, 'another task');
-  assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the checkbox');
+  assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the toggle');
   assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other-agent', 'the checkout keeps its branch');
 
-  // Outside a repository the checkbox has nothing to do: the session works in place.
+  // Outside a repository the toggle has nothing to do: the session works in place.
   await mkdir(path.join(tmp, 'not-a-repo'));
   const plain = await realpath(path.join(tmp, 'not-a-repo'));
   const id = await (async () => {

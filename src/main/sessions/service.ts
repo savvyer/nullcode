@@ -535,7 +535,7 @@ export class SessionService extends Emitter<EventMap> {
    * sent meanwhile waits for the decision instead of making another worktree. A failure fails the
    * prompt, except for a worktree the user did not ask for: that is logged and the session works in
    * the project folder.
-   * @param requested The composer's checkboxes.
+   * @param requested The composer's toggles.
    * @returns The process the prompt goes to.
    */
   #maybeMove(proc: PiProcess, text: string, requested: { worktree?: boolean; sandbox?: boolean }): Promise<PiProcess> {

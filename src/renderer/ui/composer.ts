@@ -8,13 +8,13 @@ import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
-import { modelGroups, providerLabel, providerList } from '../logic/models.ts';
+import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { I, IC } from './icons.ts';
 import { EFFORT_LABEL } from './items.ts';
 import { toast } from './state.ts';
-import { Pick, type PickOption } from './widgets.ts';
+import { Pick, useEscape, useFitRow, type PickOption } from './widgets.ts';
 
 let attSeq = 0;
 export const attachmentId = () => `a${++attSeq}`;
@@ -27,6 +27,7 @@ export function Composer({ s }: ViewProps): VNode {
   const [found, setFound] = useState<{ token: string; start: number; list: Completion[] } | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
+  const belowRef = useFitRow();
   const agent = svc('agent');
   const busy = s.busy.value;
   const atts = s.attachments.value;
@@ -213,7 +214,7 @@ export function Composer({ s }: ViewProps): VNode {
         : html`<button class="send" onClick=${() => void submit()} disabled=${empty} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} title=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
     </div>
   </div>
-  ${below.length > 0 && html`<div class="c-below">
+  ${below.length > 0 && html`<div class="c-below" ref=${belowRef}>
     ${below.filter(([, t]) => (t.order ?? 50) < 60).map(slot)}<span class="grow"></span>${below.filter(([, t]) => (t.order ?? 50) >= 60).map(slot)}
   </div>`}</div>`;
 }
@@ -249,7 +250,7 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     value=${cur ?? '__nofolder'} text=${cur ? baseOf(cur) : L('Без папки', 'No folder')} options=${options} onChange=${(v: string) => void change(v)} />`;
 }
 
-/** The choice also becomes the default. */
+/** The model and its effort level; either choice also becomes the default. */
 export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
@@ -257,11 +258,15 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const queryRef = useRef<HTMLInputElement>(null);
   const catalog = app.catalog.value;
   const cur = agent.effectiveModel(s) ?? '';
   const info = app.model(cur);
+  const levels: ThinkingLevel[] = info?.effortLevels ?? [];
+  const hasLevels = levels.length > 1;
+  const level = clampLevel(levels, s.state.value?.thinkingLevel ?? app.settings.value?.defaultEffort ?? 'medium');
   const keyed = app.keyed.value;
   const extra = svc('favorites');
   const extraVersion = extra.version.value;
@@ -273,6 +278,12 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     return [...(head ? [head] : []), ...modelGroups(catalog?.models ?? [], filter, providerList(catalog))];
   }, [open, catalog, keyed, cur, query, extra, extraVersion, locale.value]);
   const flat = useMemo(() => groups.flatMap((g) => g.models), [groups]);
+  /** Closes the popover from inside it: the focused control goes away with it, so the button takes the focus. */
+  const leave = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+  useEscape(open, leave);
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
@@ -290,7 +301,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     if (catalog?.llama) void call('llama.refresh');
   };
   const choose = (ref: string) => {
-    setOpen(false);
+    leave();
     if (ref !== cur) void agent.setModel(s, ref);
     const { provider, id } = parseModelRef(ref);
     if (provider === LLAMA_CPP && (app.model(ref)?.effortLevels.length ?? 0) <= 1) {
@@ -305,20 +316,22 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
       e.preventDefault();
       const m = flat[Math.min(active, flat.length - 1)];
       if (m) choose(m.ref);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
     }
+  };
+  const chooseLevel = (l: ThinkingLevel) => {
+    leave();
+    if (l !== level) void agent.setEffort(s, l);
   };
   const offline = catalog?.error ? ` · ${L('список моделей OpenCode Go не обновился, используется ', 'the OpenCode Go model list was not updated; using the ')}${catalog.source === 'cache' ? L('сохранённый', 'saved one') : L('встроенный', 'built-in one')}` : '';
   const title = `${info ? `${providerLabel(catalog, info.provider)} · ${info.id} · ${fmtK(info.contextWindow)}` : cur}${offline}`;
+  const name = info?.name ?? (cur ? parseModelRef(cur).id : L('нет моделей', 'no models'));
+  const levelText = hasLevels ? tx(EFFORT_LABEL[level]) : '';
   let n = -1;
-  return html`<div class="mp" ref=${boxRef}>
-    <button class="pick" title=${title} aria-label=${L('Модель', 'Model')} aria-haspopup="listbox" aria-expanded=${open} onClick=${() => (open ? setOpen(false) : show())}>
-      <span class="pick-t">${info?.name ?? (cur ? parseModelRef(cur).id : L('нет моделей', 'no models'))}</span><${I} d=${IC.chevDown} cls="chev" />
+  return html`<div class="mp" data-shrink="name" ref=${boxRef}>
+    <button class="pick" ref=${buttonRef} title=${title} aria-label=${`${L('Модель', 'Model')}: ${name}${levelText && `, ${levelText}`}`} aria-haspopup="dialog" aria-expanded=${open} onClick=${() => (open ? setOpen(false) : show())}>
+      <span class="pick-t">${name}</span>${levelText && html`<span class="mp-lv">${levelText}</span>`}<${I} d=${IC.chevDown} cls="chev" />
     </button>
-    ${open && html`<div class="mp-pop">
+    ${open && html`<div class="mp-pop" role="dialog" aria-label=${L('Модель', 'Model')}>
       <input class="mp-q" type="search" placeholder=${L('Поиск модели', 'Search models')} aria-label=${L('Поиск модели', 'Search models')} ref=${queryRef}
         value=${query} onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)} onKeyDown=${onKey} />
       <div class="mp-list" role="listbox" ref=${listRef}>
@@ -332,19 +345,10 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
           })}`)}
         ${flat.length === 0 && html`<div class="mp-empty">${keyed?.size ? L('Ничего не найдено', 'Nothing found') : L('Нет подключённых провайдеров: добавьте ключ в настройках', 'No connected providers: add a key in Settings')}</div>`}
       </div>
+      ${hasLevels && html`<div class="mp-lvs" role="group" aria-label=${L('Уровень усилий', 'Effort')}><div class="pop-h">${L('Уровень усилий', 'Effort')}</div>
+        ${levels.map((l) => html`<button key=${l} aria-pressed=${l === level} onClick=${() => chooseLevel(l)}>${tx(EFFORT_LABEL[l])}</button>`)}</div>`}
     </div>`}
   </div>`;
-}
-
-export function EffortPicker({ s }: ComposerSlotProps): VNode {
-  const app = svc('app');
-  const agent = svc('agent');
-  const levels: ThinkingLevel[] = app.model(agent.effectiveModel(s))?.effortLevels ?? ['off'];
-  const cur: ThinkingLevel = s.state.value?.thinkingLevel ?? app.settings.value?.defaultEffort ?? 'medium';
-  const text = tx(EFFORT_LABEL[cur]);
-  if (levels.length <= 1) return html`<span class="pick static" title=${L('Модель не поддерживает уровни размышлений', 'The model has no thinking levels')}>${tx(EFFORT_LABEL[levels[0] ?? 'off'])}</span>`;
-  return html`<${Pick} id="effort" label=${L('Уровень усилий', 'Effort')} value=${cur} text=${text}
-    options=${levels.map((l): PickOption => [l, tx(EFFORT_LABEL[l])])} onChange=${(v: string) => void agent.setEffort(s, v as ThinkingLevel)} />`;
 }
 
 export function CtxMeter({ s }: ComposerSlotProps): VNode {
@@ -355,8 +359,10 @@ export function CtxMeter({ s }: ComposerSlotProps): VNode {
   const window = usage?.contextWindow || s.state.value?.model?.contextWindow || app.model(agent.effectiveModel(s))?.contextWindow || 0;
   const tokens = contextTokens(t, usage?.tokens);
   const pct = window ? Math.min(1, tokens / window) : 0;
-  const title = window ? L(`Занято ${fmtK(tokens)} из ${fmtK(window)} токенов окна модели (${(pct * 100).toFixed(1)}%). pi сжимает контекст автоматически у предела.`, `${fmtK(tokens)} of ${fmtK(window)} tokens of the model window (${(pct * 100).toFixed(1)}%). pi compacts automatically near the limit.`) : '';
-  return html`<div class="ctx" title=${title}><div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div><span>${fmtK(tokens)} / ${window ? fmtK(window) : '—'}</span></div>`;
+  const percent = Math.round(pct * 100);
+  const text = window ? `${fmtK(tokens)} / ${fmtK(window)} · ${percent}%` : `${fmtK(tokens)} / —`;
+  return html`<div class="ctx" role="meter" aria-label=${L('Контекст', 'Context')} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent} aria-valuetext=${text} title=${text}>
+    <div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div></div>`;
 }
 
 export function AttachButton({ api }: ComposerSlotProps): VNode {

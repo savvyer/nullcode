@@ -33,7 +33,7 @@ export function canWorktree(git: GitInfo): boolean {
 
 /**
  * The checkout is not on its default branch (a detached HEAD counts): another agent may be
- * working there, so new sessions get a worktree even without the checkbox.
+ * working there, so new sessions get a worktree even without the toggle.
  */
 export function onOtherBranch(git: GitInfo): boolean {
   return git.defaultBranch !== null && git.branch !== git.defaultBranch;
