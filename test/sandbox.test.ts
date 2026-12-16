@@ -205,6 +205,8 @@ test('worktree records of a sandbox reach only the project\'s own nullcode branc
 
   const cwd = await place.worktrees.add(repo, repo, 'mine-a1b2c3', 'main');
   // Its git data now names another repository: git must not be led there.
+  // Removed first: git for Windows hides the file, and a hidden file cannot be overwritten.
+  await rm(path.join(cwd, '.git'));
   await writeFile(path.join(cwd, '.git'), `gitdir: ${path.join(other, '.git')}\n`);
   const later = new Places(paths, inContainer);
   const [ref] = later.allWorktrees();
