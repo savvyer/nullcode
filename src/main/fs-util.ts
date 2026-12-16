@@ -87,11 +87,14 @@ export function samePath(a: string, b: string, platform: NodeJS.Platform = proce
   return pathKey(a, platform) === pathKey(b, platform);
 }
 
-/** The home folder as pi and git report paths in it: without links. */
+/**
+ * The home folder as pi and git report paths in it: without links and, on Windows, short names
+ * (`RUNNER~1`), which only the native `realpath` resolves, as the one of `fs/promises` does.
+ */
 export function homeFolder(): string {
   const home = os.homedir();
   try {
-    return realpathSync(home);
+    return realpathSync.native(home);
   } catch {
     // It need not exist (a service user).
     return home;
