@@ -1,6 +1,9 @@
 /** The containers' image, built on the user's machine so its user matches theirs. */
 import { createHash } from 'node:crypto';
 
+/** The agent's user in the image. The container's main process is root's, so the agent does not end it with its own (`pkill -f node`). */
+export const AGENT_USER = 'agent';
+
 /** The port `RELAY` listens on inside a container. */
 export const RELAY_PORT = 3999;
 

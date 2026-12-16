@@ -283,6 +283,8 @@ test('in a container: pi works, the host is out of sight, packages stay, ports a
   const made = await stat(path.join(cwd, 'made.txt'));
   if (process.platform !== 'win32') assert.deepEqual([made.uid, made.mode & 0o777], [os.userInfo().uid, 0o644]);
 
+  assert.match(await run('pkill -f "[n]ode"; sleep 1; echo alive'), /alive/, 'ending its own servers leaves the container running');
+
   // A server in the container, on this machine's port of the same number.
   const free = await freePort();
   const sandbox = h.service.sandboxOf(sessionId)!;

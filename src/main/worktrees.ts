@@ -100,6 +100,7 @@ export class WorktreeStore {
   async add(cwd: string, repo: string, name: string, base: string | null, owner?: string): Promise<string> {
     if (!NAME.test(name)) throw new Error(`invalid worktree name ${name}`);
     const root = path.join(this.#dir, name);
+    if (this.#relativeLinks && !samePath(path.parse(root).root, path.parse(repo).root)) throw new Error(`${repo} is on another drive than ${this.#dir}: a worktree for a sandbox must be on the same one`);
     if (existsSync(root) || existsSync(this.#record(name))) throw new Error(`worktree ${name} already exists`);
     const branch = WORKTREE_BRANCH_PREFIX + name;
     await mkdir(this.#dir, { recursive: true });

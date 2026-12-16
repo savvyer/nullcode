@@ -29,7 +29,7 @@ import { gitOrNull } from '../worktrees.ts';
 import { githubToken, type Docker } from './docker.ts';
 import { Forwards, type ForwardResult } from './forwards.ts';
 import { guestPath } from './guest-path.ts';
-import { dockerfile, imageName, RELAY, RELAY_PORT } from './image.ts';
+import { AGENT_USER, dockerfile, imageName, RELAY, RELAY_PORT } from './image.ts';
 import type { Place, Sandbox } from './places.ts';
 import { prepareRuntime, type SandboxRuntime } from './runtime.ts';
 
@@ -206,7 +206,7 @@ export class SandboxService {
       if (made !== undefined) await docker.must(['container', 'rm', '-f', name]);
       await (this.#building ??= this.#buildImage().finally(() => { this.#building = null; }));
       await docker.must([
-        'container', 'create', '--init', '--name', name,
+        'container', 'create', '--init', '--user', '0', '--name', name,
         '--label', `${LABEL.data}=${this.#dataId}`, '--label', `${LABEL.config}=${config}`,
         // Without `label=disable` SELinux keeps a container from every mounted folder.
         ...(native ? ['--network', 'host', '--security-opt', 'label=disable'] : ['--hostname', 'sandbox', '--add-host', `${HOST_ALIAS}:host-gateway`, '--publish', `127.0.0.1::${RELAY_PORT}`]),
@@ -249,7 +249,7 @@ export class SandboxService {
       '[ -z "$1" ] || g user.name "$1"',
       '[ -z "$2" ] || g user.email "$2"',
     ].join('\n');
-    await this.#o.docker.must(['exec', name, 'sh', '-c', script, 'sh', userName ?? '', email ?? '']);
+    await this.#o.docker.must(['exec', '--user', AGENT_USER, name, 'sh', '-c', script, 'sh', userName ?? '', email ?? '']);
   }
 
   #used(name: string): boolean {
