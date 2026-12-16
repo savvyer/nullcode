@@ -83,7 +83,7 @@ before(async () => {
   server = await startFakeOpenAI(answer);
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
-  subagents = new SubagentService(harness.paths.sessionsDir, (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
+  subagents = new SubagentService(() => [harness.paths.sessionsDir], (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
   project = path.join(tmp, 'project');
   await mkdir(project);
 });

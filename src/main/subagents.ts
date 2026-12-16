@@ -11,7 +11,7 @@ import { encodeArg, parseExtensionReply } from '../shared/extension-rpc.ts';
 import type { SessionEntry } from '../shared/pi-types.ts';
 import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
 import { isSubagentFile } from './fs-util.ts';
-import type { PiProcess } from './pi/host.ts';
+import { hostSnapshot, type PiProcess } from './pi/host.ts';
 import { readLines, record } from './sessions/parse.ts';
 import { unwrap } from './sessions/service.ts';
 
@@ -23,23 +23,23 @@ const REPLY_CODES: Record<SubagentErrorReply['code'], AppErrorCode> = {
 };
 
 export class SubagentService {
-  readonly #root: string;
+  readonly #roots: () => string[];
   readonly #processOf: (sessionId: string) => PiProcess | undefined;
   readonly #ensure: (sessionId: string) => Promise<PiProcess>;
 
   /**
-   * @param root `<userData>/sessions`; subagent files are `<root>/<session id>/subagents/*.jsonl`.
+   * @param roots The sessions folders; subagent files are `<root>/<session id>/subagents/*.jsonl`.
    * @param processOf The session's running process, if any (never starts one).
    */
-  constructor(root: string, processOf: (sessionId: string) => PiProcess | undefined, ensure: (sessionId: string) => Promise<PiProcess>) {
-    this.#root = root;
+  constructor(roots: () => string[], processOf: (sessionId: string) => PiProcess | undefined, ensure: (sessionId: string) => Promise<PiProcess>) {
+    this.#roots = roots;
     this.#processOf = processOf;
     this.#ensure = ensure;
   }
 
   /** The resolved path of a subagent session file; throws for any other path. */
   #subagentFile(file: string): string {
-    if (!isSubagentFile(this.#root, file)) throw new AppFailure('invalid-argument', 'not a subagent session file');
+    if (!this.#roots().some((root) => isSubagentFile(root, file))) throw new AppFailure('invalid-argument', 'not a subagent session file');
     return path.resolve(file);
   }
 
@@ -49,13 +49,13 @@ export class SubagentService {
 
   /** Runs a command on one subagent (ids are checked by the bridge and the extension). */
   async #action(proc: PiProcess, command: string, arg: string): Promise<SubagentSnapshot> {
-    return (await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot;
+    return hostSnapshot((await this.#call<Extract<ActionReply, { ok: true }>>(proc, command, [arg])).snapshot);
   }
 
   /** All depths. */
   async list(sessionId: string): Promise<SubagentSnapshot[]> {
     const proc = this.#processOf(sessionId);
-    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents : [];
+    return proc ? (await this.#call<Extract<ListReply, { ok: true }>>(proc, LIST_COMMAND)).subagents.map(hostSnapshot) : [];
   }
 
   /** Stops a subagent's current run; it can be continued with `send`. */

@@ -2,6 +2,8 @@
 
 - Extend pi with extensions (`pi-package/extensions/`); never reimplement what it does.
 - The reference is pi's own docs in `node_modules/@earendil-works/pi-coding-agent/docs/`. They change with pi's version, so nothing they state is repeated here.
+- Skills and context files come only from the project (up to its repository's top) and the agent dir, never from shared home folders: `skills` in src/main/settings.ts and src/main/project-files.ts. A pi update may add a place it reads.
+- pi may run in a container (src/main/sandbox/): the main process keeps the host's paths, so a path given to pi goes through `guestPath` and one pi reports through `hostPath`; nothing else of the host (environment, programs, loopback) is there.
 - Below is what they omit and more than one place in the code depends on, checked on pi 1.10.0 (test/pi*.test.ts). The reason for one place is a comment at that place.
 - On a pi update re-check the list below and the comments that name a pi version (`grep -rn "pi 1\." src pi-package`). A network connection to anything but the model server fails test/pi-host.test.ts.
 

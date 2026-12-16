@@ -20,6 +20,8 @@ import type { ExtensionAPI, ExtensionContext, NormalizedBuildSystemPromptOptions
 import { ENV_SECTION, envSection, preamble, RULES_SECTION, rulesSection } from '../../src/shared/prompt.ts';
 import { CODEMODE_TOOL, groupsToLoad, MORE_TOOLS_SECTION, moreToolsSection, OUTPUT_RULE, TOOL_GROUPS, TOOL_SEARCH, type ToolGroup } from '../../src/shared/more-tools.ts';
 import { isRecord } from '../../src/shared/guards.ts';
+import { projectFiles } from '../../src/main/project-files.ts';
+import { requireEnv } from './env.ts';
 
 /** The groups the session's `more_tools` section names, as its transcript has it. */
 function offeredBefore(ctx: ExtensionContext): ToolGroup[] {
@@ -86,6 +88,9 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
   // what the other extensions' handlers added.
   pi.on('before_agent_start', (event, ctx) => {
     const options = event.systemPromptOptions;
+    const files = projectFiles(ctx.cwd, requireEnv('PI_CODING_AGENT_DIR'));
+    options.contextFiles = options.contextFiles.filter((file) => files.context(file.path));
+    options.skills = options.skills.filter((skill) => files.skill(skill.filePath));
     // A subagent given only the web tools has neither, and nothing to keep out.
     if (options.selectedTools.includes('bash') || options.selectedTools.includes('read')) options.promptGuidelines.push(OUTPUT_RULE);
     offerMoreTools(options, ctx);

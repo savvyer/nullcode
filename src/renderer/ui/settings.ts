@@ -232,6 +232,10 @@ export function AgentSettingsSection(): VNode {
       <${Field} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} hint=${L('Инструменты web_search и web_fetch. Запросы и адреса страниц уходят в сервис Exa (mcp.exa.ai), без ключа.', 'The web_search and web_fetch tools. Queries and page URLs go to the Exa service (mcp.exa.ai), without a key.')}><${Toggle} id="web" label=${L('Поиск и чтение страниц', 'Search and read pages')} on=${p.webTools} onChange=${(v: boolean) => void set({ webTools: v })} /><//>
     </section>
     <section class="set-sec">
+      <h4 class="set-h">${L('Песочница', 'Sandbox')}</h4>
+      <${Field} id="sb-gh" label=${L('Доступ к GitHub', 'Access to GitHub')} hint=${L('Агент в песочнице получает токен вашего входа в gh и может всё, что разрешает этот токен: читать закрытые репозитории, пушить, работать с PR.', 'A sandboxed agent gets the token of your gh login and can do all it allows: read private repositories, push, work with PRs.')}><${Toggle} id="sb-gh" label=${L('Доступ к GitHub', 'Access to GitHub')} on=${p.sandboxGithub} onChange=${(v: boolean) => void set({ sandboxGithub: v })} /><//>
+    </section>
+    <section class="set-sec">
       <h4 class="set-h">${L('Субагенты', 'Subagents')}</h4>
       <${Field} id="sa-depth" label=${L('Глубина вложенности', 'Nesting depth')} hint=${L('0 — субагентов нет. 1 — субагенты не запускают своих. 2 и больше — столько уровней ниже основного чата.', '0: no subagents. 1: subagents cannot start their own. 2 or more: that many levels below the main chat.')}>
         <${NumIn} id="sa-depth" value=${p.subagentDepth} min=${0} max=${MAX_SUBAGENT_DEPTH} onChange=${(v: number) => void set({ subagentDepth: v })} /><//>

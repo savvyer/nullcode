@@ -82,6 +82,8 @@ export async function classifyFile(file: string): Promise<{ kind: 'image' | 'tex
 
 export interface PromptContext {
   cwd: string;
+  /** How the agent names a file of the host's. */
+  shownPath?: (file: string) => string;
   /** Transcript text of another session, or null when unknown. */
   transcript: (sessionId: string) => Promise<{ title: string; text: string } | null>;
   /** The block and picture of an element picked in the built-in browser (throws when it expired). */
@@ -204,6 +206,7 @@ export class FileService {
     let blocks = '';
     const images: ImageContent[] = [];
     const used: string[] = [];
+    const shown = (file: string) => ctx.shownPath?.(file) ?? file;
     const addText = (block: string) => {
       if (Buffer.byteLength(blocks) + Buffer.byteLength(block) > FILE_LIMITS.promptTextBytes) throw new AppFailure('too-large', 'attachments exceed the prompt size limit');
       blocks += block;
@@ -213,9 +216,9 @@ export class FileService {
       const { kind, mimeType } = await classifyFile(file);
       if (kind === 'image') {
         images.push({ type: 'image', mimeType, data: (await readFile(file)).toString('base64') });
-        addText(fileBlock(file, null));
+        addText(fileBlock(shown(file), null));
       } else {
-        addText(fileBlock(file, stripBom(await readFile(file, 'utf8'))));
+        addText(fileBlock(shown(file), stripBom(await readFile(file, 'utf8'))));
       }
     };
     for (const a of attachments) {
@@ -232,7 +235,7 @@ export class FileService {
           if ((await stat(file)).isDirectory()) {
             const prefix = a.path.replace(/\/?$/, '/').replace(/^\.\//, '');
             const listing = (await this.#fd(ctx.cwd, ['--type', 'f', '--type', 'd', '--', '^', prefix], FILE_LIMITS.folderEntries)).entries;
-            addText(fileBlock(file + path.sep, listing.map((e) => e.path).join('\n')));
+            addText(fileBlock(shown(file + path.sep), listing.map((e) => e.path).join('\n')));
           } else {
             await inline(file);
           }

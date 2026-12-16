@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { subagentsDir } from '../src/main/session-paths.ts';
 import { before, test } from 'node:test';
 import { activeBranch, planFork } from '../src/shared/fork.ts';
 import { parseSessionFile, readSessionText, titleFromMessage } from '../src/main/sessions/parse.ts';
+import { Places } from '../src/main/sandbox/places.ts';
 import { SessionIndex } from '../src/main/sessions/session-index.ts';
 import { dataPaths, inNoFolderDirs, isNoFolder } from '../src/main/paths.ts';
 import type { SessionEntry } from '../src/shared/pi-types.ts';
@@ -99,7 +100,14 @@ test('an appended file is parsed from where the last parse ended; a rewritten on
 });
 
 test('the index groups projects and sessions without a folder (in the old justchats/ too), links branches and searches', async () => {
-  const index = new SessionIndex(sessionsDir, noFolder, { perSession: 1000, total: 10_000 });
+  const index = new SessionIndex(new Places({ sessionsDir, agentDir: path.join(tmp, 'pi'), worktreesDir: path.join(tmp, 'worktrees'), sandboxesDir: path.join(tmp, 'sandboxes') }, async () => ''), noFolder, { perSession: 1000, total: 10_000 });
+  if (process.platform !== 'win32') {
+    const link = path.join(sessionsDir, 'link.jsonl');
+    await writeFile(path.join(tmp, 'elsewhere.jsonl'), '{}\n');
+    await symlink(path.join(tmp, 'elsewhere.jsonl'), link);
+    assert.equal(await index.refresh([link]), false, 'a link is not a session');
+    await rm(link);
+  }
   const changes: number[] = [];
   index.on('changed', () => changes.push(1));
   assert.equal(await index.refresh(), true);

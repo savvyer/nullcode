@@ -18,6 +18,7 @@ import { subagents } from './subagents.ts';
 import { tasks } from './tasks.ts';
 import { transcriptCards } from './transcript-cards.ts';
 import { worktrees } from './worktrees.ts';
+import { sandbox } from './sandbox.ts';
 
 /** Load order: a feature comes after the services and registries it needs. */
 export const FEATURES: Feature[] = [
@@ -38,6 +39,7 @@ export const FEATURES: Feature[] = [
   tasks,
   browser,
   worktrees,
+  sandbox,
   sessionSidebar,
   messageActions,
   attachments,

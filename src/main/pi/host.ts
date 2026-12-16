@@ -9,11 +9,12 @@ import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
-import { isSnapshot, SUBAGENT_CHANNEL, type SubagentStatus } from '../../shared/subagents.ts';
+import { isSnapshot, SUBAGENT_CHANNEL, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import type { PiEvent, PiState } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
+import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import { LineDecoder } from './jsonl.ts';
 import { isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc-client.ts';
 
@@ -23,6 +24,8 @@ export interface StartOptions {
   args: string[];
   env: Record<string, string>;
   cwd: string;
+  /** The container pi runs in (src/main/sandbox/service.ts); `entry`, `args`, `env` and `cwd` are then the container's. */
+  container?: string;
 }
 
 /** A started pi process: its RPC streams, and how to end it. */
@@ -131,7 +134,10 @@ export class PiProcess {
 
   async refreshState(): Promise<Result<PiState>> {
     const result = await this.client.request('get_state', {});
-    if (result.ok) this.state = result.value;
+    if (result.ok) {
+      if (result.value.sessionFile) result.value.sessionFile = hostPath(result.value.sessionFile);
+      this.state = result.value;
+    }
     return result;
   }
 
@@ -164,9 +170,19 @@ export class PiProcess {
     return true;
   }
 
+  /** A path of the host's as this pi names it. */
+  toPi(file: string): string {
+    return this.options.container ? guestPath(file) : file;
+  }
+
   respondUi(response: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }): void {
     this.client.send({ type: 'extension_ui_response', ...response });
   }
+}
+
+/** A subagent's snapshot with its file as the host names it. */
+export function hostSnapshot(snapshot: SubagentSnapshot): SubagentSnapshot {
+  return snapshot.file ? { ...snapshot, file: hostPath(snapshot.file) } : snapshot;
 }
 
 export class PiHost extends Emitter<HostEvents> {
@@ -296,7 +312,7 @@ export class PiHost extends Emitter<HostEvents> {
           proc.subagents.set(pushed.value.id, pushed.value.status);
           // A background subagent starts and ends without a run of its caller's.
           if (proc.subagentsRunning !== working) this.emit('status', { process: proc });
-          this.emit('event', { process: proc, event: { type: 'subagent', snapshot: pushed.value } });
+          this.emit('event', { process: proc, event: { type: 'subagent', snapshot: hostSnapshot(pushed.value) } });
         } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
           this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
         } else if (pushed.channel === BROWSER_CHANNEL && isBrowserRequest(pushed.value)) {

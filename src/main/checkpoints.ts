@@ -29,12 +29,13 @@ const REPLY_CODES: Record<ErrorReply['code'], AppErrorCode> = {
 const parseReply = <T extends { ok: true }>(text: string): T => parseExtensionReply<T, ErrorReply['code']>(text, REPLY_CODES, 'checkpoint');
 
 export class CheckpointService {
-  readonly #root: string;
+  readonly #rootOf: (sessionId: string) => string;
   readonly #processOf: (sessionId: string) => Promise<PiProcess>;
   #listings = new Map<string, CheckpointInfo[]>();
 
-  constructor(root: string, processOf: (sessionId: string) => Promise<PiProcess>) {
-    this.#root = root;
+  /** @param rootOf The sessions folder of a session. */
+  constructor(rootOf: (sessionId: string) => string, processOf: (sessionId: string) => Promise<PiProcess>) {
+    this.#rootOf = rootOf;
     this.#processOf = processOf;
   }
 
@@ -62,7 +63,7 @@ export class CheckpointService {
     const checkpoint = find(this.#listings.get(sessionId)) ?? find(await this.list(sessionId));
     if (!checkpoint) throw new AppFailure('not-found', `checkpoint ${checkpointId} not found`);
     if (!checkpoint.existed) return { text: null, binary: false, size: 0, existed: false };
-    const blob = blobPath(this.#root, checkpoint);
+    const blob = blobPath(this.#rootOf(sessionId), checkpoint);
     if (!blob) return { text: null, binary: checkpoint.binary, size: checkpoint.size, existed: true };
     const info = await stat(blob).catch(() => null);
     if (!info) throw new AppFailure('not-found', 'the snapshot file is missing');

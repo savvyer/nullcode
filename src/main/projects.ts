@@ -10,19 +10,19 @@ import { AppFailure } from '../shared/errors.ts';
 import { pathKey } from './fs-util.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { AppSettingsStore } from './settings.ts';
-import type { WorktreeStore } from './worktrees.ts';
+import type { Places } from './sandbox/places.ts';
 
 export class ProjectRegistry {
   readonly #settings: Pick<AppSettingsStore, 'trustOf'>;
   readonly #index: Pick<SessionIndex, 'list'>;
-  readonly #worktrees: Pick<WorktreeStore, 'projectOf'>;
+  readonly #places: Pick<Places, 'projectOf'>;
   /** Folders picked in this run, most recent first. */
   #picked: string[] = [];
 
-  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>, worktrees: Pick<WorktreeStore, 'projectOf'>) {
+  constructor(settings: Pick<AppSettingsStore, 'trustOf'>, index: Pick<SessionIndex, 'list'>, places: Pick<Places, 'projectOf'>) {
     this.#settings = settings;
     this.#index = index;
-    this.#worktrees = worktrees;
+    this.#places = places;
   }
 
   /**
@@ -30,7 +30,7 @@ export class ProjectRegistry {
    * folder picked through a symlink is one project. A session worktree's folder stands for its project.
    */
   async remember(folder: string): Promise<string> {
-    const resolved = this.#worktrees.projectOf(await realpath(folder).catch(() => path.resolve(folder)));
+    const resolved = this.#places.projectOf(await realpath(folder).catch(() => path.resolve(folder)));
     const key = pathKey(resolved);
     this.#picked = [resolved, ...this.#picked.filter((p) => pathKey(p) !== key)];
     return resolved;

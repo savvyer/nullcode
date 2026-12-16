@@ -6,6 +6,8 @@
  * - `keyless`: no key.
  * - `turn`: a key and a model pointing at a local fake OpenAI server (scripts/e2e.ts seeds the
  *   catalog cache).
+ * - `sandbox`: `turn`'s server with a script of its own (scripts/e2e.ts). It needs Docker, so it runs
+ *   only when named; the first run builds the image.
  * - `real`: the user's `OPENCODE_API_KEY` and the default model; one short real turn.
  *
  * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; the folder dialog
@@ -19,10 +21,10 @@ import { PAGE_BG } from '../../src/shared/api.ts';
 /** `#rrggbb` as getComputedStyle reports it. */
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
-export type E2eScenario = 'keyless' | 'turn' | 'real';
+export type E2eScenario = 'keyless' | 'turn' | 'sandbox' | 'real';
 
 /** Whole-run limit of the e2e mode. */
-export const E2E_TIMEOUT_MS = 180_000;
+export const e2eTimeoutMs = (scenario: E2eScenario): number => (scenario === 'sandbox' ? 20 * 60_000 : 180_000);
 
 export interface E2eOptions {
   scenario: E2eScenario;
@@ -130,6 +132,42 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the project picker showing ${projectName}');
     return true;`);
+
+  if (options.scenario === 'sandbox') {
+    await page('the Sandbox checkbox follows Worktree and turns it on', `
+      const boxes = await until(() => { const b = $$('.c-below .wt'); return b.length === 2 && b; }, 'both checkboxes');
+      if (boxes.map((b) => b.textContent.trim()).join() !== 'Worktree,Sandbox') throw new Error('checkboxes ' + boxes.map((b) => b.textContent));
+      click($('input', boxes[1]), 'the Sandbox checkbox');
+      await until(() => $('input', boxes[0]).checked && $('input', boxes[1]).checked, 'both checked');
+      await sleep(1500);
+      if (!$('input', boxes[1]).checked) throw new Error('the checkbox is off: ' + boxes[1].title);
+      return true;`);
+    await page('the agent runs in the container, and the built-in browser shows its server', `
+      await send('SANDBOX');
+      await until(() => {
+        if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
+        const t = text($('.col'));
+        if (/SANDBOX_FAIL/.test(t)) throw new Error(t.slice(t.indexOf('SANDBOX_FAIL'), t.indexOf('SANDBOX_FAIL') + 1500));
+        return /SANDBOX_OK/.test(t) && idle();
+      }, () => 'SANDBOX_OK; transcript: ' + text($('.col')).slice(-600), 15 * 60000);
+      return true;`);
+    await page('the session is marked, its worktree is in the sandbox, its changes are listed', `
+      const s = await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.find((x) => x.persisted), 'the saved session');
+      if (!s.sandbox || !s.worktree || !s.worktree.root.includes('sandboxes')) throw new Error(JSON.stringify(s));
+      if ($('.c-below .wt input') || !byText('.c-below button.wt', /Sandbox/)) throw new Error('the mark: ' + $('.c-below').innerHTML);
+      const cps = (await window.nullcode.call('checkpoints.list', { sessionId: s.id })).value;
+      if (cps.length !== 1 || cps[0].relPath !== 'made.txt') throw new Error('changes ' + JSON.stringify(cps));
+      return true;`);
+    await page('a reset makes a new container and the chat goes on', `
+      click(byText('.c-below button.wt', /Sandbox/), 'the mark');
+      click(await until(() => byText('[role="menu"] button', /Сбросить/), 'the menu'), 'the menu item');
+      click(await until(() => byText('.modal.confirm button', /^Сбросить$/), 'the confirmation'), 'the confirm button');
+      await until(() => !$('.modal.confirm'), 'the end of the reset', 60000);
+      await send('AGAIN');
+      await until(() => /AGAIN_OK/.test(text($('.col'))) && idle(), () => 'AGAIN_OK; transcript: ' + text($('.col')).slice(-600), 90000);
+      return true;`);
+    return `${done.length} steps`;
+  }
 
   if (options.scenario === 'keyless') {
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `

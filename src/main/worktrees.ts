@@ -11,10 +11,11 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { errorMessage } from '../shared/errors.ts';
+import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import type { SessionSummary } from '../shared/api.ts';
 import { WORKTREE_BRANCH_PREFIX, worktreeName, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
+import { hostPath } from './sandbox/guest-path.ts';
 import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
 
 /** A worktree name nullcode makes (`worktreeName`). */
@@ -33,8 +34,10 @@ export interface WorktreeRef extends SessionWorktree {
 interface WorktreeRecord { repo: string; branch: string; owner: string | null }
 
 function parseRecord(value: unknown): WorktreeRecord | null {
-  if (!isRecord(value) || typeof value['repo'] !== 'string' || !path.isAbsolute(value['repo']) || typeof value['branch'] !== 'string') return null;
-  return { repo: value['repo'], branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
+  if (!isRecord(value) || typeof value['repo'] !== 'string' || typeof value['branch'] !== 'string') return null;
+  const repo = hostPath(value['repo']);
+  if (!path.isAbsolute(repo)) return null;
+  return { repo, branch: value['branch'], owner: typeof value['owner'] === 'string' ? value['owner'] : null };
 }
 
 export function newWorktreeName(label: string): string {
@@ -48,14 +51,28 @@ export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: Readonly
   return refs.filter((ref) => !roots.has(pathKey(ref.root)) && (ref.owner === null || !ids.has(ref.owner)));
 }
 
+/** Runs git; rejects with an `AppFailure` when it cannot run at all, else with git's message. */
+export type GitRunner = (cwd: string, args: string[]) => Promise<string>;
+
+/** A store whose folder a sandbox's container writes to, so its records and worktrees are not to be trusted. */
+export interface SandboxedWorktrees {
+  project: string;
+  /** git in the container: hooks and filters of a repository the agent can write to must not run on the host. */
+  git: GitRunner;
+}
+
 export class WorktreeStore {
   readonly #dir: string;
+  readonly #sandbox: SandboxedWorktrees | null;
   /** Records by name; null for a name without a readable record. Read once, then kept by `add` and `remove`. */
   readonly #records = new Map<string, WorktreeRecord | null>();
 
-  /** @param dir `<userData>/worktrees` (realpath form, as pi reports cwds). */
-  constructor(dir: string) {
+  /**
+   * @param dir `<userData>/worktrees` (realpath form, as pi reports cwds), or a sandbox's.
+   */
+  constructor(dir: string, sandbox: SandboxedWorktrees | null = null) {
     this.#dir = dir;
+    this.#sandbox = sandbox;
   }
 
   get dir(): string {
@@ -73,7 +90,7 @@ export class WorktreeStore {
     let record = this.#records.get(name);
     if (record === undefined) {
       try {
-        record = parseRecord(JSON.parse(readFileSync(this.#record(name), 'utf8')));
+        record = this.#trusted(name, parseRecord(JSON.parse(readFileSync(this.#record(name), 'utf8'))));
       } catch {
         record = null;
       }
@@ -83,8 +100,11 @@ export class WorktreeStore {
     return { project: path.join(record.repo, ...rest), repo: record.repo, root: path.join(this.#dir, name), branch: record.branch, owner: record.owner };
   }
 
-  projectOf(cwd: string): string {
-    return this.of(cwd)?.project ?? cwd;
+  /** A sandbox's record may name only the worktree's own branch, in the project's repository or a worktree next to it. */
+  #trusted(name: string, record: WorktreeRecord | null): WorktreeRecord | null {
+    if (!this.#sandbox || !record) return record;
+    const known = isPathInside(record.repo, this.#sandbox.project) || isPathInside(this.#dir, record.repo);
+    return known && record.branch === WORKTREE_BRANCH_PREFIX + name ? record : null;
   }
 
   /**
@@ -104,7 +124,7 @@ export class WorktreeStore {
     await writeFileAtomic(this.#record(name), JSON.stringify(record));
     this.#records.set(name, record);
     try {
-      await git(repo, ['worktree', 'add', '-b', branch, root, base ?? 'HEAD']);
+      await (this.#sandbox?.git ?? git)(repo, ['worktree', 'add', '-b', branch, root, base ?? 'HEAD']);
     } catch (error) {
       await rm(this.#record(name), { force: true });
       this.#records.delete(name);
@@ -141,22 +161,40 @@ export class WorktreeStore {
    *
    * git runs on the repository found from the worktree itself, not in `repo`: that checkout may be
    * another worktree (a subagent's, made from its caller's) that is already gone, so the order of
-   * removals does not matter. Only a folder removed by hand falls back to `repo`.
+   * removals does not matter. Only a folder removed by hand falls back to `repo`. In a sandbox it
+   * runs in the project. While its container cannot run, the record stays: the next start of the
+   * app tries again (`sweepWorktrees`).
    */
   async remove(ref: WorktreeRef): Promise<void> {
-    const common = existsSync(ref.root) ? await this.#commonDir(ref.root) : null;
-    const run = (args: string[]) => (common ? git(this.#dir, [`--git-dir=${common}`, ...args]) : git(ref.repo, args));
+    const { run, registered } = await this.#repository(ref);
     const failed: string[] = [];
-    const note = (error: unknown) => { failed.push(errorMessage(error)); };
+    let unavailable = false;
+    const note = (error: unknown) => {
+      failed.push(errorMessage(error));
+      unavailable ||= error instanceof AppFailure;
+    };
     // Twice: also a worktree someone locked.
-    if (common) await run(['worktree', 'remove', '--force', '--force', ref.root]).catch(note);
+    if (registered) await run(['worktree', 'remove', '--force', '--force', ref.root]).catch(note);
     await rm(ref.root, { recursive: true, force: true });
-    if (!common || failed.length > 0) await run(['worktree', 'prune']).catch(() => {});
-    await run(['branch', '-D', ref.branch]).catch(note);
-    const name = path.basename(ref.root);
-    await rm(this.#record(name), { force: true });
-    this.#records.delete(name);
+    if (!unavailable) {
+      if (!registered || failed.length > 0) await run(['worktree', 'prune']).catch(() => {});
+      await run(['branch', '-D', ref.branch]).catch(note);
+    }
+    if (!unavailable) {
+      const name = path.basename(ref.root);
+      await rm(this.#record(name), { force: true });
+      this.#records.delete(name);
+    }
     if (failed.length > 0) console.error(`nullcode: removing worktree ${ref.root}: ${failed.join('; ')}`);
+  }
+
+  /** git for removing a worktree, and whether its folder is still one of the repository's worktrees. */
+  async #repository(ref: WorktreeRef): Promise<{ run: (args: string[]) => Promise<string>; registered: boolean }> {
+    const sandbox = this.#sandbox;
+    const there = existsSync(ref.root);
+    if (sandbox) return { run: (args) => sandbox.git(sandbox.project, args), registered: there };
+    const common = there ? await this.#commonDir(ref.root) : null;
+    return { run: (args) => (common ? git(this.#dir, [`--git-dir=${common}`, ...args]) : git(ref.repo, args)), registered: common !== null };
   }
 
   /**
@@ -174,16 +212,17 @@ export class WorktreeStore {
   }
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
+export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) => {
+    execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (error, stdout, stderr) => {
       if (error) reject(new Error(String(stderr).trim() || error.message));
       else resolve(String(stdout).trim());
     });
   });
 }
 
-const gitOrNull = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
+/** For reading: a missing object is not fetched, which would run programs the repository's config names. */
+export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args, { GIT_NO_LAZY_FETCH: '1' }).catch(() => null);
 
 export async function gitInfo(dir: string): Promise<GitInfo> {
   const [root, head, branch, remoteHead, local] = await Promise.all([
