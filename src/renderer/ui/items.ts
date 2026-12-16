@@ -139,7 +139,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
   // While the model writes the call (pending) or it runs, its body grows at the bottom.
-  const pre = useStickToBottom(24, t.status === 'pending' || t.status === 'running');
+  const pre = useStickToBottom(t.status === 'pending' || t.status === 'running');
   return html`<div class=${'tool ' + t.status}>
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>

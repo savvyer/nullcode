@@ -55,8 +55,8 @@ export class Context {
     this.registry(name).register(key, value);
   }
 
-  on<K extends keyof KernelEventMap>(event: K, fn: (payload: KernelEventMap[K]) => void): void {
-    this.#events.on(event, fn);
+  on<K extends keyof KernelEventMap>(event: K, fn: (payload: KernelEventMap[K]) => void): () => void {
+    return this.#events.on(event, fn);
   }
 
   emit<K extends keyof KernelEventMap>(event: K, payload: KernelEventMap[K]): void {

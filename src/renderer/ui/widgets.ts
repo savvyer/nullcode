@@ -10,12 +10,15 @@ import type { DiffLine } from '../logic/diff.ts';
 import type { ToolStatus } from '../logic/transcript.ts';
 import { I, IC } from './icons.ts';
 
+/** How close to the end, in pixels, scrolling down has to come to follow the growth again. */
+const REATTACH = 24;
+
 /**
- * A ref that keeps a scrolling element at the bottom while its content grows, unless the user
- * scrolled more than `slack` pixels up. Only while `follow` holds: an element that stopped growing
- * opens at its top. A new `reset` attaches anew, at the bottom.
+ * A ref that keeps a scrolling element at the bottom while its content grows, until the user
+ * scrolls up, however little; scrolling back down to the end resumes it. Only while `follow`
+ * holds: an element that stopped growing opens at its top. A change in `reset` attaches anew, at the bottom.
  */
-export function useStickToBottom(slack: number, follow: boolean, reset?: unknown): (el: HTMLElement | null) => void {
+export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTMLElement | null) => void {
   const following = useRef(follow);
   following.current = follow;
   const detach = useRef<(() => void) | null>(null);
@@ -24,16 +27,32 @@ export function useStickToBottom(slack: number, follow: boolean, reset?: unknown
     detach.current = null;
     if (!el) return;
     let stick = true;
-    const onScroll = () => { stick = el.scrollHeight - el.scrollTop - el.clientHeight < slack; };
-    const mo = new MutationObserver(() => { if (stick && following.current) el.scrollTop = el.scrollHeight; });
-    el.addEventListener('scroll', onScroll);
+    let last = 0;
+    const track = () => {
+      const top = el.scrollTop;
+      const gap = el.scrollHeight - top - el.clientHeight;
+      // Content that shrinks also moves the position up, but leaves it at the end.
+      if (gap < 1 || (top > last && gap < REATTACH)) stick = true;
+      else if (top < last) stick = false;
+      last = top;
+    };
+    const toEnd = () => {
+      el.scrollTop = el.scrollHeight;
+      last = el.scrollTop;
+    };
+    const mo = new MutationObserver(() => {
+      // The user may have scrolled since the last scroll event, which comes only once per frame.
+      track();
+      if (stick && following.current) toEnd();
+    });
+    el.addEventListener('scroll', track);
     mo.observe(el, { childList: true, subtree: true, characterData: true });
-    if (following.current) el.scrollTop = el.scrollHeight;
+    if (following.current) toEnd();
     detach.current = () => {
       mo.disconnect();
-      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('scroll', track);
     };
-  }, [slack, reset]);
+  }, reset);
 }
 
 /** Option of `Pick`: `[value, label]`, or a group `[groupLabel, options, true]`. */
