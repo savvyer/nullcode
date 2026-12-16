@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { llamaLister } from '../src/main/catalog/llama.ts';
+import { isPathInside } from '../src/main/fs-util.ts';
 import { appResources } from '../src/main/paths.ts';
 import { Docker, findTool } from '../src/main/sandbox/docker.ts';
 import { Forwards } from '../src/main/sandbox/forwards.ts';
@@ -50,6 +51,8 @@ const noDocker = (await docker.status()) === 'ready' ? false : 'Docker with Linu
 const answers: string[] = [];
 const requests: Array<{ system: string; prompt: string }> = [];
 let failPrepare: AppFailure | null = null;
+/** Holds the fake container's preparation, as building the image does. */
+let slowPrepare: Promise<void> | null = null;
 
 before(async () => {
   server = await startFakeOpenAI((req, out) => {
@@ -68,6 +71,7 @@ before(async () => {
     sandbox: ({ resources }) => ({
       prepare: async (place) => {
         if (failPrepare) throw failPrepare;
+        await slowPrepare;
         await writeFile(path.join(place.agentDir, 'models.json'), fakeModelsJson(server.url));
         return { container: 'fake', entry: resources.piEntry, piPackage: resources.piPackage, reach: (text) => text };
       },
@@ -204,6 +208,33 @@ test('the first prompt moves a session into its project\'s sandbox; forks and re
   await harness.service.delete([sessionId, fork.sessionId]);
   assert.ok(!existsSync(saved.file) && !existsSync(saved.worktree!.root), 'deleting removes the files and the worktree in the sandbox');
   assert.equal(harness.service.status(host.sessionId), 'idle');
+});
+
+test('a session survives a settings change while its sandbox is prepared, and leaves a host worktree behind', { skip: process.platform === 'win32' && 'pi runs on the host here, with a container\'s paths' }, async () => {
+  const repo = await makeRepo(path.join(tmp, 'slow-project'));
+  const { sessionId } = await harness.service.create(repo);
+  // The first prompt makes the worktree, then fails: nothing is saved.
+  await assert.rejects(harness.service.prompt(sessionId, 'x', [{ kind: 'upload', token: 'gone' }], { worktree: true }), /expired/);
+  const left = harness.service.list().find((s) => s.id === sessionId)!.worktree!;
+  assert.ok(existsSync(left.root));
+
+  let prepared = () => {};
+  slowPrepare = new Promise((resolve) => { prepared = resolve; });
+  const before = requests.length;
+  const prompted = harness.service.prompt(sessionId, 'hi', [], { sandbox: true });
+  await harness.settings.updateAgent({ maxRetries: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  prepared();
+  slowPrepare = null;
+  await prompted;
+  await until(() => requests.length > before && harness.service.status(sessionId) === 'idle', 'the turn');
+  await harness.index.refresh();
+  const { sandbox, worktree } = harness.index.get(sessionId)!;
+  assert.ok(sandbox && worktree && isPathInside(harness.service.sandboxOf(sessionId)!.root, worktree.root));
+  assert.ok(!existsSync(left.root), 'the unused worktree is gone');
+  const { agentDir } = harness.places.all().find((p) => p.sandbox === harness.service.sandboxOf(sessionId))!;
+  assert.equal(JSON.parse(await readFile(path.join(agentDir, 'settings.json'), 'utf8')).retry.maxRetries, 2);
+  await harness.settings.updateAgent({ maxRetries: 3 });
 });
 
 test('in a container: pi works, the host is out of sight, packages stay, ports and the host\'s servers are reachable', { skip: noDocker, timeout: 15 * 60_000 }, async () => {

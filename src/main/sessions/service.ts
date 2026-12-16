@@ -104,6 +104,8 @@ interface ProcRecord {
   lastActive: number;
   /** Restart once the running turn settles (settings changed while streaming). */
   restartPending: boolean;
+  /** Being moved into a sandbox or worktree, which may take minutes (an image is built): it must be there at the end. */
+  moving?: boolean;
 }
 
 /** The spec with the paths pi gets. */
@@ -477,7 +479,7 @@ export class SessionService extends Emitter<EventMap> {
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
         // Running subagents live in the process: a restart would end them, and a compaction's work.
-        if (proc.busy || proc.compacting) rec.restartPending = true;
+        if (proc.busy || proc.compacting || rec.moving) rec.restartPending = true;
         else await this.#restartLogged(proc, true);
       }),
     );
@@ -534,7 +536,8 @@ export class SessionService extends Emitter<EventMap> {
    * @returns The process the prompt goes to.
    */
   #maybeMove(proc: PiProcess, text: string, requested: { worktree?: boolean; sandbox?: boolean }): Promise<PiProcess> {
-    const { spec } = this.#record(proc);
+    const rec = this.#record(proc);
+    const { spec } = rec;
     const state = proc.state;
     const here = this.#d.places.of(spec.sessionDir);
     // userData may lie inside a git repository (`NULLCODE_USER_DATA` in development).
@@ -547,26 +550,36 @@ export class SessionService extends Emitter<EventMap> {
     const pending = this.#starting.get(state.sessionId);
     if (pending) return pending.then((next) => this.#maybeMove(next, text, requested));
     if (state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
+    rec.moving = true;
     return this.#hold(state.sessionId, (async () => {
-      const place = toSandbox ? await this.#d.places.sandboxOf(noFolder ? this.#d.paths.noFolderDir : (spec.worktree?.project ?? spec.cwd)) : here;
+      // A host worktree (its first prompt failed) is not in the container: the session gets another one there.
+      const left = toSandbox ? this.#d.places.worktreeOf(spec.cwd) : null;
+      const from = left?.project ?? spec.cwd;
+      const place = toSandbox ? await this.#d.places.sandboxOf(noFolder ? this.#d.paths.noFolderDir : from) : here;
       // First, so that without Docker the session stays where it is.
       const launch = toSandbox ? await this.#d.sandbox.prepare(place) : undefined;
       if (toSandbox) await this.#d.index.watch();
-      const git = mayBranch ? await gitInfo(spec.cwd) : null;
-      let cwd = spec.cwd;
-      if (git?.root && wantsWorktree(requested.worktree === true, git)) {
+      const git = mayBranch || left ? await gitInfo(from) : null;
+      const asked = requested.worktree === true || left !== null;
+      let cwd = from;
+      if (git?.root && wantsWorktree(asked, git)) {
         try {
-          cwd = await place.worktrees.add(spec.cwd, git.root, newWorktreeName(text), git.defaultBranch);
+          cwd = await place.worktrees.add(from, git.root, newWorktreeName(text), git.defaultBranch);
         } catch (error) {
-          if (requested.worktree) throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
+          if (asked) throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
           console.error(`nullcode: no worktree for a session on another branch: ${errorMessage(error)}`);
         }
       }
-      if (cwd === spec.cwd && place === here) return proc;
+      if (cwd === spec.cwd && place === here && !rec.restartPending) return proc;
       const next = await this.#restart(proc, { cwd, place, launch });
+      if (left) await this.#removeWorktrees(unusedWorktrees([left], this.list()));
       this.emit('sessions.changed', {});
       return next;
-    })());
+    })().catch((error: unknown) => {
+      rec.moving = false;
+      this.#restartIfPending(proc);
+      throw error;
+    }).finally(() => { rec.moving = false; }));
   }
 
   /** The sessions folder a session's files are in (saved or not). */
@@ -704,7 +717,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
     }
     return out;
   }
@@ -781,7 +794,8 @@ export class SessionService extends Emitter<EventMap> {
    * @returns Whether it restarts.
    */
   #restartIfPending(proc: PiProcess): boolean {
-    if (proc.busy || proc.compacting || !this.#procs.get(proc)?.restartPending) return false;
+    const rec = this.#procs.get(proc);
+    if (proc.busy || proc.compacting || !rec?.restartPending || rec.moving) return false;
     void this.#restartLogged(proc);
     return true;
   }
