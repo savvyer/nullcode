@@ -12,6 +12,7 @@ import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
 import { isSnapshot, SUBAGENT_CHANNEL, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
+import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
 import type { PiEvent, PiState } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
@@ -315,6 +316,8 @@ export class PiHost extends Emitter<HostEvents> {
           this.emit('event', { process: proc, event: { type: 'subagent', snapshot: hostSnapshot(pushed.value) } });
         } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
           this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
+        } else if (pushed.channel === PROGRESS_CHANNEL && isProgress(pushed.value)) {
+          this.emit('event', { process: proc, event: { type: 'progress', progress: pushed.value } });
         } else if (pushed.channel === BROWSER_CHANNEL && isBrowserRequest(pushed.value)) {
           this.emit('browser', { process: proc, request: pushed.value });
         }

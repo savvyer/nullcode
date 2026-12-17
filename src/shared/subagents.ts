@@ -11,7 +11,8 @@
  *   `/nc-subagents <nonce>` lists, `/nc-subagent-stop <nonce> <id>` stops,
  *   `/nc-subagent-send <nonce> <base64url JSON SendRequest>` writes to a subagent from its card.
  */
-import { isRecord } from './guards.ts';
+import { isActivity, type Activity } from './activity.ts';
+import { isCount, isRecord } from './guards.ts';
 import { isThinkingLevel, type ThinkingLevel } from './pi-types.ts';
 
 export const SUBAGENT_DEPTH_ENV = 'NULLCODE_SUBAGENT_DEPTH';
@@ -65,8 +66,8 @@ export interface SubagentSnapshot {
   /** Assistant turns over all runs. */
   turns: number;
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
-  /** What it is doing now: the running tool's name, or null. */
-  activity: string | null;
+  /** What it is doing now; null when that is not known, and between runs. */
+  activity: Activity | null;
   /** Start of the first run and end of the last one (ms since epoch). */
   startedAt: number;
   endedAt: number | null;
@@ -89,7 +90,6 @@ export interface SubagentErrorReply {
 
 const STATUSES: readonly string[] = ['running', 'idle', 'error', 'stopped'];
 const nullableString = (v: unknown): boolean => v === null || typeof v === 'string';
-const count = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /**
  * It comes from our extension in the pi process, but the renderer shows its fields, so the shape
@@ -100,11 +100,11 @@ export function isSnapshot(v: unknown): v is SubagentSnapshot {
   const usage = v['usage'];
   return typeof v['id'] === 'string' && SUBAGENT_ID.test(v['id'])
     && (v['parentId'] === null || (typeof v['parentId'] === 'string' && SUBAGENT_ID.test(v['parentId'])))
-    && typeof v['toolCallId'] === 'string' && count(v['depth'])
+    && typeof v['toolCallId'] === 'string' && isCount(v['depth'])
     && typeof v['description'] === 'string' && typeof v['background'] === 'boolean' && STATUSES.includes(v['status'] as string)
     && typeof v['partial'] === 'boolean' && nullableString(v['file']) && nullableString(v['model']) && (v['thinking'] === null || isThinkingLevel(v['thinking']))
-    && count(v['turns']) && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => count(usage[k]))
-    && nullableString(v['activity']) && count(v['startedAt']) && (v['endedAt'] === null || count(v['endedAt'])) && nullableString(v['error']);
+    && isCount(v['turns']) && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => isCount(usage[k]))
+    && (v['activity'] === null || isActivity(v['activity'])) && isCount(v['startedAt']) && (v['endedAt'] === null || isCount(v['endedAt'])) && nullableString(v['error']);
 }
 
 export function depthFromEnv(value: string | undefined): number {

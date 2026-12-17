@@ -194,7 +194,7 @@ export class SessionService extends Emitter<EventMap> {
   #statusOf(sessionId: string, proc: PiProcess | undefined): SessionRunStatus {
     if (this.#starting.has(sessionId)) return 'starting';
     if (!proc) return 'stopped';
-    return proc.streaming ? 'streaming' : 'idle';
+    return workStatus(proc);
   }
 
   /** Sessions on disk plus running sessions that have no file yet. */
@@ -846,7 +846,7 @@ export class SessionService extends Emitter<EventMap> {
   #onStatus(proc: PiProcess): void {
     const sessionId = proc.sessionId;
     if (!sessionId) return;
-    const status: SessionRunStatus = proc.phase === 'exited' ? 'stopped' : proc.phase === 'starting' ? 'starting' : proc.streaming ? 'streaming' : 'idle';
+    const status: SessionRunStatus = proc.phase === 'exited' ? 'stopped' : proc.phase === 'starting' ? 'starting' : workStatus(proc);
     this.emit('session.status', { sessionId, status });
   }
 
@@ -876,6 +876,10 @@ export class SessionService extends Emitter<EventMap> {
         break;
     }
   }
+}
+
+function workStatus(proc: PiProcess): SessionRunStatus {
+  return proc.streaming ? 'streaming' : proc.busy || proc.compacting ? 'background' : 'idle';
 }
 
 /**

@@ -11,6 +11,7 @@ import { modelFavorites } from './model-favorites.ts';
 import { panels } from './panels.ts';
 import { projectTrust } from './project-trust.ts';
 import { providers } from './providers.ts';
+import { seen } from './seen.ts';
 import { sessionSidebar } from './session-sidebar.ts';
 import { sessionLog } from './sessions.ts';
 import { commands, i18n, settings, uiShell } from './shell.ts';
@@ -24,6 +25,7 @@ import { sandbox } from './sandbox.ts';
 export const FEATURES: Feature[] = [
   appData,
   sessionLog,
+  seen,
   uiShell,
   settings,
   i18n,

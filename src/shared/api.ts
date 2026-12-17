@@ -199,7 +199,8 @@ export interface UpdateCheck {
   assets: string[];
 }
 
-export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming';
+/** `background`: no turn runs, but a subagent works or the user's `/compact` does. */
+export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming' | 'background';
 
 export interface SessionSummary {
   id: string;

@@ -32,6 +32,7 @@ import { createAgentSession, createCodemodeExtension, createToolSearchExtension,
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { ActivityTracker } from '../../src/shared/activity.ts';
 import { isSubagentFile } from '../../src/main/fs-util.ts';
 import { LLAMA_CPP, modelRef, parseModelRef } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
@@ -43,7 +44,7 @@ import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktree
 import { canWorktree } from '../../src/shared/worktrees.ts';
 import { CODEMODE_TOOL, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
 import { isMcpTool } from '../../src/shared/mcp.ts';
-import { messageText, THINKING_LEVELS, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
+import { messageText, THINKING_LEVELS, type PiEvent, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
   depthFromEnv,
   LIST_COMMAND,
@@ -65,6 +66,7 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
+import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
@@ -114,6 +116,7 @@ interface Child {
   loaded: SessionManager | null;
   opening: Promise<ChildSession> | null;
   unsubscribe: (() => void) | null;
+  tracker: ActivityTracker;
   /** Assistant turns of the current run (for `maxTurns`). */
   runTurns: number;
   /** Final reply of the last run, clipped. */
@@ -204,20 +207,31 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     error: null,
     ...init,
   };
-  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, runTurns: 0, lastText: '', timer: null };
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null };
+}
+
+/** pi's SDK events carry the message so far instead of the fields its RPC mode adds (`PiEvent`). */
+interface SdkEvent { type: string; assistantMessageEvent?: { type: string; contentIndex: number; partial?: { content: unknown[] } } }
+
+function trackActivity(child: Child, event: SdkEvent): void {
+  const update = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
+  if (update?.type.startsWith('toolcall_')) {
+    // Every piece, not only the start: some providers name the tool later, and the arguments grow.
+    const call = update.partial?.content[update.contentIndex] as { name?: string; arguments?: unknown } | undefined;
+    if (call && child.tracker.calling(call.name ?? '', call.arguments, Date.now())) showActivity(child);
+  } else if (child.tracker.apply(event as unknown as PiEvent, Date.now())) showActivity(child);
+}
+
+function showActivity(child: Child): void {
+  child.snapshot.activity = child.tracker.value;
+  publish(child);
 }
 
 function onChildEvent(child: Child, event: { type: string; [key: string]: unknown }): void {
   const s = child.snapshot;
+  // The abort of a stopped run still sends events.
+  if (s.status === 'running') trackActivity(child, event as unknown as SdkEvent);
   switch (event.type) {
-    case 'tool_execution_start':
-      s.activity = String(event['toolName']);
-      publish(child);
-      break;
-    case 'tool_execution_end':
-      s.activity = null;
-      publish(child);
-      break;
     case 'message_end': {
       const m = event['message'] as { role: string; stopReason?: string; usage?: Usage };
       if (m.role !== 'assistant') break;
@@ -253,6 +267,14 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
     // pi's llama.cpp provider is built in, which a subagent does not load: it takes its caller's.
     { name: 'nullcode-llama', factory: (pi) => { const provider = env.registry.getProvider(LLAMA_CPP); if (provider) pi.registerProvider(provider); } },
+    {
+      name: 'nullcode-progress',
+      factory: createProgress((progress) => {
+        const child = children.get(id);
+        if (child?.snapshot.status !== 'running') return;
+        if (child.tracker.apply({ type: 'progress', progress }, Date.now())) showActivity(child);
+      }),
+    },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
@@ -352,6 +374,8 @@ function startRun(child: Child, text: string): Promise<void> {
   s.partial = false;
   s.error = null;
   s.endedAt = null;
+  child.tracker.reset();
+  s.activity = null;
   child.runTurns = 0;
   publish(child, true);
   const finish = () => {

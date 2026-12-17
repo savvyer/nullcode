@@ -1,3 +1,4 @@
+import type { Activity, ActivityTracker } from '../shared/activity.ts';
 import type { SubagentSnapshot } from '../shared/subagents.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
@@ -32,7 +33,12 @@ export interface SessionView {
   stats: Signal<PiSessionStats | null>;
   commands: Signal<PiSlashCommand[]>;
   status: Signal<SessionRunStatus>;
-  /** pi runs a turn or the transcript still folds one; notifies only when it flips. */
+  /** What the agent does now, from `tracker`; null when idle or not known. */
+  activity: Signal<Activity | null>;
+  tracker: ActivityTracker;
+  /** A message is on its way to pi (which may have to start first). */
+  sending: Signal<boolean>;
+  /** pi runs a turn or a compaction, or the transcript still folds a turn; notifies only when it flips. */
   busy: ReadonlySignal<boolean>;
   /** Text of the first user message, whitespace collapsed (the title until the session file is indexed). */
   firstText: ReadonlySignal<string>;
@@ -261,7 +267,7 @@ declare module './kernel.ts' {
     tasks: TasksService;
     browser: BrowserViewService;
     attachments: AttachmentsService;
-    unread: UnreadService;
+    seen: SeenService;
   }
   interface RegistryMap {
     commands: CommandDef;
@@ -281,6 +287,10 @@ declare module './kernel.ts' {
   interface KernelEventMap {
     /** A pi event of a session, after the transcript queued it. */
     'pi/event': { view: LiveView; event: PiEvent };
+    /** Items were added to a transcript; `before`: what it held, `at`: when the first of the changes came (epoch ms). */
+    'items/added': { view: SessionView; before: readonly Item[]; at: number };
+    /** A transcript was built from the session's entries, `log`. */
+    'items/rebuilt': { view: LiveView; log: EntryLog };
     /** A view became active (also the draft). */
     'session/activated': { view: SessionView };
     /** A new session started (`startIn`). */
@@ -294,7 +304,12 @@ declare module './kernel.ts' {
   }
 }
 
-/** Sessions with a reply the user has not seen (feature `session-sidebar`). */
-export interface UnreadService { has(id: string): boolean }
+/** What the user has not seen yet (feature `seen`). */
+export interface SeenService {
+  /** A turn of the session ended while the user did not look at it. */
+  unread(id: string): boolean;
+  /** Id of the item the "New" line is above. */
+  line(view: SessionView): ReadonlySignal<string | null>;
+}
 
 export type ErrorActionKey = Exclude<ErrorAction, null>;

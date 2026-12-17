@@ -2,7 +2,7 @@
 export { Button, CopyButton, copyText, IconButton, StableLabel } from './button.ts';
 export { Field, InlineError, NumIn, Seg, Toggle } from './form.ts';
 export { I, IC } from './icons.ts';
-export { Resizer, useStickToBottom, type WidthLimits } from './layout.ts';
+export { Resizer, showInStuck, useStickToBottom, type WidthLimits } from './layout.ts';
 export { Menu, openMenu, type MenuItem } from './menu.ts';
 export { Modal } from './modal.ts';
 export { OptionRow } from './option.ts';

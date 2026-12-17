@@ -1,19 +1,23 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
+import type { Activity } from '../../shared/activity.ts';
 import { GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
+import { SUBAGENT_TOOL } from '../../shared/subagents.ts';
 import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
+import { activityText } from '../logic/activity.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { browserCall, toolItem, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
 import { Button, CopyButton, DiffText, I, IC, Status, useStickToBottom } from './kit/index.ts';
+import { Elapsed } from './activity.ts';
 import { Markdown } from './md.ts';
 import { toast } from './state.ts';
 
@@ -124,8 +128,32 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
       return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
     }
     default: {
-      return { label: t.name, target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: t.name || L('Инструмент', 'Tool'), target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
     }
+  }
+}
+
+/** What a tool is called in the app; its own name when the app has none for it. */
+export function toolLabel(name: string): string {
+  if (name === SUBAGENT_TOOL) return L('Субагент', 'Subagent');
+  return toolView(toolItem('', name, {})).label;
+}
+
+export const doing = (a: Activity | null): string => activityText(a, toolLabel);
+
+/** The right end of a tool row: how the call ended, or how far it is. */
+function toolState(t: ToolItem): string | VNode {
+  switch (t.status) {
+    case 'pending':
+      return L('готовится', 'preparing');
+    case 'running':
+      return html`${L('выполняется', 'running')}${t.startedAt !== null && html` <${Elapsed} since=${t.startedAt} />`}`;
+    case 'cancelled':
+      return L('прервано', 'interrupted');
+    case 'error':
+      return L('ошибка', 'failed');
+    case 'done':
+      return secs(t.durationMs);
   }
 }
 
@@ -144,7 +172,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
       <span class="tool-st"><${Status} st=${t.status} /></span>
       <span class="tool-n">${v.label}</span>
       <code class="tool-t" title=${v.target}>${v.target}</code>
-      <span class="tool-d">${t.status === 'cancelled' ? L('прервано', 'interrupted') : t.status === 'error' ? L('ошибка', 'failed') : secs(t.durationMs)}</span>
+      <span class="tool-d">${toolState(t)}</span>
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>
     ${open && hasBody && html`<pre ref=${pre} class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
@@ -155,7 +183,6 @@ export function ToolItemView({ it }: ItemProps): VNode {
 export function CompactionItemView({ it }: ItemProps): VNode {
   const c = it as CompactionItem;
   const [open, setOpen] = useState(false);
-  if (c.live) return html`<div class="compact"><span class="rule"></span><span class="working"><span class="spin"></span>${L('Сжимаю контекст…', 'Compacting the context…')}</span><span class="rule"></span></div>`;
   const auto = c.reason === 'threshold' || c.reason === 'overflow';
   const sizes = c.tokensBefore !== null ? `: ${fmtK(c.tokensBefore)}${c.tokensAfter !== null ? ` → ${fmtK(c.tokensAfter)}` : ''} ${L('токенов', 'tokens')}` : '';
   return html`<div>
@@ -192,6 +219,8 @@ function noticeText(n: NoticeItem): string {
       return String(d['message'] ?? '');
     case 'ext-error':
       return L(`Ошибка расширения: ${d['message']}`, `Extension error: ${d['message']}`);
+    case 'cache-lost':
+      return L(`Кэш промпта был сброшен: модель перечитала ${fmtK(Number(d['tokens']))} токенов чата.`, `The prompt cache was lost: the model reread ${fmtK(Number(d['tokens']))} tokens of the chat.`);
     case 'queued':
       return L('Сообщение в очереди: агент получит его после текущего шага.', 'Message queued: the agent gets it after the current step.');
   }

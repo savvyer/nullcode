@@ -8,6 +8,7 @@
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
 import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
+import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -49,9 +50,9 @@ export function browserCall(name: string, args: Record<string, unknown>): { acti
   return { action: typeof args['action'] === 'string' ? args['action'] : '', args: isRecord(inner) ? inner : {} };
 }
 
-export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string; live: boolean }
+export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string }
 /** Service lines; the UI maps `code` to localized text. */
-export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued';
+export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued' | 'cache-lost';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
 /** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
@@ -60,6 +61,9 @@ export interface CustomItem { kind: 'custom'; id: string; customType: string; te
 export interface ExtUiItem { kind: 'ext-ui'; id: string; request: ExtensionUiRequest; answer: { value?: string; confirmed?: boolean; cancelled?: boolean } | null }
 
 export type Item = UserItem | TextItem | ThinkingItem | ToolItem | CompactionItem | NoticeItem | ErrorItem | ExtUiItem | CustomItem;
+
+/** `cached`: the provider has reported cached tokens in this chat (some never do). */
+interface AnsweredRequest { tokens: number; cached: boolean }
 
 export interface Transcript {
   items: Item[];
@@ -83,13 +87,15 @@ export interface Transcript {
   ctx: number | null;
   /** Estimated context after the latest compaction seen live, kept across rebuilds (entries do not store it). */
   compactedTo: number | null;
+  /** The last answered request, to notice one whose cache was lost; null at the start and after a compaction. */
+  request: AnsweredRequest | null;
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
   thinkDur: Record<string, number>;
   seq: number;
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, thinkDur: {}, seq: 0 };
+  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, seq: 0 };
 }
 
 /** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
@@ -152,7 +158,7 @@ function userItem(id: string, entryId: string | null, message: UserMessage, at: 
   return { kind: 'user', id, entryId, at, text: parsed.text, chips: parsed.chips };
 }
 
-const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
+export const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
   kind: 'tool',
   id: `t:${toolCallId}`,
   toolCallId,
@@ -178,12 +184,15 @@ const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'runn
  */
 export function usageTokens(usage: Usage | undefined): number {
   if (!usage) return 0;
-  return usage.totalTokens || (usage.input || 0) + (usage.output || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
+  return usage.totalTokens || promptTokens(usage) + (usage.output || 0);
 }
+
+/** The reply was cut off, so its tool calls never run. */
+const broken = (message: AssistantMessage) => message.stopReason === 'error' || message.stopReason === 'aborted';
 
 /** Context tokens of a finished assistant message, or null when its usage does not count (pi skips errors and aborts). */
 function contextOf(message: AssistantMessage): number | null {
-  if (message.stopReason === 'error' || message.stopReason === 'aborted') return null;
+  if (broken(message)) return null;
   const tokens = usageTokens(message.usage);
   return tokens > 0 ? tokens : null;
 }
@@ -225,6 +234,19 @@ function assistantItems(message: AssistantMessage, idOf: (index: number) => stri
   return out;
 }
 
+/** Compares a response's request with the one before it: the request to remember, and the tokens read again for nothing. */
+function nextRequest(prev: AnsweredRequest | null, message: AssistantMessage): { request: AnsweredRequest | null; reread: number | null } {
+  const tokens = promptTokens(message.usage);
+  if (tokens === 0) return { request: prev, reread: null };
+  const hit = message.usage!.cacheRead || 0;
+  const cached = (prev?.cached ?? false) || hit + (message.usage!.cacheWrite || 0) > 0;
+  return { request: { tokens, cached }, reread: prev && cached && lostCache(prev.tokens, tokens, hit) ? Math.min(prev.tokens, tokens) - hit : null };
+}
+
+const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice', id, code: 'cache-lost', tone: 'info', data: { tokens } });
+/** By the saved message, so a rebuild gives the same notice. */
+const cacheNotices = new WeakMap<AssistantMessage, NoticeItem>();
+
 function endItems(message: AssistantMessage, id: string): Item[] {
   if (message.stopReason === 'error') return [{ kind: 'error', id, error: { code: 'pi-error', message: message.errorMessage ?? 'provider error' } }];
   if (message.stopReason === 'aborted') return [{ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }];
@@ -240,7 +262,8 @@ interface BuiltEntry { sawUser: boolean; durations: Array<number | undefined>; i
 const builtEntries = new WeakMap<SessionEntry, BuiltEntry>();
 /** Tool items joined with a result, by result message: reused while the call item is the same object. */
 const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: ToolItem }>();
-const cancelledTools = new WeakMap<ToolItem, ToolItem>();
+/** Tool items without a result, by call item: how the rebuild shows them. */
+const openTools: Record<'cancelled' | 'running', WeakMap<ToolItem, ToolItem>> = { cancelled: new WeakMap(), running: new WeakMap() };
 
 /** Items of one entry (empty for entries the transcript skips and for tool results). */
 function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>): Item[] {
@@ -259,7 +282,7 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, entryTime(entry, message), thinkDur), ...endItems(message, `e:${entry.id}:end`)];
   else if (entry.type === 'compaction') {
     const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
-    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '', live: false }];
+    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '' }];
   } else if (entry.type === 'custom_message') {
     const c = entry as Extract<SessionEntry, { type: 'custom_message' }>;
     if (c.display) items = [{ kind: 'custom', id: `e:${entry.id}`, customType: c.customType, text: messageText(c.content), details: c.details }];
@@ -277,12 +300,15 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
  * `appendEntries` keeps them) give back their previous item objects, so a rebuild after a turn
  * creates items only for new entries and for tool calls whose result arrived.
  * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimate).
+ * @param working The agent is in the middle of a turn: the calls of its last message without a result still run.
  */
-export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript): Transcript {
+export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript, working = false): Transcript {
   const thinkDur = prev?.thinkDur ?? {};
   const items: Item[] = [];
   const tools = new Map<string, number>();
   let sawUser = false;
+  let request: AnsweredRequest | null = null;
+  let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
   let compacted = false;
   for (const entry of activeBranch(entries, leafId)) {
@@ -303,6 +329,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
         compacted = false;
       }
     } else if (entry.type === 'compaction') {
+      request = null;
       ctx = null;
       compacted = true;
     }
@@ -311,13 +338,24 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       items.push(item);
     }
     if (message?.role === 'user') sawUser = true;
+    if (message?.role !== 'assistant') continue;
+    lastAssistant = message;
+    const next = nextRequest(request, message);
+    request = next.request;
+    if (next.reread !== null) {
+      let notice = cacheNotices.get(message);
+      if (!notice) cacheNotices.set(message, (notice = cacheNotice(`e:${entry.id}:cache`, next.reread)));
+      items.push(notice);
+    }
   }
+  const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
     const item = items[at] as ToolItem;
     if (!unfinished(item)) continue;
-    let cancelled = cancelledTools.get(item);
-    if (!cancelled) cancelledTools.set(item, (cancelled = { ...item, status: 'cancelled' }));
-    items[at] = cancelled;
+    const status = running.has(item.toolCallId) ? 'running' : 'cancelled';
+    let shown = openTools[status].get(item);
+    if (!shown) openTools[status].set(item, (shown = { ...item, status }));
+    items[at] = shown;
   }
   const compactedTo = prev?.compactedTo ?? null;
   return {
@@ -325,10 +363,11 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     blocks: null,
     argStreams: null,
     messageTs: null,
-    streaming: false,
+    streaming: working,
     live: null,
     ctx: compacted ? compactedTo : ctx,
     compactedTo,
+    request,
     thinkDur,
     seq: prev?.seq ?? 0,
   };
@@ -394,10 +433,6 @@ class Fold {
     this.items[at] = next;
     this.changed = true;
   }
-  removeAt(at: number): void {
-    this.items.splice(at, 1);
-    this.changed = true;
-  }
   /** Ensures the streaming block item of a content index exists; returns its id. */
   block(index: number, make: (id: string) => Item): string {
     const known = this.t.blocks?.[index];
@@ -406,6 +441,18 @@ class Fold {
     this.set('blocks', { ...(this.t.blocks ?? {}), [index]: id });
     this.push(make(id));
     return id;
+  }
+  cancelTools(): void {
+    for (const i of this.items) if (i.kind === 'tool' && unfinished(i)) this.update<ToolItem>(i.id, (t) => ({ ...t, status: 'cancelled' }));
+  }
+  /** Gives the tool item of a content block the id of its call, which some providers send only after the first piece. */
+  nameCall(index: number, toolCallId: string): void {
+    const known = this.t.blocks?.[index];
+    const id = `t:${toolCallId}`;
+    if (!known?.startsWith(`t:${UNNAMED}`) || this.indexOf(id) >= 0) return;
+    this.endArgStream(known);
+    this.update<ToolItem>(known, (i) => ({ ...i, id, toolCallId }));
+    this.set('blocks', { ...this.t.blocks, [index]: id });
   }
   /** Updates the tool item of a call, creating it first when no event announced it. */
   tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem): void {
@@ -425,6 +472,9 @@ class Fold {
     this.set('argStreams', rest);
   }
 }
+
+/** Prefix in place of the id of a call whose id has not arrived. */
+const UNNAMED = 'unnamed:';
 
 const newText = (at: number | null) => (id: string): TextItem => ({ kind: 'text', id, entryId: null, at, text: '', streaming: true });
 const newThinking = (now: number) => (id: string): ThinkingItem => ({ kind: 'thinking', id, text: '', live: true, durationMs: null, startedAt: now });
@@ -465,15 +515,17 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
       if (f.t.messageTs !== null) f.set('thinkDur', { ...f.t.thinkDur, [`${f.t.messageTs}:${ev.contentIndex}`]: durationMs });
       return;
     }
-    case 'toolcall_start':
-      if (!ev.id) return;
-      if (f.indexOf(`t:${ev.id}`) < 0) f.push(toolItem(ev.id, ev.toolName ?? 'tool', {}));
-      f.set('blocks', { ...(f.t.blocks ?? {}), [ev.contentIndex]: `t:${ev.id}` });
-      f.set('argStreams', { ...(f.t.argStreams ?? {}), [`t:${ev.id}`]: new StreamingJsonParser() });
+    case 'toolcall_start': {
+      const callId = ev.id || `${UNNAMED}${f.nextId()}`;
+      if (f.indexOf(`t:${callId}`) < 0) f.push(toolItem(callId, ev.toolName || '', {}));
+      f.set('blocks', { ...(f.t.blocks ?? {}), [ev.contentIndex]: `t:${callId}` });
+      f.set('argStreams', { ...(f.t.argStreams ?? {}), [`t:${callId}`]: new StreamingJsonParser() });
       return;
+    }
     case 'toolcall_end': {
       const call = ev.toolCall;
       if (!call) return;
+      f.nameCall(ev.contentIndex, call.id);
       f.endArgStream(`t:${call.id}`);
       f.tool(call.id, call.name, (i) => ({ ...i, name: call.name, args: call.arguments ?? {} }));
       return;
@@ -528,6 +580,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const blocks = f.t.blocks ?? {};
       message.content.forEach((block, index) => {
         if (block.type === 'toolCall') {
+          f.nameCall(index, block.id);
           f.tool(block.id, block.name, (i) => ({ ...i, name: block.name, args: block.arguments ?? i.args }));
           return;
         }
@@ -541,6 +594,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
           else if (block.thinking) f.add((id) => ({ kind: 'thinking', id, text: block.thinking, live: false, durationMs: null, startedAt: null }));
         }
       });
+      // The calls of a failed or stopped reply never run, though the turn may go on with a retry.
+      if (broken(message)) f.cancelTools();
       f.set('blocks', null);
       f.set('argStreams', null);
       f.set('messageTs', null);
@@ -551,6 +606,9 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         f.nextId();
         f.push(...end);
       }
+      const { request, reread } = nextRequest(f.t.request, message);
+      f.set('request', request);
+      if (reread !== null) f.add((id) => cacheNotice(id, reread));
       return;
     }
     case 'tool_execution_start':
@@ -574,12 +632,12 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     case 'agent_settled': {
       const items = f.items;
+      f.cancelTools();
       for (let at = 0; at < items.length; at++) {
         const i = items[at]!;
         let next: Item = i;
-        if (i.kind === 'tool' && unfinished(i)) next = { ...i, status: 'cancelled' };
-        else if (i.kind === 'text' && i.streaming) next = { ...i, streaming: false };
-        else if ((i.kind === 'thinking' || i.kind === 'compaction') && i.live) next = { ...i, live: false };
+        if (i.kind === 'text' && i.streaming) next = { ...i, streaming: false };
+        else if (i.kind === 'thinking' && i.live) next = { ...i, live: false };
         if (next !== i) {
           items[at] = next;
           f.changed = true;
@@ -593,26 +651,16 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       if (event.aborted && !(last?.kind === 'notice' && last.code === 'aborted')) f.add((id) => ({ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }));
       return;
     }
-    case 'compaction_start': {
-      const reason = event.reason ?? 'manual';
-      f.add((id) => ({ kind: 'compaction', id, reason, tokensBefore: null, tokensAfter: null, summary: '', live: true }));
-      return;
-    }
     case 'compaction_end': {
-      let at = f.items.length - 1;
-      while (at >= 0 && !(f.items[at]!.kind === 'compaction' && (f.items[at] as CompactionItem).live)) at--;
-      const live = at >= 0 ? (f.items[at] as CompactionItem) : null;
       const result = event.result as { summary?: string; tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
       if (result) {
         const after = typeof result.estimatedTokensAfter === 'number' ? result.estimatedTokensAfter : null;
+        f.set('request', null);
         f.set('ctx', after);
         f.set('compactedTo', after);
-        if (live) {
-          f.update<CompactionItem>(live.id, (i) => ({ ...i, live: false, summary: result.summary ?? '', tokensBefore: result.tokensBefore ?? null, tokensAfter: result.estimatedTokensAfter ?? null }));
-          return;
-        }
+        f.add((id) => ({ kind: 'compaction', id, reason: event.reason, tokensBefore: result.tokensBefore ?? null, tokensAfter: after, summary: result.summary ?? '' }));
+        return;
       }
-      if (live) f.removeAt(at);
       if (event.aborted && !event.errorMessage) return;
       f.add((id) => ({ kind: 'notice', id, code: 'compaction-failed', tone: 'warning', data: { message: event.errorMessage ?? null } }));
       return;

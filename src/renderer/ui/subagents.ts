@@ -1,18 +1,19 @@
 import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript.ts';
+import { fromEntries, toolItem, type CustomItem, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
+import { Elapsed, Working } from './activity.ts';
 import { Button, I, IC, Status } from './kit/index.ts';
 import { Markdown } from './md.ts';
-import { str } from './items.ts';
+import { doing, str, toolView } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { showPanel } from './panels.ts';
 
@@ -64,6 +65,19 @@ function usageText(s: SubagentSnapshot): string {
   return parts.filter(Boolean).join(' · ');
 }
 
+/** The call a subagent writes or runs, until its session file has it. */
+function liveCall({ activity: a }: SubagentSnapshot): ToolItem | null {
+  if (a?.kind !== 'calling' && a?.kind !== 'running') return null;
+  return { ...toolItem('', a.tool ?? '', a.args ?? {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
+}
+
+/** What a subagent does now, with what the call is about. */
+function liveText(s: SubagentSnapshot): string {
+  const call = liveCall(s);
+  const target = call && toolView(call).target.split('\n')[0];
+  return doing(s.activity) + (target ? ` · ${target}` : '');
+}
+
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {
   return html`<${Status} st=${status === 'running' || status === 'pending' ? 'running' : status === 'idle' ? 'done' : status === 'error' ? 'error' : 'cancelled'} />`;
 }
@@ -87,7 +101,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
     </div>
     <div class="sub-b">
       <span class="sub-meta">
-        ${snap?.status === 'running' && snap.activity && html`<span class="sub-act">${snap.activity}…</span>`}
+        ${snap?.status === 'running' && snap.activity && html`<span class="sub-act">${liveText(snap)} <${Elapsed} key=${snap.activity.since} since=${snap.activity.since} /></span>`}
         ${snap && html`<span>${usageText(snap)}</span>`}
         ${snap?.partial && html`<span class="warn-t">${L('остановлен по лимиту ходов', 'stopped at the turn limit')}</span>`}
         ${snap?.error && html`<span class="warn-t">${snap.error}</span>`}
@@ -133,13 +147,17 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
-  // Reads on from the last offset when the subagent finished a message, a tool call or its run; at most every 300 ms.
-  const progress = snap ? `${snap.status}:${snap.turns}:${snap.activity === null}` : '';
+  // Reads on from the last offset when the subagent went on to something else (its file then has what it finished); at most every 300 ms.
+  const now = snap?.activity;
+  const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}` : '';
   const current = loaded?.file === file ? loaded : null;
+  const latest = useRef(current);
+  latest.current = current;
   useEffect(() => {
     if (!file) return;
-    const from = current?.next ?? 0;
     const timer = setTimeout(async () => {
+      // Not when the timer is set: a read still under way then may move on before this one starts.
+      const from = latest.current?.next ?? 0;
       const r = await call('subagents.entries', { file, from });
       if (!r.ok) return setError(r.error.message);
       setError(null);
@@ -147,14 +165,19 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
       setLoaded((prev) => {
         const known = prev?.file === file ? prev : null;
         if ((known?.next ?? 0) !== from) return prev;
+        if (known && r.value.next === from) return prev;
         return { file, entries: known ? [...known.entries, ...r.value.entries] : r.value.entries, next: r.value.next };
       });
     }, current ? 300 : 0);
     return () => clearTimeout(timer);
   }, [file, progress]);
-  const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null).items : []), [current?.entries]);
-  if (!o) return null;
   const running = snap?.status === 'running';
+  const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null, undefined, running).items : []), [current?.entries, running]);
+  // The same rows while only the snapshot changes, which is several times a second.
+  const rows = useMemo(() => items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`), [items, s]);
+  if (!o) return null;
+  const live = running ? liveCall(snap) : null;
+  const showLive = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running'));
   // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
@@ -170,7 +193,8 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
-    <div class="sub-p-items">${items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`)}</div>
+    <div class="sub-p-items">${rows}${showLive && html`<${ItemBody} key="live" it=${live} s=${s} />`}
+      ${running && html`<${Working} text=${doing(snap.activity)} since=${snap.activity?.since} />`}</div>
     ${canWrite && html`<div class="sub-p-in">
       <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
         onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}

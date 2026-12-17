@@ -125,6 +125,8 @@ export interface ScriptRequest {
   /** The tools as declared to the model. */
   declarations: Array<{ function: { name: string } }>;
   authorization: string | undefined;
+  /** llama.cpp's `return_progress`. */
+  progress: boolean;
 }
 
 /** How a script answers: exactly one of `text` or `call`, after an optional `hold`. */
@@ -136,6 +138,9 @@ export interface ScriptReply {
    * again, with the tool.
    */
   call(name: string, args: unknown): void;
+  /** One chunk as it is, for an answer that comes in pieces; `fields` go next to its `choices`. End with `text` or `finish`. */
+  chunk(delta: Record<string, unknown>, fields?: Record<string, unknown>): void;
+  finish(reason: string): void;
   /** Waits until `release()`. */
   hold(): Promise<void>;
 }
@@ -182,8 +187,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const envScenario = textOf(firstUser?.content).includes('SCENARIO_ENV');
     const keyScenario = textOf(firstUser?.content).includes('SCENARIO_KEYENV');
     const id = `chatcmpl-${requests.length}`;
-    const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
-      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const chunk = (delta: Record<string, unknown>, finish: string | null = null, fields: Record<string, unknown> = {}) =>
+      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, ...fields, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     if (textOf(firstUser?.content).includes('SCENARIO_HOLD')) await new Promise<void>((resolve) => holds.push(resolve));
     let written = 0;
@@ -193,7 +198,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
     if (script) {
       await script(
-        { model: body.model, messages: body.messages, system: systemText(body.messages), tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization },
+        { model: body.model, messages: body.messages, system: systemText(body.messages), tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization, progress: (body as { return_progress?: unknown }).return_progress === true },
         {
           text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
           call: (name, args) => {
@@ -202,6 +207,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
             res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, TOOL_SEARCH, { query: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
             res.write(chunk({}, 'tool_calls'));
           },
+          chunk: (delta, fields) => { res.write(chunk(delta, null, fields)); },
+          finish: (reason) => { res.write(chunk({}, reason)); },
           hold: () => new Promise<void>((resolve) => holds.push(resolve)),
         },
       );
