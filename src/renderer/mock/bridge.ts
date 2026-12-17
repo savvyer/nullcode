@@ -172,7 +172,7 @@ const subSnap = (id: string, toolCallId: string, description: string, status: Su
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
   activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
-const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, { kind: 'running', tool: 'bash', count: 1, since: Date.now() - 20_000, arg: { key: 'command', value: 'npm test -- --watch=false' } })];
+const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, { kind: 'running', tool: 'bash', count: 1, since: Date.now() - 20_000, args: { command: 'npm test -- --watch=false' } })];
 const SUB_TASKS: Task[] = [
   { id: 1, subject: 'Ревью изменений в src/', status: 'completed', owner: 'sa-review1' },
   { id: 2, subject: 'Прогнать тесты и найти падения', status: 'in_progress', owner: 'sa-tests02' },
@@ -327,6 +327,8 @@ async function replay(s: MockSession, text: string): Promise<void> {
     emit('pi.event', { sessionId: s.summary.id, event: { type: 'extension_ui_request', id: `ui-${n}`, method: 'select', title: 'Allow the agent to run npm install?', options: ['Allow', 'Block'] } });
     await sleep(400);
   }
+  /** When each message was saved, by role: the replay is slower than the recording. */
+  const savedAt = new Map<string, string[]>();
   for (const event of events) {
     if (stopped) break;
     const ev = event as { type: string; assistantMessageEvent?: { type: string } };
@@ -346,6 +348,10 @@ async function replay(s: MockSession, text: string): Promise<void> {
     }
     if (ev.type === 'agent_settled') break;
     emit('pi.event', { sessionId: s.summary.id, event });
+    if (ev.type === 'message_end') {
+      const { role } = (event as { message: AgentMessage }).message;
+      savedAt.set(role, [...(savedAt.get(role) ?? []), new Date().toISOString()]);
+    }
     if (ev.type === 'message_start' && (event as { message: AgentMessage }).message.role === 'assistant') {
       const total = branchContext(s) ?? 0;
       emit('pi.event', { sessionId: s.summary.id, event: { type: 'progress', progress: { total } } });
@@ -363,7 +369,8 @@ async function replay(s: MockSession, text: string): Promise<void> {
     if (stopped && appended.length > 0) break;
     const id = entryId();
     map.set(e.id, id);
-    appended.push({ ...e, id, parentId: appended.length === 0 ? parent : (e.parentId ? map.get(e.parentId) ?? parent : parent) } as SessionEntry);
+    const role = roleOf(e);
+    appended.push({ ...e, timestamp: (role && savedAt.get(role)?.shift()) ?? e.timestamp, id, parentId: appended.length === 0 ? parent : (e.parentId ? map.get(e.parentId) ?? parent : parent) } as SessionEntry);
     parent = id;
   }
   s.entries = [...s.entries, ...appended];

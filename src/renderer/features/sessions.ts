@@ -13,7 +13,6 @@ import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
 import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, type EntryLog } from '../logic/transcript.ts';
-import { carryNew, firstNew, firstNewSince, seenItems } from '../logic/unread.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { sidebarOpen, toast } from '../ui/state.ts';
 
@@ -37,8 +36,6 @@ export function makeView(id: string | null, project: string | null): SessionView
     activity,
     tracker: new ActivityTracker(),
     sending: signal(false),
-    news: signal(null),
-    away: { items: null, since: Date.now(), find: false, noted: false },
     busy: computed(() => status.value === 'streaming' || t.value.streaming || activity.value?.kind === 'compacting'),
     firstText: computed(() => {
       const first = t.value.items.find((i) => i.kind === 'user');
@@ -71,32 +68,6 @@ export function sessionLog(ctx: Context): void {
   /** What ended in a view since its session began to open: the answer may still call it running. */
   const ended = new WeakMap<LiveView, { turn: boolean; compaction: boolean }>();
 
-  const leave = (v: SessionView, since = Date.now()) => {
-    const { away } = v;
-    // Left before its messages were there to see: they are still looked for by the earlier time.
-    v.away = { items: seenItems(v.t.value.items), since: away.find ? away.since : since, find: away.find, noted: false };
-  };
-  /** Puts the "New" line above the first item that came since the user left, once. */
-  const noteNews = (v: SessionView) => {
-    const { away } = v;
-    if (away.items === null || away.noted) return;
-    const id = firstNew(v.t.value.items, away.items);
-    if (id === null) return;
-    v.news.value = id;
-    away.noted = true;
-  };
-  /** Replaces the transcript with a rebuilt one, keeping the place of the "New" line. */
-  const replaceItems = (v: LiveView, next: LiveView['t']['value'], log: EntryLog) => {
-    noteNews(v);
-    const { away } = v;
-    const found = away.find ? firstNewSince(next.items, log, away.since) : null;
-    v.news.value = carryNew(v.t.value.items, next.items, v.news.value) ?? found;
-    away.find = false;
-    away.noted = v.news.value !== null && (away.noted || v.news.value === found);
-    if (away.items !== null) away.items = next.items.length;
-    v.t.value = next;
-  };
-
   const view = (id: string): LiveView => {
     let v = views.get(id);
     if (!v) {
@@ -125,7 +96,8 @@ export function sessionLog(ctx: Context): void {
       v.project.value = options.project;
       v.state.value = opened.state;
       v.log = { entries: opened.entries, leafId: opened.leafId };
-      replaceItems(v, fromEntries(v.log.entries, v.log.leafId, options.prev, opened.state.isStreaming), v.log);
+      v.t.value = fromEntries(v.log.entries, v.log.leafId, options.prev, opened.state.isStreaming);
+      ctx.emit('items/rebuilt', { view: v, log: v.log });
       v.tracker.resume({ working: opened.state.isStreaming, compacting: opened.state.isCompacting, context: v.t.value.request?.tokens ?? 0 }, Date.now());
       v.activity.value = v.tracker.value;
       v.loaded.value = true;
@@ -203,7 +175,6 @@ export function sessionLog(ctx: Context): void {
       batch(() => {
         v.log = null;
         v.t.value = { ...emptyTranscript(), thinkDur: t.thinkDur, compactedTo: t.compactedTo, seq: t.seq };
-        if (v.away.items !== null) v.away.items = 0;
         v.loaded.value = false;
       });
     }
@@ -244,17 +215,12 @@ export function sessionLog(ctx: Context): void {
       return (id ? views.get(id)?.firstText.value : '') || L('Новая сессия', 'New session');
     },
     select(id) {
+      flush();
       const prev = active.value;
-      if (prev.id !== id) {
-        dropIfEmpty(prev);
-        // What was new has been seen now.
-        prev.news.value = null;
-        leave(prev);
-      }
+      if (prev.id !== id) dropIfEmpty(prev);
       activeId.value = id;
       sidebarOpen.value = false;
       const v = active.value;
-      v.away.items = null;
       if (isLive(v)) {
         const at = recent.indexOf(v);
         if (at >= 0) recent.splice(at, 1);
@@ -263,11 +229,6 @@ export function sessionLog(ctx: Context): void {
         if (!v.loaded.value) void open(v);
       }
       ctx.emit('session/activated', { view: v });
-    },
-    watched(seen) {
-      const v = active.value;
-      if (seen) v.away.items = null;
-      else if (v.away.items === null) leave(v);
     },
     refresh,
     async init() {
@@ -328,15 +289,19 @@ export function sessionLog(ctx: Context): void {
       const log = await fetchLog(v);
       if (!log || v.t.value.streaming) return;
       v.log = log;
-      batch(() => replaceItems(v, fromEntries(log.entries, log.leafId, v.t.value), log));
+      batch(() => {
+        v.t.value = fromEntries(log.entries, log.leafId, v.t.value);
+        ctx.emit('items/rebuilt', { view: v, log });
+      });
     },
     async refreshStats(v) {
       const r = await call('turn.stats', { sessionId: v.id });
       if (r.ok) v.stats.value = r.value;
     },
     fail(v: SessionView, error: AppError) {
+      const before = v.t.value.items;
       v.t.value = addLocal(v.t.value, (id) => ({ kind: 'error', id, error }));
-      noteNews(v);
+      ctx.emit('items/added', { view: v, before, at: Date.now() });
     },
     project: (path) => (path ? projects.value.find((p) => p.path === path) : undefined),
   };
@@ -346,16 +311,20 @@ export function sessionLog(ctx: Context): void {
     const queue = queues.get(v);
     if (!queue) return;
     queues.delete(v);
-    if (v.away.items === null && !(v.id === activeId.value && document.hasFocus())) leave(v, queue[0]![1]);
+    const before = v.t.value.items;
     v.t.value = applyEvents(v.t.value, queue);
     for (const [event, at] of queue) v.tracker.apply(event, at);
     v.activity.value = v.tracker.value;
-    noteNews(v);
+    ctx.emit('items/added', { view: v, before, at: queue[0]![1] });
   };
   const flush = () => {
     flushScheduled = false;
     batch(() => { for (const v of [...queues.keys()]) flushNow(v); });
   };
+  // A covered window draws no frames: what came meanwhile is applied before anyone tells whether the user sees it
+  // (here and in `select`).
+  window.addEventListener('focus', flush);
+  window.addEventListener('blur', flush);
   let listTimer: ReturnType<typeof setTimeout> | undefined;
   const refreshSoon = () => {
     clearTimeout(listTimer);

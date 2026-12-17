@@ -53,7 +53,7 @@ before(async () => {
   await mkdir(project);
 });
 
-const brief = (a: Activity | null) => [a?.kind, a?.tool, a?.progress?.processed, a?.arg?.value].filter((x) => x !== undefined).join(' ');
+const brief = (a: Activity | null) => [a?.kind, a?.tool, a?.progress?.processed, a?.args?.['command']].filter((x) => x !== undefined).join(' ');
 
 /** Lets the server go on piece by piece, so that each state lasts. */
 async function steps(current: () => string, expected: readonly string[]): Promise<void> {

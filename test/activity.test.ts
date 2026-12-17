@@ -31,6 +31,15 @@ test('tools that run at once are counted; a script\'s own calls are not', () => 
   assert.equal(t.value, null);
 });
 
+test('a call carries a short copy of its arguments, for the app to show what it is about', () => {
+  const t = new ActivityTracker();
+  t.calling('web_fetch', { urls: ['https://a.test', 'https://b.test'], edits: [{ oldText: 'a' }, null], deep: { er: { est: { x: 1 } } } }, 1);
+  assert.deepEqual(t.value?.args, { urls: ['https://a.test', 'https://b.test'], edits: [{ oldText: 'a' }], deep: { er: { est: undefined } } });
+  t.calling('write', { path: 'a.txt', content: 'x'.repeat(5000) }, 2);
+  assert.ok(JSON.stringify(t.value).length < 500);
+  assert.equal(t.calling('write', { path: 'a.txt', content: 'x'.repeat(9000) }, 3), false, 'what grows past the copy changes nothing');
+});
+
 test('reading the prompt: how far it is, and whether the cache of the chat was lost', () => {
   const t = new ActivityTracker();
   t.apply({ type: 'turn_start' }, 1);
@@ -63,6 +72,6 @@ test('a retry, and the shape check of what comes from pi\'s process', () => {
   t.apply({ type: 'auto_retry_start', attempt: 2, maxAttempts: 3, delayMs: 10, errorMessage: 'x' }, 1);
   assert.deepEqual(t.value, { kind: 'retrying', since: 1, attempt: 2, maxAttempts: 3 });
   assert.ok(isActivity(t.value));
-  assert.ok(isActivity({ kind: 'calling', since: 1, tool: 'bash', arg: { key: 'command', value: 'ls' } }));
-  for (const bad of [null, 'bash', { kind: 'x', since: 1 }, { kind: 'running' }, { kind: 'running', since: 1, tool: 5 }, { kind: 'calling', since: 1, arg: 'ls' }, { kind: 'prefill', since: 1, progress: {} }]) assert.equal(isActivity(bad), false);
+  assert.ok(isActivity({ kind: 'calling', since: 1, tool: 'bash', args: { command: 'ls' } }));
+  for (const bad of [null, 'bash', { kind: 'x', since: 1 }, { kind: 'running' }, { kind: 'running', since: 1, tool: 5 }, { kind: 'calling', since: 1, args: 'ls' }, { kind: 'prefill', since: 1, progress: {} }]) assert.equal(isActivity(bad), false);
 });

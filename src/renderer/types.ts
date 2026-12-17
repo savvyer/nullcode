@@ -38,9 +38,6 @@ export interface SessionView {
   tracker: ActivityTracker;
   /** A message is on its way to pi (which may have to start first). */
   sending: Signal<boolean>;
-  /** The item the "New" line is above: the first one that came while the user was away. */
-  news: Signal<string | null>;
-  away: Away;
   /** pi runs a turn or a compaction, or the transcript still folds a turn; notifies only when it flips. */
   busy: ReadonlySignal<boolean>;
   /** Text of the first user message, whitespace collapsed (the title until the session file is indexed). */
@@ -53,18 +50,6 @@ export interface SessionView {
   attachments: Signal<ComposerAttachment[]>;
   /** Project folder, or null for a session without one. */
   project: Signal<string | null>;
-}
-
-/** When and where the user left a session; plain data behind `SessionView.news`. */
-export interface Away {
-  /** Items there were when the user left; null while they look at the session. */
-  items: number | null;
-  /** When they last saw it (epoch ms). */
-  since: number;
-  /** Set for a session with unread messages whose items are not loaded: `since` then finds the first one. */
-  find: boolean;
-  /** The "New" line was put for this absence. */
-  noted: boolean;
 }
 
 export type LiveView = SessionView & { id: string };
@@ -111,8 +96,6 @@ export interface SessionsService {
   summary(id: string | null): SessionSummary | undefined;
   title(id: string | null): string;
   select(id: string | null): void;
-  /** The window gained or lost the focus: whether the user sees the active session. */
-  watched(seen: boolean): void;
   refresh(): Promise<void>;
   /** Loads app data and the session list (startup). */
   init(): Promise<void>;
@@ -284,7 +267,7 @@ declare module './kernel.ts' {
     tasks: TasksService;
     browser: BrowserViewService;
     attachments: AttachmentsService;
-    unread: UnreadService;
+    seen: SeenService;
   }
   interface RegistryMap {
     commands: CommandDef;
@@ -304,6 +287,10 @@ declare module './kernel.ts' {
   interface KernelEventMap {
     /** A pi event of a session, after the transcript queued it. */
     'pi/event': { view: LiveView; event: PiEvent };
+    /** Items were added to a transcript; `before`: what it held, `at`: when the first of the changes came (epoch ms). */
+    'items/added': { view: SessionView; before: readonly Item[]; at: number };
+    /** A transcript was built from the session's entries, `log`. */
+    'items/rebuilt': { view: LiveView; log: EntryLog };
     /** A view became active (also the draft). */
     'session/activated': { view: SessionView };
     /** A new session started (`startIn`). */
@@ -317,7 +304,12 @@ declare module './kernel.ts' {
   }
 }
 
-/** Sessions with a reply the user has not seen (feature `session-sidebar`). */
-export interface UnreadService { has(id: string): boolean }
+/** What the user has not seen yet (feature `seen`). */
+export interface SeenService {
+  /** A turn of the session ended while the user did not look at it. */
+  unread(id: string): boolean;
+  /** Id of the item the "New" line is above. */
+  line(view: SessionView): ReadonlySignal<string | null>;
+}
 
 export type ErrorActionKey = Exclude<ErrorAction, null>;

@@ -19,7 +19,7 @@ import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
-import { carryNew, firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
+import { firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
@@ -488,33 +488,23 @@ test('unread: marking, reading and pruning return the same map when nothing chan
   assert.equal(loadUnread({ a: 1 }).size, 0);
 });
 
-test('the "New" line: the first item of the agent\'s after the user left, at the same place once the transcript is rebuilt', () => {
+test('the "New" line: what the agent made after the user left, by position in a running turn and by time once saved', () => {
   const live = replay(fixture.events);
-  const saved = fromEntries(fixture.entries.entries, fixture.entries.leafId);
   assert.equal(firstNew(live.items, 0), live.items[1]!.id, 'not the user\'s own message');
   assert.equal(firstNew(live.items, live.items.length), null);
-  for (const [at, item] of live.items.entries()) {
-    if (item.kind !== 'user') assert.equal(carryNew(live.items, saved.items, item.id), saved.items[at]!.id, `item ${at}`);
-  }
-  assert.equal(carryNew(live.items, saved.items, null), null);
   assert.equal(seenItems(live.items), live.items.length);
   const text: Item = { kind: 'text', id: 'l:y', entryId: null, at: 0, text: 'half', streaming: true };
   assert.equal(seenItems([...live.items, text]), live.items.length, 'a reply that is still being written goes on unseen');
 
-  const failed = addLocal(emptyTranscript(), (id) => ({ kind: 'error', id, error: { code: 'pi-error', message: 'x' } }));
-  const failedSaved: Item[] = [{ kind: 'error', id: 'e:1:end', error: { code: 'pi-error', message: 'x' } }];
-  assert.equal(carryNew(failed.items, failedSaved, failed.items[0]!.id), 'e:1:end', 'a reply that is only an error');
-
-  const empty: Item = { kind: 'thinking', id: 'l:x', text: '', live: false, durationMs: null, startedAt: null };
-  assert.equal(carryNew([...live.items, empty], saved.items, live.items.at(-1)!.id), saved.items.at(-1)!.id, 'a block that stayed empty is not in the rebuilt transcript');
-
-  // After the window was loaded again only the time is known.
   const log = fixture.entries;
-  const results = log.entries.filter((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant');
-  const before = Date.parse(results.at(-1)!.timestamp) - 1;
+  const saved = fromEntries(log.entries, log.leafId);
+  const replies = log.entries.filter((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant');
+  const before = Date.parse(replies.at(-1)!.timestamp) - 1;
   assert.equal(firstNewSince(saved.items, log, before), saved.items.at(-1)!.id);
   assert.equal(firstNewSince(saved.items, log, Infinity), null);
   assert.equal(firstNewSince(saved.items, log, 0), saved.items[1]!.id);
+  const failed = { entries: [reply('a', null, {}), { ...reply('b', 'a', { content: [], stopReason: 'error', errorMessage: 'x' }), timestamp: '2026-12-17T11:00:00.000Z' }] as SessionEntry[], leafId: 'b' };
+  assert.equal(firstNewSince(fromEntries(failed.entries, 'b').items, failed, Date.parse('2026-12-17T10:30:00.000Z')), 'e:b:end', 'a reply that is only an error');
 });
 
 const usageOf = (input: number, cacheRead: number): Usage => ({ input, output: 1, cacheRead, cacheWrite: 0, totalTokens: input + cacheRead + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });

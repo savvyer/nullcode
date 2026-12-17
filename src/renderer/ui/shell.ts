@@ -96,7 +96,7 @@ function Transcript({ s }: ViewProps): VNode {
   useEffect(() => CTX.on('prompt/sent', ({ view }) => { if (view === s) setSent((n) => n + 1); }), [s]);
   const ref = useStickToBottom(true, s, sent);
   const t = s.t.value;
-  const news = s.news.value;
+  const news = svc('seen').line(s).value;
   const col = useRef<HTMLDivElement>(null);
   // An opened session starts at its first new message, unless everything from there on fits on the screen.
   useLayoutEffect(() => {
@@ -149,7 +149,7 @@ function Sidebar(): VNode {
   const [renaming, setRenaming] = useState<string | null>(null);
   const byId = sessions.byId.value;
   const activeId = sessions.activeId.value;
-  const unread = svc('unread');
+  const seen = svc('seen');
   const groups = tree.value;
   const now = Date.now();
   const toggle = (sig: typeof collapsed, id: string) => {
@@ -175,7 +175,7 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : x.status === 'background' ? 'running' : '';
+    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : seen.unread(n.id) ? 'unread' : x.status === 'background' ? 'running' : '';
     const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids

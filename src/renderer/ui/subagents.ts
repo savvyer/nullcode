@@ -13,7 +13,7 @@ import { isLive, type ItemProps, type SessionView, type ViewProps } from '../typ
 import { Elapsed, Working } from './activity.ts';
 import { Button, I, IC, Status } from './kit/index.ts';
 import { Markdown } from './md.ts';
-import { doing, str } from './items.ts';
+import { doing, str, toolView } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { showPanel } from './panels.ts';
 
@@ -65,15 +65,17 @@ function usageText(s: SubagentSnapshot): string {
   return parts.filter(Boolean).join(' · ');
 }
 
-/** What a subagent does now, with what the call is about. */
-function liveText({ activity }: SubagentSnapshot): string {
-  return doing(activity) + (activity?.arg ? ` · ${activity.arg.value.split('\n')[0]}` : '');
-}
-
 /** The call a subagent writes or runs, until its session file has it. */
 function liveCall({ activity: a }: SubagentSnapshot): ToolItem | null {
   if (a?.kind !== 'calling' && a?.kind !== 'running') return null;
-  return { ...toolItem('', a.tool ?? '', a.arg ? { [a.arg.key]: a.arg.value } : {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
+  return { ...toolItem('', a.tool ?? '', a.args ?? {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
+}
+
+/** What a subagent does now, with what the call is about. */
+function liveText(s: SubagentSnapshot): string {
+  const call = liveCall(s);
+  const target = call && toolView(call).target.split('\n')[0];
+  return doing(s.activity) + (target ? ` · ${target}` : '');
 }
 
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {

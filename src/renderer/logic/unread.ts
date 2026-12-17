@@ -59,20 +59,3 @@ export function firstNewSince(items: readonly Item[], log: EntryLog, seenAt: num
   }
   return items.find((i) => isNews(i) && (i.kind === 'tool' ? calls.has(i.toolCallId) : fresh.has(i.id.split(':')[1] ?? '')))?.id ?? null;
 }
-
-/**
- * The same place in a rebuilt transcript, whose items have other ids. Both hold the same news in
- * the same order up to their ends, except for what a rebuild drops: cards the app added itself
- * (errors), and blocks that stayed empty.
- */
-export function carryNew(old: readonly Item[], next: readonly Item[], id: string | null): string | null {
-  if (id === null) return null;
-  const saved = (items: readonly Item[]) => items.filter((i) => isNews(i) && i.kind !== 'error' && !((i.kind === 'text' || i.kind === 'thinking') && !i.text));
-  if (next.some((i) => i.id === id)) return id;
-  const at = old.findIndex((i) => i.id === id);
-  if (at < 0) return null;
-  const behind = saved(old.slice(at)).length;
-  // A reply that is nothing but an error.
-  if (behind === 0) return next.findLast((i) => i.kind === 'error')?.id ?? null;
-  return saved(next).at(-behind)?.id ?? null;
-}

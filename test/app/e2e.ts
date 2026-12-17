@@ -462,6 +462,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       document.hasFocus = () => true;
       window.dispatchEvent(new Event('focus'));
       document.hasFocus = () => false;
+      // Where the window really has the focus (CI on Linux), loading it again tells the page so.
+      window.addEventListener('focus', (e) => e.stopImmediatePropagation(), { capture: true });
       await send('once more');
       await until(() => $('.sess.on .dot.unread') && idle(), 'the unread dot', 30000);
       return true;`);
@@ -469,9 +471,37 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     contents.reload();
     await loaded;
     await page('and New is above it once the session is opened', `
-      click((await until(() => $('.sess .dot.unread'), 'the unread dot after the load')).closest('.sess'), 'the unread session');
+      click((await until(() => $('.sess .dot.unread'), () => 'the unread dot after the load; stored: ' + localStorage.getItem('nc.unread') + '; sessions: ' + $$('.sess').map(text).join(' | '))).closest('.sess'), 'the unread session');
       const line = await until(() => $('.col > .new-line'), 'New');
       if (!/BROWSER_OK/.test(text(line.nextElementSibling)) || !/once more/.test(text(line.previousElementSibling))) throw new Error('New is between ' + text(line.previousElementSibling) + ' and ' + text(line.nextElementSibling));
+      return true;`);
+    await page('what came while the window drew no frames is new to the user who comes back', `
+      const draw = window.requestAnimationFrame;
+      const held = [];
+      document.hasFocus = () => true;
+      window.dispatchEvent(new Event('focus'));
+      window.requestAnimationFrame = (fn) => held.push(fn);
+      try {
+        document.hasFocus = () => false;
+        window.dispatchEvent(new Event('blur'));
+        let back = false;
+        const off = window.nullcode.on('pi.event', ({ event }) => {
+          if (back || event.type !== 'message_end' || event.message.role !== 'assistant') return;
+          // At once: the end of the turn would apply what waits for a frame.
+          back = true;
+          document.hasFocus = () => true;
+          window.dispatchEvent(new Event('focus'));
+        });
+        await send('and again');
+        await until(() => back, 'the reply');
+        off();
+      } finally {
+        window.requestAnimationFrame = draw;
+      }
+      for (const fn of held) draw(fn);
+      await until(() => $('.col > .new-line') && idle(), 'New');
+      const line = $('.col > .new-line');
+      if (!/and again/.test(text(line.previousElementSibling))) throw new Error('New is after ' + text(line.previousElementSibling));
       return true;`);
     await page('Rename from the "…" menu of a session renames it', `
       const n = $$('.sess-list .sess').length;
