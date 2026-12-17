@@ -32,7 +32,7 @@ import { createAgentSession, createCodemodeExtension, createToolSearchExtension,
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { ActivityTracker, type Activity } from '../../src/shared/activity.ts';
+import { ActivityTracker } from '../../src/shared/activity.ts';
 import { isSubagentFile } from '../../src/main/fs-util.ts';
 import { LLAMA_CPP, modelRef, parseModelRef } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
@@ -117,8 +117,6 @@ interface Child {
   opening: Promise<ChildSession> | null;
   unsubscribe: (() => void) | null;
   tracker: ActivityTracker;
-  /** The telling argument of each call of the current turn, by call id (`Activity.arg`). */
-  args: Map<string, Activity['arg']>;
   /** Assistant turns of the current run (for `maxTurns`). */
   runTurns: number;
   /** Final reply of the last run, clipped. */
@@ -209,48 +207,23 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     error: null,
     ...init,
   };
-  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), args: new Map(), runTurns: 0, lastText: '', timer: null };
-}
-
-/** Arguments that tell what a call is about, the most telling first. */
-const TELLING_ARGS = ['command', 'path', 'file_path', 'query', 'pattern', 'action', 'description', 'prompt'];
-const MAX_ARG_CHARS = 300;
-
-function tellingArg(args: unknown): Activity['arg'] {
-  if (!isRecord(args)) return undefined;
-  for (const key of TELLING_ARGS) {
-    const value = args[key];
-    if (typeof value === 'string' && value) return { key, value: value.slice(0, MAX_ARG_CHARS) };
-  }
-  return undefined;
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null };
 }
 
 /** pi's SDK events carry the message so far instead of the fields its RPC mode adds (`PiEvent`). */
-interface SdkEvent { type: string; toolCallId?: string; args?: unknown; assistantMessageEvent?: { type: string; contentIndex: number; partial?: { content: unknown[] } } }
+interface SdkEvent { type: string; assistantMessageEvent?: { type: string; contentIndex: number; partial?: { content: unknown[] } } }
 
 function trackActivity(child: Child, event: SdkEvent): void {
-  let arg: Activity['arg'];
-  let seen = event as unknown as PiEvent;
   const update = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
   if (update?.type.startsWith('toolcall_')) {
     // Every piece, not only the start: some providers name the tool later, and the arguments grow.
-    const call = update.partial?.content[update.contentIndex] as { id?: string; name?: string; arguments?: unknown } | undefined;
-    if (!call) return;
-    arg = tellingArg(call.arguments);
-    seen = { type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: update.contentIndex, id: call.id ?? '', toolName: call.name ?? '' } };
-  } else if (event.type === 'turn_start') child.args.clear();
-  else if (event.type === 'tool_execution_start') child.args.set(event.toolCallId!, tellingArg(event.args));
-  else if (event.type === 'tool_execution_end') child.args.delete(event.toolCallId!);
-  child.tracker.apply(seen, Date.now());
-  showActivity(child, arg);
+    const call = update.partial?.content[update.contentIndex] as { name?: string; arguments?: unknown } | undefined;
+    if (call && child.tracker.calling(call.name ?? '', call.arguments, Date.now())) showActivity(child);
+  } else if (child.tracker.apply(event as unknown as PiEvent, Date.now())) showActivity(child);
 }
 
-function showActivity(child: Child, arg?: Activity['arg']): void {
-  const { value } = child.tracker;
-  const shown = value?.kind === 'running' ? [...child.args.values()].at(-1) : arg;
-  const next = value && shown ? { ...value, arg: shown } : value;
-  if (JSON.stringify(next) === JSON.stringify(child.snapshot.activity)) return;
-  child.snapshot.activity = next;
+function showActivity(child: Child): void {
+  child.snapshot.activity = child.tracker.value;
   publish(child);
 }
 
@@ -299,8 +272,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
       factory: createProgress((progress) => {
         const child = children.get(id);
         if (child?.snapshot.status !== 'running') return;
-        child.tracker.apply({ type: 'progress', progress }, Date.now());
-        showActivity(child);
+        if (child.tracker.apply({ type: 'progress', progress }, Date.now())) showActivity(child);
       }),
     },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
@@ -402,8 +374,7 @@ function startRun(child: Child, text: string): Promise<void> {
   s.partial = false;
   s.error = null;
   s.endedAt = null;
-  child.tracker.value = null;
-  child.args.clear();
+  child.tracker.reset();
   s.activity = null;
   child.runTurns = 0;
   publish(child, true);

@@ -40,7 +40,10 @@ export function sessionSidebar(ctx: Context): void {
     unread.value = markRead(unread.value, view.id);
   });
   // Whoever answers has read what is above.
-  ctx.on('prompt/sent', ({ view }) => { view.news.value = null; });
+  ctx.on('prompt/sent', ({ view }) => {
+    view.news.value = null;
+    view.away.noted = false;
+  });
   window.addEventListener('blur', () => sessions.watched(false));
   window.addEventListener('focus', () => {
     sessions.watched(true);

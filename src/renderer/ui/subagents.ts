@@ -8,7 +8,7 @@ import { call } from '../bridge.ts';
 import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript.ts';
+import { fromEntries, toolItem, type CustomItem, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
 import { Elapsed, Working } from './activity.ts';
 import { Button, I, IC, Status } from './kit/index.ts';
@@ -73,7 +73,7 @@ function liveText({ activity }: SubagentSnapshot): string {
 /** The call a subagent writes or runs, until its session file has it. */
 function liveCall({ activity: a }: SubagentSnapshot): ToolItem | null {
   if (a?.kind !== 'calling' && a?.kind !== 'running') return null;
-  return { kind: 'tool', id: 'live', toolCallId: '', name: a.tool ?? '', args: a.arg ? { [a.arg.key]: a.arg.value } : {}, status: a.kind === 'calling' ? 'pending' : 'running', output: '', images: [], details: undefined, durationMs: null, startedAt: a.kind === 'running' ? a.since : null };
+  return { ...toolItem('', a.tool ?? '', a.arg ? { [a.arg.key]: a.arg.value } : {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
 }
 
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {
@@ -160,6 +160,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
       setLoaded((prev) => {
         const known = prev?.file === file ? prev : null;
         if ((known?.next ?? 0) !== from) return prev;
+        if (known && r.value.next === from) return prev;
         return { file, entries: known ? [...known.entries, ...r.value.entries] : r.value.entries, next: r.value.next };
       });
     }, current ? 300 : 0);
@@ -167,9 +168,11 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   }, [file, progress]);
   const running = snap?.status === 'running';
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null, undefined, running).items : []), [current?.entries, running]);
+  // The same rows while only the snapshot changes, which is several times a second.
+  const rows = useMemo(() => items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`), [items, s]);
   if (!o) return null;
   const live = running ? liveCall(snap) : null;
-  const shown = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running')) ? [...items, live] : items;
+  const showLive = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running'));
   // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
@@ -185,7 +188,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
-    <div class="sub-p-items">${shown.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`)}
+    <div class="sub-p-items">${rows}${showLive && html`<${ItemBody} key="live" it=${live} s=${s} />`}
       ${running && html`<${Working} text=${doing(snap.activity)} since=${snap.activity?.since} />`}</div>
     ${canWrite && html`<div class="sub-p-in">
       <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}

@@ -74,7 +74,7 @@ test('a session: waiting, reading the prompt, thinking, writing a call, running 
     await harness.service.prompt(sessionId, 'COMMAND go', []);
     await steps(() => brief(tracker.value), ['prefill', 'prefill 2048', 'thinking', 'calling bash']);
     await until(() => harness.service.status(sessionId) === 'idle', 'the end of the turn');
-    assert.ok(seen.includes('running bash'), seen.join(' | '));
+    assert.ok(seen.includes('running bash sleep 0.3; echo hi'), seen.join(' | '));
     assert.equal(tracker.value, null);
     assert.ok(sized, 'the size is pi\'s own estimate, for any provider');
     const own = asked.filter(([first]) => first.startsWith('COMMAND go')).map(([, progress]) => progress);

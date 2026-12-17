@@ -103,11 +103,14 @@ function Transcript({ s }: ViewProps): VNode {
     const line = col.current?.querySelector('.new-line');
     if (line && line.getBoundingClientRect().top < col.current!.parentElement!.getBoundingClientRect().top) line.scrollIntoView({ block: 'start' });
   }, [s, s.loaded.value]);
+  const rows = t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} />`);
+  const newAt = news === null ? -1 : t.items.findIndex((it) => it.id === news);
+  if (newAt >= 0) rows.splice(newAt, 0, html`<${NewLine} key="new" />`);
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
   return html`<div class="scroll" ref=${ref}><div class="col" ref=${col}>
     ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
-    ${loading && html`<div class="working"><span class="spin"></span>${L('Открываю сессию…', 'Opening the session…')}</div>`}
-    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : t.items.flatMap((it) => [it.id === news && html`<${NewLine} key="new" />`, html`<${ItemRow} key=${it.id} it=${it} s=${s} />`])}
+    ${loading && html`<${Working} text=${L('Открываю сессию', 'Opening the session')} />`}
+    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : rows}
     <${Progress} s=${s} />
   </div></div>`;
 }

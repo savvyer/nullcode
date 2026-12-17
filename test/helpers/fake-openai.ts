@@ -187,8 +187,8 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     const envScenario = textOf(firstUser?.content).includes('SCENARIO_ENV');
     const keyScenario = textOf(firstUser?.content).includes('SCENARIO_KEYENV');
     const id = `chatcmpl-${requests.length}`;
-    const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
-      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const chunk = (delta: Record<string, unknown>, finish: string | null = null, fields: Record<string, unknown> = {}) =>
+      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, ...fields, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     if (textOf(firstUser?.content).includes('SCENARIO_HOLD')) await new Promise<void>((resolve) => holds.push(resolve));
     let written = 0;
@@ -207,7 +207,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
             res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, TOOL_SEARCH, { query: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
             res.write(chunk({}, 'tool_calls'));
           },
-          chunk: (delta, fields = {}) => { res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: body.model, ...fields, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`); },
+          chunk: (delta, fields) => { res.write(chunk(delta, null, fields)); },
           finish: (reason) => { res.write(chunk({}, reason)); },
           hold: () => new Promise<void>((resolve) => holds.push(resolve)),
         },

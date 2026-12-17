@@ -63,6 +63,8 @@ export interface Away {
   since: number;
   /** Set for a session with unread messages whose items are not loaded: `since` then finds the first one. */
   find: boolean;
+  /** The "New" line was put for this absence. */
+  noted: boolean;
 }
 
 export type LiveView = SessionView & { id: string };

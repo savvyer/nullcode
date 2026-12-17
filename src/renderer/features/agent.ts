@@ -2,7 +2,7 @@ import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
 import { addLocal, answerUi } from '../logic/transcript.ts';
-import { isLive, type AgentService, type ComposerAttachment, type SessionView } from '../types.ts';
+import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
@@ -15,8 +15,16 @@ export function agentLoop(ctx: Context): void {
     if (!v.draft.value.trim()) v.draft.value = text;
     if (v.attachments.value.length === 0) v.attachments.value = attachments;
   };
-  /** @param started Called with the session the message goes to, which may be a new one. */
-  async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[], started: (v: SessionView) => void): Promise<boolean> {
+  const whileSending = async (v: SessionView, run: () => Promise<boolean>): Promise<boolean> => {
+    v.sending.value = true;
+    try {
+      return await run();
+    } finally {
+      v.sending.value = false;
+    }
+  };
+  /** To the view's session, or to a new one for the draft. */
+  async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     // Without a key the prompt would only fail in pi: show the key card without starting a session.
     const { provider } = parseModelRef(agent.effectiveModel(view));
     if (!app.keyFor(provider)) {
@@ -29,7 +37,9 @@ export function agentLoop(ctx: Context): void {
       restore(view, text, attachments);
       return false;
     }
-    started(v);
+    return whileSending(v, () => prompt(v, text, attachments, mentions));
+  }
+  async function prompt(v: LiveView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     const list: PromptAttachment[] = [
       ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : a.kind === 'element' ? { kind: 'element', token: a.token } : { kind: 'chat', sessionId: a.sessionId })),
       ...mentions.map((path): PromptAttachment => ({ kind: 'file', path })),
@@ -53,18 +63,7 @@ export function agentLoop(ctx: Context): void {
       const m = v.state.value?.model;
       return m ? modelRef(m.provider, m.id) : app.settings.value?.defaultModel ?? '';
     },
-    async send(view, text, attachments, mentions) {
-      const views = new Set([view]);
-      view.sending.value = true;
-      try {
-        return await deliver(view, text, attachments, mentions, (v) => {
-          views.add(v);
-          v.sending.value = true;
-        });
-      } finally {
-        for (const v of views) v.sending.value = false;
-      }
-    },
+    send: (view, text, attachments, mentions) => whileSending(view, () => deliver(view, text, attachments, mentions)),
     async abort(v) {
       const r = await call('turn.abort', { sessionId: v.id });
       if (!r.ok) toast(r.error);

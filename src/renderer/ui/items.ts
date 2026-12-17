@@ -14,7 +14,7 @@ import { activityText } from '../logic/activity.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { browserCall, toolItem, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
 import { Button, CopyButton, DiffText, I, IC, Status, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
@@ -136,7 +136,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
 /** What a tool is called in the app; its own name when the app has none for it. */
 export function toolLabel(name: string): string {
   if (name === SUBAGENT_TOOL) return L('Субагент', 'Subagent');
-  return toolView({ kind: 'tool', id: '', toolCallId: '', name, args: {}, status: 'pending', output: '', images: [], details: undefined, durationMs: null, startedAt: null }).label;
+  return toolView(toolItem('', name, {})).label;
 }
 
 export const doing = (a: Activity | null): string => activityText(a, toolLabel);
@@ -180,11 +180,9 @@ export function ToolItemView({ it }: ItemProps): VNode {
   </div>`;
 }
 
-export function CompactionItemView({ it }: ItemProps): VNode | null {
+export function CompactionItemView({ it }: ItemProps): VNode {
   const c = it as CompactionItem;
   const [open, setOpen] = useState(false);
-  // The line under the chat says it while it lasts.
-  if (c.live) return null;
   const auto = c.reason === 'threshold' || c.reason === 'overflow';
   const sizes = c.tokensBefore !== null ? `: ${fmtK(c.tokensBefore)}${c.tokensAfter !== null ? ` → ${fmtK(c.tokensAfter)}` : ''} ${L('токенов', 'tokens')}` : '';
   return html`<div>

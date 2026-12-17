@@ -38,7 +38,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     tracker: new ActivityTracker(),
     sending: signal(false),
     news: signal(null),
-    away: { items: null, since: Date.now(), find: false },
+    away: { items: null, since: Date.now(), find: false, noted: false },
     busy: computed(() => status.value === 'streaming' || t.value.streaming || activity.value?.kind === 'compacting'),
     firstText: computed(() => {
       const first = t.value.items.find((i) => i.kind === 'user');
@@ -68,28 +68,28 @@ export function sessionLog(ctx: Context): void {
   const opening = new Map<string, Promise<void>>();
   const queues = new Map<LiveView, Array<[PiEvent, number]>>();
   let flushScheduled = false;
-  /** Turns that ended, by view: one that ends while its session is being opened is missing from the answer. */
-  const settled = new WeakMap<LiveView, number>();
+  /** Views whose turn ended since their session began to open: the answer may still call it running. */
+  const settled = new WeakSet<LiveView>();
 
-  const leave = (v: SessionView, since = Date.now()) => { v.away = { items: v.t.value.items.length, since, find: false }; };
+  const leave = (v: SessionView, since = Date.now()) => { v.away = { items: v.t.value.items.length, since, find: false, noted: false }; };
   /** Puts the "New" line above the first item that came since the user left, once. */
   const noteNews = (v: SessionView) => {
-    const { items } = v.t.value;
-    if (v.away.items === null || items.slice(v.away.items).some((i) => i.id === v.news.value)) return;
-    const id = firstNew(items, v.away.items);
-    if (id) v.news.value = id;
+    const { away } = v;
+    if (away.items === null || away.noted) return;
+    const id = firstNew(v.t.value.items, away.items);
+    if (id === null) return;
+    v.news.value = id;
+    away.noted = true;
   };
   /** Replaces the transcript with a rebuilt one, keeping the place of the "New" line. */
   const replaceItems = (v: LiveView, next: LiveView['t']['value'], log: EntryLog) => {
     noteNews(v);
-    const old = v.t.value.items;
     const { away } = v;
     const found = away.find ? firstNewSince(next.items, log, away.since) : null;
-    const isNew = away.items !== null && old.slice(away.items).some((i) => i.id === v.news.value);
-    v.news.value = carryNew(old, next.items, v.news.value) ?? found;
+    v.news.value = carryNew(v.t.value.items, next.items, v.news.value) ?? found;
     away.find = false;
-    const at = isNew ? next.items.findIndex((i) => i.id === v.news.value) : -1;
-    if (away.items !== null) away.items = at >= 0 ? at : next.items.length;
+    away.noted &&= v.news.value !== null;
+    if (away.items !== null) away.items = next.items.length;
     v.t.value = next;
   };
 
@@ -122,10 +122,7 @@ export function sessionLog(ctx: Context): void {
       v.state.value = opened.state;
       v.log = { entries: opened.entries, leafId: opened.leafId };
       replaceItems(v, fromEntries(v.log.entries, v.log.leafId, options.prev, opened.state.isStreaming), v.log);
-      v.tracker.context = v.t.value.request?.tokens ?? 0;
-      // What an ended process was doing had no last event.
-      if (!opened.state.isStreaming && !opened.state.isCompacting) v.tracker.apply({ type: 'agent_settled', aborted: false }, Date.now());
-      if (opened.state.isCompacting && !v.tracker.value) v.tracker.apply({ type: 'compaction_start', reason: 'manual' }, Date.now());
+      v.tracker.resume({ working: opened.state.isStreaming, compacting: opened.state.isCompacting, context: v.t.value.request?.tokens ?? 0 }, Date.now());
       v.activity.value = v.tracker.value;
       v.loaded.value = true;
       v.status.value = opened.state.isStreaming ? 'streaming' : 'idle';
@@ -141,13 +138,13 @@ export function sessionLog(ctx: Context): void {
     if (pending) return pending;
     const run = (async () => {
       v.loadError.value = null;
-      const turns = settled.get(v);
+      settled.delete(v);
       const r = await call('sessions.open', { sessionId: id });
       if (!r.ok) {
         v.loadError.value = r.error;
         return;
       }
-      const ended = r.value.state.isStreaming && settled.get(v) !== turns;
+      const ended = r.value.state.isStreaming && settled.has(v);
       if (ended) r.value.state.isStreaming = false;
       adopt(r.value, { project: v.project.value, prev: v.t.value });
       if (ended) await svc.rebuild(v);
@@ -345,9 +342,8 @@ export function sessionLog(ctx: Context): void {
     queues.delete(v);
     if (v.away.items === null && !(v.id === activeId.value && document.hasFocus())) leave(v, queue[0]![1]);
     v.t.value = applyEvents(v.t.value, queue);
-    let changed = false;
-    for (const [event, at] of queue) changed = v.tracker.apply(event, at) || changed;
-    if (changed) v.activity.value = v.tracker.value;
+    for (const [event, at] of queue) v.tracker.apply(event, at);
+    v.activity.value = v.tracker.value;
     noteNews(v);
   };
   const flush = () => {
@@ -373,7 +369,7 @@ export function sessionLog(ctx: Context): void {
     if (event.type === 'agent_start') v.status.value = 'streaming';
     else if (event.type === 'agent_settled') {
       flushNow(v);
-      settled.set(v, (settled.get(v) ?? 0) + 1);
+      settled.add(v);
       v.status.value = 'idle';
       void svc.rebuild(v).then(() => ctx.emit('turn/settled', { view: v }));
     } else if (event.type === 'extension_ui_request' && event.method === 'set_editor_text' && typeof event['text'] === 'string') v.draft.value = event['text'];
@@ -417,7 +413,7 @@ export function sessionLog(ctx: Context): void {
     v.status.value = 'stopped';
     // Settle the transcript: unfinished tool calls show as interrupted.
     v.t.value = applyEvent(v.t.value, { type: 'agent_settled', aborted: false }, Date.now());
-    v.tracker.apply({ type: 'agent_settled', aborted: false }, Date.now());
+    v.tracker.reset();
     v.activity.value = null;
     svc.fail(v, { code: 'pi-exited', message: `pi exited (${sig ?? `code ${code}`})`, detail: { code, signal: sig } });
     ctx.emit('session/crashed', { view: v });

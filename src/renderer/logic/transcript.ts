@@ -50,7 +50,7 @@ export function browserCall(name: string, args: Record<string, unknown>): { acti
   return { action: typeof args['action'] === 'string' ? args['action'] : '', args: isRecord(inner) ? inner : {} };
 }
 
-export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string; live: boolean }
+export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string }
 /** Service lines; the UI maps `code` to localized text. */
 export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued' | 'cache-lost';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
@@ -158,7 +158,7 @@ function userItem(id: string, entryId: string | null, message: UserMessage, at: 
   return { kind: 'user', id, entryId, at, text: parsed.text, chips: parsed.chips };
 }
 
-const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
+export const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
   kind: 'tool',
   id: `t:${toolCallId}`,
   toolCallId,
@@ -184,12 +184,15 @@ const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'runn
  */
 export function usageTokens(usage: Usage | undefined): number {
   if (!usage) return 0;
-  return usage.totalTokens || (usage.input || 0) + (usage.output || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
+  return usage.totalTokens || promptTokens(usage) + (usage.output || 0);
 }
+
+/** The reply was cut off, so its tool calls never run. */
+const broken = (message: AssistantMessage) => message.stopReason === 'error' || message.stopReason === 'aborted';
 
 /** Context tokens of a finished assistant message, or null when its usage does not count (pi skips errors and aborts). */
 function contextOf(message: AssistantMessage): number | null {
-  if (message.stopReason === 'error' || message.stopReason === 'aborted') return null;
+  if (broken(message)) return null;
   const tokens = usageTokens(message.usage);
   return tokens > 0 ? tokens : null;
 }
@@ -279,7 +282,7 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, entryTime(entry, message), thinkDur), ...endItems(message, `e:${entry.id}:end`)];
   else if (entry.type === 'compaction') {
     const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
-    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '', live: false }];
+    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '' }];
   } else if (entry.type === 'custom_message') {
     const c = entry as Extract<SessionEntry, { type: 'custom_message' }>;
     if (c.display) items = [{ kind: 'custom', id: `e:${entry.id}`, customType: c.customType, text: messageText(c.content), details: c.details }];
@@ -345,8 +348,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       items.push(notice);
     }
   }
-  const ended = lastAssistant?.stopReason === 'error' || lastAssistant?.stopReason === 'aborted';
-  const running = new Set(working && !ended ? lastAssistant?.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
+  const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
     const item = items[at] as ToolItem;
     if (!unfinished(item)) continue;
@@ -431,10 +433,6 @@ class Fold {
     this.items[at] = next;
     this.changed = true;
   }
-  removeAt(at: number): void {
-    this.items.splice(at, 1);
-    this.changed = true;
-  }
   /** Ensures the streaming block item of a content index exists; returns its id. */
   block(index: number, make: (id: string) => Item): string {
     const known = this.t.blocks?.[index];
@@ -444,11 +442,14 @@ class Fold {
     this.push(make(id));
     return id;
   }
+  cancelTools(): void {
+    for (const i of this.items) if (i.kind === 'tool' && unfinished(i)) this.update<ToolItem>(i.id, (t) => ({ ...t, status: 'cancelled' }));
+  }
   /** Gives the tool item of a content block the id of its call, which some providers send only after the first piece. */
   nameCall(index: number, toolCallId: string): void {
     const known = this.t.blocks?.[index];
     const id = `t:${toolCallId}`;
-    if (!known?.startsWith(UNNAMED) || this.indexOf(id) >= 0) return;
+    if (!known?.startsWith(`t:${UNNAMED}`) || this.indexOf(id) >= 0) return;
     this.endArgStream(known);
     this.update<ToolItem>(known, (i) => ({ ...i, id, toolCallId }));
     this.set('blocks', { ...this.t.blocks, [index]: id });
@@ -472,8 +473,8 @@ class Fold {
   }
 }
 
-/** Item id prefix of a call whose id has not arrived. */
-const UNNAMED = 't:unnamed:';
+/** Prefix in place of the id of a call whose id has not arrived. */
+const UNNAMED = 'unnamed:';
 
 const newText = (at: number | null) => (id: string): TextItem => ({ kind: 'text', id, entryId: null, at, text: '', streaming: true });
 const newThinking = (now: number) => (id: string): ThinkingItem => ({ kind: 'thinking', id, text: '', live: true, durationMs: null, startedAt: now });
@@ -515,7 +516,7 @@ function foldDelta(f: Fold, e: Extract<PiEvent, { type: 'message_update' }>, now
       return;
     }
     case 'toolcall_start': {
-      const callId = ev.id || `${UNNAMED.slice(2)}${f.nextId()}`;
+      const callId = ev.id || `${UNNAMED}${f.nextId()}`;
       if (f.indexOf(`t:${callId}`) < 0) f.push(toolItem(callId, ev.toolName || '', {}));
       f.set('blocks', { ...(f.t.blocks ?? {}), [ev.contentIndex]: `t:${callId}` });
       f.set('argStreams', { ...(f.t.argStreams ?? {}), [`t:${callId}`]: new StreamingJsonParser() });
@@ -594,10 +595,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         }
       });
       // The calls of a failed or stopped reply never run, though the turn may go on with a retry.
-      if (message.stopReason === 'error' || message.stopReason === 'aborted') {
-        const ids = [...Object.values(blocks), ...message.content.flatMap((b) => (b.type === 'toolCall' ? [`t:${b.id}`] : []))];
-        for (const id of ids) f.update<Item>(id, (i) => (i.kind === 'tool' && unfinished(i) ? { ...i, status: 'cancelled' } : i));
-      }
+      if (broken(message)) f.cancelTools();
       f.set('blocks', null);
       f.set('argStreams', null);
       f.set('messageTs', null);
@@ -634,12 +632,12 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     case 'agent_settled': {
       const items = f.items;
+      f.cancelTools();
       for (let at = 0; at < items.length; at++) {
         const i = items[at]!;
         let next: Item = i;
-        if (i.kind === 'tool' && unfinished(i)) next = { ...i, status: 'cancelled' };
-        else if (i.kind === 'text' && i.streaming) next = { ...i, streaming: false };
-        else if ((i.kind === 'thinking' || i.kind === 'compaction') && i.live) next = { ...i, live: false };
+        if (i.kind === 'text' && i.streaming) next = { ...i, streaming: false };
+        else if (i.kind === 'thinking' && i.live) next = { ...i, live: false };
         if (next !== i) {
           items[at] = next;
           f.changed = true;
@@ -653,27 +651,16 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       if (event.aborted && !(last?.kind === 'notice' && last.code === 'aborted')) f.add((id) => ({ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }));
       return;
     }
-    case 'compaction_start': {
-      const reason = event.reason ?? 'manual';
-      f.add((id) => ({ kind: 'compaction', id, reason, tokensBefore: null, tokensAfter: null, summary: '', live: true }));
-      return;
-    }
     case 'compaction_end': {
-      let at = f.items.length - 1;
-      while (at >= 0 && !(f.items[at]!.kind === 'compaction' && (f.items[at] as CompactionItem).live)) at--;
-      const live = at >= 0 ? (f.items[at] as CompactionItem) : null;
       const result = event.result as { summary?: string; tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
       if (result) {
-        f.set('request', null);
         const after = typeof result.estimatedTokensAfter === 'number' ? result.estimatedTokensAfter : null;
+        f.set('request', null);
         f.set('ctx', after);
         f.set('compactedTo', after);
-        if (live) {
-          f.update<CompactionItem>(live.id, (i) => ({ ...i, live: false, summary: result.summary ?? '', tokensBefore: result.tokensBefore ?? null, tokensAfter: result.estimatedTokensAfter ?? null }));
-          return;
-        }
+        f.add((id) => ({ kind: 'compaction', id, reason: event.reason, tokensBefore: result.tokensBefore ?? null, tokensAfter: after, summary: result.summary ?? '' }));
+        return;
       }
-      if (live) f.removeAt(at);
       if (event.aborted && !event.errorMessage) return;
       f.add((id) => ({ kind: 'notice', id, code: 'compaction-failed', tone: 'warning', data: { message: event.errorMessage ?? null } }));
       return;

@@ -202,9 +202,9 @@ test('abort cancels running tools; provider errors, retries and compaction becom
   assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['retry', 'retry-failed']);
 
   t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'threshold' }, 0);
-  assert.ok(t.items[0]?.kind === 'compaction' && t.items[0].live);
+  assert.equal(t.items.length, 0, 'the line under the chat tells of it');
   t = applyEvent(t, { type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false, result: { summary: 'S', tokensBefore: 3910, estimatedTokensAfter: 1707 } }, 0);
-  assert.deepEqual(t.items[0], { kind: 'compaction', id: t.items[0]!.id, reason: 'threshold', tokensBefore: 3910, tokensAfter: 1707, summary: 'S', live: false });
+  assert.deepEqual(t.items[0], { kind: 'compaction', id: t.items[0]!.id, reason: 'threshold', tokensBefore: 3910, tokensAfter: 1707, summary: 'S' });
   t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'manual' }, 0);
   t = applyEvent(t, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, errorMessage: 'Compaction failed: Nothing to compact' }, 0);
   assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['compaction-failed']);

@@ -2,7 +2,7 @@
  * What an agent is doing right now, told from pi's events. The renderer runs a tracker for each
  * session, the subagents extension one for each subagent (its snapshots carry the result).
  */
-import { isRecord } from './guards.ts';
+import { isCount, isRecord } from './guards.ts';
 import type { AssistantMessage, PiEvent, Usage } from './pi-types.ts';
 
 /** Extension event channel (src/shared/extension-rpc.ts) of a `PromptProgress`; the pi host turns it into a `progress` event. */
@@ -19,6 +19,7 @@ export interface PromptProgress { total: number; cache?: number; processed?: num
  * `calling`: the model writes a tool call; `running`: tools run; `retrying`: the pause before a retry.
  */
 const KINDS = ['waiting', 'prefill', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const;
+interface CallArg { key: string; value: string }
 export interface Activity {
   kind: (typeof KINDS)[number];
   /** ms since epoch. */
@@ -27,8 +28,8 @@ export interface Activity {
   tool?: string;
   /** `running`: how many tools run at once. */
   count?: number;
-  /** `calling`, `running` in a subagent's snapshot: the argument that tells what the call is about, clipped. */
-  arg?: { key: string; value: string };
+  /** `calling`, `running`: the argument that tells what the call is about, clipped. */
+  arg?: CallArg;
   progress?: PromptProgress;
   /** `prefill`: the server lost what it had cached of this chat and reads it again. */
   reread?: boolean;
@@ -37,17 +38,15 @@ export interface Activity {
   maxAttempts?: number;
 }
 
-const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-
 export function isProgress(v: unknown): v is PromptProgress {
-  return isRecord(v) && count(v['total']) && ['cache', 'processed'].every((k) => v[k] === undefined || count(v[k]));
+  return isRecord(v) && isCount(v['total']) && ['cache', 'processed'].every((k) => v[k] === undefined || isCount(v[k]));
 }
 
 export function isActivity(v: unknown): v is Activity {
-  if (!isRecord(v) || !(KINDS as readonly unknown[]).includes(v['kind']) || !count(v['since'])) return false;
+  if (!isRecord(v) || !(KINDS as readonly unknown[]).includes(v['kind']) || !isCount(v['since'])) return false;
   const arg = v['arg'];
   return (v['tool'] === undefined || typeof v['tool'] === 'string')
-    && ['count', 'attempt', 'maxAttempts'].every((k) => v[k] === undefined || count(v[k]))
+    && ['count', 'attempt', 'maxAttempts'].every((k) => v[k] === undefined || isCount(v[k]))
     && (arg === undefined || (isRecord(arg) && typeof arg['key'] === 'string' && typeof arg['value'] === 'string'))
     && (v['progress'] === undefined || isProgress(v['progress']))
     && (v['reread'] === undefined || typeof v['reread'] === 'boolean');
@@ -56,6 +55,19 @@ export function isActivity(v: unknown): v is Activity {
 /** Tokens of the request a response answered. */
 export function promptTokens(usage: Usage | undefined): number {
   return usage ? (usage.input || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0) : 0;
+}
+
+/** Arguments that tell what a call is about, the most telling first. */
+const TELLING_ARGS = ['command', 'path', 'file_path', 'query', 'pattern', 'action', 'description', 'prompt'];
+const MAX_ARG_CHARS = 300;
+
+function tellingArg(args: unknown): { arg?: CallArg } {
+  if (!isRecord(args)) return {};
+  for (const key of TELLING_ARGS) {
+    const value = args[key];
+    if (typeof value === 'string' && value) return { arg: { key, value: value.slice(0, MAX_ARG_CHARS) } };
+  }
+  return {};
 }
 
 /** Below this, rereading is too quick to mention; a local server may need ten seconds for this much. */
@@ -72,7 +84,7 @@ export class ActivityTracker {
   value: Activity | null = null;
   /** Tokens of the last answered request; 0 when unknown or after a compaction, whose request is new. */
   context = 0;
-  readonly #running = new Map<string, { tool: string; since: number }>();
+  readonly #running = new Map<string, { tool: string; since: number; arg?: CallArg }>();
 
   /** Keeps the start time while the kind and tool stay the same. */
   #set(next: Omit<Activity, 'since'> | null, now: number): void {
@@ -87,9 +99,34 @@ export class ActivityTracker {
 
   /** @returns true when `value` changed. */
   apply(event: PiEvent, now: number): boolean {
+    return this.#update(() => this.#apply(event, now));
+  }
+
+  /** The model writes a call; `args` as far as they have come. @returns as `apply`. */
+  calling(tool: string, args: unknown, now: number): boolean {
+    return this.#update(() => this.#set({ kind: 'calling', tool, ...tellingArg(args) }, now));
+  }
+
+  /** Starts from what pi says of a session whose events were not seen from the start. */
+  resume(state: { working: boolean; compacting: boolean; context: number }, now: number): void {
+    this.context = state.context;
+    if (state.compacting) {
+      if (this.value?.kind !== 'compacting') this.value = { kind: 'compacting', since: now };
+    } else if (!state.working) this.reset();
+  }
+
+  reset(): void {
+    this.#running.clear();
+    this.value = null;
+  }
+
+  #update(change: () => void): boolean {
     const before = this.value;
-    this.#apply(event, now);
-    return this.value !== before && JSON.stringify(this.value) !== JSON.stringify(before);
+    change();
+    if (JSON.stringify(this.value) !== JSON.stringify(before)) return true;
+    // The same object, so a signal that holds it skips the update.
+    this.value = before;
+    return false;
   }
 
   #apply(event: PiEvent, now: number): void {
@@ -114,7 +151,7 @@ export class ActivityTracker {
         const e = event.assistantMessageEvent;
         if (e.type === 'thinking_start' || e.type === 'thinking_delta') this.#set({ kind: 'thinking' }, now);
         else if (e.type === 'text_start' || e.type === 'text_delta') this.#set({ kind: 'writing' }, now);
-        else if (e.type === 'toolcall_start') this.#set({ kind: 'calling', tool: e.toolName || '' }, now);
+        else if (e.type === 'toolcall_start') this.calling(e.toolName || '', undefined, now);
         return;
       }
       case 'message_end':
@@ -125,7 +162,7 @@ export class ActivityTracker {
       case 'tool_execution_start':
         // A tool that a script of the model's calls (codemode) belongs to the running script.
         if (event.parentToolCallId) return;
-        this.#running.set(event.toolCallId, { tool: event.toolName, since: now });
+        this.#running.set(event.toolCallId, { tool: event.toolName, since: now, ...tellingArg(event.args) });
         this.#showTools();
         return;
       case 'tool_execution_end':
@@ -148,8 +185,7 @@ export class ActivityTracker {
         if (this.value?.kind === 'retrying') this.value = null;
         return;
       case 'agent_settled':
-        this.#running.clear();
-        this.value = null;
+        this.reset();
         return;
       default:
         return;

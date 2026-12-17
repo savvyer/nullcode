@@ -36,8 +36,7 @@ const isNews = (i: Item): boolean => i.kind !== 'user' && i.kind !== 'notice' &&
 
 /** Id of the first new item from index `from` on. */
 export function firstNew(items: readonly Item[], from: number): string | null {
-  for (let at = from; at < items.length; at++) if (isNews(items[at]!)) return items[at]!.id;
-  return null;
+  return items.slice(from).find(isNews)?.id ?? null;
 }
 
 /** Id of the first new item that was saved after `seenAt`, in a transcript built from `log`. */
