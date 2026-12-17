@@ -7,10 +7,8 @@ import { reg, sorted, viewState } from '../ctx.ts';
 import { L, tx } from '../i18n.ts';
 import { inOpeningOrder } from '../logic/tab-order.ts';
 import type { PanelDef, PanelTab, SessionView, ViewProps } from '../types.ts';
-import { I, IC } from './icons.ts';
-import { openMenu, type MenuItem } from './menu.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, Resizer } from './kit/index.ts';
 import { closePanel, openPanel, PANEL_W, panel, panelMax, panelOpen, panelW } from './state.ts';
-import { Resizer } from './widgets.ts';
 
 interface OpenTab { key: string; id: string; p: PanelDef; t: PanelTab }
 
@@ -80,7 +78,7 @@ export function PanelToggle({ s }: ViewProps): VNode {
     else openPanel();
     requestAnimationFrame(() => document.getElementById('panel-toggle')?.focus());
   };
-  return html`<button id="panel-toggle" class="icon-btn panel-toggle" title=${label} aria-label=${label} aria-expanded=${on} onClick=${toggle}><${I} d=${IC.panel} />${fresh && html`<${NewDot} />`}</button>`;
+  return html`<${IconButton} id="panel-toggle" cls="panel-toggle" icon=${IC.panel} label=${label} aria-expanded=${on} onClick=${toggle}>${fresh && html`<${NewDot} />`}<//>`;
 }
 
 const NewDot = (): VNode => html`<span class="dot unread tab-dot" role="img" aria-label=${L('есть новое', 'new activity')}></span>`;
@@ -97,7 +95,7 @@ function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: Ses
       <span class="ptab-t">${title}</span>
       ${t.dot && html`<${NewDot} />`}
     </button>
-    <button class="mini-btn ptab-x" title=${close} aria-label=${`${close}: ${title}`} onClick=${() => p.close(s, t.id)}><${I} d=${IC.x} /></button>
+    <${IconButton} mini cls="ptab-x" icon=${IC.x} title=${close} label=${`${close}: ${title}`} onClick=${() => p.close(s, t.id)} />
   </div>`;
 }
 
@@ -113,13 +111,13 @@ export function Panel({ s }: ViewProps): VNode {
       ${shown && html`<div class="ptabs" role="tablist" aria-label=${L('Вкладки панели', 'Panel tabs')}>
         ${tabs.map(({ key, id, p, t }) => html`<${Tab} key=${key} id=${id} p=${p} t=${t} s=${s} on=${id === shown.id && t.current !== false} />`)}
       </div>`}
-      <button class="icon-btn ptab-add" title=${add} aria-label=${add} aria-haspopup="menu" onClick=${(e: MouseEvent) => openMenu(e, add, choices(s))}><${I} d=${IC.plus} /></button>
+      <${IconButton} cls="ptab-add" icon=${IC.plus} label=${add} aria-haspopup="menu" onClick=${(e: MouseEvent) => openMenu(e, add, choices(s))} />
       <span class="grow"></span>
-      <button class="icon-btn" title=${maxLabel} aria-label=${maxLabel} aria-pressed=${max} onClick=${() => { panelMax.value = !max; }}><${I} d=${max ? IC.collapse : IC.expand} /></button>
+      <${IconButton} icon=${max ? IC.collapse : IC.expand} label=${maxLabel} aria-pressed=${max} onClick=${() => { panelMax.value = !max; }} />
       <${PanelToggle} s=${s} />
     </div>
     ${shown
       ? html`<div class="p-body" key=${`${s.id}:${shown.id}`}><${shown.p.component} s=${s} /></div>`
-      : html`<div class="p-list">${choices(s).map((c) => html`<button key=${c.icon} disabled=${c.disabled} onClick=${c.run}><${I} d=${c.icon} /><span>${tx(c.label)}</span>${c.hint && html`<span class="menu-hint">${c.hint}</span>`}</button>`)}</div>`}
+      : html`<div class="p-list">${choices(s).map((c) => html`<button key=${c.icon} class="opt" disabled=${c.disabled} onClick=${c.run}><${I} d=${c.icon} /><span class="opt-l">${tx(c.label)}</span>${c.hint && html`<span class="opt-d">${c.hint}</span>`}</button>`)}</div>`}
   </aside>`;
 }

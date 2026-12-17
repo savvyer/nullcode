@@ -9,10 +9,9 @@ import { diffStats, foldContext, lineDiff, type DiffLine } from '../logic/diff.t
 import { errorText } from '../logic/errors.ts';
 import { toolsById, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ViewProps } from '../types.ts';
-import { I, IC } from './icons.ts';
 import { editDiff, str } from './items.ts';
+import { Button, DiffText, I, IC } from './kit/index.ts';
 import { toast } from './state.ts';
-import { DiffText } from './widgets.ts';
 
 /** Diffs of write calls by tool item: of a new file, and against the checkpoint's old content. */
 const createdLines = new WeakMap<ToolItem, DiffLine[]>();
@@ -127,9 +126,9 @@ export function ChangesPanel({ s }: ViewProps): VNode {
       : html`<div class="p-note">${cur.tool ? L('Загружаю дифф…', 'Loading the diff…') : L('Дифф недоступен: правка сделана не инструментом этой сессии (например, из скрипта code mode).', 'No diff: the change was not made by a tool call shown in this session (for example from a code mode script).')}</div>`}
     ${conflict && html`<div class="err-card"><div class="err-h"><${I} d=${IC.warn} /><b>${tx(errorText({ code: 'conflict', message: '' }).title)}</b></div>
       <div class="err-hint">${L('После правки агента файл изменили. Откат перезапишет эти изменения.', 'The file changed after the agent edited it. Reverting overwrites those changes.')}</div>
-      <div class="row"><button class="btn sm primary" disabled=${busy} onClick=${() => void revert(true)}>${L('Откатить всё равно', 'Revert anyway')}</button><button class="btn sm" onClick=${() => setConflict(false)}>${L('Отмена', 'Cancel')}</button></div></div>`}
+      <div class="row"><${Button} small kind="primary" disabled=${busy} onClick=${() => void revert(true)}>${L('Откатить всё равно', 'Revert anyway')}<//><${Button} small onClick=${() => setConflict(false)}>${L('Отмена', 'Cancel')}<//></div></div>`}
     <div class="row">
-      <button class="btn" disabled=${!canRevert || busy} onClick=${() => void revert(false)}><${I} d=${IC.undo} />${cur.reverted ? L('Откачено', 'Reverted') : L('Откатить', 'Revert')}</button>
+      <${Button} icon=${IC.undo} disabled=${!canRevert || busy} onClick=${() => void revert(false)}>${cur.reverted ? L('Откачено', 'Reverted') : L('Откатить', 'Revert')}<//>
       <span class="p-note">${note}</span>
     </div>`;
 }

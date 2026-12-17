@@ -6,7 +6,7 @@ import { T } from '../i18n.ts';
 import { isLive } from '../types.ts';
 import { agentLabel, BrowserPanel, BrowserSettings, closePage, openPage, selectPage, tabTitle } from '../ui/browser.ts';
 import { attachmentId } from '../ui/composer.ts';
-import { IC } from '../ui/icons.ts';
+import { IC } from '../ui/kit/index.ts';
 import { announceTab, isUnseen, showPanel } from '../ui/panels.ts';
 import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';

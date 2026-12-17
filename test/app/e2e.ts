@@ -122,14 +122,16 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   await page('the window starts with an empty session without a folder; the picker lists no folder without sessions', `
     await until(() => $('aside.side .sess-list') && prompt(), 'the shell');
     await until(() => text($('.c-below')).includes('Без папки'), 'the picker showing Без папки');
-    const values = [...$('select#project').options].map((o) => o.value);
-    if (values.join(',') !== '__nofolder,__pick') throw new Error('picker options ' + values);
+    click($('#project'), 'the project picker');
+    const items = (await until(() => $('.menu') && $$('.menu button'), 'the menu')).map(text);
+    if (items.join(',') !== 'Без папки,Другая папка…') throw new Error('picker items ' + items);
+    click($('#project'), 'the project picker again');
+    await until(() => !$('.menu'), 'a second click to close the menu');
     return true;`);
   // "Another folder…" answers with the e2e project (the run replaces the system dialog).
   await page('Another folder… puts the draft in the project', `
-    const select = $('select#project');
-    select.value = '__pick';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    click($('#project'), 'the project picker');
+    click(await until(() => byText('.menu button', /Другая папка/), 'the menu'), 'Another folder…');
     await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the project picker showing ${projectName}');
     return true;`);
 
@@ -190,6 +192,15 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(other, 'the level');
       await until(() => !$('.mp-pop') && text($('.mp-lv')) === label, () => 'the level ' + label + ' on the button: ' + text(button));
       if (document.activeElement !== button) throw new Error('the focus is on ' + document.activeElement.tagName);
+      return true;`);
+    await page('a menu under the composer opens beside its button, not over it', `
+      const button = $('#project');
+      click(button, 'the project picker');
+      const menu = await until(() => $('.menu'), 'the menu');
+      const b = button.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      if (m.bottom > b.top && m.top < b.bottom) throw new Error('the menu ' + m.top + '–' + m.bottom + ' covers its button ' + b.top + '–' + b.bottom);
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.menu') && document.activeElement === button, 'Esc to close the menu and give the focus back');
       return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');

@@ -7,7 +7,7 @@ import { T } from '../i18n.ts';
 import { store } from '../store.ts';
 import { type CheckpointsService, type LiveView } from '../types.ts';
 import { ChangesPanel } from '../ui/changes.ts';
-import { IC } from '../ui/icons.ts';
+import { IC } from '../ui/kit/index.ts';
 import { showPanel } from '../ui/panels.ts';
 import { persist } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';

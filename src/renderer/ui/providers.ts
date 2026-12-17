@@ -12,7 +12,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { jsonProblem, jsonTokens, withModel } from '../logic/json.ts';
-import { InlineError, StableLabel } from './widgets.ts';
+import { Button, InlineError, StableLabel } from './kit/index.ts';
 
 function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void {
   const app = svc('app');
@@ -37,8 +37,8 @@ function KeyActions({ show, onShow, action, disabled, onSubmit }: { show: boolea
   const showLabels = [L('Показать', 'Show'), L('Скрыть', 'Hide')];
   const actionLabels = [L('Добавить', 'Add'), L('Сохранить', 'Save')];
   return html`<div class="kf-act">
-    <button class="btn sm" onClick=${onShow}><${StableLabel} text=${showLabels[show ? 1 : 0]!} labels=${showLabels} /></button>
-    <button class="btn sm primary" disabled=${disabled} onClick=${onSubmit}><${StableLabel} text=${actionLabels[action === 'add' ? 0 : 1]!} labels=${actionLabels} /></button>
+    <${Button} small onClick=${onShow}><${StableLabel} text=${showLabels[show ? 1 : 0]!} labels=${showLabels} /><//>
+    <${Button} small kind="primary" disabled=${disabled} onClick=${onSubmit}><${StableLabel} text=${actionLabels[action === 'add' ? 0 : 1]!} labels=${actionLabels} /><//>
   </div>`;
 }
 
@@ -103,9 +103,9 @@ export function LlamaRow(): VNode {
       <b>${LLAMA_CPP_NAME}</b>
       ${llama ? html`<span class=${llama.error ? 'st off' : 'st on'}>${llama.error ? L('нет связи', 'unreachable') : L('подключён', 'connected')}</span>` : html`<span class="st off">${L('не подключён', 'not connected')}</span>`}
       <span class="grow"></span>
-      ${llama && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}</button>`}
-      ${editing && saved && html`<button class="btn sm" disabled=${busy} onClick=${async () => setError(await removeKey(LLAMA_CPP))}>${L('Удалить ключ', 'Remove the key')}</button>`}
-      ${editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}</button>`}
+      ${llama && !editing && html`<${Button} small disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}<//>`}
+      ${editing && saved && html`<${Button} small disabled=${busy} onClick=${async () => setError(await removeKey(LLAMA_CPP))}>${L('Удалить ключ', 'Remove the key')}<//>`}
+      ${editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}<//>`}
     </div>
     ${(!llama || editing) && html`<div class="key-form">
       <${TextLine} label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
@@ -166,11 +166,11 @@ export function CompatibleRow({ provider }: { provider: CompatibleProvider }): V
       <span class=${provider.error ? 'st off' : 'st on'}>${provider.error ? L('нет списка моделей', 'no model list') : L('подключён', 'connected')}</span>
       <span class="grow"></span>
       ${mode === 'view' && html`
-        <button class="btn sm" onClick=${() => setMode('models')}>${L('Настройки моделей', 'Model settings')}${customized > 0 ? ` · ${customized}` : ''}</button>
-        <button class="btn sm" onClick=${() => setMode('edit')}>${L('Изменить', 'Edit')}</button>
-        <button class="btn sm" onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
-      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<button class="btn sm" onClick=${async () => setError(await removeKey(provider.id))}>${L('Удалить ключ', 'Remove the key')}</button>`}
-      ${mode === 'edit' && html`<button class="btn sm" onClick=${() => setMode('view')}>${L('Отмена', 'Cancel')}</button>`}
+        <${Button} small onClick=${() => setMode('models')}>${L('Настройки моделей', 'Model settings')}${customized > 0 ? ` · ${customized}` : ''}<//>
+        <${Button} small onClick=${() => setMode('edit')}>${L('Изменить', 'Edit')}<//>
+        <${Button} small onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
+      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<${Button} small onClick=${async () => setError(await removeKey(provider.id))}>${L('Удалить ключ', 'Remove the key')}<//>`}
+      ${mode === 'edit' && html`<${Button} small onClick=${() => setMode('view')}>${L('Отмена', 'Cancel')}<//>`}
     </div>
     ${mode === 'edit' && html`<${CompatibleForm} provider=${provider} onDone=${() => setMode('view')} />`}
     ${mode === 'models' && html`<${SettingsEditor} provider=${provider} onDone=${() => setMode('view')} />`}
@@ -275,12 +275,12 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
     ${problem && html`<div class="p-note err">${L(`Строка ${problem.line}, символ ${problem.column}: `, `Line ${problem.line}, column ${problem.column}: `)}${problem.message}</div>`}
     <${InlineError} error=${error} />
     <div class="row">
-      <button class="btn sm primary" disabled=${busy || problem !== null} onClick=${() => void save()}>${busy ? L('Сохраняю…', 'Saving…') : L('Сохранить', 'Save')}</button>
-      <button class="btn sm" disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}</button>
+      <${Button} small kind="primary" disabled=${busy || problem !== null} onClick=${() => void save()}>${busy ? L('Сохраняю…', 'Saving…') : L('Сохранить', 'Save')}<//>
+      <${Button} small disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}<//>
       <span class="grow"></span>
-      <button class="btn sm" disabled=${problem !== null || !text.trim()} onClick=${() => setText(JSON.stringify(JSON.parse(text), null, 2))}>${L('Форматировать', 'Format')}</button>
-      <button class="btn sm" disabled=${text.trim() !== ''} title=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}</button>
-      <button class="btn sm" aria-expanded=${help} onClick=${() => setHelp(!help)}>${L('Справка', 'Help')}</button>
+      <${Button} small disabled=${problem !== null || !text.trim()} onClick=${() => setText(JSON.stringify(JSON.parse(text), null, 2))}>${L('Форматировать', 'Format')}<//>
+      <${Button} small disabled=${text.trim() !== ''} title=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}<//>
+      <${Button} small aria-expanded=${help} onClick=${() => setHelp(!help)}>${L('Справка', 'Help')}<//>
     </div>
     ${help && html`<div class="json-help">
       <div class="p-note"><code>compat</code> — ${L('флаги для всех моделей; ', 'flags for every model; ')}<code>models</code> — ${L('настройки по id модели:', 'settings by model id:')}</div>
@@ -289,7 +289,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
     </div>`}
     ${listed.length > 0 && html`<details class="json-models">
       <summary>${L(`Модели сервера (${listed.length}) — нажмите, чтобы добавить в настройки`, `Server models (${listed.length}) — click to add to the settings`)}</summary>
-      <div class="row">${listed.map((m) => html`<button class=${'btn sm' + (own[m.id] ? ' primary' : '')} disabled=${problem !== null} title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => add(m.id)}>${m.id}</button>`)}</div>
+      <div class="row">${listed.map((m) => html`<${Button} small kind=${own[m.id] ? 'primary' : undefined} disabled=${problem !== null} title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => add(m.id)}>${m.id}<//>`)}</div>
     </details>`}
   </div>`;
 }

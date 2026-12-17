@@ -8,8 +8,8 @@ import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
 import { type Completer, type Completion } from '../types.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
-import { IC } from '../ui/icons.ts';
 import type { Context } from '../kernel.ts';
+import { IC } from '../ui/kit/index.ts';
 
 export function attachments(ctx: Context): void {
   const sessions = ctx.need('sessions');

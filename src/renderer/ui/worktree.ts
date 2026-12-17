@@ -9,10 +9,8 @@ import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
 import { store } from '../store.ts';
 import type { ComposerSlotProps } from '../types.ts';
-import { I, IC } from './icons.ts';
-import { openMenu } from './menu.ts';
+import { copyText, IC, openMenu, PickButton, PickToggle } from './kit/index.ts';
 import { persist, toast } from './state.ts';
-import { copyText, PickToggle } from './widgets.ts';
 
 const PREF_KEY = 'nc.worktree';
 
@@ -89,6 +87,5 @@ export function BranchPicker({ s }: ComposerSlotProps): VNode | null {
     { label: T('Открыть в терминале', 'Open in terminal'), icon: IC.term, run: () => void terminal() },
   ]);
   const text = branch ?? L('без ветки', 'detached');
-  return html`<button class="pick git-br" data-shrink="name-icon" title=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} aria-haspopup="menu" onClick=${show}>
-    <${I} d=${IC.branch} /><span class="pick-t">${text}</span></button>`;
+  return html`<${PickButton} cls="git-br" shrink="name-icon" icon=${IC.branch} text=${text} title=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} onClick=${show} />`;
 }

@@ -17,15 +17,13 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
+import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
-import { I, IC } from './icons.ts';
-import { openMenu, type MenuItem } from './menu.ts';
 import { showPanel } from './panels.ts';
 import { MOD, toast } from './state.ts';
-import { Field, Toggle } from './widgets.ts';
 
 /** App popups that may cover the page area. */
-const COVERS = '.menu, .modal, .pop, .mp-list, [role="dialog"]';
+const COVERS = '.popover, .pop, .modal';
 
 function apply(view: LiveView, r: Result<BrowserState>): boolean {
   if (r.ok) {
@@ -143,7 +141,7 @@ export function BrowserSettings(): VNode {
   return html`
     <section class="set-sec">
       <${Field} id="browser" label=${L('Инструменты агента', 'Agent tools')} hint=${L('Инструмент browser: агент открывает страницы во вкладках правой панели, кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser tool: the agent opens pages in tabs of the right panel, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Инструменты агента', 'Agent tools')} on=${!!on} disabled=${on === null} onChange=${(v: boolean) => void set(v)} /><//>
-      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><button id="browser-clear" class="btn sm" onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}</button><//>
+      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><${Button} id="browser-clear" small onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}<//><//>
     </section>`;
 }
 
@@ -161,7 +159,7 @@ function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabS
     <span>${L('Свой размер', 'Custom size')}</span>
     <input class="br-num" type="number" min=${MIN_VIEWPORT} max=${MAX_VIEWPORT} value=${w} aria-label=${L('Ширина', 'Width')} onInput=${(e: Event) => setW((e.target as HTMLInputElement).value)} />×
     <input class="br-num" type="number" min=${MIN_VIEWPORT} max=${MAX_VIEWPORT} value=${h} aria-label=${L('Высота', 'Height')} onInput=${(e: Event) => setH((e.target as HTMLInputElement).value)} />
-    <span class="grow"></span><button class="btn sm primary" type="submit">${L('Применить', 'Apply')}</button><button class="btn sm" type="button" onClick=${close}>${L('Отмена', 'Cancel')}</button>
+    <span class="grow"></span><${Button} small kind="primary" type="submit">${L('Применить', 'Apply')}<//><${Button} small type="button" onClick=${close}>${L('Отмена', 'Cancel')}<//>
   </form>`;
 }
 
@@ -174,8 +172,8 @@ function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st
   return html`<div class="br-bar br-alt br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
     <${I} d=${IC.warn} /><span class="br-msg" title=${asks + d.message}>${asks}<b>${d.message}</b></span>
     ${d.type === 'prompt' && html`<input class="br-input" value=${text} aria-label=${L('Ответ', 'Answer')} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
-    <button class="btn sm primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}</button>
-    ${d.type !== 'alert' && html`<button class="btn sm" onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}</button>`}
+    <${Button} small kind="primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}<//>
+    ${d.type !== 'alert' && html`<${Button} small onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}<//>`}
   </div>`;
 }
 
@@ -192,7 +190,7 @@ function MocksButton({ view, tab, st }: { view: LiveView; tab: BrowserTabState; 
     { label: T('Снять все', 'Remove all'), icon: IC.trash, danger: true, run: () => remove() },
   ]);
   const label = L(`Агент подменяет запросы: ${st.mocks.length}`, `The agent mocks ${st.mocks.length} request pattern${st.mocks.length > 1 ? 's' : ''}`);
-  return html`<button class="icon-btn br-mocks" title=${label} aria-label=${label} onClick=${list}><${I} d=${IC.swap} /><span>${st.mocks.length}</span></button>`;
+  return html`<${IconButton} cls="br-mocks" icon=${IC.swap} label=${label} aria-haspopup="menu" onClick=${list}><span>${st.mocks.length}</span><//>`;
 }
 
 export function BrowserPanel({ s }: ViewProps): VNode | null {
@@ -235,21 +233,20 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
     : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
-      <button class="icon-btn" disabled=${!tab.canGoBack} title=${L('Назад', 'Back')} aria-label=${L('Назад', 'Back')} onClick=${() => nav('back')}><${I} d=${IC.back} /></button>
-      <button class="icon-btn" disabled=${!tab.canGoForward} title=${L('Вперёд', 'Forward')} aria-label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')}><${I} d=${IC.forward} /></button>
+      <${IconButton} icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
+      <${IconButton} icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />
       ${tab.loading
-        ? html`<button class="icon-btn" title=${L('Остановить', 'Stop')} aria-label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')}><${I} d=${IC.x} /></button>`
-        : html`<button class="icon-btn" title=${L('Обновить', 'Reload')} aria-label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')}><${I} d=${IC.refresh} /></button>`}
+        ? html`<${IconButton} icon=${IC.x} label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')} />`
+        : html`<${IconButton} icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
       <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
         <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
           onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Escape') { setAddress(null); (e.target as HTMLInputElement).blur(); } }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
-      <button class=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))}>
-        <${I} d=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} /><span>${deviceLabel(em)}</span><${I} d=${IC.chevDown} />
-      </button>
-      <button class=${'icon-btn' + (st.picking ? ' on' : '')} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} aria-label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick}><${I} d=${IC.pointer} /></button>
-      <button class="icon-btn" title=${L('Ещё', 'More')} aria-label=${L('Ещё', 'More')} onClick=${more}><${I} d=${IC.more} /></button>
+      <${PickButton} cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
+        title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
+      <${IconButton} cls=${st.picking ? 'on' : ''} icon=${IC.pointer} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
+      <${IconButton} icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
       ${covered && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}

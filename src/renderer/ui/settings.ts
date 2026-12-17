@@ -11,11 +11,10 @@ import { modelGroups, providerList, providerRowOrder } from '../logic/models.ts'
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
-import { I, IC } from './icons.ts';
+import { Button, Field, I, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
 import { CompatibleRow, KeyLine, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
-import { Field, InlineError, NumIn, Seg, Toggle } from './widgets.ts';
 
 /** Update check by button only (one request to GitHub); a new version is downloaded by hand. */
 function UpdateCheckRow({ current }: { current: string }): VNode {
@@ -33,8 +32,8 @@ function UpdateCheckRow({ current }: { current: string }): VNode {
   };
   return html`<div class="upd">
     <div class="row">
-      <button class="btn sm" disabled=${busy} onClick=${() => void check()}><${I} d=${IC.refresh} />${busy ? L('Проверяю…', 'Checking…') : L('Проверить обновления', 'Check for updates')}</button>
-      <button class=${'btn sm' + (found?.newer ? ' primary' : '')} onClick=${() => void openPage()}><${I} d=${IC.external} />${found?.newer ? L('Открыть страницу релиза', 'Open the release page') : L('Релизы на GitHub', 'Releases on GitHub')}</button>
+      <${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => void check()}>${busy ? L('Проверяю…', 'Checking…') : L('Проверить обновления', 'Check for updates')}<//>
+      <${Button} small kind=${found?.newer ? 'primary' : undefined} icon=${IC.external} onClick=${() => void openPage()}>${found?.newer ? L('Открыть страницу релиза', 'Open the release page') : L('Релизы на GitHub', 'Releases on GitHub')}<//>
     </div>
     ${found?.newer && html`<div class="p-note">
       <b>${L(`Доступна версия ${found.latest}`, `Version ${found.latest} is available`)}</b>${found.publishedAt ? ` · ${new Date(found.publishedAt).toLocaleDateString(locale.value)}` : ''}.
@@ -79,7 +78,7 @@ export function GeneralSettings(): VNode {
         <li>${L('Все данные приложения: ', 'All app data: ')}<code>${sys.dataDir}</code></li>
         ${(!sys.tools.fd || !sys.tools.rg) && html`<li class="warn-t">${L('Нет встроенных fd или rg: список файлов «@» и быстрый поиск недоступны (pnpm fetch-tools).', 'The bundled fd or rg is missing: the "@" file list and fast search are unavailable (pnpm fetch-tools).')}</li>`}
       </ul>
-      <div class="row"><button class="btn sm" onClick=${() => void call('system.revealDataFolder')}><${I} d=${IC.folder} />${L('Показать папку данных', 'Show the data folder')}</button></div>
+      <div class="row"><${Button} small icon=${IC.folder} onClick=${() => void call('system.revealDataFolder')}>${L('Показать папку данных', 'Show the data folder')}<//></div>
       <${UpdateCheckRow} current=${sys.appVersion} />
       ${sys.gitBash.status === 'missing' && html`<${ErrorCard} error=${{ code: 'git-bash-missing', message: '', detail: { installUrl: sys.gitBash.installUrl } }} />`}
     </section>`}`;
@@ -121,8 +120,8 @@ function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
       ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
-      ${saved && !editing && html`<button class="btn sm" disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}</button><button class="btn sm" disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}</button>`}
-      ${saved && editing && html`<button class="btn sm" onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}</button>`}
+      ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
+      ${saved && editing && html`<${Button} small onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}<//>`}
     </div>
     ${editing && html`<div class="key-form">
       <${KeyLine} id=${'key-' + p.id} label=${L('API-ключ ', 'API key ') + p.name} placeholder=${L('Вставьте API-ключ', 'Paste the API key')} value=${val} onInput=${setVal}
@@ -202,7 +201,7 @@ export function AgentSettingsSection(): VNode {
         <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
           ${levels.map((l) => html`<option value=${l}>${tx(EFFORT_LABEL[l])}</option>`)}</select><//>
       <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${goCount} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
-        <button class="btn sm" disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setError(e); }}><${I} d=${IC.refresh} />${L('Обновить', 'Refresh')}</button></div>
+        <${Button} small icon=${IC.refresh} disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setError(e); }}>${L('Обновить', 'Refresh')}<//></div>
       ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
     </section>
     <${InlineError} error=${error} />
@@ -241,7 +240,7 @@ export function AgentSettingsSection(): VNode {
         <${NumIn} id="sa-depth" value=${p.subagentDepth} min=${0} max=${MAX_SUBAGENT_DEPTH} onChange=${(v: number) => void set({ subagentDepth: v })} /><//>
     </section>
     <div class="p-note">${L('Значения записываются в settings.json папки pi внутри данных приложения; изменения перезапускают процессы pi (идущий ход и работающие субагенты сначала заканчивают).', "Values are written to settings.json in the pi folder inside the app data; changes restart the pi processes (a running turn and working subagents finish first).")}</div>
-    <div class="row"><button class="btn" onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}</button></div>`}`;
+    <div class="row"><${Button} onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}<//></div>`}`;
 }
 
 export function FirstRunCard(_: ViewProps): VNode | null {

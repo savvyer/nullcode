@@ -9,13 +9,11 @@ import type { Item } from '../logic/transcript.ts';
 import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Composer } from './composer.ts';
-import { I, IC } from './icons.ts';
 import { ErrorCard, FallbackItemView } from './items.ts';
-import { openMenu } from './menu.ts';
+import { Button, I, IC, IconButton, openMenu, Resizer, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOpen } from './state.ts';
-import { Resizer, useStickToBottom } from './widgets.ts';
 
 /** The actions under a message; hidden while the agent works (re-renders alone when that flips). */
 function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode | null {
@@ -65,8 +63,8 @@ function Empty({ s }: ViewProps): VNode {
       : L('Без папки: агент работает в своей пустой папке, она удаляется вместе с сессией.', 'No folder: the agent works in an empty folder of its own, deleted with the session.')}</p>
     ${cards.map(([k, c]) => html`<${c.component} key=${k} s=${s} />`)}
     ${sessions && html`<div class="chips">
-      <button class="btn" onClick=${() => void sessions.newSession()}><${I} d=${IC.folder} />${L('Открыть папку…', 'Open a folder…')}</button>
-      ${s.project.value && html`<button class="btn" onClick=${() => void sessions.startIn(null)}><${I} d=${IC.chat} />${L('Без папки', 'No folder')}</button>`}
+      <${Button} icon=${IC.folder} onClick=${() => void sessions.newSession()}>${L('Открыть папку…', 'Open a folder…')}<//>
+      ${s.project.value && html`<${Button} icon=${IC.chat} onClick=${() => void sessions.startIn(null)}>${L('Без папки', 'No folder')}<//>`}
     </div>`}
   </div>`;
 }
@@ -163,7 +161,7 @@ function Sidebar(): VNode {
           ? html`<span class="sess-n" title=${L('Скрытых веток: ', 'Hidden branches: ') + n.descendants}>${n.descendants}</span>`
           : html`<span class="sess-w">${x.persisted ? fmtWhen(x.modifiedAt, now, locale.value) : ''}</span>`}
       </button>
-      <button class="mini-btn sess-more" aria-label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)}><${I} d=${IC.more} /></button>`}
+      <${IconButton} mini cls="sess-more" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)} />`}
     </div>`;
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
@@ -186,8 +184,8 @@ function Sidebar(): VNode {
         <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
           <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
         </button>
-        <button class="mini-btn grp-b" aria-label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu}><${I} d=${IC.more} /></button>
-        <button class="mini-btn grp-b" aria-label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere}><${I} d=${IC.plus} /></button>
+        <${IconButton} mini cls="grp-b" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu} />
+        <${IconButton} mini cls="grp-b" icon=${IC.plus} label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere} />
       </div>
       ${render(g.nodes)}
     </div>`;
@@ -226,7 +224,7 @@ function Crumbs({ s }: ViewProps): VNode {
 
 function TopBar({ s }: ViewProps): VNode {
   return html`<header class="top">
-    <button class="icon-btn menu-btn" aria-label=${L('Сессии', 'Sessions')} onClick=${() => { sidebarOpen.value = true; }}><${I} d=${IC.menu} /></button>
+    <${IconButton} cls="menu-btn" icon=${IC.menu} label=${L('Сессии', 'Sessions')} onClick=${() => { sidebarOpen.value = true; }} />
     <div class="top-title"><${Crumbs} s=${s} /></div>
     ${!panelOpen.value && html`<${PanelToggle} s=${s} />`}
   </header>`;
