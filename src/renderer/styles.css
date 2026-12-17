@@ -93,16 +93,20 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .col { max-width: 780px; margin: 0 auto; padding: 24px max(16px, 3vw) 32px; display: flex; flex-direction: column; gap: 14px; }
 
 .u { display: flex; justify-content: flex-end; }
-.u-b { background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
-.md { overflow-wrap: anywhere; }
+.u-b { background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; max-width: 85%; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+/* Lines over about 80 characters are hard to follow (WCAG 1.4.8); code and tables need the whole column. */
+.md > :not(pre, .md-table, hr) { max-width: 640px; }
+.compact-b .md, .sub-res-b .md { font-size: inherit; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
-.md p { margin: 0 0 8px; }
-.md ul, .md ol { margin: 0 0 8px; padding-left: 22px; display: flex; flex-direction: column; gap: 3px; }
-.md h4 { margin: 12px 0 6px; font-size: 14px; }
-.md code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
-.md pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
+.md p { margin: 0 0 12px; }
+.md ul, .md ol { margin: 0 0 12px; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.md h3 { margin: 24px 0 8px; font-size: 1.2em; line-height: 1.35; }
+.md h4 { margin: 20px 0 6px; font-size: 1.0667em; line-height: 1.35; }
+.md code { background: var(--code); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
+.md pre { margin: 0 0 12px; background: var(--code); padding: 10px 12px; border-radius: 8px; line-height: 20px; overflow-x: auto; }
 .md pre code { background: none; padding: 0; }
-.md-table { margin: 0 0 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.md-table { margin: 0 0 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
 .md table { border-collapse: collapse; min-width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
 /* .md breaks words anywhere, which would let a cell shrink to one letter; the wrapper scrolls instead. */
 .md th, .md td { padding: 5px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; border-bottom: 1px solid var(--line); }
@@ -426,15 +430,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on.no { background: var(--side); color: var(--fg); }
 h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
-.md h3 { margin: 14px 0 6px; font-size: 15px; }
-.md blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--muted); }
-.md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .md .lnk { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 /* Not a web address (a file path, an anchor): shown, not opened. */
 .md span.lnk { color: inherit; text-decoration-style: dotted; }
 .md em { font-style: italic; }
 .md del { color: var(--muted); }
-.md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote { margin: 3px 0 0; }
+.md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote { margin: 6px 0 0; }
 .md li.md-task { list-style: none; }
 .md li.md-task > input, .md li.md-task > p:first-child > input:first-child { margin: 0 6px 0 -20px; width: 14px; vertical-align: -2px; accent-color: var(--accent-ink); }
 .md .raw { white-space: pre-wrap; color: var(--muted); }
