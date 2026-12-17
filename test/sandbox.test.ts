@@ -199,8 +199,8 @@ test('worktree records of a sandbox reach only the project\'s own nullcode branc
   };
   const place = await new Places(paths, inContainer).sandboxOf(repo);
   const { dir } = place.worktrees;
-  await writeFile(path.join(dir, 'a.json'), JSON.stringify({ repo, branch: 'main' }));
-  await writeFile(path.join(dir, 'b.json'), JSON.stringify({ repo: other, branch: 'nullcode/b' }));
+  await writeFile(path.join(dir, 'a.worktree'), JSON.stringify({ repo, branch: 'main' }));
+  await writeFile(path.join(dir, 'b.worktree'), JSON.stringify({ repo: other, branch: 'nullcode/b' }));
   assert.deepEqual(new Places(paths, inContainer).allWorktrees(), []);
 
   const cwd = await place.worktrees.add(repo, repo, 'mine-a1b2c3', 'main');

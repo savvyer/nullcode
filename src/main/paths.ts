@@ -14,7 +14,7 @@ export interface DataPaths {
   noFolderDir: string;
   /** `justchats/`: where nullcode 0.7 and older put them; those sessions keep that cwd (pi cannot change it). */
   legacyNoFolderDir: string;
-  /** Session git worktrees `<name>/` and their records `<name>.json` (src/main/worktrees.ts). */
+  /** Session git worktrees `<name>/` and their records `<name>.worktree` (src/main/worktrees.ts). */
   worktreesDir: string;
   /** One folder per sandboxed project, laid out like userData (src/main/sandbox/places.ts). */
   sandboxesDir: string;

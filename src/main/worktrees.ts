@@ -1,6 +1,6 @@
 /**
  * Session worktrees live in `<userData>/worktrees/<name>`: nothing is added to the user's repository
- * besides git's own worktree record and the branch. `<name>.json` names the checkout the worktree
+ * besides git's own worktree record and the branch. `<name>.worktree` names the checkout the worktree
  * was made from, so its sessions are listed under that project (the session file only knows the
  * worktree as its cwd).
  *
@@ -9,7 +9,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
@@ -30,7 +30,21 @@ export interface WorktreeRef extends SessionWorktree {
   owner: string | null;
 }
 
-/** `<name>.json` next to a worktree. */
+/**
+ * A record lies next to its worktree. Not `.json`, `.js` or `.node`: Node resolves the path of a
+ * folder to such a file beside it first, so `electron .` in the worktree would load the record.
+ */
+const RECORD_EXT = '.worktree';
+
+/** Renames the records of nullcode 0.7 and older. One that cannot be renamed is tried again at the next start. */
+export async function renameLegacyRecords(dir: string): Promise<void> {
+  for (const file of await readdir(dir).catch((): string[] => [])) {
+    if (!file.endsWith('.json')) continue;
+    const record = path.join(dir, path.basename(file, '.json') + RECORD_EXT);
+    await rename(path.join(dir, file), record).catch((error: unknown) => console.error(`nullcode: renaming worktree record ${file}: ${errorMessage(error)}`));
+  }
+}
+
 interface WorktreeRecord { repo: string; branch: string; owner: string | null }
 
 function parseRecord(value: unknown): WorktreeRecord | null {
@@ -148,7 +162,7 @@ export class WorktreeStore {
       return [];
     }
     return files.flatMap((file) => {
-      const ref = file.endsWith('.json') ? this.of(path.join(this.#dir, file.slice(0, -'.json'.length))) : null;
+      const ref = file.endsWith(RECORD_EXT) ? this.of(path.join(this.#dir, file.slice(0, -RECORD_EXT.length))) : null;
       return ref ? [ref] : [];
     });
   }
@@ -208,7 +222,7 @@ export class WorktreeStore {
   }
 
   #record(name: string): string {
-    return path.join(this.#dir, `${name}.json`);
+    return path.join(this.#dir, name + RECORD_EXT);
   }
 }
 
