@@ -33,6 +33,7 @@ export function seen(ctx: Context): void {
   const of = viewState((): Seen => ({ leftAt: null, items: 0, since: null, line: signal(null) }));
   ctx.provide('seen', { unread: (id) => unread.value.has(id), line: (view) => of(view).line });
 
+  const loadedAt = Date.now();
   /** The session on the screen; the user looks at it while the window has the focus. */
   let shown: SessionView | null = null;
   const looking = (view: SessionView) => view === shown && document.hasFocus();
@@ -47,7 +48,8 @@ export function seen(ctx: Context): void {
 
   ctx.on('items/added', ({ view, before, at }) => {
     const s = of(view);
-    if (!looking(view)) leave(view, at, before);
+    // Normally known by now; a session never opened has not been seen since the window was loaded.
+    if (!looking(view)) leave(view, view === shown ? at : loadedAt, before);
     if (s.leftAt === null || (s.since === s.leftAt && s.line.value !== null)) return;
     const id = firstNew(view.t.value.items, s.items);
     if (id === null) return;
@@ -86,9 +88,10 @@ export function seen(ctx: Context): void {
     const s = of(view);
     s.leftAt = null;
     const { id } = view;
-    if (id === null) return;
     // Its items are not loaded yet: the line is found once they are.
-    if (!view.loaded.value) s.since ??= unread.value.get(id) ?? null;
+    if (id !== null && !view.loaded.value) s.since ??= unread.value.get(id) ?? null;
+    // Shown by a window in the background, which reports no blur.
+    if (!document.hasFocus()) leave(view, Date.now());
     unread.value = markRead(unread.value, id);
   });
   // Whoever answers has read what is above.

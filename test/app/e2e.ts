@@ -464,6 +464,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       document.hasFocus = () => false;
       // Where the window really has the focus (CI on Linux), loading it again tells the page so.
       window.addEventListener('focus', (e) => e.stopImmediatePropagation(), { capture: true });
+      window.dispatchEvent(new Event('blur'));
       await send('once more');
       await until(() => $('.sess.on .dot.unread') && idle(), 'the unread dot', 30000);
       return true;`);
