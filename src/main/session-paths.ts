@@ -20,6 +20,10 @@ export function taskListFile(sessionsDir: string, listId: string): string {
   return path.join(sessionDataDir(sessionsDir, listId), 'tasks.json');
 }
 
+export function processLogFile(sessionsDir: string, sessionId: string, processId: string): string {
+  return path.join(sessionDataDir(sessionsDir, sessionId), 'processes', `${processId}.log`);
+}
+
 export function blobFile(sessionsDir: string, store: string, hash: string): string {
   return path.join(sessionDataDir(sessionsDir, store), 'checkpoints', hash);
 }

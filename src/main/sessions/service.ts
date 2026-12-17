@@ -482,8 +482,8 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
-        // Running subagents live in the process: a restart would end them, and a compaction's work.
-        if (proc.busy || proc.compacting || rec.moving) rec.restartPending = true;
+        // Running subagents and background processes live in the process: a restart would end them, and a compaction's work.
+        if (proc.held || proc.compacting || rec.moving) rec.restartPending = true;
         else await this.#restartLogged(proc, true);
       }),
     );
@@ -722,7 +722,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.held || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
     }
     return out;
   }
@@ -800,7 +800,7 @@ export class SessionService extends Emitter<EventMap> {
    */
   #restartIfPending(proc: PiProcess): boolean {
     const rec = this.#procs.get(proc);
-    if (proc.busy || proc.compacting || !rec?.restartPending || rec.moving) return false;
+    if (proc.held || proc.compacting || !rec?.restartPending || rec.moving) return false;
     void this.#restartLogged(proc);
     return true;
   }
@@ -867,8 +867,9 @@ export class SessionService extends Emitter<EventMap> {
         void this.#pushStats(proc);
         break;
       case 'subagent':
-        // The last running subagent of an idle session ended: a pending restart or the idle timer can go on.
-        if (!proc.busy && !this.#restartIfPending(proc)) this.armIdle();
+      case 'processes':
+        // The last running subagent or process of an idle session ended: a pending restart or the idle timer can go on.
+        if (!proc.held && !this.#restartIfPending(proc)) this.armIdle();
         break;
       case 'session_info_changed':
         void this.#refreshIndex(proc);

@@ -132,7 +132,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
     case 'edit':
       return { label: L('Правка', 'Edit'), target: path, kind: failed ? 'code' : 'diff', text: t.output, lines: failed ? null : editDiff(t), open: true };
     case 'bash':
-      return { label: L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + t.output.replace(/\n$/, '') : ''}`, lines: null, open: failed || t.status === 'running' };
+      return { label: a['background'] === true ? L('Фоновая команда', 'Background command') : L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + t.output.replace(/\n$/, '') : ''}`, lines: null, open: failed || t.status === 'running' };
     case 'grep':
     case 'find':
     case 'ls':
@@ -144,6 +144,8 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
     // `load_tool`: sessions of nullcode 0.7 and older.
     case 'load_tool':
       return { label: L('Подключение инструментов', 'Loading tools'), target: str(a['name']), kind: 'code', text: t.output, lines: null, open: failed };
+    case 'bash_stop':
+      return { label: L('Остановка фоновой команды', 'Stop background command'), target: str(a['id']), kind: 'code', text: t.output, lines: null, open: failed };
     case 'tool_search':
       return { label: L('Поиск инструментов', 'Tool search'), target: str(a['query']), kind: 'code', text: t.output, lines: null, open: failed };
     case 'codemode': {

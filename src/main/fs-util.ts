@@ -117,6 +117,13 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
  * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
  * (`subagentsDir`, src/main/session-paths.ts).
  */
+/** A log `processLogFile` names in `sessionsDir`. */
+export function isProcessLog(sessionsDir: string, file: string): boolean {
+  const resolved = path.resolve(file);
+  const dir = path.dirname(resolved);
+  return /^bg-[a-z0-9]+\.log$/.test(path.basename(resolved)) && path.basename(dir) === 'processes' && samePath(path.dirname(path.dirname(dir)), sessionsDir);
+}
+
 export function isSubagentFile(sessionsDir: string, file: string): boolean {
   const dir = path.dirname(path.resolve(file));
   return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && samePath(path.dirname(path.dirname(dir)), sessionsDir);

@@ -272,8 +272,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click($('.top button[aria-label="Открыть панель"]'), 'the panel button');
       const list = await until(() => $('aside.panel .p-list'), 'the list of tools');
       const tools = $$('button', list);
-      if (tools.map((b) => text($('span', b))).join(',') !== 'Изменения,Браузер') throw new Error('tools ' + tools.map(text));
-      if (!tools[1].disabled) throw new Error('the browser is offered before the session starts');
+      if (tools.map((b) => text($('span', b))).join(',') !== 'Изменения,Фоновые задачи,Браузер') throw new Error('tools ' + tools.map(text));
+      if (!tools[2].disabled) throw new Error('the browser is offered before the session starts');
       click($('aside.panel .ptab-add'), 'the + button');
       click(await until(() => byText('.menu button', /Изменения/), 'Changes in the + menu'), 'Changes');
       await until(() => $('aside.panel') && /Правок в этой сессии пока нет|No edits/.test(text($('aside.panel'))), 'the empty changes panel');

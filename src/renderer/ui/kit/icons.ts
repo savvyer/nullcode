@@ -47,6 +47,8 @@ export const IC = {
   forward: 'M5 12h14M13 6l6 6-6 6',
   rotate: 'M4 12a8 8 0 0 1 13.7-5.7L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.7L4 15.5M4 20v-4.5h4.5',
   swap: 'M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4',
+  /** A pulse line: work that goes on in the background. */
+  pulse: 'M3 12h4l3-7 4 14 3-7h4',
   puzzle: 'M10 4h4v3a2 2 0 1 0 4 0V6h2v5h-3a2 2 0 1 0 0 4h3v5h-5v-3a2 2 0 1 0-4 0v3H6v-5h3a2 2 0 1 0 0-4H6V6h4z',
 } as const;
 

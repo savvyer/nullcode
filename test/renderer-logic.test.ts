@@ -19,6 +19,7 @@ import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
+import { ruCount, terminalText } from '../src/renderer/logic/terminal.ts';
 import { firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
@@ -610,4 +611,10 @@ test('a queued message stays out of the items until the model gets it, then take
   ]);
   assert.deepEqual(t.queued.map((i) => [i.raw, i.mode]), [['and then', 'followUp']]);
   assert.deepEqual(t.items.map((i) => i.kind === 'user' && i.text), ['look']);
+});
+
+test('process output reads as a terminal shows it; counts take the Russian plural', () => {
+  assert.equal(terminalText('\u001b[32m✓ ok\u001b[0m\r\nbuild 10%\rbuild 100%\n\u001b]0;title\u0007done\u0008\n'), '✓ ok\nbuild 100%\ndone\n');
+  assert.equal(terminalText('a\r\r\nb'), 'a\nb');
+  assert.deepEqual([1, 2, 5, 11, 21, 22, 112].map((n) => ruCount(n, 'задача', 'задачи', 'задач')), ['1 задача', '2 задачи', '5 задач', '11 задач', '21 задача', '22 задачи', '112 задач']);
 });

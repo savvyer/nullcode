@@ -10,7 +10,8 @@
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-subagents <nonce>` lists, `/nc-subagent-stop <nonce> <id>` stops,
  *   `/nc-subagent-send <nonce> <base64url JSON SendRequest>` writes to a subagent from its card,
- *   `/nc-subagent-results <nonce> <ResultsMode>` keeps queued results while the queue is rebuilt.
+ *   `/nc-subagent-results <nonce> <ResultsMode>` keeps queued results, also those of background
+ *   processes (pi-package/extensions/wake.ts), while the queue is rebuilt.
  */
 import { isActivity, type Activity } from './activity.ts';
 import { isCount, isRecord } from './guards.ts';

@@ -164,6 +164,7 @@ test('handlers validate before touching services and only accept known projects'
     files: stub as never,
     checkpoints: stub as never,
     subagents: stub as never,
+    processes: stub as never,
     systemInfo: () => { throw new Error('unused'); },
     checkForUpdate: () => { throw new Error('unused'); },
     pickFolder: async () => null,

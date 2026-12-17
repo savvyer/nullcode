@@ -18,6 +18,7 @@ import { ModelCatalog } from './catalog/catalog.ts';
 import { llamaLister } from './catalog/llama.ts';
 import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
+import { ProcessService } from './processes.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { openTerminal } from './terminal.ts';
@@ -187,6 +188,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
   const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
   const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));
+  const processes = new ProcessService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id));
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
@@ -216,6 +218,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     files,
     checkpoints,
     subagents,
+    processes,
     systemInfo,
     checkForUpdate: () => {
       const s = systemInfo();

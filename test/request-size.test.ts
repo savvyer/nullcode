@@ -33,10 +33,11 @@ before(async () => {
  * the model needs before its first call; the rest can be returned on demand, as `browser help` is.
  */
 const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
-  builtIn: { tools: /^(read|bash|edit|write|grep|find|ls)$/, max: 3000 },
+  builtIn: { tools: /^(read|bash|edit|write|grep|find|ls)$/, max: 3100 },
   browser: { tools: /^browser$/, max: 2050 },
   tasks: { tools: /^task_/, max: 1600 },
   web: { tools: /^web_/, max: 1300 },
+  processes: { tools: /^bash_stop$/, max: 300 },
   // `tool_search` is pi's: its description is not ours to shorten.
   loader: { tools: /^tool_search$/, max: 700 },
 };
