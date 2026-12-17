@@ -21,5 +21,5 @@ export function Elapsed({ since }: { since: number }): VNode | null {
 
 /** The line at the end of a chat while something goes on in it. */
 export function Working({ text, since, children }: { text: string; since?: number | undefined; children?: ComponentChildren }): VNode {
-  return html`<div class="working" role="status"><span class="spin"></span><span>${text}…</span>${since !== undefined && html`<${Elapsed} key=${since} since=${since} />`}${children}</div>`;
+  return html`<div class="working"><span class="spin"></span><span>${text}…</span>${since !== undefined && html`<${Elapsed} key=${since} since=${since} />`}${children}</div>`;
 }
