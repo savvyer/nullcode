@@ -13,7 +13,7 @@ import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
 import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, type EntryLog } from '../logic/transcript.ts';
-import { carryNew, firstNew, firstNewSince } from '../logic/unread.ts';
+import { carryNew, firstNew, firstNewSince, seenItems } from '../logic/unread.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { sidebarOpen, toast } from '../ui/state.ts';
 
@@ -68,13 +68,13 @@ export function sessionLog(ctx: Context): void {
   const opening = new Map<string, Promise<void>>();
   const queues = new Map<LiveView, Array<[PiEvent, number]>>();
   let flushScheduled = false;
-  /** Views whose turn ended since their session began to open: the answer may still call it running. */
-  const settled = new WeakSet<LiveView>();
+  /** What ended in a view since its session began to open: the answer may still call it running. */
+  const ended = new WeakMap<LiveView, { turn: boolean; compaction: boolean }>();
 
   const leave = (v: SessionView, since = Date.now()) => {
     const { away } = v;
     // Left before its messages were there to see: they are still looked for by the earlier time.
-    v.away = { items: v.t.value.items.length, since: away.find ? away.since : since, find: away.find, noted: false };
+    v.away = { items: seenItems(v.t.value.items), since: away.find ? away.since : since, find: away.find, noted: false };
   };
   /** Puts the "New" line above the first item that came since the user left, once. */
   const noteNews = (v: SessionView) => {
@@ -92,7 +92,7 @@ export function sessionLog(ctx: Context): void {
     const found = away.find ? firstNewSince(next.items, log, away.since) : null;
     v.news.value = carryNew(v.t.value.items, next.items, v.news.value) ?? found;
     away.find = false;
-    away.noted &&= v.news.value !== null;
+    away.noted = v.news.value !== null && (away.noted || v.news.value === found);
     if (away.items !== null) away.items = next.items.length;
     v.t.value = next;
   };
@@ -142,16 +142,18 @@ export function sessionLog(ctx: Context): void {
     if (pending) return pending;
     const run = (async () => {
       v.loadError.value = null;
-      settled.delete(v);
+      const over = { turn: false, compaction: false };
+      ended.set(v, over);
       const r = await call('sessions.open', { sessionId: id });
       if (!r.ok) {
         v.loadError.value = r.error;
         return;
       }
-      const ended = r.value.state.isStreaming && settled.has(v);
-      if (ended) r.value.state.isStreaming = false;
+      const stale = r.value.state.isStreaming && over.turn;
+      if (stale) r.value.state.isStreaming = false;
+      if (over.compaction) r.value.state.isCompacting = false;
       adopt(r.value, { project: v.project.value, prev: v.t.value });
-      if (ended) await svc.rebuild(v);
+      if (stale) await svc.rebuild(v);
     })().finally(() => opening.delete(id));
     opening.set(id, run);
     return run;
@@ -373,9 +375,13 @@ export function sessionLog(ctx: Context): void {
     if (event.type === 'agent_start') v.status.value = 'streaming';
     else if (event.type === 'agent_settled') {
       flushNow(v);
-      settled.add(v);
+      const over = ended.get(v);
+      if (over) over.turn = true;
       v.status.value = 'idle';
       void svc.rebuild(v).then(() => ctx.emit('turn/settled', { view: v }));
+    } else if (event.type === 'compaction_end') {
+      const over = ended.get(v);
+      if (over) over.compaction = true;
     } else if (event.type === 'extension_ui_request' && event.method === 'set_editor_text' && typeof event['text'] === 'string') v.draft.value = event['text'];
     ctx.emit('pi/event', { view: v, event });
   });

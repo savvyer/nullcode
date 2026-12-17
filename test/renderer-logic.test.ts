@@ -19,7 +19,7 @@ import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
-import { carryNew, firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, type Unread } from '../src/renderer/logic/unread.ts';
+import { carryNew, firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
@@ -497,6 +497,10 @@ test('the "New" line: the first item of the agent\'s after the user left, at the
     if (item.kind !== 'user') assert.equal(carryNew(live.items, saved.items, item.id), saved.items[at]!.id, `item ${at}`);
   }
   assert.equal(carryNew(live.items, saved.items, null), null);
+  assert.equal(seenItems(live.items), live.items.length);
+  const text: Item = { kind: 'text', id: 'l:y', entryId: null, at: 0, text: 'half', streaming: true };
+  assert.equal(seenItems([...live.items, text]), live.items.length, 'a reply that is still being written goes on unseen');
+
   const failed = addLocal(emptyTranscript(), (id) => ({ kind: 'error', id, error: { code: 'pi-error', message: 'x' } }));
   const failedSaved: Item[] = [{ kind: 'error', id: 'e:1:end', error: { code: 'pi-error', message: 'x' } }];
   assert.equal(carryNew(failed.items, failedSaved, failed.items[0]!.id), 'e:1:end', 'a reply that is only an error');

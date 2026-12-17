@@ -75,8 +75,8 @@ function Progress({ s }: ViewProps): VNode | null {
   const subs = svc('subagents');
   const activity = s.activity.value;
   if (s.busy.value) {
-    // A dialog with a timeout may have closed itself, which pi does not report.
-    const asked = s.t.value.items.findLast((i) => i.kind === 'ext-ui');
+    // pi does not report a dialog that closed itself (a timeout) or that its extension withdrew: then the chat goes on.
+    const asked = s.t.value.items.at(-1);
     const asks = asked?.kind === 'ext-ui' && !asked.answer && asked.request['timeout'] === undefined;
     return html`<${Working} text=${asks ? L('Жду вашего ответа', 'Waiting for your answer') : doing(activity)} since=${asks ? undefined : activity?.since}> <kbd>Esc</kbd> ${L('— остановить', 'to stop')}<//>`;
   }

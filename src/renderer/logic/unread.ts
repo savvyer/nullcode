@@ -34,6 +34,13 @@ export function pruneUnread(unread: Unread, known: { has(id: string): boolean })
 /** What the agent made, so it can be new to the user: not their own messages and choices. */
 const isNews = (i: Item): boolean => i.kind !== 'user' && i.kind !== 'notice' && i.kind !== 'ext-ui';
 
+/** How many items the user has seen who leaves now: one that is still being written goes on without them. */
+export function seenItems(items: readonly Item[]): number {
+  const last = items.at(-1);
+  const growing = (last?.kind === 'text' && last.streaming) || (last?.kind === 'thinking' && last.live);
+  return items.length - (growing ? 1 : 0);
+}
+
 /** Id of the first new item from index `from` on. */
 export function firstNew(items: readonly Item[], from: number): string | null {
   return items.slice(from).find(isNews)?.id ?? null;
