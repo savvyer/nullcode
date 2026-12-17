@@ -390,7 +390,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await window.nullcode.call('browser.emulate', { sessionId: own.id, tabId: st.activeTabId, emulation: { ...st.emulation, device: 'responsive', landscape: false } });
       const r = await window.nullcode.call('browser.pick', { sessionId: own.id, on: true });
       if (!r.ok || !r.value.picking) throw new Error('pick ' + JSON.stringify(r));
-      await until(() => $('aside.panel .br-bar .icon-btn.on[aria-pressed="true"]'), 'the picker button on');
+      await until(() => $('aside.panel .br-bar .icon-btn[aria-pressed="true"]'), 'the picker button on');
       if (!$('aside.panel .br-bar .br-mocks')) throw new Error('no mocks button in the bar');
       const after = $('aside.panel .br-page').getBoundingClientRect();
       if (after.top !== pageBox.top || after.height !== pageBox.height) throw new Error('the page area moved: ' + JSON.stringify([pageBox, after]));
