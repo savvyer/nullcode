@@ -7,13 +7,13 @@
  */
 import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { errorMessage, type AppError, type Result } from '../../shared/errors.ts';
+import { errorMessage, fail, ok, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
-import { isSnapshot, SUBAGENT_CHANNEL, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
+import { isSnapshot, RESULTS_COMMAND, SUBAGENT_CHANNEL, type ResultsMode, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
-import type { PiEvent, PiState } from '../../shared/pi-types.ts';
+import { moveQueued, type ImageContent, type PiEvent, type PiQueue, type PiState, type QueueMode } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import { LineDecoder } from './jsonl.ts';
@@ -90,12 +90,21 @@ export class PiProcess {
   #replyWaiters = new Map<string, (text: string) => void>();
   #state: PiState | null = null;
   readonly #onState: (proc: PiProcess) => void;
+  #queued: PiQueue = { steering: [], followUp: [] };
+  /** Pictures of the queued messages by text: pi gives back only the text. */
+  readonly #queuedImages = new Map<string, ImageContent[]>();
+  /** The queue is being taken out and put back: its states in between are not announced. */
+  #requeueing = false;
+  /** The user stopped the turn while the queue was being moved. */
+  #aborted = false;
+  readonly #onQueue: (proc: PiProcess) => void;
 
-  constructor(options: StartOptions, child: PiChild, onState: (proc: PiProcess) => void) {
+  constructor(options: StartOptions, child: PiChild, onState: (proc: PiProcess) => void, onQueue: (proc: PiProcess) => void) {
     this.handle = `pi${nextHandle++}`;
     this.options = options;
     this.child = child;
     this.#onState = onState;
+    this.#onQueue = onQueue;
     this.client = new RpcClient(child.stdin, `${this.handle}-`);
     this.exited = new Promise((resolve) => child.onExit((code, signal) => resolve({ code, signal })));
   }
@@ -106,10 +115,31 @@ export class PiProcess {
   }
 
   set state(next: PiState | null) {
-    // A replaced session ended the old one's subagents (pi-package/extensions/subagents.ts).
-    if (next?.sessionId !== this.#state?.sessionId) this.subagents.clear();
+    if (next?.sessionId !== this.#state?.sessionId) {
+      // A replaced session ended the old one's subagents (pi-package/extensions/subagents.ts) and its queue.
+      this.subagents.clear();
+      this.#queued = { steering: [], followUp: [] };
+      this.#queuedImages.clear();
+    }
     this.#state = next;
     this.#onState(this);
+  }
+
+  /** Messages waiting in pi's queue; pi reports it only when it changes. */
+  get queued(): PiQueue {
+    return this.#queued;
+  }
+
+  set queued(next: PiQueue) {
+    this.#queued = next;
+    if (this.#requeueing) return;
+    this.#dropImages();
+    this.#onQueue(this);
+  }
+
+  #dropImages(): void {
+    const { steering, followUp } = this.#queued;
+    for (const text of this.#queuedImages.keys()) if (!steering.includes(text) && !followUp.includes(text)) this.#queuedImages.delete(text);
   }
 
   /** Subagents outlive the turn that started them. */
@@ -131,6 +161,63 @@ export class PiProcess {
 
   request<K extends PiCommand>(type: K, fields: PiCommandMap[K]['req'], timeoutMs?: number): Promise<Result<PiCommandMap[K]['res']>> {
     return this.client.request(type, fields, timeoutMs);
+  }
+
+  /** A user's message: it starts a turn, or steers the running one. */
+  async prompt(message: string, images: ImageContent[]): Promise<Result<PiCommandMap['prompt']['res']>> {
+    const result = await this.request('prompt', { message, streamingBehavior: 'steer', ...(images.length > 0 ? { images } : {}) });
+    if (result.ok && result.value.disposition === 'queued' && images.length > 0) {
+      this.#queuedImages.set(message, images);
+      // The model may have got it before pi's answer was read.
+      if (!this.#requeueing) this.#dropImages();
+    }
+    return result;
+  }
+
+  abort(): Promise<Result<undefined>> {
+    this.#aborted = true;
+    return this.request('abort', {});
+  }
+
+  #subagentResults(mode: ResultsMode): Promise<Result<string>> {
+    return this.callExtension(`/${RESULTS_COMMAND}`, [mode]);
+  }
+
+  /** pi cannot move one queued message, so the whole queue is taken out and sent again. */
+  async setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
+    if (this.#requeueing) return fail('busy', 'another queued message is being moved');
+    // Before a compaction inside a turn pi has already taken the messages it delivers after it, but still lists them.
+    if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
+    if (!moveQueued(this.#queued, text, mode)) return ok(null);
+    this.#requeueing = true;
+    this.#aborted = false;
+    const running = this.streaming;
+    try {
+      // `clear_queue` also drops the results of subagents, and does not name them.
+      const held = await this.#subagentResults('hold');
+      if (!held.ok) return held;
+      const taken = await this.request('clear_queue', {});
+      const released = await this.#subagentResults(running && !this.#aborted ? 'wake' : 'note');
+      if (!taken.ok) return taken;
+      const queue = moveQueued(taken.value, text, mode) ?? taken.value;
+      let result: Result<null> = released.ok ? ok(null) : released;
+      // One at a time: pi reads the next command before it has queued the last.
+      for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
+        for (const message of messages) {
+          const images = this.#queuedImages.get(message);
+          const fields = { message, ...(images ? { images } : {}) };
+          // The turn may have ended while the queue was out: only a prompt makes pi go on with it.
+          if (running && !this.#aborted && (await this.request('prompt', { ...fields, streamingBehavior })).ok) continue;
+          const sent = await this.request(type, fields);
+          if (!sent.ok) result = sent;
+        }
+      }
+      return result;
+    } finally {
+      this.#requeueing = false;
+      // An exited pi has no queue: the window already gave the messages back.
+      if (this.phase !== 'exited') this.queued = this.#queued;
+    }
   }
 
   async refreshState(): Promise<Result<PiState>> {
@@ -209,7 +296,7 @@ export class PiHost extends Emitter<HostEvents> {
     } catch (error) {
       return { ok: false, error: { code: 'pi-start-failed', message: `spawn failed: ${errorMessage(error)}` } };
     }
-    const proc = new PiProcess(options, child, (p) => this.emit('state', { process: p }));
+    const proc = new PiProcess(options, child, (p) => this.emit('state', { process: p }), (p) => this.emit('event', { process: p, event: { type: 'queue_update', ...p.queued } }));
     this.#processes.add(proc);
     this.#wire(proc);
     const spawnError = new Promise<AppError>((resolve) => child.onError((error) => resolve({ code: 'pi-start-failed', message: `spawn failed: ${error.message}` })));
@@ -341,6 +428,10 @@ export class PiHost extends Emitter<HostEvents> {
         proc.compacting = event.type === 'compaction_start';
         this.emit('status', { process: proc });
         break;
+      case 'queue_update':
+        // Announced by `onQueue`.
+        proc.queued = { steering: event.steering, followUp: event.followUp };
+        return;
       case 'agent_end': {
         const messages = 'messages' in event ? event.messages : undefined;
         forwarded = { type: 'agent_end', willRetry: event.willRetry === true, messageCount: Array.isArray(messages) ? messages.length : 0 };

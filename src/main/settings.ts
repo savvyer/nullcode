@@ -100,6 +100,8 @@ export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'default
     defaultThinkingLevel: app.defaultEffort,
     compaction: { enabled: agent.compactionEnabled, keepRecentTokens: agent.keepRecentTokens, reserveTokens: agent.reserveTokens },
     retry: { enabled: agent.retryEnabled, maxRetries: agent.maxRetries, baseDelayMs: agent.baseDelayMs },
+    // Every queued message goes in after the current step, not one per step.
+    steeringMode: 'all',
     shellPath: agent.shellPath || detectedShell || undefined,
     enableSkillCommands: agent.skillCommands,
     codemode: { mode: agent.codemode === 'only' ? 'only' : 'on' },

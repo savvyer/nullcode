@@ -1,3 +1,4 @@
+import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
@@ -14,8 +15,8 @@ import { activityText } from '../logic/activity.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, toolItem, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
-import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
+import { browserCall, toolItem, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { isLive, type ErrorActionProps, type ItemProps, type SessionView } from '../types.ts';
 import { Button, CopyButton, DiffText, I, IC, Status, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
 import { Markdown } from './md.ts';
@@ -39,6 +40,28 @@ export function UserItemView({ it }: ItemProps): VNode {
   return html`<div class="u"><div class="u-b">
     ${u.chips.length > 0 && html`<div class="att-row in-msg">${u.chips.map((c, i) => html`<span class="att" key=${i} title=${c.path}><${I} d=${chipIcon(c.kind)} /><span class="att-n">${c.name}</span></span>`)}</div>`}
     ${u.text}</div></div>`;
+}
+
+function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
+  const agent = svc('agent');
+  const [moving, run] = useRun();
+  const steer = it.mode === 'steer';
+  // Stopping a turn leaves pi's queue as it is, and pi delivers it with the next prompt.
+  const busy = s.busy.value;
+  const mark = !busy ? L('Уйдёт со следующим сообщением', 'Goes with your next message')
+    : steer ? L('В очереди: после текущего шага', 'Queued: after the current step') : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
+  const compacting = useComputed(() => s.activity.value?.kind === 'compacting').value;
+  const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
+  return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
+    ${busy && !compacting && isLive(s) && html`<${Button} kind="quiet" disabled=${moving} onClick=${() => run(() => agent.setQueueMode(s, it, steer ? 'followUp' : 'steer'))}>${other}<//>`}
+  </div></div>`;
+}
+
+/** Messages the model has not got yet, under everything else in the chat. */
+export function Queued({ s }: { s: SessionView }): VNode {
+  // The transcript is a new object at every frame of a stream, its queue only when it changes.
+  const queued = useComputed(() => s.t.value.queued).value;
+  return html`${queued.map((it) => html`<${QueuedMessage} key=${it.id} it=${it} s=${s} />`)}`;
 }
 
 export function TextItemView({ it }: ItemProps): VNode {
@@ -221,8 +244,6 @@ function noticeText(n: NoticeItem): string {
       return L(`Ошибка расширения: ${d['message']}`, `Extension error: ${d['message']}`);
     case 'cache-lost':
       return L(`Кэш промпта был сброшен: модель перечитала ${fmtK(Number(d['tokens']))} токенов чата.`, `The prompt cache was lost: the model reread ${fmtK(Number(d['tokens']))} tokens of the chat.`);
-    case 'queued':
-      return L('Сообщение в очереди: агент получит его после текущего шага.', 'Message queued: the agent gets it after the current step.');
   }
 }
 

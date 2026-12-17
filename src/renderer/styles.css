@@ -152,6 +152,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 
 .u { display: flex; justify-content: flex-end; }
 .u-b { background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; max-width: 85%; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.queued { display: flex; flex-direction: column; gap: 4px; }
+.queued .u-b { color: var(--muted); }
+.queued-m { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; min-height: 24px; color: var(--faint); font-size: 12px; }
 .md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 /* Lines over about 80 characters are hard to follow (WCAG 1.4.8); code and tables need the whole column. */
 .md > :not(pre, .md-table, hr) { max-width: 640px; }

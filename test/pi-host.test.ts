@@ -18,6 +18,7 @@ import type { PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
+import { messagesOf } from './helpers/entries.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -313,6 +314,112 @@ test('an idle pi stops after the timeout and restarts transparently from its fil
   assert.deepEqual(tail.entries.map((e) => e.id), before.entries.slice(-2).map((e) => e.id), 'since returns only later entries');
   const unknown = await toResult(() => service.entries(editId, 'ffffffff'));
   assert.equal(!unknown.ok && unknown.error.code, 'pi-error');
+});
+
+const held = () => until(() => server.held === 1, 'a held reply');
+
+test('messages sent during a turn steer it: all wait in the queue and enter the session together after the current step', async () => {
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  const queues: string[][] = [];
+  const off = service.on('pi.event', (p) => {
+    if (p.sessionId === sessionId && p.event.type === 'queue_update') queues.push([...p.event.steering, ...p.event.followUp.map((text) => `follow-up ${text}`)]);
+  });
+  try {
+    const settled = waitForEvent(sessionId, 'agent_settled');
+    await service.prompt(sessionId, 'SCENARIO_HOLD a long turn', []);
+    await held();
+    for (const text of ['first', 'second']) assert.equal((await service.prompt(sessionId, text, [])).disposition, 'queued');
+    assert.deepEqual(queues.at(-1), ['first', 'second']);
+    assert.deepEqual((await service.open(sessionId)).queued, { steering: ['first', 'second'], followUp: [] }, 'a window that opens the session now sees them');
+    server.release();
+    await held();
+    assert.deepEqual(queues.at(-1), []);
+    assert.deepEqual((await service.open(sessionId)).queued, { steering: [], followUp: [] });
+    server.release();
+    await settled;
+    const { entries } = await service.entries(sessionId);
+    assert.deepEqual(messagesOf(entries).map((m) => m.role).filter((r) => r === 'user' || r === 'assistant'), ['user', 'assistant', 'user', 'user', 'assistant']);
+  } finally {
+    off();
+  }
+  await service.delete([sessionId]);
+});
+
+test('a queued message moves between steer and follow-up with its picture', async () => {
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  const queue = async () => (await service.open(sessionId)).queued;
+  const updates: unknown[] = [];
+  const off = service.on('pi.event', (p) => { if (p.sessionId === sessionId && p.event.type === 'queue_update') updates.push([p.event.steering.length, p.event.followUp.length]); });
+  try {
+    const settled = waitForEvent(sessionId, 'agent_settled');
+    await service.prompt(sessionId, 'SCENARIO_HOLD a long turn', []);
+    await held();
+    const picture = path.join(project, 'dot.png');
+    await writeFile(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+    await service.prompt(sessionId, 'look', [{ kind: 'file', path: 'dot.png' }]);
+    await service.prompt(sessionId, 'plain', []);
+    const look = (await queue()).steering[0]!;
+    updates.length = 0;
+    await service.setQueueMode(sessionId, look, 'followUp');
+    assert.deepEqual(await queue(), { steering: ['plain'], followUp: [look] });
+    assert.deepEqual(updates, [[1, 1]], 'the window sees only the result');
+    await service.setQueueMode(sessionId, look, 'steer');
+    assert.deepEqual(await queue(), { steering: ['plain', look], followUp: [] });
+    await service.setQueueMode(sessionId, look, 'followUp');
+    await service.setQueueMode(sessionId, 'gone', 'followUp');
+    const proc = service.processOf(sessionId)!;
+    proc.compacting = true;
+    await assert.rejects(service.setQueueMode(sessionId, look, 'steer'), /during a compaction/);
+    proc.compacting = false;
+    server.release();
+    await held();
+    assert.deepEqual(await queue(), { steering: [], followUp: [look] }, 'the follow-up waits for the end of the work');
+    server.release();
+    await held();
+    assert.deepEqual(await queue(), { steering: [], followUp: [] });
+    server.release();
+    await settled;
+    const { entries } = await service.entries(sessionId);
+    const users = messagesOf(entries).filter((m) => m.role === 'user');
+    assert.equal(users.length, 3);
+    assert.deepEqual((users[2]!.content as Array<{ type: string }>).map((c) => c.type), ['text', 'image']);
+  } finally {
+    off();
+  }
+  await service.delete([sessionId]);
+});
+
+test('a message moved while the turn ends is still answered, unless the user stopped the turn', async () => {
+  for (const stopped of [false, true]) {
+    const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+    await service.prompt(sessionId, 'SCENARIO_HOLD a long turn', []);
+    await held();
+    await service.prompt(sessionId, 'late', []);
+    const proc = service.processOf(sessionId)!;
+    const request = proc.request.bind(proc);
+    proc.request = async (type, fields, timeoutMs) => {
+      const result = await request(type, fields, timeoutMs);
+      if (type === 'clear_queue') {
+        const settled = waitForEvent(sessionId, 'agent_settled');
+        if (stopped) await service.abort(sessionId);
+        server.release();
+        await settled;
+      }
+      return result;
+    };
+    await service.setQueueMode(sessionId, 'late', 'followUp');
+    if (stopped) {
+      assert.equal(proc.streaming, false);
+      assert.deepEqual(proc.queued, { steering: [], followUp: ['late'] });
+    } else {
+      await held();
+      const settled = waitForEvent(sessionId, 'agent_settled');
+      server.release();
+      await settled;
+      assert.deepEqual(messagesOf((await service.entries(sessionId)).entries).map((m) => m.role).filter((r) => r !== 'system'), ['user', 'assistant', 'user', 'assistant']);
+    }
+    await service.delete([sessionId]);
+  }
 });
 
 test('the idle policy never stops a running turn, parks unsaved sessions, and can be switched off', async () => {

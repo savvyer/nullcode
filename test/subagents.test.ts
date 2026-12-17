@@ -15,6 +15,7 @@ import { depthFromEnv, isSnapshot, type SubagentSnapshot } from '../src/shared/s
 import { samePath } from '../src/main/fs-util.ts';
 import { subagentsDir } from '../src/main/session-paths.ts';
 import { WorktreeStore } from '../src/main/worktrees.ts';
+import { messagesOf } from './helpers/entries.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
 import { fakeModelsJson, moreTools, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { killPi, startHarness, type Harness } from './helpers/harness.ts';
@@ -55,7 +56,11 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('SA_RO')) out.call('subagent', { prompt: 'CHILD_RO look', tools: ['read', 'grep'], background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
-    else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
+    else if (last?.role === 'user' && lastText.startsWith('SA_QUICK')) out.call('subagent', { prompt: 'CHILD_QUICK' });
+    else if (last?.role === 'tool' && first.startsWith('SA_QUICK')) {
+      await out.hold();
+      out.text('session goes on');
+    } else if (lastText.includes('<subagent_result')) out.text(`GOT ${lastText}`);
     else out.text(last?.role === 'tool' ? `tool said: ${lastText}` : 'session idle');
   } else if (who === 'child' && first.startsWith('CHILD_HOLD')) {
     // Holds only its first request, so a continued run answers at once.
@@ -93,8 +98,6 @@ function snapshot(sessionId: string, match: (s: SubagentSnapshot) => boolean): P
     .then((p) => (p.event as { snapshot: SubagentSnapshot }).snapshot);
 }
 
-type Msg = { role: string; content: unknown };
-const messagesOf = (entries: Array<{ type: string; message?: unknown }>): Msg[] => entries.flatMap((e) => (e.type === 'message' ? [e.message as Msg] : []));
 const childGot = (text: string, since: number) => requests.slice(since).some((r) => r.who === 'child' && r.users.at(-1) === text);
 
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
@@ -159,6 +162,23 @@ test('a background subagent runs with the key, without subagent tools, and the p
   await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
   const texts = await assistantTexts(bgSession);
   assert.ok(texts.some((t) => t.startsWith('GOT') && t.includes('child saw: CHILD_HOLD do the thing | UPDATE: use port 8080')), texts.join('\n'));
+});
+
+test('moving a queued message keeps the result of a subagent that waits in the same queue', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const done = snapshot(sessionId, (s) => s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_QUICK go', []);
+  await done;
+  await until(() => server.held === 1, 'the rest of the turn');
+  await harness.service.prompt(sessionId, 'mine', []);
+  await harness.service.setQueueMode(sessionId, 'mine', 'followUp');
+  await harness.service.setQueueMode(sessionId, 'mine', 'steer');
+  server.release();
+  await until(() => requests.some((r) => r.who === 'session' && r.users.includes('mine')) && harness.service.status(sessionId) === 'idle', 'the end of the turn');
+  const { entries } = await harness.service.entries(sessionId);
+  assert.equal(entries.filter((e) => e.type === 'custom_message').length, 1, 'delivered once');
+  assert.ok((await assistantTexts(sessionId)).some((t) => t.startsWith('GOT')));
+  assert.equal(messagesOf(entries).filter((m) => m.role === 'user' && messageText(m.content) === 'mine').length, 1);
 });
 
 test('subagent session files stay out of the session list and are readable for the card', async () => {

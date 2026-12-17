@@ -12,7 +12,7 @@ import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
-import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
@@ -20,6 +20,8 @@ export interface Chip { kind: 'file' | 'folder' | 'chat' | 'image' | 'element'; 
 
 /** `at`: when the message was made, epoch ms. */
 export interface UserItem { kind: 'user'; id: string; entryId: string | null; at: number | null; text: string; chips: Chip[] }
+/** `raw`: the text as pi holds it, attachment blocks included. */
+export interface QueuedItem extends UserItem { mode: QueueMode; raw: string }
 export interface TextItem { kind: 'text'; id: string; entryId: string | null; at: number | null; text: string; streaming: boolean }
 export interface ThinkingItem { kind: 'thinking'; id: string; text: string; live: boolean; durationMs: number | null; startedAt: number | null }
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'cancelled';
@@ -52,7 +54,7 @@ export function browserCall(name: string, args: Record<string, unknown>): { acti
 
 export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string }
 /** Service lines; the UI maps `code` to localized text. */
-export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'queued' | 'cache-lost';
+export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'cache-lost';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
 /** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
@@ -91,11 +93,13 @@ export interface Transcript {
   request: AnsweredRequest | null;
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
   thinkDur: Record<string, number>;
+  /** Messages the model has not got yet, in delivery order; each becomes an item when it does. */
+  queued: QueuedItem[];
   seq: number;
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, seq: 0 };
+  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
 }
 
 /** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
@@ -156,6 +160,11 @@ function userItem(id: string, entryId: string | null, message: UserMessage, at: 
   const imageChips = parsed.chips.filter((c) => c.kind === 'image' || c.picture).length;
   for (let i = imageChips; i < images; i++) parsed.chips.push({ kind: 'image', name: `image ${i + 1}`, path: '' });
   return { kind: 'user', id, entryId, at, text: parsed.text, chips: parsed.chips };
+}
+
+export function queuedItems({ steering, followUp }: PiQueue): QueuedItem[] {
+  const items = (texts: readonly string[], mode: QueueMode) => texts.map((raw, i): QueuedItem => ({ ...userItem(`q:${mode}:${i}`, null, { role: 'user', content: raw }, null), mode, raw }));
+  return [...items(steering, 'steer'), ...items(followUp, 'followUp')];
 }
 
 export const toolItem = (toolCallId: string, name: string, args: Record<string, unknown>): ToolItem => ({
@@ -369,6 +378,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     compactedTo,
     request,
     thinkDur,
+    queued: prev?.queued ?? [],
     seq: prev?.seq ?? 0,
   };
 }
@@ -563,6 +573,9 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       }
       return;
     }
+    case 'queue_update':
+      f.set('queued', queuedItems(event));
+      return;
     case 'message_update':
       foldDelta(f, event, now);
       return;

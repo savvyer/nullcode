@@ -184,6 +184,11 @@ export function createHandlers(d: ApiDeps): Handlers {
         return d.sessions.prompt(a.sessionId, a.text, a.attachments ?? [], { worktree: a.worktree === true, sandbox: a.sandbox === true });
       },
     ),
+    // As long as a message with its attachments can get.
+    'turn.setQueueMode': on(obj({ sessionId, text: str({ max: 20_000_000 }), mode: oneOf(['steer', 'followUp']) }), async (a) => {
+      await d.sessions.setQueueMode(a.sessionId, a.text, a.mode);
+      return null;
+    }),
     'turn.abort': on(session, async (a) => {
       await d.sessions.abort(a.sessionId);
       return null;

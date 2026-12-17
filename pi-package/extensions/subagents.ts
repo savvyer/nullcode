@@ -51,6 +51,8 @@ import {
   MAX_RESULT_CHARS,
   MAX_RUNNING_SUBAGENTS,
   RESULT_MESSAGE,
+  RESULTS_COMMAND,
+  RESULTS_MODES,
   SEND_COMMAND,
   STOP_COMMAND,
   SUBAGENT_CHANNEL,
@@ -137,6 +139,11 @@ let shutdowns = 0;
 let maxDepth = 0;
 /** The top-level session: where results of the subagents it started go. */
 let topPi: ExtensionAPI | null = null;
+type ResultMessage = { customType: string; content: string; display: boolean; details: Pick<SubagentSnapshot, 'id' | 'status'> };
+/** Results sent to the top-level session that its model has not got yet: emptying pi's queue drops them without a trace. */
+let undelivered: ResultMessage[] = [];
+/** The queue is being emptied: results wait in `undelivered` only. */
+let holding = false;
 /** Notify function of the top-level session (subagent sessions have no UI). */
 let publishNotify: ((message: string) => void) | null = null;
 
@@ -418,9 +425,11 @@ function continueRun(child: Child, text: string): void {
  */
 async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   const s = child.snapshot;
-  const message = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
+  const message: ResultMessage = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
   if (!s.parentId) {
-    topPi?.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
+    // Without a wake pi writes it into the session, past the queue.
+    if (wake) undelivered.push(message);
+    if (!wake || !holding) topPi?.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
     return;
   }
   const parent = children.get(s.parentId) ?? (s.file ? loadChild(s.parentId, path.dirname(s.file), child.env) : null);
@@ -745,6 +754,8 @@ export function createSubagents(level: Level): ExtensionFactory {
       children.clear();
       // Runs that end after this would notify through the ended session's context.
       publishNotify = null;
+      undelivered = [];
+      holding = false;
     });
 
     // The session's own instance: results, snapshots and the card commands of the main process.
@@ -753,7 +764,13 @@ export function createSubagents(level: Level): ExtensionFactory {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
     });
 
-    const reply = (ctx: ExtensionContext, nonce: string, value: ListReply | ActionReply) => ctx.ui.notify(replyMessage(nonce, value), 'info');
+    pi.on('message_start', ({ message }) => {
+      if (message.role !== 'custom' || message.customType !== RESULT_MESSAGE) return;
+      const at = undelivered.findIndex((m) => m.details.id === (message.details as ResultMessage['details']).id);
+      if (at >= 0) undelivered.splice(at, 1);
+    });
+
+    const reply = (ctx: ExtensionContext, nonce: string, value: { ok: true } | ListReply | ActionReply) => ctx.ui.notify(replyMessage(nonce, value), 'info');
     const invalid = (message: string): SubagentErrorReply => ({ ok: false, code: 'invalid-argument', message });
 
     pi.registerCommand(LIST_COMMAND, {
@@ -774,6 +791,23 @@ export function createSubagents(level: Level): ExtensionFactory {
         if (!child) return reply(ctx, nonce, { ok: false, code: 'not-found', message: `subagent ${id} is not running` });
         await stopChild(child);
         reply(ctx, nonce, { ok: true, snapshot: child.snapshot });
+      },
+    });
+
+    pi.registerCommand(RESULTS_COMMAND, {
+      description: 'nullcode: keep subagent results while the queue is rebuilt',
+      handler: async (args, ctx) => {
+        const [nonce = '', mode = ''] = args.trim().split(/\s+/);
+        if (!NONCE.test(nonce)) return;
+        if (!(RESULTS_MODES as readonly string[]).includes(mode)) return reply(ctx, nonce, invalid('unknown mode'));
+        holding = mode === 'hold';
+        if (!holding) {
+          const wake = mode === 'wake';
+          const results = undelivered;
+          if (!wake) undelivered = [];
+          for (const message of [...results]) pi.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
+        }
+        reply(ctx, nonce, { ok: true });
       },
     });
 

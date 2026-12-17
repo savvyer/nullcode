@@ -7,10 +7,10 @@ import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSes
 import type { BrowserState } from '../shared/browser.ts';
 import type { CheckpointInfo } from '../shared/checkpoints.ts';
 import type { AppError, Result } from '../shared/errors.ts';
-import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, ThinkingLevel } from '../shared/pi-types.ts';
+import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
 import type { Tx } from './i18n.ts';
 import type { ErrorAction } from './logic/errors.ts';
-import type { EntryLog, Item, Transcript } from './logic/transcript.ts';
+import type { EntryLog, Item, QueuedItem, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
 export type ComposerAttachment =
@@ -126,6 +126,7 @@ export interface FavoritesService {
 
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
+  setQueueMode(view: LiveView, item: QueuedItem, mode: QueueMode): Promise<void>;
   abort(view: LiveView): Promise<void>;
   setModel(view: SessionView, ref: string): Promise<void>;
   setEffort(view: SessionView, level: ThinkingLevel): Promise<void>;

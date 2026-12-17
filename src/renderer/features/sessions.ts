@@ -12,7 +12,7 @@ import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, type EntryLog } from '../logic/transcript.ts';
+import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { sidebarOpen, toast } from '../ui/state.ts';
 
@@ -96,7 +96,7 @@ export function sessionLog(ctx: Context): void {
       v.project.value = options.project;
       v.state.value = opened.state;
       v.log = { entries: opened.entries, leafId: opened.leafId };
-      v.t.value = fromEntries(v.log.entries, v.log.leafId, options.prev, opened.state.isStreaming);
+      v.t.value = { ...fromEntries(v.log.entries, v.log.leafId, options.prev, opened.state.isStreaming), queued: queuedItems(opened.queued) };
       ctx.emit('items/rebuilt', { view: v, log: v.log });
       v.tracker.resume({ working: opened.state.isStreaming, compacting: opened.state.isCompacting, context: v.t.value.request?.tokens ?? 0 }, Date.now());
       v.activity.value = v.tracker.value;
@@ -169,7 +169,7 @@ export function sessionLog(ctx: Context): void {
   /** Drops the entries and transcript of idle saved views beyond the most recent `KEEP_LOADED`; selecting one reloads it. */
   function evictOld() {
     for (const v of recent.slice(KEEP_LOADED + 1)) {
-      if (v.id === activeId.value || !v.loaded.value || v.busy.value || opening.has(v.id) || queues.has(v)) continue;
+      if (v.id === activeId.value || !v.loaded.value || v.busy.value || v.t.value.queued.length > 0 || opening.has(v.id) || queues.has(v)) continue;
       if (!byId.value.get(v.id)?.persisted) continue;
       const t = v.t.value;
       batch(() => {
@@ -317,6 +317,13 @@ export function sessionLog(ctx: Context): void {
     v.activity.value = v.tracker.value;
     ctx.emit('items/added', { view: v, before, at: queue[0]![1] });
   };
+  /** pi's queue dies with its process: what it held goes back to the composer. */
+  const returnQueued = (v: LiveView) => {
+    const { queued } = v.t.value;
+    if (queued.length === 0) return;
+    v.draft.value = [...queued.map((i) => i.text), v.draft.value].filter((text) => text.trim()).join('\n\n');
+    v.t.value = { ...v.t.value, queued: [] };
+  };
   const flush = () => {
     flushScheduled = false;
     batch(() => { for (const v of [...queues.keys()]) flushNow(v); });
@@ -368,6 +375,7 @@ export function sessionLog(ctx: Context): void {
     if (v && (status === 'stopped' || status === 'starting')) {
       // A process stopped on purpose ends what it did without an event.
       flushNow(v);
+      returnQueued(v);
       v.tracker.reset();
       v.activity.value = null;
     }
@@ -395,6 +403,7 @@ export function sessionLog(ctx: Context): void {
     const v = views.get(sessionId);
     if (!v) return;
     flushNow(v);
+    returnQueued(v);
     v.status.value = 'stopped';
     // Settle the transcript: unfinished tool calls show as interrupted.
     v.t.value = applyEvent(v.t.value, { type: 'agent_settled', aborted: false }, Date.now());
