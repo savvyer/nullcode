@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -149,10 +149,13 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   const now = snap?.activity;
   const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}` : '';
   const current = loaded?.file === file ? loaded : null;
+  const latest = useRef(current);
+  latest.current = current;
   useEffect(() => {
     if (!file) return;
-    const from = current?.next ?? 0;
     const timer = setTimeout(async () => {
+      // Not when the timer is set: a read still under way then may move on before this one starts.
+      const from = latest.current?.next ?? 0;
       const r = await call('subagents.entries', { file, from });
       if (!r.ok) return setError(r.error.message);
       setError(null);
