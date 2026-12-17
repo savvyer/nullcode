@@ -39,7 +39,7 @@ export function agentLoop(ctx: Context): void {
       ];
       const sandbox = canMove(v) && wantsSandbox();
       if (sandbox) void announceFirstBuild();
-      // Only the requests: the main process decides whether the session can and should move.
+      // Only the requests: the main process decides whether the session can move.
       const r = await call('turn.prompt', { sessionId: v.id, text, ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });
       if (!r.ok) {
         sessions.fail(v, r.error);

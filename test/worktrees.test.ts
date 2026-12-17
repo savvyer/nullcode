@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
 import { gitInfo, unusedWorktrees, WorktreeStore, type WorktreeRef } from '../src/main/worktrees.ts';
-import { onOtherBranch, wantsWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
+import { canWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
 import { GIT_ENV, gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -17,16 +17,13 @@ test('worktree names come from the first prompt plus a random suffix', () => {
   assert.equal(worktreeName('a'.repeat(80), '3fa9c1'), `${'a'.repeat(40)}-3fa9c1`);
 });
 
-test('a session gets a worktree when asked, or when the checkout is on another branch', () => {
+test('a worktree needs a repository with a commit, on any branch', () => {
   const on = (o: Partial<GitInfo>): GitInfo => ({ root: '/r', hasCommits: true, branch: 'main', defaultBranch: 'main', ...o });
-  assert.equal(wantsWorktree(true, on({})), true);
-  assert.equal(wantsWorktree(false, on({})), false);
-  assert.equal(wantsWorktree(false, on({ branch: 'feat/x' })), true);
-  assert.equal(wantsWorktree(false, on({ branch: null })), true, 'a detached HEAD counts as another branch');
-  assert.equal(wantsWorktree(false, on({ branch: 'feat/x', defaultBranch: null })), false, 'no default branch to compare with');
-  assert.equal(wantsWorktree(true, on({ hasCommits: false })), false);
-  assert.equal(wantsWorktree(true, on({ root: null })), false);
-  assert.equal(onOtherBranch(on({ branch: 'feat/x' })), true);
+  assert.equal(canWorktree(on({})), true);
+  assert.equal(canWorktree(on({ branch: 'feat/x' })), true);
+  assert.equal(canWorktree(on({ branch: null })), true);
+  assert.equal(canWorktree(on({ hasCommits: false })), false);
+  assert.equal(canWorktree(on({ root: null })), false);
 });
 
 test('the agent of a worktree session is told where it works', () => {

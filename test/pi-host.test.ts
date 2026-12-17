@@ -439,7 +439,7 @@ test('delete stops sessions and removes their files; a folder of a session witho
   assert.ok(existsSync(project), 'a project folder is never touched');
 });
 
-test('worktrees: the first prompt moves a session into its own worktree when asked or when the checkout is on another branch', async () => {
+test('worktrees: the first prompt moves a session into its own worktree only when asked, on any branch', async () => {
   apiKey = 'test-key-not-real';
   const repo = await realpath(await makeRepo(path.join(tmp, 'repo')));
   const model = { model: 'opencode-go/nc-test', effort: 'off' as const };
@@ -483,8 +483,10 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.equal((await readdir(harness.paths.worktreesDir)).filter((n) => n.startsWith('twice-')).length, 2, 'one worktree folder and its record');
 
   gitSync(repo, 'switch', '-q', '-c', 'feat/other-agent');
-  const auto = await start(false, 'another task');
-  assert.match(index.get(auto)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/, 'another branch in the checkout gives a worktree without the toggle');
+  const shared = await start(false, 'same branch');
+  assert.ok(samePath(index.get(shared)?.cwd ?? '', repo), 'on another branch too, a session without the toggle works in place');
+  const other = await start(true, 'another task');
+  assert.match(index.get(other)!.cwd, /[\\/]worktrees[\\/]another-task-[0-9a-f]{6}$/);
   assert.equal(gitSync(repo, 'branch', '--show-current'), 'feat/other-agent', 'the checkout keeps its branch');
 
   // Outside a repository the toggle has nothing to do: the session works in place.
@@ -501,10 +503,10 @@ test('worktrees: the first prompt moves a session into its own worktree when ask
   assert.ok(samePath(index.get(id)?.cwd ?? '', plain));
 
   // Deleting the last session of a clean worktree removes it; its branch has no new commits, so it goes too.
-  const autoDir = index.get(auto)!.cwd;
-  await service.delete([auto, id]);
-  assert.equal(existsSync(autoDir), false);
-  assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(autoDir)}`), '');
+  const otherDir = index.get(other)!.cwd;
+  await service.delete([other, id]);
+  assert.equal(existsSync(otherDir), false);
+  assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(otherDir)}`), '');
   // One with uncommitted work goes too, with its branch: deleting the session gives the work up.
   await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
   await service.delete([asked]);

@@ -525,7 +525,7 @@ function branchOf(config: ChildConfig): string | null {
  */
 async function makeWorktree(cwd: string, label: string, owner: string): Promise<string> {
   const git = await gitInfo(cwd);
-  if (!git.root || !canWorktree(git)) throw new Error('worktree: true needs a git repository with at least one commit; start the subagent without it.');
+  if (!canWorktree(git)) throw new Error('worktree: true needs a git repository with at least one commit; start the subagent without it.');
   return worktrees().add(cwd, git.root, newWorktreeName(label), null, owner);
 }
 

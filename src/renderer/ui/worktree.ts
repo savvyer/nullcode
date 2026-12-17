@@ -1,9 +1,8 @@
-/** The main process decides (src/shared/worktrees.ts); the toggle is only the user's request. */
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect } from 'preact/hooks';
-import { canWorktree, onOtherBranch, sessionFolder, type GitInfo } from '../../shared/worktrees.ts';
+import { canWorktree, sessionFolder, type GitInfo } from '../../shared/worktrees.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
@@ -49,13 +48,9 @@ export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
   const summary = s.id ? svc('sessions').summary(s.id) : undefined;
   const git = project ? gitInfos.value.get(project) : undefined;
   if (summary?.worktree || !project || !canMove(s) || !git || !canWorktree(git)) return null;
-  const forced = onOtherBranch(git);
-  const title = forced
-    ? L(`Сейчас в папке проекта ветка ${git.branch ?? '(без ветки)'}, а не ${git.defaultBranch}: в ней, возможно, работает другой агент. Сессия получит свой worktree от ${git.defaultBranch}.`,
-      `The project folder is on ${git.branch ?? 'a detached HEAD'}, not ${git.defaultBranch}: another agent may be working there. The session gets its own worktree from ${git.defaultBranch}.`)
-    : L(`Сессия работает в своей копии репозитория (git worktree) на новой ветке от ${git.defaultBranch ?? 'HEAD'}, и параллельные сессии не правят одни и те же файлы.`,
-      `The session works in its own copy of the repository (git worktree) on a new branch from ${git.defaultBranch ?? 'HEAD'}, so parallel sessions do not edit the same files.`);
-  return html`<${PickToggle} label=${L('Worktree', 'Worktree')} icon=${IC.fork} title=${title} on=${forced || worktreePref.value} locked=${forced} onChange=${(v: boolean) => { worktreePref.value = v; }} />`;
+  const title = L(`Сессия работает в своей копии репозитория (git worktree) на новой ветке от ${git.defaultBranch ?? 'HEAD'}, и параллельные сессии не правят одни и те же файлы.`,
+    `The session works in its own copy of the repository (git worktree) on a new branch from ${git.defaultBranch ?? 'HEAD'}, so parallel sessions do not edit the same files.`);
+  return html`<${PickToggle} label=${L('Worktree', 'Worktree')} icon=${IC.fork} title=${title} on=${worktreePref.value} onChange=${(v: boolean) => { worktreePref.value = v; }} />`;
 }
 
 /** The branch of the folder the session works in, read again after each turn and on return to the window: the user or the agent may switch it. */

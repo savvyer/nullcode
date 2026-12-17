@@ -43,7 +43,7 @@ import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import type { McpStore } from '../mcp.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
-import { wantsWorktree } from '../../shared/worktrees.ts';
+import { canWorktree } from '../../shared/worktrees.ts';
 import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef } from '../worktrees.ts';
 import type { McpLaunchServer } from '../../shared/mcp.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
@@ -530,11 +530,9 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * Before the first prompt of a session: moves it into its project's sandbox when asked to, and
-   * into a worktree of its own when `wantsWorktree` says so. Held as the session's start, so a prompt
-   * sent meanwhile waits for the decision instead of making another worktree. A failure fails the
-   * prompt, except for a worktree the user did not ask for: that is logged and the session works in
-   * the project folder.
+   * Before the first prompt of a session: moves it into its project's sandbox and into a worktree
+   * of its own, each when asked to. Held as the session's start, so a prompt sent meanwhile waits
+   * for the decision instead of making another worktree. A failure fails the prompt.
    * @param requested The composer's toggles.
    * @returns The process the prompt goes to.
    */
@@ -545,14 +543,14 @@ export class SessionService extends Emitter<EventMap> {
     const here = this.#d.places.of(spec.sessionDir);
     // userData may lie inside a git repository (`NULLCODE_USER_DATA` in development).
     const noFolder = isNoFolder(this.#d.paths, spec.cwd);
-    const mayBranch = !noFolder && !spec.worktree;
+    const toWorktree = requested.worktree && !noFolder && !spec.worktree;
     const toSandbox = requested.sandbox && !here.sandbox;
-    if ((!mayBranch && !toSandbox) || !state || proc.streaming) return Promise.resolve(proc);
+    if (!state || proc.streaming) return Promise.resolve(proc);
     // Another prompt's decision or a restart in flight: decide again on the process it yields
     // (after a move that is a no-op).
     const pending = this.#starting.get(state.sessionId);
     if (pending) return pending.then((next) => this.#maybeMove(next, text, requested));
-    if (state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
+    if ((!toWorktree && !toSandbox) || state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
     rec.moving = true;
     return this.#hold(state.sessionId, (async () => {
       // A host worktree (its first prompt failed) is not in the container: the session gets another one there.
@@ -562,17 +560,15 @@ export class SessionService extends Emitter<EventMap> {
       // First, so that without Docker the session stays where it is.
       const launch = toSandbox ? await this.#d.sandbox.prepare(place) : undefined;
       if (toSandbox) await this.#d.index.watch();
-      const git = mayBranch || left ? await gitInfo(from) : null;
-      const asked = requested.worktree === true || left !== null;
+      const git = toWorktree || left ? await gitInfo(from) : null;
       let cwd = from;
       // A container that got only the project folder of a larger repository has no git data for a worktree.
       const seen = place.sandbox?.folders;
-      if (git?.root && (!seen || seen.some((folder) => isPathInside(folder, git.root!))) && wantsWorktree(asked, git)) {
+      if (git && canWorktree(git) && (!seen || seen.some((folder) => isPathInside(folder, git.root)))) {
         try {
           cwd = await place.worktrees.add(from, git.root, newWorktreeName(text), git.defaultBranch);
         } catch (error) {
-          if (asked) throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
-          console.error(`nullcode: no worktree for a session on another branch: ${errorMessage(error)}`);
+          throw new AppFailure('worktree-failed', `git could not create the worktree: ${errorMessage(error)}`);
         }
       }
       if (cwd === spec.cwd && place === here && !rec.restartPending) return proc;
