@@ -5,7 +5,7 @@ import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { T } from '../i18n.ts';
 import { isLive, type SessionView, type SubagentsService } from '../types.ts';
-import { IC } from '../ui/icons.ts';
+import { IC } from '../ui/kit/index.ts';
 import { openSubagent, SUBAGENT_PANEL, SubagentCard, SubagentPanel, SubagentResultView } from '../ui/subagents.ts';
 import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';

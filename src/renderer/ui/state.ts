@@ -1,7 +1,7 @@
 import { effect, signal, type Signal } from '@preact/signals';
 import type { AppError } from '../../shared/errors.ts';
 import { store } from '../store.ts';
-import type { WidthLimits } from './widgets.ts';
+import type { WidthLimits } from './kit/index.ts';
 
 export const SIDE_W: WidthLimits = { def: 264, min: 200, max: 420 };
 export const PANEL_W: WidthLimits = { def: 440, min: 320, max: 1100 };

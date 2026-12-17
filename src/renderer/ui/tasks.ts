@@ -6,8 +6,7 @@ import { L } from '../i18n.ts';
 import type { ToolItem } from '../logic/transcript.ts';
 import { svc } from '../ctx.ts';
 import type { ComposerSlotProps, ItemProps } from '../types.ts';
-import { I, IC } from './icons.ts';
-import { Status } from './widgets.ts';
+import { I, IC, Status } from './kit/index.ts';
 
 const STATUS = {
   pending: () => L('ждёт', 'pending'),

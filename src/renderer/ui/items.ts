@@ -13,10 +13,9 @@ import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps } from '../types.ts';
-import { I, IC } from './icons.ts';
+import { Button, CopyButton, DiffText, I, IC, Status, useStickToBottom } from './kit/index.ts';
 import { Markdown } from './md.ts';
 import { toast } from './state.ts';
-import { CopyButton, DiffText, Status, useStickToBottom } from './widgets.ts';
 
 export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
   off: T('Без размышлений', 'Off'),
@@ -220,7 +219,7 @@ function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
 /** `open-keys`: Settings → Providers (registered by the providers feature). */
 export function OpenKeysAction(): VNode | null {
   const settings = svc('settings');
-  return html`<button class="btn sm primary" onClick=${() => settings.open('keys')}><${I} d=${IC.key} />${L('Подключить', 'Connect')}</button>`;
+  return html`<${Button} small kind="primary" icon=${IC.key} onClick=${() => settings.open('keys')}>${L('Подключить', 'Connect')}<//>`;
 }
 
 /** `restart`: re-opens the session, which starts pi again. */
@@ -228,7 +227,7 @@ export function RestartAction({ s }: ErrorActionProps): VNode | null {
   const sessions = svc('sessions');
   const [busy, run] = useRun();
   if (!s || !isLive(s)) return null;
-  return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => sessions.reopen(s))}><${I} d=${IC.refresh} />${L('Перезапустить pi', 'Restart pi')}</button>`;
+  return html`<${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => run(() => sessions.reopen(s))}>${L('Перезапустить pi', 'Restart pi')}<//>`;
 }
 
 export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
@@ -239,13 +238,13 @@ export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
     const r = await call('system.openExternal', { url: installUrl });
     if (!r.ok) toast(r.error);
   });
-  return html`<button class="btn sm primary" disabled=${busy} onClick=${open}><${I} d=${IC.external} />${L('Открыть страницу загрузки', 'Open the download page')}</button><${CopyButton} text=${installUrl} cls="btn sm" label=${L('Копировать ссылку', 'Copy link')} />`;
+  return html`<${Button} small kind="primary" icon=${IC.external} disabled=${busy} onClick=${open}>${L('Открыть страницу загрузки', 'Open the download page')}<//><${CopyButton} text=${installUrl} small label=${L('Копировать ссылку', 'Copy link')} />`;
 }
 
 export function RetryModelsAction(): VNode | null {
   const app = svc('app');
   const [busy, run] = useRun();
-  return html`<button class="btn sm" disabled=${busy} onClick=${() => run(() => app.refreshModels())}><${I} d=${IC.refresh} />${L('Обновить список', 'Refresh the list')}</button>`;
+  return html`<${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => run(() => app.refreshModels())}>${L('Обновить список', 'Refresh the list')}<//>`;
 }
 
 export function ErrorCard({ error, s }: ErrorActionProps): VNode {
@@ -277,14 +276,14 @@ export function ExtUiItemView({ it, s }: ItemProps): VNode {
     ${done
       ? html`<div class="ext-r">${done.cancelled ? L('Отменено', 'Cancelled') : done.confirmed !== undefined ? (done.confirmed ? L('Да', 'Yes') : L('Нет', 'No')) : done.value}</div>`
       : r.method === 'select'
-        ? html`<div class="row">${options.map((o) => html`<button class="btn sm" onClick=${() => answer({ value: o })}>${o}</button>`)}<button class="btn sm" onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}</button></div>`
+        ? html`<div class="row">${options.map((o) => html`<${Button} small onClick=${() => answer({ value: o })}>${o}<//>`)}<${Button} small onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}<//></div>`
         : r.method === 'confirm'
-          ? html`<div class="row"><button class="btn sm primary" onClick=${() => answer({ confirmed: true })}>${L('Да', 'Yes')}</button><button class="btn sm" onClick=${() => answer({ confirmed: false })}>${L('Нет', 'No')}</button></div>`
+          ? html`<div class="row"><${Button} small kind="primary" onClick=${() => answer({ confirmed: true })}>${L('Да', 'Yes')}<//><${Button} small onClick=${() => answer({ confirmed: false })}>${L('Нет', 'No')}<//></div>`
           : html`<div class="ext-f">
               ${r.method === 'editor'
                 ? html`<textarea class="txt area" rows="6" value=${value} onInput=${(e: Event) => setValue((e.target as HTMLTextAreaElement).value)}></textarea>`
                 : html`<input class="txt" placeholder=${typeof r['placeholder'] === 'string' ? r['placeholder'] : ''} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') answer({ value }); }} />`}
-              <div class="row"><button class="btn sm primary" onClick=${() => answer({ value })}>${L('Ответить', 'Submit')}</button><button class="btn sm" onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}</button></div>
+              <div class="row"><${Button} small kind="primary" onClick=${() => answer({ value })}>${L('Ответить', 'Submit')}<//><${Button} small onClick=${() => answer({ cancelled: true })}>${L('Отмена', 'Cancel')}<//></div>
             </div>`}
   </div>`;
 }

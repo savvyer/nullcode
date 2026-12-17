@@ -1,0 +1,32 @@
+import { html } from 'htm/preact';
+import type { VNode } from 'preact';
+import type { AppError } from '../../../shared/errors.ts';
+import { tx } from '../../i18n.ts';
+import { errorText } from '../../logic/errors.ts';
+
+export function Toggle({ id, on, onChange, label, disabled }: { id: string; on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }): VNode {
+  return html`<button id=${id} class="switch" role="switch" aria-label=${label} aria-checked=${!!on} disabled=${!!disabled} onClick=${() => onChange(!on)}></button>`;
+}
+
+export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (v: T) => void }): VNode {
+  return html`<div class="seg" role="radiogroup" aria-label=${label}>
+    ${options.map(([v, text]) => html`<button role="radio" aria-checked=${value === v} class=${'no' + (value === v ? ' on' : '')} onClick=${() => onChange(v)}>${text}</button>`)}
+  </div>`;
+}
+
+export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }): VNode {
+  return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
+}
+
+/** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
+export function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
+  if (!error) return null;
+  return html`<div class="p-note err">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
+}
+
+export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {
+  return html`<div class="set-row">
+    <label class="set-l" for=${id}><span>${label}</span>${setting && html`<code class="set-key">${setting}</code>`}${hint && html`<small>${hint}</small>`}</label>
+    <div class="set-c">${children}</div>
+  </div>`;
+}

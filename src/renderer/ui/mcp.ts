@@ -6,8 +6,8 @@ import type { McpImportResult, McpServerInfo } from '../../shared/mcp.ts';
 import { call } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import { jsonProblem } from '../logic/json.ts';
+import { Button, InlineError, Toggle } from './kit/index.ts';
 import { JsonArea } from './providers.ts';
-import { InlineError, Toggle } from './widgets.ts';
 
 const EXAMPLE = `{
   "mcpServers": {
@@ -37,7 +37,7 @@ function ServerRow({ server, onChange }: { server: McpServerInfo; onChange: (ser
       <span class="grow"></span>
       <${Toggle} id=${'mcp-' + server.name} on=${server.enabled} label=${L('Включить ', 'Enable ') + server.name} disabled=${busy}
         onChange=${(enabled: boolean) => void run(call('mcp.setEnabled', { name: server.name, enabled }))} />
-      <button class="btn sm" disabled=${busy} onClick=${() => void run(call('mcp.remove', { name: server.name }))}>${L('Удалить', 'Remove')}</button>
+      <${Button} small disabled=${busy} onClick=${() => void run(call('mcp.remove', { name: server.name }))}>${L('Удалить', 'Remove')}<//>
     </div>
     ${server.description && html`<div class="p-note">${server.description}</div>`}
     <code class="mcp-target">${target}</code>
@@ -68,7 +68,7 @@ function ImportForm({ onImported }: { onImported: (result: McpImportResult) => v
     <div class="p-note">${L('Вставьте блок «mcpServers» из инструкции сервера или из настроек Claude Desktop, Claude Code, Cursor или VS Code. Значения env и headers сохраняются в системном хранилище секретов.', 'Paste an "mcpServers" block from a server\'s instructions or from the settings of Claude Desktop, Claude Code, Cursor or VS Code. The values of env and headers are kept in the OS secret store.')}</div>
     <${JsonArea} value=${text} onInput=${setText} label=${L('Конфигурация MCP-серверов', 'MCP server configuration')} placeholder=${EXAMPLE} />
     ${problem && html`<div class="p-note warn">${L('Строка ', 'Line ')}${problem.line}: ${problem.message}</div>`}
-    <div class="row"><button class="btn sm primary" disabled=${busy || !text.trim() || !!problem} onClick=${() => void submit()}>${L('Импортировать', 'Import')}</button></div>
+    <div class="row"><${Button} small kind="primary" disabled=${busy || !text.trim() || !!problem} onClick=${() => void submit()}>${L('Импортировать', 'Import')}<//></div>
     <${InlineError} error=${error} title=${L('Не удалось импортировать', 'Could not import')} />
   </div>`;
 }

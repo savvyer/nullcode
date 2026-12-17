@@ -10,12 +10,11 @@ import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { fromEntries, type CustomItem, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
-import { I, IC } from './icons.ts';
+import { Button, I, IC, Status } from './kit/index.ts';
 import { Markdown } from './md.ts';
 import { str } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { showPanel } from './panels.ts';
-import { Status } from './widgets.ts';
 
 export const SUBAGENT_PANEL = 'subagent';
 
@@ -95,8 +94,8 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
         ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
       </span>
       <span class="grow"></span>
-      ${d.status === 'running' && d.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs.stop(s, d.id!)}>${L('Остановить', 'Stop')}</button>`}
-      ${(d.file || d.id) && html`<button class="btn sm" onClick=${open}>${L('Открыть', 'Open')}<${I} d=${IC.chev} /></button>`}
+      ${d.status === 'running' && d.id && isLive(s) && html`<${Button} small onClick=${() => void subs.stop(s, d.id!)}>${L('Остановить', 'Stop')}<//>`}
+      ${(d.file || d.id) && html`<${Button} small onClick=${open}>${L('Открыть', 'Open')}<${I} d=${IC.chev} /><//>`}
     </div>
   </div>`;
 }
@@ -167,7 +166,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
       ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
-      ${running && o.id && isLive(s) && html`<button class="btn sm" onClick=${() => void subs.stop(s, o.id!)}>${L('Остановить', 'Stop')}</button>`}
+      ${running && o.id && isLive(s) && html`<${Button} small onClick=${() => void subs.stop(s, o.id!)}>${L('Остановить', 'Stop')}<//>`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
@@ -176,7 +175,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
       <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
         onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
-      <button class="btn" disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}</button>
+      <${Button} disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}<//>
     </div>`}
   </div>`;
 }

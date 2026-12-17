@@ -122,14 +122,16 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
   await page('the window starts with an empty session without a folder; the picker lists no folder without sessions', `
     await until(() => $('aside.side .sess-list') && prompt(), 'the shell');
     await until(() => text($('.c-below')).includes('Без папки'), 'the picker showing Без папки');
-    const values = [...$('select#project').options].map((o) => o.value);
-    if (values.join(',') !== '__nofolder,__pick') throw new Error('picker options ' + values);
+    click($('#project'), 'the project picker');
+    const items = (await until(() => $('.menu') && $$('.menu button'), 'the menu')).map(text);
+    if (items.join(',') !== 'Без папки,Другая папка…') throw new Error('picker items ' + items);
+    click($('#project'), 'the project picker again');
+    await until(() => !$('.menu'), 'a second click to close the menu');
     return true;`);
   // "Another folder…" answers with the e2e project (the run replaces the system dialog).
   await page('Another folder… puts the draft in the project', `
-    const select = $('select#project');
-    select.value = '__pick';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    click($('#project'), 'the project picker');
+    click(await until(() => byText('.menu button', /Другая папка/), 'the menu'), 'Another folder…');
     await until(() => text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the project picker showing ${projectName}');
     return true;`);
 
@@ -190,6 +192,32 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(other, 'the level');
       await until(() => !$('.mp-pop') && text($('.mp-lv')) === label, () => 'the level ' + label + ' on the button: ' + text(button));
       if (document.activeElement !== button) throw new Error('the focus is on ' + document.activeElement.tagName);
+      return true;`);
+    await page('a menu under the composer opens beside its button, not over it', `
+      const button = $('#project');
+      click(button, 'the project picker');
+      const menu = await until(() => $('.menu'), 'the menu');
+      const b = button.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      if (m.bottom > b.top && m.top < b.bottom) throw new Error('the menu ' + m.top + '–' + m.bottom + ' covers its button ' + b.top + '–' + b.bottom);
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.menu') && document.activeElement === button, 'Esc to close the menu and give the focus back');
+      return true;`);
+    await page('a dialog closes the popover under it, and Esc closes only the top dialog', `
+      click($('.mp > button'), 'the model button');
+      await until(() => $('.mp-pop'), 'the model popover');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+      await until(() => $('.modal input') && !$('.mp-pop'), 'the search dialog without the popover');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal'), 'the search dialog to close');
+      click($('.side-foot .link'), 'Settings');
+      click(await until(() => byText('.set-nav button', /Браузер/), 'the Browser section'), 'the Browser section');
+      click(await until(() => $('button#browser-clear'), 'the Clear button'), 'the Clear button');
+      await until(() => $('.modal.confirm'), 'the confirmation');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal.confirm'), 'the confirmation to close');
+      if (!$('.modal.settings')) throw new Error('Esc closed Settings too');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal'), 'Settings to close');
       return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');
@@ -286,7 +314,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => !$('.sess-list .dot.unread'), 'the dot to go');
       return true;`);
     await page('history items are rebuilt with entry ids (branch actions) and known durations', `
-      await until(() => byText('.col .msg-act', /Ветка отсюда/), 'branch actions');
+      await until(() => byText('.col .msg-acts button', /Ветка отсюда/), 'branch actions');
       const durations = $$('.col .tool .tool-d').map(text);
       if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
       return true;`);
@@ -299,9 +327,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     let copied = '';
     try {
       await options.clipboard.write('before copy');
-      await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
+      await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-acts button', /Копировать/)`);
       await page('the copy button confirms', `
-        await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-act').map(text).join(' | ') + '; focus: ' + document.hasFocus());
+        await until(() => byText('.msg-wrap.text .msg-acts button', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-acts button').map(text).join(' | ') + '; focus: ' + document.hasFocus());
         return true;`);
       copied = await options.clipboard.read();
     } finally {
@@ -334,13 +362,13 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}; last toast: ${lastToast}`);
     await page('branch from the last reply clones the session; the title shows the branch path', `
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
-      const acts = $$('.msg-wrap.text .msg-act').filter((b) => /Ветка отсюда/.test(text(b)));
+      const acts = $$('.msg-wrap.text .msg-acts button').filter((b) => /Ветка отсюда/.test(text(b)));
       click(acts[acts.length - 1], 'branch from the last reply');
       await until(() => $('.crumbs') && $$('.sess-list .sess').length === 2, 'the branch in the sidebar and the breadcrumb');
       await until(() => /Edited\\./.test(text($('.col'))), 'the cloned history');
       return true;`);
     await page('branch from the user message forks before it and prefills the composer', `
-      click(byText('.msg-wrap.user .msg-act', /Ветка отсюда/), 'branch from the user message');
+      click(byText('.msg-wrap.user .msg-acts button', /Ветка отсюда/), 'branch from the user message');
       await until(() => prompt().value === 'SCENARIO_EDIT create and edit hello.txt', 'the prefilled composer');
       await until(() => $$('.sess-list .sess').length === 3 && $$('.crumbs .crumb, .crumbs .crumb-cur').length >= 3, 'the second branch');
       return true;`);
@@ -379,7 +407,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await window.nullcode.call('browser.emulate', { sessionId: own.id, tabId: st.activeTabId, emulation: { ...st.emulation, device: 'responsive', landscape: false } });
       const r = await window.nullcode.call('browser.pick', { sessionId: own.id, on: true });
       if (!r.ok || !r.value.picking) throw new Error('pick ' + JSON.stringify(r));
-      await until(() => $('aside.panel .br-bar .icon-btn.on[aria-pressed="true"]'), 'the picker button on');
+      await until(() => $('aside.panel .br-bar .icon-btn[aria-pressed="true"]'), 'the picker button on');
       if (!$('aside.panel .br-bar .br-mocks')) throw new Error('no mocks button in the bar');
       const after = $('aside.panel .br-page').getBoundingClientRect();
       if (after.top !== pageBox.top || after.height !== pageBox.height) throw new Error('the page area moved: ' + JSON.stringify([pageBox, after]));

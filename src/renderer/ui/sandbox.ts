@@ -9,11 +9,9 @@ import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
 import { store } from '../store.ts';
 import type { ComposerSlotProps } from '../types.ts';
-import { I, IC } from './icons.ts';
-import { openMenu } from './menu.ts';
+import { IC, openMenu, PickButton, PickToggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { persist, toast } from './state.ts';
-import { PickToggle } from './widgets.ts';
 import { canMove, worktreePref } from './worktree.ts';
 
 const PREF_KEY = 'nc.sandbox';
@@ -73,7 +71,7 @@ export function SandboxToggle({ s }: ComposerSlotProps): VNode | null {
   const summary = s.id ? svc('sessions').summary(s.id) : undefined;
   if (summary?.sandbox) {
     const show = (e: MouseEvent) => openMenu(e, L('Песочница', 'Sandbox'), [{ label: T('Сбросить песочницу', 'Reset the sandbox'), icon: IC.trash, run: () => askReset(summary.id) }]);
-    return html`<button class="pick wt" data-shrink="label" aria-label=${L('Sandbox', 'Sandbox')} title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} aria-haspopup="menu" onClick=${show}><${I} d=${IC.shield} /><span>${L('Sandbox', 'Sandbox')}</span></button>`;
+    return html`<${PickButton} cls="wt" shrink="label" icon=${IC.shield} text=${L('Sandbox', 'Sandbox')} aria-label=${L('Sandbox', 'Sandbox')} title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} onClick=${show} />`;
   }
   return canMove(s) ? html`<${NewSessionToggle} />` : null;
 }

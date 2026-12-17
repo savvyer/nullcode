@@ -6,9 +6,8 @@ import { L, locale, T } from '../i18n.ts';
 import { fmtAgo, fmtFullTime } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type SessionView } from '../types.ts';
-import { IC } from '../ui/icons.ts';
+import { CopyButton, IC } from '../ui/kit/index.ts';
 import { toast } from '../ui/state.ts';
-import { CopyButton } from '../ui/widgets.ts';
 import type { Context } from '../kernel.ts';
 
 const hasEntry = (_s: SessionView, it: Item) => (it.kind === 'user' || it.kind === 'text') && it.entryId !== null;
@@ -28,7 +27,7 @@ function TimeAction({ it }: ItemProps): VNode | null {
 
 function CopyAction({ it }: ItemProps): VNode {
   const text = it.kind === 'user' || it.kind === 'text' ? it.text : '';
-  return html`<${CopyButton} text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
+  return html`<${CopyButton} kind="quiet" text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
 }
 
 export function messageActions(ctx: Context): void {

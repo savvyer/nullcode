@@ -1,7 +1,7 @@
 import { effect, signal } from '@preact/signals';
 import { T } from '../i18n.ts';
 import { markRead, markUnread, pruneUnread } from '../logic/unread.ts';
-import { IC } from '../ui/icons.ts';
+import { IC } from '../ui/kit/index.ts';
 import { SearchModal } from '../ui/modals.ts';
 import { MOD, persist, searchOpen } from '../ui/state.ts';
 import { store } from '../store.ts';
