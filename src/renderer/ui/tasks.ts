@@ -1,19 +1,11 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useState } from 'preact/hooks';
-import { allDone, doneCount, TASK_CREATE_TOOL, TASK_UPDATE_TOOL, type Task } from '../../shared/tasks.ts';
+import { allDone, doneCount, type Task } from '../../shared/tasks.ts';
 import { L } from '../i18n.ts';
-import type { ToolItem } from '../logic/transcript.ts';
 import { svc } from '../ctx.ts';
-import type { ComposerSlotProps, ItemProps } from '../types.ts';
-import { I, IC, Status } from './kit/index.ts';
-
-const STATUS = {
-  pending: () => L('ждёт', 'pending'),
-  in_progress: () => L('в работе', 'in progress'),
-  completed: () => L('готово', 'done'),
-  deleted: () => L('удалена', 'deleted'),
-};
+import type { ComposerSlotProps } from '../types.ts';
+import { I, IC } from './kit/index.ts';
 
 export function TaskListSlot({ s }: ComposerSlotProps): VNode | null {
   const tasks = svc('tasks').of(s).value;
@@ -33,22 +25,4 @@ function TaskList({ tasks }: { tasks: Task[] }): VNode {
       ${t.owner && html`<span class="task-w">${t.owner}</span>`}
     </li>`)}</ol>`}
   </div>`;
-}
-
-/** One line for a task tool call (`ui.items` `tool:task_*`): the list itself is above the composer. */
-export function TaskCallView({ it }: ItemProps): VNode {
-  const t = it as ToolItem;
-  const args = (t.args ?? {}) as { tasks?: unknown; id?: unknown; status?: unknown };
-  const listed = ((t.details ?? {}) as { tasks?: unknown }).tasks;
-  const tasks = Array.isArray(listed) ? (listed as Task[]) : null;
-  let what: string;
-  if (t.name === TASK_CREATE_TOOL) what = L(`добавлено: ${Array.isArray(args.tasks) ? args.tasks.length : 0}`, `added ${Array.isArray(args.tasks) ? args.tasks.length : 0}`);
-  else if (t.name === TASK_UPDATE_TOOL) what = typeof args.id === 'number' ? `#${args.id}${typeof args.status === 'string' && Object.hasOwn(STATUS, args.status) ? ` → ${STATUS[args.status as keyof typeof STATUS]()}` : ''}` : '';
-  else what = L('список', 'list');
-  return html`<div class=${'tool task-call ' + t.status}><div class="tool-h">
-    <span class="tool-st"><${Status} st=${t.status} /></span>
-    <span class="tool-n">${L('Задачи', 'Tasks')}</span>
-    <span class="tool-t">${what}</span>
-    ${tasks && html`<span class="tool-d">${doneCount(tasks)}/${tasks.length}</span>`}
-  </div></div>`;
 }

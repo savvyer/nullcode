@@ -241,8 +241,6 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .task.completed .task-s { text-decoration: line-through; }
 .task.completed .task-st { color: var(--ok); }
 .task.in_progress .task-s { color: var(--fg); font-weight: 500; }
-.tool.task-call { border: 0; background: none; }
-.tool.task-call .tool-h { padding: 2px 12px; color: var(--muted); font-size: 13px; }
 .composer { position: relative; max-width: 780px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); padding: 10px 10px 8px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 .composer:focus-within { border-color: var(--faint); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 24px; max-height: 200px; padding: 2px 0; line-height: 1.5; }
