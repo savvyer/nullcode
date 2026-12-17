@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { ComponentChildren, VNode } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { useEscape } from './popover.ts';
+import { dismissPopovers, useEscape } from './popover.ts';
 
 /**
  * A dialog over the whole window; the focus returns to where it was once it closes. Named by
@@ -12,6 +12,7 @@ export function Modal({ label, labelledby, describedby, role = 'dialog', cls = '
 }): VNode {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    dismissPopovers();
     const before = document.activeElement as HTMLElement | null;
     // A dialog that picks its own first field does it in its own effect, after this one.
     box.current?.focus();

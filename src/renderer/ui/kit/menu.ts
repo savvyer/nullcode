@@ -41,9 +41,6 @@ export function Menu(): VNode | null {
   const m = menu.value;
   const list = useRef<HTMLDivElement>(null);
   const buttons = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
-  useLayoutEffect(() => { if (m) buttons()[0]?.focus(); }, [m]);
-  if (!m) return null;
-  const close = () => { menu.value = null; };
   const onKey = (e: KeyboardEvent) => {
     const items = buttons();
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -55,6 +52,15 @@ export function Menu(): VNode | null {
     e.preventDefault();
     e.stopPropagation();
   };
+  useLayoutEffect(() => {
+    if (!m) return;
+    buttons()[0]?.focus();
+    // On the window: a press on a heading takes the focus off the items, and the arrows must still work.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [m]);
+  if (!m) return null;
+  const close = () => { menu.value = null; };
   // The focused item goes away with the menu: the opener takes the focus before the item acts, which may move it on.
   const choose = (it: MenuItem) => {
     close();
@@ -62,7 +68,7 @@ export function Menu(): VNode | null {
     it.run();
   };
   return html`<${Popover} key=${m} opener=${m.opener} at=${m.at} role="menu" label=${m.label} cls="menu" onClose=${close}>
-    <div class="menu-b" role="presentation" ref=${list} onKeyDown=${onKey} onContextMenu=${(e: MouseEvent) => e.preventDefault()}>
+    <div class="menu-b" role="presentation" ref=${list} onContextMenu=${(e: MouseEvent) => e.preventDefault()}>
       ${m.items.map((it, i) => {
         const head = it.section && (i === 0 || tx(m.items[i - 1]!.section ?? '') !== tx(it.section)) ? html`<div class="opt-h" role="presentation">${tx(it.section)}</div>` : null;
         return html`${it.divider && html`<div class="opt-line" role="separator"></div>`}${head}<${OptionRow} key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} cls=${it.danger ? 'danger' : ''} disabled=${it.disabled}

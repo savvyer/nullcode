@@ -91,7 +91,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .menu-b { display: flex; flex-direction: column; }
 .opt { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; min-height: var(--ctl); padding: 4px 10px; border-radius: var(--r); text-align: left; font-size: 13.5px; }
 .opt:hover:not(:disabled), .menu .opt:focus-visible { background: var(--hover); outline: none; }
-.opt.on { background: var(--active); }
+.opt.on, .opt.on:hover:not(:disabled) { background: var(--active); }
 .opt .ic { width: 14px; height: 14px; color: var(--muted); }
 .opt .ic.off { visibility: hidden; }
 .opt.danger, .opt.danger .ic { color: var(--err); }
@@ -515,8 +515,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .p-note.err { color: var(--err); }
 .p-note.warn, .warn-t { color: var(--warn); }
 .p-note.warn { padding: 6px 10px; border-radius: 8px; background: var(--warn-soft); }
-.modal.ask { width: min(520px, 100%); }
-.modal.ask { padding: 18px 20px; gap: 10px; overflow-y: auto; }
+.modal.ask { width: min(520px, 100%); padding: 18px 20px; gap: 10px; overflow-y: auto; }
 .modal.ask h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .modal.ask p { margin: 0; }
 .toasts { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; max-width: min(640px, calc(100vw - 32px)); }
@@ -548,7 +547,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-bar.br-alt > .ic { width: 15px; height: 15px; color: var(--muted); flex: none; }
 .br-bar.br-dialog { background: var(--warn-soft); }
 .br-bar.br-dialog > .ic { color: var(--warn); }
-.br-mocks { width: auto; gap: 3px; padding: 0 6px; color: var(--warn); font-size: 12px; font-variant-numeric: tabular-nums; }
+.br-bar .br-mocks { width: auto; gap: 3px; padding: 0 6px; color: var(--warn); font-size: 12px; font-variant-numeric: tabular-nums; }
 .br-addr { flex: 1; min-width: 80px; margin: 0 4px; }
 .br-addr input { width: 100%; padding: 0 10px; border: 1px solid var(--line); background: var(--side); }
 .br-addr input:focus { outline: none; border-color: var(--faint); background: var(--surface); }

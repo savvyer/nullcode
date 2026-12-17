@@ -202,6 +202,23 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       press(document.activeElement, 'Escape');
       await until(() => !$('.menu') && document.activeElement === button, 'Esc to close the menu and give the focus back');
       return true;`);
+    await page('a dialog closes the popover under it, and Esc closes only the top dialog', `
+      click($('.mp > button'), 'the model button');
+      await until(() => $('.mp-pop'), 'the model popover');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+      await until(() => $('.modal input') && !$('.mp-pop'), 'the search dialog without the popover');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal'), 'the search dialog to close');
+      click($('.side-foot .link'), 'Settings');
+      click(await until(() => byText('.set-nav button', /Браузер/), 'the Browser section'), 'the Browser section');
+      click(await until(() => $('button#browser-clear'), 'the Clear button'), 'the Clear button');
+      await until(() => $('.modal.confirm'), 'the confirmation');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal.confirm'), 'the confirmation to close');
+      if (!$('.modal.settings')) throw new Error('Esc closed Settings too');
+      press(document.activeElement, 'Escape');
+      await until(() => !$('.modal'), 'Settings to close');
+      return true;`);
     await page('the title shows only the breadcrumb, the project path is a tooltip of the picker', `
       const top = $('.top-title');
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);

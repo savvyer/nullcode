@@ -160,7 +160,7 @@ export function ConfirmModal(): VNode | null {
       close();
     }
   }
-  return html`<${Modal} cls="ask confirm" role="alertdialog" labelledby="confirm-h" describedby="confirm-t" sticky=${busy} onClose=${close}>
+  return html`<${Modal} cls="ask confirm" role="alertdialog" labelledby="confirm-h" describedby="confirm-t" onClose=${() => { if (!busy) close(); }}>
     <h3 id="confirm-h">${c.title}</h3>
     <p id="confirm-t">${c.text}</p>
     <div class="row"><${Button} kind="danger" disabled=${busy} onClick=${() => void ok()}>${c.ok}<//><${Button} ref=${cancel} disabled=${busy} onClick=${close}>${L('Отмена', 'Cancel')}<//></div>
