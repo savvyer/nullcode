@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
-import { after, before, test } from 'node:test';
-import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS } from '../pi-package/extensions/web.ts';
+import { after, before, beforeEach, test } from 'node:test';
+import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, pace } from '../pi-package/extensions/web.ts';
 import { unwrapWeb, wrapUntrusted } from '../src/shared/web.ts';
+import { until } from './helpers/until.ts';
 
 type Tool = { name: string; execute: (id: string, args: unknown, signal?: AbortSignal) => Promise<{ content: Array<{ text: string }> }> };
 type Reply = { status?: number; type?: string; body: string; headers?: Record<string, string> };
@@ -13,25 +14,31 @@ type Reply = { status?: number; type?: string; body: string; headers?: Record<st
 let server: http.Server;
 let endpoint = '';
 let reply: Reply;
-const requests: Array<{ headers: http.IncomingHttpHeaders; body: any }> = [];
+/** Answers given before `reply`, one per request. */
+const queued: Reply[] = [];
+const requests: Array<{ at: number; headers: http.IncomingHttpHeaders; body: any }> = [];
 
 before(async () => {
   server = http.createServer(async (req, res) => {
-    requests.push({ headers: req.headers, body: JSON.parse(await readBody(req)) });
-    res.writeHead(reply.status ?? 200, { 'content-type': reply.type ?? 'text/event-stream', ...reply.headers });
-    res.end(reply.body);
+    requests.push({ at: performance.now(), headers: req.headers, body: JSON.parse(await readBody(req)) });
+    const r = queued.shift() ?? reply;
+    res.writeHead(r.status ?? 200, { 'content-type': r.type ?? 'text/event-stream', ...r.headers });
+    res.end(r.body);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
 });
 after(() => server.close());
+beforeEach(() => {
+  pace.nextAt = 0;
+});
 
 const sse = (message: unknown): Reply => ({ body: `event: message\ndata: ${JSON.stringify(message)}\n\n` });
 const ok = (text: string): Reply => sse({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }] } });
 
-function tools(enabled = true): Map<string, Tool> {
+function tools(enabled = true, options: { maxWaitMs?: number } = {}, create = createWeb): Map<string, Tool> {
   const map = new Map<string, Tool>();
-  createWeb({ endpoint, enabled })({ registerTool: (t: Tool) => map.set(t.name, t) } as unknown as ExtensionAPI);
+  create({ endpoint, enabled, ...options })({ registerTool: (t: Tool) => map.set(t.name, t) } as unknown as ExtensionAPI);
   return map;
 }
 
@@ -79,7 +86,6 @@ test('failures become tool errors with a readable message', async () => {
   const cases: Array<[Reply, RegExp]> = [
     [sse({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'web_search_exa error (401): Invalid API key' }], isError: true } }), /Exa: web_search_exa error \(401\)/],
     [sse({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'bad params' } }), /Exa: bad params/],
-    [{ status: 429, body: '' }, /rate limit/],
     [{ status: 500, body: 'oops' }, /HTTP 500/],
     [{ body: 'data: not json' }, /not JSON-RPC/],
     [{ body: 'event: message\ndata: {"jsonrpc":"2.0",\ndata: "id":1,"result":{"isError":true,"content":[{"type":"text","text":"split"}]}}\n\n' }, /Exa: split/],
@@ -89,6 +95,7 @@ test('failures become tool errors with a readable message', async () => {
   ];
   for (const [r, message] of cases) {
     reply = r;
+    pace.nextAt = 0;
     await assert.rejects(search.execute('1', { query: 'q' }), message);
   }
 });
@@ -120,4 +127,57 @@ test('a timeout while the body streams gives the readable message', async () => 
   await assert.rejects(map.get('web_search')!.execute('1', { query: 'q' }), /did not answer in 0.2 s/);
   slow.closeAllConnections();
   slow.close();
+});
+
+const limited = (retryAfter?: string): Reply => ({ status: 429, type: 'application/json', body: '{}', headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter } });
+const limitedInside = sse({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'limit' }], isError: true, _meta: { 'ai.exa/rateLimited': true } } });
+
+test('parallel calls of separately loaded tools start apart', async () => {
+  requests.length = 0;
+  reply = ok('fine');
+  // As pi loads it for a subagent: another copy of the module.
+  const url = `${import.meta.resolve('../pi-package/extensions/web.ts')}?copy`;
+  const copy = (await import(url)) as { createWeb: typeof createWeb };
+  assert.notEqual(copy.createWeb, createWeb);
+  const start = performance.now();
+  await Promise.all([tools(), tools(true, {}, copy.createWeb), tools()].map((t, i) => t.get(i ? 'web_search' : 'web_fetch')!.execute('1', { query: 'q', urls: ['https://a.example'] })));
+  assert.equal(requests.length, 3);
+  // From the start, not between requests: a late arrival would shorten the gap after it.
+  for (const i of [1, 2]) assert.ok(requests[i]!.at - start >= i * 400, `${i}`);
+});
+
+test('a refused call waits as long as Exa says and succeeds', async () => {
+  requests.length = 0;
+  queued.push(limited('1'), limitedInside);
+  reply = ok('after the wait');
+  const out = await tools().get('web_search')!.execute('1', { query: 'q' });
+  assert.equal(unwrapWeb(out.content[0]!.text), 'after the wait');
+  assert.equal(requests.length, 3);
+  assert.ok(requests[1]!.at - requests[0]!.at > 900);
+  assert.ok(requests[2]!.at - requests[1]!.at > 900);
+});
+
+test('a limit that outlasts the wait fails with what happened', async () => {
+  reply = limited('1');
+  await assert.rejects(tools(true, { maxWaitMs: 1500 }).get('web_search')!.execute('1', { query: 'q' }), /^Error: Rate limited: this call could not run within 2 s; Exa refused it \d times.*returned nothing/);
+});
+
+test('the daily limit fails at once and does not hold back later calls', async () => {
+  requests.length = 0;
+  reply = limited('18000');
+  await assert.rejects(tools().get('web_search')!.execute('1', { query: 'q' }), /daily one; it resets in about 5 h \(\d{4}-.*Z\)/);
+  assert.equal(requests.length, 1);
+  reply = ok('back');
+  await tools().get('web_search')!.execute('1', { query: 'q' });
+});
+
+test('the turn signal cancels the wait', async () => {
+  requests.length = 0;
+  reply = limited('3');
+  const controller = new AbortController();
+  const call = tools().get('web_search')!.execute('1', { query: 'q' }, controller.signal);
+  await until(() => requests.length === 1, 'the refusal');
+  setTimeout(() => controller.abort(), 100);
+  await assert.rejects(call, { name: 'AbortError' });
+  assert.equal(requests.length, 1);
 });

@@ -12,16 +12,28 @@
  *   wrapped in a tag with a random nonce, so a page cannot close the wrapper and pass as the
  *   tool's own words.
  * - Exa answers JSON-RPC over Streamable HTTP without `initialize`: one POST of `tools/call`,
- *   answered with one SSE `data:` line or a JSON body. Tool failures (bad key, rate limit) come as
- *   HTTP 200 with `result.isError`.
+ *   answered with one SSE `data:` line or a JSON body. Tool failures (bad key) come as HTTP 200 with
+ *   `result.isError`.
+ * - Without a key Exa limits `tools/call` per IP address, per second and per day, for both tools
+ *   together (api/mcp.ts of exa-labs/exa-mcp-server). It does not publish the hosted values: on
+ *   2026-12-17 a burst passed about 3 a second, and one call every 400 ms was never refused. HTTP 429
+ *   does not name the limit, but its `Retry-After` does: a second or so, or the hours until the
+ *   daily one resets. Calls start `CALL_GAP_MS` apart, and a refused one waits and repeats within
+ *   `MAX_WAIT_MS`; other pi processes share the address, so pacing alone is not enough.
  */
 import type { AgentToolResult, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { isIP } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isRecord } from '../../src/shared/guards.ts';
 import { WEB_ENV, wrapUntrusted } from '../../src/shared/web.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
 const TIMEOUT_MS = 30_000;
+const CALL_GAP_MS = 400;
+/** Longest a call waits for the rate limit, its turn included, before it fails. */
+const MAX_WAIT_MS = 60_000;
+/** First wait after a refusal that names no time; doubles with each further one. */
+const BACKOFF_MS = 1000;
 export const MAX_BODY_BYTES = 2_000_000;
 /** Largest text handed to the model per call. */
 export const MAX_OUTPUT_CHARS = 100_000;
@@ -123,6 +135,69 @@ function parseRpcBody(body: string, contentType: string): unknown {
   }
 }
 
+const PACE = Symbol.for('nullcode.web.pace');
+
+/**
+ * When the next call may start (`performance.now()`). On `globalThis`: each subagent and each
+ * runtime loads its own copy of this module, and all share the limit.
+ */
+export const pace: { nextAt: number } = ((globalThis as { [PACE]?: { nextAt: number } })[PACE] ??= { nextAt: 0 });
+
+class RateLimited extends Error {
+  readonly retryAfterMs: number | undefined;
+  constructor(retryAfterMs?: number) {
+    super("Exa's rate limit");
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function parseRetryAfter(res: Response): number | undefined {
+  const seconds = Number.parseInt(res.headers.get('retry-after') ?? '', 10);
+  return seconds >= 0 ? seconds * 1000 : undefined;
+}
+
+function duration(ms: number): string {
+  const seconds = Math.ceil(ms / 1000);
+  if (seconds < 120) return `${seconds} s`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 120 ? `${minutes} min` : `${Math.ceil(minutes / 60)} h`;
+}
+
+const NOT_RUN = 'This call returned nothing. web_search and web_fetch share the limit.';
+
+/** Runs `call` at its turn, and again after each rate limit refusal while the waits fit `maxWaitMs`. */
+async function paced(maxWaitMs: number, signal: AbortSignal | undefined, call: () => Promise<string>): Promise<string> {
+  const deadline = performance.now() + maxWaitMs;
+  let refusals = 0;
+  for (;;) {
+    signal?.throwIfAborted();
+    const now = performance.now();
+    if (now < pace.nextAt) {
+      if (pace.nextAt > deadline) {
+        const why = refusals > 0 ? `Exa refused it ${refusals} times` : 'too many web calls are ahead of it or Exa is refusing calls';
+        throw new Error(`Rate limited: this call could not run within ${duration(maxWaitMs)}; ${why} because of its free rate limit. ${NOT_RUN} Make fewer calls at once, and try again later or go on without it.`);
+      }
+      await sleep(pace.nextAt - now, undefined, { signal });
+      continue;
+    }
+    pace.nextAt = now + CALL_GAP_MS;
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof RateLimited)) throw error;
+      const { retryAfterMs } = error;
+      // Not kept in `pace`: the address may change (VPN, another network) long before that time.
+      if (retryAfterMs !== undefined && retryAfterMs > maxWaitMs) {
+        throw new Error(`Rate limited: Exa's free limit for this network address is used up, most likely the daily one; it resets in about ${duration(retryAfterMs)} (${new Date(Date.now() + retryAfterMs).toISOString()}). ${NOT_RUN} Do not repeat it before then: go on without web access, or tell the user.`);
+      }
+      // The random part keeps pi processes that were refused together from repeating together.
+      const wait = (retryAfterMs ?? BACKOFF_MS * 2 ** refusals) + Math.random() * CALL_GAP_MS;
+      refusals++;
+      pace.nextAt = Math.max(pace.nextAt, performance.now() + wait);
+    }
+  }
+}
+
 /** The text of a `tools/call` result; throws for every kind of failure. */
 function resultText(message: unknown): string {
   const m = isRecord(message) ? message : {};
@@ -130,6 +205,8 @@ function resultText(message: unknown): string {
   const result = isRecord(m['result']) ? m['result'] : {};
   const content: unknown[] = Array.isArray(result['content']) ? result['content'] : [];
   const text = content.flatMap((c) => (isRecord(c) && c['type'] === 'text' && typeof c['text'] === 'string' ? [c['text']] : [])).join('\n\n');
+  // The limit of the API behind the MCP server: HTTP 200, and no time to wait.
+  if (isRecord(result['_meta']) && result['_meta']['ai.exa/rateLimited'] === true) throw new RateLimited();
   if (result['isError']) throw new Error(`Exa: ${text.slice(0, 500) || 'error'}`);
   if (!text) throw new Error('Exa returned nothing');
   return text;
@@ -149,7 +226,10 @@ async function callExa(endpoint: string, timeoutMs: number, tool: string, args: 
       redirect: 'error',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    if (res.status === 429) throw new Error("Exa's free rate limit is used up; try again later");
+    if (res.status === 429) {
+      await res.body?.cancel();
+      throw new RateLimited(parseRetryAfter(res));
+    }
     if (!res.ok) throw new Error(`Exa answered HTTP ${res.status}`);
     return resultText(parseRpcBody(await readCapped(res), res.headers.get('content-type') ?? ''));
   } catch (error) {
@@ -168,8 +248,10 @@ function result(text: string): AgentToolResult<undefined> {
 // Arguments of calls from codemode scripts may not have passed pi's schema check.
 const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
 
-export function createWeb(options: { endpoint: string; enabled: boolean; timeoutMs?: number }) {
+export function createWeb(options: { endpoint: string; enabled: boolean; timeoutMs?: number; maxWaitMs?: number }) {
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
+  const call = (tool: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> =>
+    paced(options.maxWaitMs ?? MAX_WAIT_MS, signal, () => callExa(options.endpoint, timeoutMs, tool, args, signal));
   return function web(pi: ExtensionAPI): void {
     if (!options.enabled) return;
 
@@ -182,7 +264,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       async execute(_id, raw, signal) {
         const { query, numResults } = raw as { query: unknown; numResults?: number };
         const q = String(query ?? '').slice(0, MAX_QUERY);
-        const text = await callExa(options.endpoint, timeoutMs, 'web_search_exa', { query: q, objective: q, numResults: clamp(numResults, DEFAULT_RESULTS, MAX_RESULTS) }, signal);
+        const text = await call('web_search_exa', { query: q, objective: q, numResults: clamp(numResults, DEFAULT_RESULTS, MAX_RESULTS) }, signal);
         return result(text);
       },
     });
@@ -196,7 +278,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       async execute(_id, raw, signal) {
         const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };
         const list = (Array.isArray(urls) ? urls : [urls]).slice(0, MAX_URLS).map((u) => checkUrl(String(u)));
-        const text = await callExa(options.endpoint, timeoutMs, 'web_fetch_exa', { urls: list, maxCharacters: clamp(maxCharacters, DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS) }, signal);
+        const text = await call('web_fetch_exa', { urls: list, maxCharacters: clamp(maxCharacters, DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS) }, signal);
         return result(text);
       },
     });
