@@ -462,11 +462,12 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       document.hasFocus = () => true;
       window.dispatchEvent(new Event('focus'));
       document.hasFocus = () => false;
-      // Where the window really has the focus (CI on Linux), loading it again tells the page so.
-      window.addEventListener('focus', (e) => e.stopImmediatePropagation(), { capture: true });
       window.dispatchEvent(new Event('blur'));
       await send('once more');
       await until(() => $('.sess.on .dot.unread') && idle(), 'the unread dot', 30000);
+      // Loading it again gives the window the focus where nothing else has it (CI on Linux): the session is then read.
+      const unread = localStorage.getItem('nc.unread');
+      window.addEventListener('pagehide', () => localStorage.setItem('nc.unread', unread));
       return true;`);
     const loaded = new Promise<void>((resolve) => { contents.once('did-finish-load', () => resolve()); });
     contents.reload();
