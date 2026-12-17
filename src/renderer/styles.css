@@ -186,7 +186,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-n { font-weight: 500; flex: none; }
 .tool-t { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .tool-d { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
-.tool-b { margin: 0; border-top: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; max-height: 320px; background: var(--raised); border-radius: 0 0 10px 10px; white-space: pre; }
+.tool-b { margin: 0; border-top: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; max-height: 320px; background: var(--raised); border-radius: 0 0 10px 10px; }
 .tool-b.term { background: var(--term-bg); color: var(--term-fg); }
 .tool-b:has(+ .tool-imgs) { border-radius: 0; }
 .tool-imgs { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; background: var(--raised); border-radius: 0 0 10px 10px; }
@@ -231,7 +231,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tasks { max-width: 780px; margin: 0 auto 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; }
 .tasks-h { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
 .tasks-h:hover { color: var(--fg); }
-.tasks-l { list-style: none; margin: 4px 0 2px; padding: 0; max-height: 180px; overflow-y: auto; }
+.tasks-l { list-style: none; margin: 0; padding: 0; }
+.tasks .tasks-l { margin: 4px 0 2px; max-height: 180px; overflow-y: auto; }
 .task { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
 .task-st { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .task-o { width: 9px; height: 9px; border: 1.5px solid var(--faint); border-radius: 50%; }
@@ -241,9 +242,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .task.completed .task-s { text-decoration: line-through; }
 .task.completed .task-st { color: var(--ok); }
 .task.in_progress .task-s { color: var(--fg); font-weight: 500; }
-/* Task call cards (src/renderer/ui/tasks.ts): the list rows live in a tool card body. */
-.tool.task-call .tool-b { white-space: normal; }
-.tool.task-call .tasks-l { margin: 0; }
+/* The list in a task call card is a snapshot: nothing in it is running now. */
+.tool-b .task-st .spin { animation: none; }
 .composer { position: relative; max-width: 780px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); padding: 10px 10px 8px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 .composer:focus-within { border-color: var(--faint); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 24px; max-height: 200px; padding: 2px 0; line-height: 1.5; }
