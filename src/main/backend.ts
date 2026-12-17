@@ -34,6 +34,7 @@ import { SandboxService } from './sandbox/service.ts';
 import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
+import { renameLegacyRecords } from './worktrees.ts';
 
 export interface BackendOptions {
   /** Build output root (out/). */
@@ -101,6 +102,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await mkdir(app.getPath('userData'), { recursive: true });
   const paths = dataPaths(await realpath(app.getPath('userData')));
   await Promise.all([paths.agentDir, paths.sessionsDir, paths.noFolderDir, paths.worktreesDir].map((dir) => mkdir(dir, { recursive: true })));
+  await renameLegacyRecords(paths.worktreesDir);
   const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(options.outDir, '..', 'resources');
   const resources = appResources({ outDir: options.outDir, resourcesDir });
   const exe = process.platform === 'win32' ? '.exe' : '';

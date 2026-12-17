@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
-import { gitInfo, unusedWorktrees, WorktreeStore, type WorktreeRef } from '../src/main/worktrees.ts';
+import { gitInfo, renameLegacyRecords, unusedWorktrees, WorktreeStore, type WorktreeRef } from '../src/main/worktrees.ts';
 import { canWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
 import { GIT_ENV, gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -101,7 +102,7 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   await writeFile(path.join(cwd, 'wip.txt'), 'unsaved work\n');
   await store.remove(ref);
   assert.equal(existsSync(ref.root), false);
-  assert.equal(existsSync(path.join(dir, 'task-a1b2c3.json')), false);
+  assert.equal(existsSync(path.join(dir, 'task-a1b2c3.worktree')), false);
   assert.equal(store.of(cwd), null);
   assert.equal(gitSync(repo, 'branch', '--list', ref.branch), '', 'the unmerged branch goes too');
   assert.equal(gitSync(repo, 'worktree', 'list').includes(ref.root), false);
@@ -121,7 +122,7 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   gitSync(repo, 'commit', '-q', '-m', 'only here');
   await assert.rejects(store.add(path.join(repo, 'only-here'), repo, 'missing-0a0b0c', 'main'), /only-here does not exist on main/);
   assert.equal(existsSync(path.join(dir, 'missing-0a0b0c')), false, 'the worktree is removed again');
-  assert.equal(existsSync(path.join(dir, 'missing-0a0b0c.json')), false);
+  assert.equal(existsSync(path.join(dir, 'missing-0a0b0c.worktree')), false);
   assert.equal(gitSync(repo, 'branch', '--list', 'nullcode/missing-0a0b0c'), '');
 
   // `all` reads the records from disk, with their owner.
@@ -156,7 +157,28 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   await rm(lost, { recursive: true, force: true });
   await later.remove(later.of(orphan)!);
   assert.equal(existsSync(orphan), false);
-  assert.equal(existsSync(path.join(dir, 'orphan-4d5e6f.json')), false);
+  assert.equal(existsSync(path.join(dir, 'orphan-4d5e6f.worktree')), false);
+});
+
+test('a record does not shadow its worktree when Node resolves the folder, as `electron .` does', async () => {
+  const repo = await makeRepo(path.join(tmp, 'shadow'));
+  const dir = path.join(tmp, 'shadow-worktrees');
+  const root = await new WorktreeStore(dir).add(repo, repo, 'app-a1b2c3', 'main');
+  await writeFile(path.join(root, 'index.js'), '');
+  assert.equal(createRequire(import.meta.url).resolve(root), path.join(root, 'index.js'));
+});
+
+test('records of older versions are renamed and still name their project', async () => {
+  const repo = await makeRepo(path.join(tmp, 'legacy'));
+  const dir = path.join(tmp, 'legacy-worktrees');
+  const root = await new WorktreeStore(dir).add(repo, repo, 'old-a1b2c3', 'main', 'session-1');
+  await rename(path.join(dir, 'old-a1b2c3.worktree'), path.join(dir, 'old-a1b2c3.json'));
+  await writeFile(path.join(dir, 'Not a record.json'), '{}');
+  await renameLegacyRecords(dir);
+  assert.deepEqual((await readdir(dir)).sort(), ['Not a record.json', 'old-a1b2c3', 'old-a1b2c3.worktree']);
+  assert.deepEqual(new WorktreeStore(dir).all(), [{ project: repo, repo, root, branch: 'nullcode/old-a1b2c3', owner: 'session-1' }]);
+  await renameLegacyRecords(dir);
+  assert.equal(new WorktreeStore(dir).all().length, 1, 'a second start changes nothing');
 });
 
 test('a worktree is unused when no session holds it: by its cwd, or as the owner of a subagent worktree', () => {
