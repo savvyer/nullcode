@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import { TASK_TOOLS, type Task } from '../../shared/tasks.ts';
 import { call } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
-import { TaskCallView, TaskListSlot } from '../ui/tasks.ts';
+import { TaskListSlot } from '../ui/tasks.ts';
 import type { Context } from '../kernel.ts';
 
 export function tasks(ctx: Context): void {
@@ -22,5 +22,6 @@ export function tasks(ctx: Context): void {
     void call('tasks.list', { sessionId: view.id }).then((r) => { if (r.ok && !state(view).evented) lists(view).value = r.value; });
   });
   ctx.register('ui.composer', 'tasks', { place: 'above', component: TaskListSlot });
-  for (const tool of TASK_TOOLS) ctx.register('ui.items', `tool:${tool}`, TaskCallView);
+  // The calls stay out of the chat: the list above the composer shows what they change.
+  for (const tool of TASK_TOOLS) ctx.register('ui.items', `tool:${tool}`, () => null);
 }
