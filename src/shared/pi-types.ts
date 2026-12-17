@@ -2,6 +2,7 @@
  * What pi 1.10.0 sends over RPC. Fields nullcode does not read are left open
  * (`[key: string]: unknown`) so a newer pi with extra fields still passes the runtime boundaries.
  */
+import type { PromptProgress } from './activity.ts';
 import type { SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
 
@@ -236,4 +237,6 @@ export type PiEvent =
   | { type: 'subagent'; snapshot: SubagentSnapshot }
   /** Made by the pi host from a tasks-extension notify (src/shared/tasks.ts): the session's list after a change. */
   | { type: 'tasks'; tasks: Task[] }
+  /** Made by the pi host from a progress-extension notify (src/shared/activity.ts). */
+  | { type: 'progress'; progress: PromptProgress }
   | { type: 'unknown'; record: { type: string; [key: string]: unknown } };

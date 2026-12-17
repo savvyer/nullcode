@@ -129,7 +129,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
   assert.equal(first.description, 'probe');
   assert.equal(first.background, true);
   await until(() => server.held === 1, 'the subagent request');
-  await until(() => harness.service.status(bgSession) === 'idle', 'the session turn to end');
+  await until(() => harness.service.status(bgSession) === 'background', 'the session turn to end');
 
   const child = requests.find((r) => r.who === 'child')!;
   assert.equal(child.authorization, 'Bearer test-key', 'the key reaches the subagent from pi\'s memory');
@@ -147,7 +147,7 @@ test('a background subagent runs with the key, without subagent tools, and the p
 
   // The user writes in the main chat; the model forwards it with subagent_send.
   await harness.service.prompt(bgSession, 'UPDATE: use port 8080', []);
-  await until(() => requests.some((r) => r.who === 'session' && r.users.at(-1)?.startsWith('UPDATE') === true) && harness.service.status(bgSession) === 'idle', 'the forward');
+  await until(() => requests.some((r) => r.who === 'session' && r.users.at(-1)?.startsWith('UPDATE') === true) && harness.service.status(bgSession) === 'background', 'the forward');
   assert.ok((await assistantTexts(bgSession)).some((t) => t.startsWith('tool said: Delivered to running subagent')));
 
   const done = snapshot(bgSession, (s) => s.id === bgId && s.status === 'idle');
@@ -227,7 +227,7 @@ test('a running subagent blocks branching, and an Agent settings change waits fo
   const running = snapshot(bgSession, (s) => s.status === 'running');
   await harness.service.prompt(bgSession, 'SA_BG again', []);
   const second = await running;
-  await until(() => server.held === 1 && harness.service.status(bgSession) === 'idle', 'the held subagent');
+  await until(() => server.held === 1 && harness.service.status(bgSession) === 'background', 'the held subagent');
   // Replacing the session would end the subagent, so branching waits for it like for a turn.
   const userEntry = (await harness.service.entries(bgSession)).entries.find((e) => e.type === 'message' && (e.message as { role: string }).role === 'user')!;
   await assert.rejects(harness.service.fork(bgSession, userEntry.id), /subagents/);

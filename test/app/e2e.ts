@@ -307,11 +307,19 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
       return true;`);
     check('the edit is on disk', (await readFile(file, 'utf8')) === 'hello pi\n', 'hello.txt is not "hello pi"');
-    await page('a reply that ends while the window has no focus marks the session; focusing the window clears it', `
+    await page('a reply that ends while the window has no focus marks the session; focusing the window clears it, and New stays above the reply until the session is opened again', `
       await until(() => $('.sess.on .dot.unread'), 'the unread dot');
       delete document.hasFocus;
       window.dispatchEvent(new Event('focus'));
       await until(() => !$('.sess-list .dot.unread'), 'the dot to go');
+      const next = $('.col > .new-line')?.nextElementSibling;
+      if (!next?.matches('.tool')) throw new Error('New is above ' + (next ? next.className : 'nothing'));
+      const own = $('.sess.on');
+      click(byText('.side-acts .side-act', /Новая сессия/), 'the new-session button');
+      await until(() => $('.col .empty'), 'the empty session');
+      click(own, 'the session');
+      await until(() => /Edited\\./.test(text($('.col'))), 'the session again');
+      if ($('.new-line')) throw new Error('New is still there');
       return true;`);
     await page('history items are rebuilt with entry ids (branch actions) and known durations', `
       await until(() => byText('.col .msg-acts button', /Ветка отсюда/), 'branch actions');
@@ -448,6 +456,22 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (!/ELEMENT_SEEN/.test(t)) throw new Error('the model did not get the element in full: ' + t.slice(t.indexOf('ELEMENT_MISSING'), t.indexOf('ELEMENT_MISSING') + 300));
       if ($$('.composer .att').length) throw new Error('the composer kept the chip');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
+      return true;`);
+    await page('a reply that came while the session was not seen is unread after the window is loaded again', `
+      // The user looks at the session, then goes to another window.
+      document.hasFocus = () => true;
+      window.dispatchEvent(new Event('focus'));
+      document.hasFocus = () => false;
+      await send('once more');
+      await until(() => $('.sess.on .dot.unread') && idle(), 'the unread dot', 30000);
+      return true;`);
+    const loaded = new Promise<void>((resolve) => { contents.once('did-finish-load', () => resolve()); });
+    contents.reload();
+    await loaded;
+    await page('and New is above it once the session is opened', `
+      click((await until(() => $('.sess .dot.unread'), 'the unread dot after the load')).closest('.sess'), 'the unread session');
+      const line = await until(() => $('.col > .new-line'), 'New');
+      if (!/BROWSER_OK/.test(text(line.nextElementSibling)) || !/once more/.test(text(line.previousElementSibling))) throw new Error('New is between ' + text(line.previousElementSibling) + ' and ' + text(line.nextElementSibling));
       return true;`);
     await page('Rename from the "…" menu of a session renames it', `
       const n = $$('.sess-list .sess').length;

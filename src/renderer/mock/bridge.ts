@@ -5,7 +5,7 @@
  * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
  * `?nodocker` (Docker is not running),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
- * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
+ * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
@@ -167,12 +167,12 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
 /** Demo of the subagent card: one finished background subagent and one still working. */
 const SUB_SESSION = '01a2sub0-0000-7000-8000-000000000001';
 const SUB_FILE = '/home/demo/.nullcode/sessions/01a2sub0-0000-7000-8000-000000000001/subagents/2026-11-28_sa-tests02.jsonl';
-const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: string | null): SubagentSnapshot => ({
+const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: SubagentSnapshot['activity']): SubagentSnapshot => ({
   id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
   activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
-const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, 'bash')];
+const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, { kind: 'running', tool: 'bash', count: 1, since: Date.now() - 20_000, arg: { key: 'command', value: 'npm test -- --watch=false' } })];
 const SUB_TASKS: Task[] = [
   { id: 1, subject: 'Ревью изменений в src/', status: 'completed', owner: 'sa-review1' },
   { id: 2, subject: 'Прогнать тесты и найти падения', status: 'in_progress', owner: 'sa-tests02' },
@@ -346,6 +346,14 @@ async function replay(s: MockSession, text: string): Promise<void> {
     }
     if (ev.type === 'agent_settled') break;
     emit('pi.event', { sessionId: s.summary.id, event });
+    if (ev.type === 'message_start' && (event as { message: AgentMessage }).message.role === 'assistant') {
+      const total = branchContext(s) ?? 0;
+      emit('pi.event', { sessionId: s.summary.id, event: { type: 'progress', progress: { total } } });
+      if (/prefill/i.test(text)) for (let part = 0; part <= 10 && !stopped; part++) {
+        emit('pi.event', { sessionId: s.summary.id, event: { type: 'progress', progress: { total, cache: 0, processed: Math.round((total * part) / 10) } } });
+        await sleep(700);
+      }
+    }
   }
   const recordedTurn = revive(REC.entries.entries.slice(REC.entries.entries.findIndex((e) => roleOf(e) === 'user')));
   const map = new Map<string, string>();

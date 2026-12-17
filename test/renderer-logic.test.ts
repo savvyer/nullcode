@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { AppErrorCode } from '../src/shared/errors.ts';
-import type { PiEvent, SessionEntry } from '../src/shared/pi-types.ts';
+import type { Activity } from '../src/shared/activity.ts';
+import { activityText } from '../src/renderer/logic/activity.ts';
+import type { AssistantMessage, PiEvent, SessionEntry, Usage } from '../src/shared/pi-types.ts';
 import { locale } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
@@ -17,7 +19,7 @@ import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
-import { markRead, markUnread, pruneUnread } from '../src/renderer/logic/unread.ts';
+import { carryNew, firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, type Unread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
@@ -470,17 +472,96 @@ test('extension messages: shown when display is set, from entries and live', () 
   assert.equal(applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'custom', customType: 'x', content: 'y', display: false } } as PiEvent, 0).items.length, 0);
 });
 
-test('unread: marking, reading and pruning return the same set when nothing changes', () => {
-  const none: ReadonlySet<string> = new Set();
-  const a = markUnread(none, 'a');
-  assert.deepEqual([...a], ['a']);
-  assert.equal(markUnread(a, 'a'), a);
+test('unread: marking, reading and pruning return the same map when nothing changes', () => {
+  const none: Unread = new Map();
+  const a = markUnread(none, 'a', 5);
+  assert.deepEqual([...a], [['a', 5]]);
+  assert.equal(markUnread(a, 'a', 9), a, 'the first unseen turn tells where the new messages start');
   assert.equal(markRead(a, 'b'), a);
   assert.equal(markRead(a, null), a);
   assert.deepEqual([...markRead(a, 'a')], []);
-  const ab = markUnread(a, 'b');
+  const ab = markUnread(a, 'b', 6);
   assert.equal(pruneUnread(ab, new Set(['a', 'b', 'c'])), ab);
-  assert.deepEqual([...pruneUnread(ab, new Set(['b']))], ['b']);
+  assert.deepEqual([...pruneUnread(ab, new Set(['b']))], [['b', 6]]);
+  assert.deepEqual([...loadUnread(JSON.parse(JSON.stringify([...ab])))], [...ab]);
+  assert.deepEqual([...loadUnread(JSON.parse(JSON.stringify([...loadUnread(['old'])]))).keys()], ['old'], 'ids stored by older versions');
+  assert.equal(loadUnread({ a: 1 }).size, 0);
+});
+
+test('the "New" line: the first item of the agent\'s after the user left, at the same place once the transcript is rebuilt', () => {
+  const live = replay(fixture.events);
+  const saved = fromEntries(fixture.entries.entries, fixture.entries.leafId);
+  assert.equal(firstNew(live.items, 0), live.items[1]!.id, 'not the user\'s own message');
+  assert.equal(firstNew(live.items, live.items.length), null);
+  for (const [at, item] of live.items.entries()) {
+    if (item.kind !== 'user') assert.equal(carryNew(live.items, saved.items, item.id), saved.items[at]!.id, `item ${at}`);
+  }
+  assert.equal(carryNew(live.items, saved.items, null), null);
+  const failed = addLocal(emptyTranscript(), (id) => ({ kind: 'error', id, error: { code: 'pi-error', message: 'x' } }));
+  const failedSaved: Item[] = [{ kind: 'error', id: 'e:1:end', error: { code: 'pi-error', message: 'x' } }];
+  assert.equal(carryNew(failed.items, failedSaved, failed.items[0]!.id), 'e:1:end', 'a reply that is only an error');
+
+  // After the window was loaded again only the time is known.
+  const log = fixture.entries;
+  const results = log.entries.filter((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant');
+  const before = Date.parse(results.at(-1)!.timestamp) - 1;
+  assert.equal(firstNewSince(saved.items, log, before), saved.items.at(-1)!.id);
+  assert.equal(firstNewSince(saved.items, log, Infinity), null);
+  assert.equal(firstNewSince(saved.items, log, 0), saved.items[1]!.id);
+});
+
+const usageOf = (input: number, cacheRead: number): Usage => ({ input, output: 1, cacheRead, cacheWrite: 0, totalTokens: input + cacheRead + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+const reply = (id: string, parentId: string | null, message: object): SessionEntry => ({ type: 'message', id, parentId, timestamp: '2026-12-17T10:00:00.000Z', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: id }], ...message } }) as SessionEntry;
+
+test('a session opened in the middle of a turn shows the calls of its last message as running', () => {
+  const call = (id: string) => ({ stopReason: 'toolUse', content: [{ type: 'toolCall', id, name: 'bash', arguments: {} }] });
+  const entries = [reply('a', null, call('c1')), reply('b', 'a', call('c2'))];
+  assert.deepEqual(shape(fromEntries(entries, 'b', undefined, true).items), ['tool:bash:cancelled', 'tool:bash:running']);
+  assert.deepEqual(shape(fromEntries(entries, 'b').items), ['tool:bash:cancelled', 'tool:bash:cancelled']);
+  const failed = [reply('a', null, { ...call('c1'), stopReason: 'error' })];
+  assert.equal(shape(fromEntries(failed, 'a', undefined, true).items)[0], 'tool:bash:cancelled', 'a failed reply runs nothing');
+});
+
+test('a tool call is there from its first piece, even when the provider names it later; a failed reply ends its calls', () => {
+  const update = (assistantMessageEvent: object) => ({ type: 'message_update', assistantMessageEvent }) as PiEvent;
+  const start = [{ type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } } as PiEvent, update({ type: 'toolcall_start', contentIndex: 0, id: '', toolName: '' }), update({ type: 'toolcall_delta', contentIndex: 0, delta: '{"command":"ls' })];
+  const writing = applyEvents(emptyTranscript(), start.map((e) => [e, 0]));
+  assert.deepEqual(writing.items.map((i) => i.kind === 'tool' && [i.status, i.args]), [['pending', { command: 'ls' }]]);
+  const named = replay([update({ type: 'toolcall_end', contentIndex: 0, toolCall: { type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'ls' } } }), { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'bash', args: {} }], writing);
+  assert.deepEqual(named.items.map((i) => i.kind === 'tool' && [i.id, i.name, i.status]), [['t:c1', 'bash', 'running']], 'the same row, not a second one');
+  const failed = applyEvent(writing, { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'x' } }, 0);
+  assert.deepEqual(shape(failed.items), ['tool::cancelled', 'error']);
+  assert.equal(failed.streaming, true, 'a retry may follow');
+});
+
+test('a request that lost the prompt cache is noted, live and from entries; a compaction starts anew', () => {
+  const entries = [reply('a', null, { usage: usageOf(20_000, 0) }), reply('b', 'a', { usage: usageOf(100, 20_000) }), reply('c', 'b', { usage: usageOf(21_000, 500) })];
+  const lost = (t: Transcript) => t.items.flatMap((i, at) => (i.kind === 'notice' && i.code === 'cache-lost' ? [[at, i.data['tokens']]] : []));
+  const saved = fromEntries(entries, 'c');
+  assert.deepEqual(lost(saved), [[3, 21_000]]);
+  assert.equal(fromEntries(entries, 'c').items[3], saved.items[3], 'a rebuild keeps the item');
+  const ends = entries.map((e): PiEvent => ({ type: 'message_end', message: (e as { message: AssistantMessage }).message }));
+  assert.deepEqual(lost(replay(ends)), [[3, 21_000]]);
+  const never = [reply('a', null, { usage: usageOf(20_000, 0) }), reply('b', 'a', { usage: usageOf(20_100, 0) })];
+  assert.deepEqual(lost(fromEntries(never, 'b')), [], 'a provider that reports no cache at all');
+  const compacted = [...entries.slice(0, 2), { type: 'compaction', id: 'x', parentId: 'b', timestamp: '', summary: '', firstKeptEntryId: 'b', tokensBefore: 1 } as SessionEntry, reply('c', 'x', { usage: usageOf(21_000, 0) })];
+  assert.deepEqual(lost(fromEntries(compacted, 'c')), []);
+});
+
+test('every activity has Russian and English text', () => {
+  const all: Array<Activity | null> = [null, ...(['waiting', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const).map((kind) => ({ kind, since: 0, tool: 'bash', attempt: 1, maxAttempts: 3 })), { kind: 'prefill', since: 0 }, { kind: 'prefill', since: 0, progress: { total: 120_000 } }, { kind: 'prefill', since: 0, progress: { total: 120_000, cache: 0, processed: 45_000 }, reread: true }];
+  const was = locale.value;
+  try {
+    for (const [lang, letters] of [['ru', /^[А-Я]/], ['en', /^[A-Z][a-z]/]] as const) {
+      locale.value = lang;
+      const texts = all.map((a) => activityText(a, (name) => name));
+      for (const text of texts) assert.match(text, letters);
+      assert.equal(new Set(texts).size, all.length);
+    }
+    assert.equal(activityText(all.at(-1)!, String), 'The cache was lost, the model rereads the whole chat: 45k of 120k tokens');
+  } finally {
+    locale.value = was;
+  }
 });
 
 test('settings JSON: tokens join back into the text, problems have a line and column, models are added', () => {

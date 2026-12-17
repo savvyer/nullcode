@@ -216,6 +216,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .note { font-size: 12.5px; color: var(--muted); display: flex; gap: 8px; align-items: flex-start; padding-left: 2px; }
 .note::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); margin-top: 7px; flex: none; }
 .working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.elapsed { color: var(--faint); font-variant-numeric: tabular-nums; }
+.new-line { display: flex; align-items: center; gap: 10px; color: var(--unread); font-size: 12px; font-weight: 600; scroll-margin-top: 12px; }
+.new-line::before, .new-line::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .5; }
 
 .col:has(> .empty) { min-height: 100%; justify-content: center; padding-block: 24px; }
 .empty { margin: 0 auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 460px; }

@@ -35,6 +35,7 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
       console.error(`e2e: FAIL NULLCODE_E2E must be one of ${E2E_SCENARIOS.join(', ')}, with NULLCODE_USER_DATA and an absolute NULLCODE_E2E_PROJECT`);
       process.exit(1);
     }
+    let started = false;
     return {
       ...base,
       ...offlineCheck,
@@ -47,7 +48,12 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
         deadlineMs: e2eTimeoutMs(scenario),
         deadlineMessage: `not finished after ${e2eTimeoutMs(scenario)} ms`,
         echoErrorsAfterReady: true,
-        run: (contents) => runE2e(contents, { scenario, project, clipboard: systemClipboard, log: (line) => console.log(line) }),
+        run: (contents) => {
+          // A step may load the window again, which signals ready once more.
+          if (started) return new Promise<never>(() => {});
+          started = true;
+          return runE2e(contents, { scenario, project, clipboard: systemClipboard, log: (line) => console.log(line) });
+        },
       },
     };
   }

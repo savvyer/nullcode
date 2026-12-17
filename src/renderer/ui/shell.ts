@@ -1,15 +1,16 @@
 import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import { Component, type ComponentType, type VNode } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { CTX, reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
 import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
+import { Working } from './activity.ts';
 import { Composer } from './composer.ts';
-import { ErrorCard, FallbackItemView } from './items.ts';
+import { doing, ErrorCard, FallbackItemView } from './items.ts';
 import { Button, I, IC, IconButton, openMenu, Resizer, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
@@ -69,20 +70,45 @@ function Empty({ s }: ViewProps): VNode {
   </div>`;
 }
 
+/** What goes on in the chat, under its last message. */
+function Progress({ s }: ViewProps): VNode | null {
+  const subs = svc('subagents');
+  const activity = s.activity.value;
+  if (s.busy.value) {
+    // A dialog with a timeout may have closed itself, which pi does not report.
+    const asked = s.t.value.items.findLast((i) => i.kind === 'ext-ui');
+    const asks = asked?.kind === 'ext-ui' && !asked.answer && asked.request['timeout'] === undefined;
+    return html`<${Working} text=${asks ? L('Жду вашего ответа', 'Waiting for your answer') : doing(activity)} since=${asks ? undefined : activity?.since}> <kbd>Esc</kbd> ${L('— остановить', 'to stop')}<//>`;
+  }
+  if (s.id !== null && !s.loaded.value) return null;
+  if (s.status.value === 'starting') return html`<${Working} text=${L('Запускаю pi', 'Starting pi')} />`;
+  if (s.sending.value) return html`<${Working} text=${L('Отправляю сообщение', 'Sending the message')} />`;
+  let running = 0;
+  for (const x of subs.of(s).value.values()) if (x.status === 'running') running++;
+  return running > 0 ? html`<${Working} text=${L(`Работают субагенты: ${running}`, `Subagents at work: ${running}`)} />` : null;
+}
+
+const NewLine = (): VNode => html`<div class="new-line" role="separator" aria-label=${L('Новые сообщения', 'New messages')}><span>${L('Новое', 'New')}</span></div>`;
+
 function Transcript({ s }: ViewProps): VNode {
   const [sent, setSent] = useState(0);
   // Whoever sends a message wants to see it and the answer, even from further up.
   useEffect(() => CTX.on('prompt/sent', ({ view }) => { if (view === s) setSent((n) => n + 1); }), [s]);
   const ref = useStickToBottom(true, s, sent);
   const t = s.t.value;
-  const busy = s.busy.value;
+  const news = s.news.value;
+  const col = useRef<HTMLDivElement>(null);
+  // An opened session starts at its first new message, unless all of them fit on the screen.
+  useLayoutEffect(() => {
+    const line = col.current?.querySelector('.new-line');
+    if (line && line.getBoundingClientRect().top < col.current!.parentElement!.getBoundingClientRect().top) line.scrollIntoView({ block: 'start' });
+  }, [s, s.loaded.value]);
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
-  return html`<div class="scroll" ref=${ref}><div class="col">
+  return html`<div class="scroll" ref=${ref}><div class="col" ref=${col}>
     ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
     ${loading && html`<div class="working"><span class="spin"></span>${L('Открываю сессию…', 'Opening the session…')}</div>`}
-    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} />`)}
-    ${!loading && !busy && s.status.value === 'starting' && html`<div class="working"><span class="spin"></span>${L('Запускаю pi…', 'Starting pi…')}</div>`}
-    ${busy && html`<div class="working"><span class="spin"></span> ${L('Работаю…', 'Working…')} <kbd>Esc</kbd> ${L('— остановить', 'to stop')}</div>`}
+    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : t.items.flatMap((it) => [it.id === news && html`<${NewLine} key="new" />`, html`<${ItemRow} key=${it.id} it=${it} s=${s} />`])}
+    <${Progress} s=${s} />
   </div></div>`;
 }
 
@@ -145,7 +171,7 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : '';
+    const dot = x.status === 'streaming' || x.status === 'background' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : '';
     const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids

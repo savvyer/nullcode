@@ -11,6 +11,7 @@
  *   `/nc-subagents <nonce>` lists, `/nc-subagent-stop <nonce> <id>` stops,
  *   `/nc-subagent-send <nonce> <base64url JSON SendRequest>` writes to a subagent from its card.
  */
+import { isActivity, type Activity } from './activity.ts';
 import { isRecord } from './guards.ts';
 import { isThinkingLevel, type ThinkingLevel } from './pi-types.ts';
 
@@ -65,8 +66,8 @@ export interface SubagentSnapshot {
   /** Assistant turns over all runs. */
   turns: number;
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
-  /** What it is doing now: the running tool's name, or null. */
-  activity: string | null;
+  /** What it is doing now; null when that is not known, and between runs. */
+  activity: Activity | null;
   /** Start of the first run and end of the last one (ms since epoch). */
   startedAt: number;
   endedAt: number | null;
@@ -104,7 +105,7 @@ export function isSnapshot(v: unknown): v is SubagentSnapshot {
     && typeof v['description'] === 'string' && typeof v['background'] === 'boolean' && STATUSES.includes(v['status'] as string)
     && typeof v['partial'] === 'boolean' && nullableString(v['file']) && nullableString(v['model']) && (v['thinking'] === null || isThinkingLevel(v['thinking']))
     && count(v['turns']) && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => count(usage[k]))
-    && nullableString(v['activity']) && count(v['startedAt']) && (v['endedAt'] === null || count(v['endedAt'])) && nullableString(v['error']);
+    && (v['activity'] === null || isActivity(v['activity'])) && count(v['startedAt']) && (v['endedAt'] === null || count(v['endedAt'])) && nullableString(v['error']);
 }
 
 export function depthFromEnv(value: string | undefined): number {

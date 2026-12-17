@@ -1,9 +1,10 @@
 import { effect, signal } from '@preact/signals';
 import { T } from '../i18n.ts';
-import { markRead, markUnread, pruneUnread } from '../logic/unread.ts';
+import { loadUnread, markRead, markUnread, pruneUnread, type Unread } from '../logic/unread.ts';
 import { IC } from '../ui/kit/index.ts';
 import { SearchModal } from '../ui/modals.ts';
 import { MOD, persist, searchOpen } from '../ui/state.ts';
+import type { SessionView } from '../types.ts';
 import { store } from '../store.ts';
 import type { Context } from '../kernel.ts';
 
@@ -22,18 +23,29 @@ export function sessionSidebar(ctx: Context): void {
   });
 
   const sessions = ctx.need('sessions');
-  const unread = signal<ReadonlySet<string>>(new Set(store.get<string[]>(UNREAD_KEY, [])));
-  persist(unread, UNREAD_KEY, (set) => [...set]);
+  const unread = signal<Unread>(loadUnread(store.get<unknown>(UNREAD_KEY, [])));
+  persist(unread, UNREAD_KEY, (map) => [...map]);
   ctx.provide('unread', { has: (id) => unread.value.has(id) });
-  const settled = (id: string) => {
+  const settled = ({ id, away }: SessionView) => {
     // `turn/settled` comes after an async rebuild, by which time the session may be deleted.
-    if (!sessions.byId.value.has(id)) return;
-    if (id !== sessions.activeId.value || !document.hasFocus()) unread.value = markUnread(unread.value, id);
+    if (id === null || !sessions.byId.value.has(id)) return;
+    if (id !== sessions.activeId.value || !document.hasFocus()) unread.value = markUnread(unread.value, id, away.since);
   };
-  ctx.on('turn/settled', ({ view }) => settled(view.id));
-  ctx.on('session/crashed', ({ view }) => settled(view.id));
-  ctx.on('session/activated', ({ view }) => { unread.value = markRead(unread.value, view.id); });
-  window.addEventListener('focus', () => { unread.value = markRead(unread.value, sessions.activeId.value); });
+  ctx.on('turn/settled', ({ view }) => settled(view));
+  ctx.on('session/crashed', ({ view }) => settled(view));
+  ctx.on('session/activated', ({ view }) => {
+    const seenAt = view.id === null ? undefined : unread.value.get(view.id);
+    // Not loaded yet: the items that came before the window was loaded are found by their time.
+    if (seenAt !== undefined && !view.loaded.value) Object.assign(view.away, { since: seenAt, find: true });
+    unread.value = markRead(unread.value, view.id);
+  });
+  // Whoever answers has read what is above.
+  ctx.on('prompt/sent', ({ view }) => { view.news.value = null; });
+  window.addEventListener('blur', () => sessions.watched(false));
+  window.addEventListener('focus', () => {
+    sessions.watched(true);
+    unread.value = markRead(unread.value, sessions.activeId.value);
+  });
   effect(() => {
     const known = sessions.byId.value;
     if (sessions.listed.value) unread.value = pruneUnread(unread.peek(), known);
