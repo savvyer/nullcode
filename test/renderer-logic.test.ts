@@ -501,6 +501,9 @@ test('the "New" line: the first item of the agent\'s after the user left, at the
   const failedSaved: Item[] = [{ kind: 'error', id: 'e:1:end', error: { code: 'pi-error', message: 'x' } }];
   assert.equal(carryNew(failed.items, failedSaved, failed.items[0]!.id), 'e:1:end', 'a reply that is only an error');
 
+  const empty: Item = { kind: 'thinking', id: 'l:x', text: '', live: false, durationMs: null, startedAt: null };
+  assert.equal(carryNew([...live.items, empty], saved.items, live.items.at(-1)!.id), saved.items.at(-1)!.id, 'a block that stayed empty is not in the rebuilt transcript');
+
   // After the window was loaded again only the time is known.
   const log = fixture.entries;
   const results = log.entries.filter((e) => e.type === 'message' && (e as { message: { role: string } }).message.role === 'assistant');
@@ -538,10 +541,10 @@ test('a request that lost the prompt cache is noted, live and from entries; a co
   const entries = [reply('a', null, { usage: usageOf(20_000, 0) }), reply('b', 'a', { usage: usageOf(100, 20_000) }), reply('c', 'b', { usage: usageOf(21_000, 500) })];
   const lost = (t: Transcript) => t.items.flatMap((i, at) => (i.kind === 'notice' && i.code === 'cache-lost' ? [[at, i.data['tokens']]] : []));
   const saved = fromEntries(entries, 'c');
-  assert.deepEqual(lost(saved), [[3, 21_000]]);
+  assert.deepEqual(lost(saved), [[3, 19_600]]);
   assert.equal(fromEntries(entries, 'c').items[3], saved.items[3], 'a rebuild keeps the item');
   const ends = entries.map((e): PiEvent => ({ type: 'message_end', message: (e as { message: AssistantMessage }).message }));
-  assert.deepEqual(lost(replay(ends)), [[3, 21_000]]);
+  assert.deepEqual(lost(replay(ends)), [[3, 19_600]]);
   const never = [reply('a', null, { usage: usageOf(20_000, 0) }), reply('b', 'a', { usage: usageOf(20_100, 0) })];
   assert.deepEqual(lost(fromEntries(never, 'b')), [], 'a provider that reports no cache at all');
   const compacted = [...entries.slice(0, 2), { type: 'compaction', id: 'x', parentId: 'b', timestamp: '', summary: '', firstKeptEntryId: 'b', tokensBefore: 1 } as SessionEntry, reply('c', 'x', { usage: usageOf(21_000, 0) })];

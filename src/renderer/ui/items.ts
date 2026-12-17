@@ -128,7 +128,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
       return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
     }
     default: {
-      return { label: t.name, target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: t.name || L('Инструмент', 'Tool'), target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
     }
   }
 }

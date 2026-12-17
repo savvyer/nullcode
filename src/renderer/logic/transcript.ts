@@ -240,7 +240,7 @@ function nextRequest(prev: AnsweredRequest | null, message: AssistantMessage): {
   if (tokens === 0) return { request: prev, reread: null };
   const hit = message.usage!.cacheRead || 0;
   const cached = (prev?.cached ?? false) || hit + (message.usage!.cacheWrite || 0) > 0;
-  return { request: { tokens, cached }, reread: prev && cached && lostCache(prev.tokens, tokens, hit) ? tokens - hit : null };
+  return { request: { tokens, cached }, reread: prev && cached && lostCache(prev.tokens, tokens, hit) ? Math.min(prev.tokens, tokens) - hit : null };
 }
 
 const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice', id, code: 'cache-lost', tone: 'info', data: { tokens } });

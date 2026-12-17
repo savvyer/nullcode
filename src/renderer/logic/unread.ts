@@ -55,11 +55,12 @@ export function firstNewSince(items: readonly Item[], log: EntryLog, seenAt: num
 
 /**
  * The same place in a rebuilt transcript, whose items have other ids. Both hold the same news in
- * the same order up to their ends, except for cards the app added itself (errors), which a rebuild drops.
+ * the same order up to their ends, except for what a rebuild drops: cards the app added itself
+ * (errors), and blocks that stayed empty.
  */
 export function carryNew(old: readonly Item[], next: readonly Item[], id: string | null): string | null {
   if (id === null) return null;
-  const saved = (items: readonly Item[]) => items.filter((i) => isNews(i) && i.kind !== 'error');
+  const saved = (items: readonly Item[]) => items.filter((i) => isNews(i) && i.kind !== 'error' && !((i.kind === 'text' || i.kind === 'thinking') && !i.text));
   if (next.some((i) => i.id === id)) return id;
   const at = old.findIndex((i) => i.id === id);
   if (at < 0) return null;

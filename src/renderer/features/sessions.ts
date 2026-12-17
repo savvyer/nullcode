@@ -71,7 +71,11 @@ export function sessionLog(ctx: Context): void {
   /** Views whose turn ended since their session began to open: the answer may still call it running. */
   const settled = new WeakSet<LiveView>();
 
-  const leave = (v: SessionView, since = Date.now()) => { v.away = { items: v.t.value.items.length, since, find: false, noted: false }; };
+  const leave = (v: SessionView, since = Date.now()) => {
+    const { away } = v;
+    // Left before its messages were there to see: they are still looked for by the earlier time.
+    v.away = { items: v.t.value.items.length, since: away.find ? away.since : since, find: away.find, noted: false };
+  };
   /** Puts the "New" line above the first item that came since the user left, once. */
   const noteNews = (v: SessionView) => {
     const { away } = v;
@@ -217,7 +221,7 @@ export function sessionLog(ctx: Context): void {
       listed.value = true;
       for (const s of r.value.sessions) {
         const v = views.get(s.id);
-        if (v && !(v.status.value === 'streaming' && s.status === 'idle')) v.status.value = s.status;
+        if (v && !(v.status.value === 'streaming' && (s.status === 'idle' || s.status === 'background'))) v.status.value = s.status;
       }
     });
   }
@@ -386,6 +390,12 @@ export function sessionLog(ctx: Context): void {
   onEvent('session.status', ({ sessionId, status }) => {
     const v = views.get(sessionId);
     if (v) v.status.value = status;
+    if (v && (status === 'stopped' || status === 'starting')) {
+      // A process stopped on purpose ends what it did without an event.
+      flushNow(v);
+      v.tracker.reset();
+      v.activity.value = null;
+    }
     const at = list.value.findIndex((s) => s.id === sessionId);
     const s = list.value[at];
     if (!s || s.status === status) return;

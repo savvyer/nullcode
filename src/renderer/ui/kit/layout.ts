@@ -3,6 +3,14 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useCallback, useRef, useState } from 'preact/hooks';
 
+const SHOWN = 'nc-shown';
+
+/** Scrolls a `useStickToBottom` element to show `child` at its top; it follows the growth again once the user is at the end. */
+export function showInStuck(el: HTMLElement, child: Element): void {
+  child.scrollIntoView({ block: 'start' });
+  el.dispatchEvent(new Event(SHOWN));
+}
+
 /** How close to the end, in pixels, scrolling down has to come to follow the growth again. */
 const REATTACH = 24;
 
@@ -29,6 +37,10 @@ export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTM
       else if (top < last) stick = false;
       last = top;
     };
+    const shown = () => {
+      stick = false;
+      last = el.scrollTop;
+    };
     const toEnd = () => {
       el.scrollTop = el.scrollHeight;
       last = el.scrollTop;
@@ -39,11 +51,13 @@ export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTM
       if (stick && following.current) toEnd();
     });
     el.addEventListener('scroll', track);
+    el.addEventListener(SHOWN, shown);
     mo.observe(el, { childList: true, subtree: true, characterData: true });
     if (following.current) toEnd();
     detach.current = () => {
       mo.disconnect();
       el.removeEventListener('scroll', track);
+      el.removeEventListener(SHOWN, shown);
     };
   }, reset);
 }

@@ -11,7 +11,7 @@ import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.
 import { Working } from './activity.ts';
 import { Composer } from './composer.ts';
 import { doing, ErrorCard, FallbackItemView } from './items.ts';
-import { Button, I, IC, IconButton, openMenu, Resizer, useStickToBottom } from './kit/index.ts';
+import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOpen } from './state.ts';
@@ -98,10 +98,11 @@ function Transcript({ s }: ViewProps): VNode {
   const t = s.t.value;
   const news = s.news.value;
   const col = useRef<HTMLDivElement>(null);
-  // An opened session starts at its first new message, unless all of them fit on the screen.
+  // An opened session starts at its first new message, unless everything from there on fits on the screen.
   useLayoutEffect(() => {
     const line = col.current?.querySelector('.new-line');
-    if (line && line.getBoundingClientRect().top < col.current!.parentElement!.getBoundingClientRect().top) line.scrollIntoView({ block: 'start' });
+    const scroller = col.current?.parentElement;
+    if (line && scroller && col.current!.getBoundingClientRect().bottom - line.getBoundingClientRect().top > scroller.clientHeight) showInStuck(scroller, line);
   }, [s, s.loaded.value]);
   const rows = t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} />`);
   const newAt = news === null ? -1 : t.items.findIndex((it) => it.id === news);
@@ -174,7 +175,7 @@ function Sidebar(): VNode {
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' || x.status === 'background' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : '';
+    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : unread.has(n.id) ? 'unread' : x.status === 'background' ? 'running' : '';
     const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids

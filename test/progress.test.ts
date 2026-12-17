@@ -19,6 +19,8 @@ const tmp = await tempDir('nullcode-progress-');
 let server: FakeServer;
 let harness: Harness;
 let project = '';
+/** Holds the answer to a compaction's request, which quotes the chat. */
+let holdSummary = false;
 /** `return_progress` of each request, by its first user message. */
 const asked: Array<[string, boolean]> = [];
 
@@ -28,6 +30,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const first = users[0] ?? '';
   asked.push([first, req.progress]);
   const build = { system_fingerprint: 'b12970-2d4f84836' };
+  if (holdSummary && messageText(req.messages.at(-1)?.content).includes('TALK')) await out.hold();
   if (first.startsWith('SPAWN') && !req.messages.some((m) => m.role === 'tool')) return out.call('subagent', { prompt: 'COMMAND in a subagent', background: false });
   if (req.messages.at(-1)?.role === 'tool' || !first.startsWith('COMMAND')) return out.text(`${users.at(-1)} `.repeat(40));
   out.chunk({ role: 'assistant', content: null });
@@ -104,7 +107,7 @@ test('a subagent reports the same in its snapshots, with the command it writes',
   }
 });
 
-test('a /compact works outside a turn: the session is in the background until it ends', async () => {
+test('a /compact works outside a turn: the session is in the background until it ends or is stopped', async () => {
   const { sessionId } = await harness.service.create(project);
   await harness.settings.updateAgent({ keepRecentTokens: 1 });
   for (const text of ['TALK one', 'TALK two', 'TALK three']) {
@@ -112,6 +115,18 @@ test('a /compact works outside a turn: the session is in the background until it
     await until(() => asked.some(([first]) => first === 'TALK one') && harness.service.status(sessionId) === 'idle', text);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  holdSummary = true;
+  const stopped = harness.service.compact(sessionId);
+  const failed = assert.rejects(stopped, /cancelled/i);
+  await until(() => server.held === 1, 'the request of the compaction');
+  assert.equal(harness.service.status(sessionId), 'background');
+  await harness.service.abort(sessionId);
+  await failed;
+  assert.equal(harness.service.status(sessionId), 'idle', 'stopped as a turn is');
+  holdSummary = false;
+  server.release();
+  assert.ok(!(await harness.service.entries(sessionId)).entries.some((e) => e.type === 'compaction'));
+
   const statuses: string[] = [];
   const off = harness.service.on('session.status', (p) => { if (p.sessionId === sessionId) statuses.push(p.status); });
   try {
