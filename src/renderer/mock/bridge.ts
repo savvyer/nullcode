@@ -7,7 +7,7 @@
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first).
  */
-import { WORKTREE_BRANCH_PREFIX, wantsWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
+import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
@@ -239,7 +239,7 @@ const projectInfo = (p: string): ProjectInfo => {
   const decision = settings.trust[p];
   return { path: p, name: p.split('/').pop() ?? p, exists: true, hasPiDir, trust: hasPiDir ? (decision ?? 'unset') : 'not-needed' };
 };
-/** notes is on main; website is on another branch, so its new sessions get a worktree anyway; other folders are not repositories. */
+/** notes is on main; website is on another branch; other folders are not repositories. */
 const gitOf = (p: string): GitInfo => p === NOTES
   ? { root: NOTES, hasCommits: true, branch: 'main', defaultBranch: 'main' }
   : p === SITE ? { root: SITE, hasCommits: true, branch: 'redesign', defaultBranch: 'main' }
@@ -502,8 +502,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const { provider } = parseModelRef(s.model);
     if (!isAddedProvider(provider) && !keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
     if (s.abort) return ok({ disposition: 'queued' as const });
-    if (!s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project') {
-      if (wantsWorktree(worktree === true, gitOf(s.summary.project))) s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
+    if (worktree && !s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project' && canWorktree(gitOf(s.summary.project))) {
+      s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
     }
     if (!s.summary.persisted && sandbox) s.summary = { ...s.summary, sandbox: true };
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');

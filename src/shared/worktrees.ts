@@ -27,20 +27,8 @@ export function sessionFolder(own: Pick<SessionSummary, 'cwd' | 'worktree' | 'ki
   return own?.worktree || own?.kind === 'nofolder' ? own.cwd : project;
 }
 
-export function canWorktree(git: GitInfo): boolean {
+export function canWorktree(git: GitInfo): git is GitInfo & { root: string } {
   return git.root !== null && git.hasCommits;
-}
-
-/**
- * The checkout is not on its default branch (a detached HEAD counts): another agent may be
- * working there, so new sessions get a worktree even without the toggle.
- */
-export function onOtherBranch(git: GitInfo): boolean {
-  return git.defaultBranch !== null && git.branch !== git.defaultBranch;
-}
-
-export function wantsWorktree(requested: boolean, git: GitInfo): boolean {
-  return canWorktree(git) && (requested || onOtherBranch(git));
 }
 
 /**

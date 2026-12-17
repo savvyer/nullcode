@@ -439,7 +439,7 @@ export interface CallMap {
   /**
    * Sends a prompt; while pi streams the main process queues it as a follow-up. `worktree` is the
    * composer's toggle: the first prompt of a project session moves it into its own worktree
-   * when `wantsWorktree` (src/shared/worktrees.ts) says so. `sandbox` is the other toggle: the
+   * where `canWorktree` (src/shared/worktrees.ts) allows one. `sandbox` is the other toggle: the
    * first prompt moves the session into its project's container.
    */
   'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean; sandbox?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
