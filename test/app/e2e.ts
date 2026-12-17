@@ -297,7 +297,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => !$('.sess-list .dot.unread'), 'the dot to go');
       return true;`);
     await page('history items are rebuilt with entry ids (branch actions) and known durations', `
-      await until(() => byText('.col .msg-act', /Ветка отсюда/), 'branch actions');
+      await until(() => byText('.col .msg-acts button', /Ветка отсюда/), 'branch actions');
       const durations = $$('.col .tool .tool-d').map(text);
       if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
       return true;`);
@@ -310,9 +310,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     let copied = '';
     try {
       await options.clipboard.write('before copy');
-      await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-act', /Копировать/)`);
+      await realClick('a real click on Копировать under the reply', `byText('.msg-wrap.text .msg-acts button', /Копировать/)`);
       await page('the copy button confirms', `
-        await until(() => byText('.msg-wrap.text .msg-act', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-act').map(text).join(' | ') + '; focus: ' + document.hasFocus());
+        await until(() => byText('.msg-wrap.text .msg-acts button', /Скопировано/), () => 'Скопировано; buttons: ' + $$('.msg-wrap.text .msg-acts button').map(text).join(' | ') + '; focus: ' + document.hasFocus());
         return true;`);
       copied = await options.clipboard.read();
     } finally {
@@ -345,13 +345,13 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}; last toast: ${lastToast}`);
     await page('branch from the last reply clones the session; the title shows the branch path', `
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
-      const acts = $$('.msg-wrap.text .msg-act').filter((b) => /Ветка отсюда/.test(text(b)));
+      const acts = $$('.msg-wrap.text .msg-acts button').filter((b) => /Ветка отсюда/.test(text(b)));
       click(acts[acts.length - 1], 'branch from the last reply');
       await until(() => $('.crumbs') && $$('.sess-list .sess').length === 2, 'the branch in the sidebar and the breadcrumb');
       await until(() => /Edited\\./.test(text($('.col'))), 'the cloned history');
       return true;`);
     await page('branch from the user message forks before it and prefills the composer', `
-      click(byText('.msg-wrap.user .msg-act', /Ветка отсюда/), 'branch from the user message');
+      click(byText('.msg-wrap.user .msg-acts button', /Ветка отсюда/), 'branch from the user message');
       await until(() => prompt().value === 'SCENARIO_EDIT create and edit hello.txt', 'the prefilled composer');
       await until(() => $$('.sess-list .sess').length === 3 && $$('.crumbs .crumb, .crumbs .crumb-cur').length >= 3, 'the second branch');
       return true;`);

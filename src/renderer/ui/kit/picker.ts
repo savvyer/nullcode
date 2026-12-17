@@ -10,7 +10,7 @@ const NAME_MIN = 56;
 
 /**
  * Keeps a row of controls on one line: `data-fit` is the first step that fits, and a control's
- * `data-shrink` says what it gives up at each (styles.css, .c-below). Measured, not a container
+ * `data-shrink` says what it gives up at each (styles.css, [data-fit]). Measured, not a container
  * query, because the names in the row have any length.
  */
 export function useFitRow(): (row: HTMLElement | null) => void {
@@ -49,8 +49,8 @@ export function useFitRow(): (row: HTMLElement | null) => void {
 }
 
 /** A button that shows the current choice and opens a menu or a popover. `shrink`: what it gives up in a narrow row (useFitRow). */
-export function PickButton({ text, icon, popup = 'menu', shrink, cls = '', children, ...rest }: { text: string; icon?: string; popup?: 'menu' | 'dialog'; shrink?: 'label' | 'name-icon'; cls?: string; children?: ComponentChildren; [attribute: string]: unknown }): VNode {
-  return html`<button aria-haspopup=${popup} ...${rest} class=${`pick ${cls}`} data-shrink=${shrink}>${icon && html`<${I} d=${icon} />`}<span class="pick-t">${text}</span>${children}<${I} d=${IC.chevDown} cls="chev" /></button>`;
+export function PickButton({ text, icon, popup = 'menu', shrink, framed, cls = '', children, ...rest }: { text: string; icon?: string; popup?: 'menu' | 'dialog'; shrink?: 'label' | 'name-icon'; framed?: boolean; cls?: string; children?: ComponentChildren; [attribute: string]: unknown }): VNode {
+  return html`<button aria-haspopup=${popup} ...${rest} class=${`pick${framed ? ' framed' : ''} ${cls}`} data-shrink=${shrink}>${icon && html`<${I} d=${icon} />`}<span class="pick-t">${text}</span>${children}<${I} d=${IC.chevDown} cls="chev" /></button>`;
 }
 
 /** An on/off choice as a borderless button of the composer row; `locked`: shown, but not the user's to change. */

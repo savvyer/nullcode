@@ -11,7 +11,7 @@ import { modelGroups, providerList, providerRowOrder } from '../logic/models.ts'
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
-import { Button, Field, I, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
+import { Button, Field, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
 import { CompatibleRow, KeyLine, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';

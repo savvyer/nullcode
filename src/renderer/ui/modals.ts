@@ -8,7 +8,7 @@ import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
-import { Button, I, IC, IconButton, Modal } from './kit/index.ts';
+import { Button, I, IC, IconButton, Modal, OptionRow } from './kit/index.ts';
 import { searchOpen, settingsOpen, toast, toasts } from './state.ts';
 
 export function SettingsModal(): VNode | null {
@@ -22,7 +22,7 @@ export function SettingsModal(): VNode | null {
       <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} title=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
     <div class="set-body">
       <nav class="set-nav" aria-label=${L('Разделы настроек', 'Settings sections')}>
-        ${secs.map(([k, sec]) => html`<button key=${k} class=${'opt' + (cur && cur[0] === k ? ' on' : '')} aria-current=${cur && cur[0] === k ? 'page' : null} onClick=${() => { settingsOpen.value = k; }}>${tx(sec.label)}</button>`)}
+        ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { settingsOpen.value = k; }} />`)}
       </nav>
       <div class="set-main">${cur && html`<h3>${tx(cur[1].label)}</h3><${cur[1].component} key=${cur[0]} />`}</div>
     </div>
@@ -104,14 +104,13 @@ export function SearchModal(): VNode | null {
       ${results.map((r, i) => {
         const x = byId.get(r.id)!;
         const parent = x.parentId ? sessions.title(x.parentId) : null;
-        return html`<button key=${r.id} role="option" aria-selected=${i === sel} class=${'opt m-item' + (i === sel ? ' on' : '')}
+        return html`<${OptionRow} key=${r.id} role="option" aria-selected=${i === sel} cls="m-item" on=${i === sel} icon=${IC.chat}
             onMouseMove=${() => { if (i !== sel) setSel(i); }} onClick=${() => go(r.id)}>
-          <${I} d=${IC.chat} />
           <div class="m-main"><div class="m-title">${mark(sessions.title(r.id), q)}</div>
             ${parent && html`<div class="m-from">↳ ${L('от', 'from')} «${parent}»</div>`}
             ${r.snippet && html`<div class="m-snip">${mark(r.snippet, q)}</div>`}</div>
           <span class="m-meta">${x.kind === 'nofolder' ? L('без папки', 'no folder') : baseOf(x.project)} · ${fmtWhen(x.modifiedAt, now, locale.value)}</span>
-        </button>`;
+        <//>`;
       })}
       ${results.length === 0 && (hits !== null || !q.trim()) && html`<div class="m-empty">${q.trim() ? L('Ничего не найдено', 'Nothing found') : L('Сессий пока нет', 'No sessions yet')}</div>`}
     </div>
@@ -135,12 +134,10 @@ export function TrustModal(): VNode | null {
     await sessions.refresh();
   }
   return html`<${Modal} cls="ask" role="alertdialog" labelledby="trust-h" sticky onClose=${() => { trustAsk.value = null; }}>
-    <div class="ask-b">
-      <h3 id="trust-h"><${I} d=${IC.shield} />${L('Доверять настройкам проекта?', 'Trust the project settings?')}</h3>
-      <p>${L('В папке ', 'The folder ')}<b>${p.name}</b>${L(' есть каталог ', ' has a ')}<code>.pi/</code>${L(': команды, навыки, расширения и настройки проекта. pi загрузит их, только если вы доверяете проекту. Расширения выполняют код на вашем компьютере.', ' directory: project commands, skills, extensions and settings. pi loads them only if you trust the project. Extensions run code on your computer.')}</p>
-      <p class="p-note">${p.path}</p>
-      <div class="row"><${Button} kind="primary" disabled=${busy} onClick=${() => void answer(true)}>${L('Да, доверять', 'Yes, trust')}<//><${Button} disabled=${busy} onClick=${() => void answer(false)}>${L('Нет', 'No')}<//></div>
-    </div>
+    <h3 id="trust-h"><${I} d=${IC.shield} />${L('Доверять настройкам проекта?', 'Trust the project settings?')}</h3>
+    <p>${L('В папке ', 'The folder ')}<b>${p.name}</b>${L(' есть каталог ', ' has a ')}<code>.pi/</code>${L(': команды, навыки, расширения и настройки проекта. pi загрузит их, только если вы доверяете проекту. Расширения выполняют код на вашем компьютере.', ' directory: project commands, skills, extensions and settings. pi loads them only if you trust the project. Extensions run code on your computer.')}</p>
+    <p class="p-note">${p.path}</p>
+    <div class="row"><${Button} kind="primary" disabled=${busy} onClick=${() => void answer(true)}>${L('Да, доверять', 'Yes, trust')}<//><${Button} disabled=${busy} onClick=${() => void answer(false)}>${L('Нет', 'No')}<//></div>
   <//>`;
 }
 
@@ -164,11 +161,9 @@ export function ConfirmModal(): VNode | null {
     }
   }
   return html`<${Modal} cls="ask confirm" role="alertdialog" labelledby="confirm-h" describedby="confirm-t" sticky=${busy} onClose=${close}>
-    <div class="ask-b">
-      <h3 id="confirm-h">${c.title}</h3>
-      <p id="confirm-t">${c.text}</p>
-      <div class="row"><${Button} kind="danger" disabled=${busy} onClick=${() => void ok()}>${c.ok}<//><${Button} ref=${cancel} disabled=${busy} onClick=${close}>${L('Отмена', 'Cancel')}<//></div>
-    </div>
+    <h3 id="confirm-h">${c.title}</h3>
+    <p id="confirm-t">${c.text}</p>
+    <div class="row"><${Button} kind="danger" disabled=${busy} onClick=${() => void ok()}>${c.ok}<//><${Button} ref=${cancel} disabled=${busy} onClick=${close}>${L('Отмена', 'Cancel')}<//></div>
   <//>`;
 }
 

@@ -27,7 +27,7 @@ function TimeAction({ it }: ItemProps): VNode | null {
 
 function CopyAction({ it }: ItemProps): VNode {
   const text = it.kind === 'user' || it.kind === 'text' ? it.text : '';
-  return html`<${CopyButton} text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
+  return html`<${CopyButton} kind="quiet" text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
 }
 
 export function messageActions(ctx: Context): void {

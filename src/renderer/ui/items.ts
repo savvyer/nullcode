@@ -238,7 +238,7 @@ export function InstallGitBashAction({ error }: ErrorActionProps): VNode {
     const r = await call('system.openExternal', { url: installUrl });
     if (!r.ok) toast(r.error);
   });
-  return html`<${Button} small kind="primary" icon=${IC.external} disabled=${busy} onClick=${open}>${L('Открыть страницу загрузки', 'Open the download page')}<//><${CopyButton} text=${installUrl} cls="btn sm" label=${L('Копировать ссылку', 'Copy link')} />`;
+  return html`<${Button} small kind="primary" icon=${IC.external} disabled=${busy} onClick=${open}>${L('Открыть страницу загрузки', 'Open the download page')}<//><${CopyButton} text=${installUrl} small label=${L('Копировать ссылку', 'Copy link')} />`;
 }
 
 export function RetryModelsAction(): VNode | null {

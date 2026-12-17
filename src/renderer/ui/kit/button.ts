@@ -8,14 +8,14 @@ import { I, IC } from './icons.ts';
 /** Everything else goes to the `<button>` as is. */
 interface Rest { cls?: string; children?: ComponentChildren; [attribute: string]: unknown }
 
-/** A button with a frame. `kind`: `primary` is the one thing to do next, `danger` cannot be undone. */
-export function Button({ kind, small, icon, cls = '', children, ...rest }: Rest & { kind?: 'primary' | 'danger' | undefined; small?: boolean; icon?: string }): VNode {
-  return html`<button ...${rest} class=${`btn${small ? ' sm' : ''}${kind ? ` ${kind}` : ''} ${cls}`}>${icon && html`<${I} d=${icon} />`}${children}</button>`;
+/** A button with a frame. `kind`: `primary` is the one thing to do next, `danger` cannot be undone; `quiet` has no frame and one small size. */
+export function Button({ kind, small, icon, cls = '', children, ...rest }: Rest & { kind?: 'primary' | 'danger' | 'quiet' | undefined; small?: boolean; icon?: string }): VNode {
+  return html`<button ...${rest} class=${kind === 'quiet' ? `quiet ${cls}` : `btn${small ? ' sm' : ''}${kind ? ` ${kind}` : ''} ${cls}`}>${icon && html`<${I} d=${icon} />`}${children}</button>`;
 }
 
-/** A frameless button that shows only an icon. `label` names it; `title` replaces the label in the tooltip. `mini`: shown only while its row is under the pointer. */
-export function IconButton({ icon, label, title = label, mini, cls = '', children, ...rest }: Rest & { icon: string; label: string; title?: string; mini?: boolean }): VNode {
-  return html`<button ...${rest} class=${`${mini ? 'mini-btn' : 'icon-btn'} ${cls}`} title=${title} aria-label=${label}><${I} d=${icon} />${children}</button>`;
+/** A frameless button that shows only an icon. `label` names it; `title` replaces the label in the tooltip. `small`: for toolbars; `mini`: shown only while its row is under the pointer. */
+export function IconButton({ icon, label, title = label, small, mini, cls = '', children, ...rest }: Rest & { icon: string; label: string; title?: string; small?: boolean; mini?: boolean }): VNode {
+  return html`<button ...${rest} class=${`${mini ? 'mini-btn' : 'icon-btn'}${small ? ' sm' : ''} ${cls}`} title=${title} aria-label=${label}><${I} d=${icon} />${children}</button>`;
 }
 
 /**
@@ -27,14 +27,14 @@ export async function copyText(text: string): Promise<boolean> {
   return (await call('clipboard.writeText', { text })).ok;
 }
 
-export function CopyButton({ text, label, cls = 'msg-act', title }: { text: string; label?: string; cls?: string; title?: string }): VNode {
+export function CopyButton({ text, label, kind, small, title }: { text: string; label?: string; kind?: 'quiet'; small?: boolean; title?: string }): VNode {
   const [state, setState] = useState<'idle' | 'done' | 'fail'>('idle');
   const copy = async () => {
     setState((await copyText(text)) ? 'done' : 'fail');
     setTimeout(() => setState('idle'), 1500);
   };
   const shown = state === 'done' ? L('Скопировано', 'Copied') : state === 'fail' ? L('Не удалось скопировать', 'Copy failed') : (label ?? L('Копировать', 'Copy'));
-  return html`<button class=${cls} title=${title ?? shown} aria-live="polite" onClick=${copy}><${I} d=${state === 'done' ? IC.check : IC.copy} />${shown}</button>`;
+  return html`<${Button} kind=${kind} small=${small} icon=${state === 'done' ? IC.check : IC.copy} title=${title ?? shown} aria-live="polite" onClick=${copy}>${shown}<//>`;
 }
 
 /**

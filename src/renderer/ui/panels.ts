@@ -7,7 +7,7 @@ import { reg, sorted, viewState } from '../ctx.ts';
 import { L, tx } from '../i18n.ts';
 import { inOpeningOrder } from '../logic/tab-order.ts';
 import type { PanelDef, PanelTab, SessionView, ViewProps } from '../types.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, Resizer } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, Resizer } from './kit/index.ts';
 import { closePanel, openPanel, PANEL_W, panel, panelMax, panelOpen, panelW } from './state.ts';
 
 interface OpenTab { key: string; id: string; p: PanelDef; t: PanelTab }
@@ -118,6 +118,6 @@ export function Panel({ s }: ViewProps): VNode {
     </div>
     ${shown
       ? html`<div class="p-body" key=${`${s.id}:${shown.id}`}><${shown.p.component} s=${s} /></div>`
-      : html`<div class="p-list">${choices(s).map((c) => html`<button key=${c.icon} class="opt" disabled=${c.disabled} onClick=${c.run}><${I} d=${c.icon} /><span class="opt-l">${tx(c.label)}</span>${c.hint && html`<span class="opt-d">${c.hint}</span>`}</button>`)}</div>`}
+      : html`<div class="p-list">${choices(s).map((c) => html`<${OptionRow} key=${c.icon} icon=${c.icon} label=${tx(c.label)} hint=${c.hint} disabled=${c.disabled} onClick=${c.run} />`)}</div>`}
   </aside>`;
 }

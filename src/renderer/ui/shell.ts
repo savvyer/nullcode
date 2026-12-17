@@ -21,7 +21,7 @@ function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, Message
   return html`<div class="msg-acts">
     ${acts.map(([k, a]) => (a.component
       ? html`<${a.component} key=${k} it=${it} s=${s} />`
-      : html`<button key=${k} class="msg-act" title=${tx(a.label)} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${a.icon && html`<${I} d=${a.icon} />`}${tx(a.label)}</button>`))}
+      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} title=${tx(a.label)} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${tx(a.label)}<//>`))}
   </div>`;
 }
 

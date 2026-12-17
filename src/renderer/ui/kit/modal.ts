@@ -17,7 +17,7 @@ export function Modal({ label, labelledby, describedby, role = 'dialog', cls = '
     box.current?.focus();
     return () => { if (before?.isConnected) before.focus(); };
   }, []);
-  useEscape(true, onClose);
+  useEscape(onClose);
   return html`<div class="modal-scrim" onMouseDown=${(e: MouseEvent) => { if (!sticky && e.target === e.currentTarget) onClose(); }}>
     <div class=${`modal ${cls}`} role=${role} aria-modal="true" aria-label=${label} aria-labelledby=${labelledby} aria-describedby=${describedby} tabindex="-1" ref=${box}>${children}</div>
   </div>`;

@@ -190,7 +190,7 @@ function MocksButton({ view, tab, st }: { view: LiveView; tab: BrowserTabState; 
     { label: T('Снять все', 'Remove all'), icon: IC.trash, danger: true, run: () => remove() },
   ]);
   const label = L(`Агент подменяет запросы: ${st.mocks.length}`, `The agent mocks ${st.mocks.length} request pattern${st.mocks.length > 1 ? 's' : ''}`);
-  return html`<${IconButton} cls="br-mocks" icon=${IC.swap} label=${label} aria-haspopup="menu" onClick=${list}><span>${st.mocks.length}</span><//>`;
+  return html`<${IconButton} small cls="br-mocks" icon=${IC.swap} label=${label} aria-haspopup="menu" onClick=${list}><span>${st.mocks.length}</span><//>`;
 }
 
 export function BrowserPanel({ s }: ViewProps): VNode | null {
@@ -233,20 +233,20 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
     : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
-      <${IconButton} icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
-      <${IconButton} icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />
+      <${IconButton} small icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
+      <${IconButton} small icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />
       ${tab.loading
-        ? html`<${IconButton} icon=${IC.x} label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')} />`
-        : html`<${IconButton} icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
+        ? html`<${IconButton} small icon=${IC.x} label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')} />`
+        : html`<${IconButton} small icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
       <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
         <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
           onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Escape') { setAddress(null); (e.target as HTMLInputElement).blur(); } }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
-      <${PickButton} cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
+      <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
         title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
-      <${IconButton} cls=${st.picking ? 'on' : ''} icon=${IC.pointer} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
-      <${IconButton} icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
+      <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
+      <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
       ${covered && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}

@@ -4,7 +4,8 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { tx, type Tx } from '../../i18n.ts';
-import { I, IC } from './icons.ts';
+import { IC } from './icons.ts';
+import { OptionRow } from './option.ts';
 import { Popover } from './popover.ts';
 
 export interface MenuItem {
@@ -64,7 +65,8 @@ export function Menu(): VNode | null {
     <div class="menu-b" role="presentation" ref=${list} onKeyDown=${onKey} onContextMenu=${(e: MouseEvent) => e.preventDefault()}>
       ${m.items.map((it, i) => {
         const head = it.section && (i === 0 || tx(m.items[i - 1]!.section ?? '') !== tx(it.section)) ? html`<div class="opt-h" role="presentation">${tx(it.section)}</div>` : null;
-        return html`${it.divider && html`<div class="opt-line" role="separator"></div>`}${head}<button key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} class=${'opt' + (it.danger ? ' danger' : '')} disabled=${it.disabled} onClick=${() => choose(it)}><${I} d=${it.checked ? IC.check : it.icon} cls=${it.checked === false ? 'off' : ''} /><span class="opt-l">${tx(it.label)}</span>${it.hint && html`<span class="opt-d">${it.hint}</span>`}</button>`;
+        return html`${it.divider && html`<div class="opt-line" role="separator"></div>`}${head}<${OptionRow} key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} cls=${it.danger ? 'danger' : ''} disabled=${it.disabled}
+          icon=${it.checked ? IC.check : it.icon} iconCls=${it.checked === false ? 'off' : ''} label=${tx(it.label)} hint=${it.hint} onClick=${() => choose(it)} />`;
       })}
     </div>
   <//>`;

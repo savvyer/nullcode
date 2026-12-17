@@ -5,6 +5,7 @@ export { I, IC } from './icons.ts';
 export { Resizer, useStickToBottom, type WidthLimits } from './layout.ts';
 export { Menu, openMenu, type MenuItem } from './menu.ts';
 export { Modal } from './modal.ts';
+export { OptionRow } from './option.ts';
 export { PickButton, PickToggle, useFitRow } from './picker.ts';
 export { Popover } from './popover.ts';
 export { DiffText, Status } from './status.ts';

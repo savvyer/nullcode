@@ -12,7 +12,7 @@ import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/m
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, useFitRow } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, useFitRow } from './kit/index.ts';
 import { toast } from './state.ts';
 
 let attSeq = 0;
@@ -195,9 +195,8 @@ export function Composer({ s }: ViewProps): VNode {
     ${pop && html`<div class="pop" role="listbox" ref=${popRef}>${pop.list.map((x, i) => {
       const head = x.section && x.section !== section ? html`<div class="opt-h">${x.section}</div>` : null;
       section = x.section;
-      return html`${head}<button key=${x.key} role="option" aria-selected=${i === sel} disabled=${!!x.disabled} class=${'opt' + (i === sel ? ' on' : '')}
-        onMouseDown=${(ev: MouseEvent) => { ev.preventDefault(); choose(x); }} onMouseMove=${() => { if (i !== sel) setSel(i); }}>
-        ${x.icon && html`<${I} d=${x.icon} />`}<span class="opt-l">${x.label}</span><span class="opt-d mono">${x.hint ?? ''}</span></button>`;
+      return html`${head}<${OptionRow} key=${x.key} role="option" aria-selected=${i === sel} disabled=${!!x.disabled} on=${i === sel} icon=${x.icon} label=${x.label} hint=${x.hint} mono
+        onMouseDown=${(ev: MouseEvent) => { ev.preventDefault(); choose(x); }} onMouseMove=${() => { if (i !== sel) setSel(i); }} />`;
     })}</div>`}
     ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id} title=${a.kind === 'element' ? a.url : undefined}>
       <${I} d=${a.kind === 'chat' ? IC.chat : a.kind === 'element' ? IC.pointer : a.fileKind === 'image' ? IC.image : IC.file} /><span class="att-n">${a.name}</span>
@@ -221,32 +220,30 @@ export function Composer({ s }: ViewProps): VNode {
 export function ProjectPicker({ s }: ComposerSlotProps): VNode {
   const sessions = svc('sessions');
   const cur = s.project.value;
-  const known = new Set<string>();
-  for (const x of sessions.list.value) if (x.kind === 'project') known.add(x.project);
-  const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
-  /** `null`: no folder; `'pick'`: ask for one. */
-  async function change(to: { project: string | null } | 'pick') {
-    if (to !== 'pick' && to.project === cur) return;
-    if (s.id === null) {
-      if (to === 'pick') {
-        const r = await call('projects.pick');
-        if (!r.ok) toast(r.error);
-        else if (r.value) {
-          s.project.value = r.value.path;
-          await sessions.refresh();
-        }
-      } else s.project.value = to.project;
-      return;
+  const choose = async (project: string | null) => {
+    if (project === cur) return;
+    if (s.id === null) s.project.value = project;
+    else await sessions.startIn(project);
+  };
+  const pickFolder = async () => {
+    if (s.id !== null) return sessions.newSession();
+    const r = await call('projects.pick');
+    if (!r.ok) toast(r.error);
+    else if (r.value) {
+      s.project.value = r.value.path;
+      await sessions.refresh();
     }
-    if (to === 'pick') await sessions.newSession();
-    else await sessions.startIn(to.project);
-  }
+  };
   const text = cur ? baseOf(cur) : L('Без папки', 'No folder');
-  const show = (e: MouseEvent) => openMenu(e, L('Проект', 'Project'), [
-    ...paths.slice(0, 12).map((p): MenuItem => ({ label: baseOf(p), icon: IC.folder, checked: p === cur, run: () => void change({ project: p }) })),
-    { label: T('Без папки', 'No folder'), icon: IC.chat, checked: cur === null, divider: paths.length > 0, run: () => void change({ project: null }) },
-    { label: T('Другая папка…', 'Another folder…'), icon: IC.plus, run: () => void change('pick') },
-  ]);
+  const show = (e: MouseEvent) => {
+    const known = new Set(sessions.list.peek().filter((x) => x.kind === 'project').map((x) => x.project));
+    const paths = cur && !known.has(cur) ? [cur, ...known] : [...known];
+    openMenu(e, L('Проект', 'Project'), [
+      ...paths.slice(0, 12).map((p): MenuItem => ({ label: baseOf(p), icon: IC.folder, checked: p === cur, run: () => void choose(p) })),
+      { label: T('Без папки', 'No folder'), icon: IC.chat, checked: cur === null, divider: paths.length > 0, run: () => void choose(null) },
+      { label: T('Другая папка…', 'Another folder…'), icon: IC.plus, run: () => void pickFolder() },
+    ]);
+  };
   return html`<${PickButton} id="project" shrink="name-icon" icon=${cur ? IC.folder : IC.chat} text=${text} aria-label=${`${L('Проект', 'Project')}: ${text}`}
     title=${cur ?? L('Без папки: своя пустая папка, удаляется вместе с сессией', 'No folder: an empty folder of its own, deleted with the session')} onClick=${show} />`;
 }
@@ -321,7 +318,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const levelText = hasLevels ? tx(EFFORT_LABEL[level]) : '';
   let n = -1;
   return html`<div class="mp" data-shrink="name">
-    <${PickButton} ref=${buttonRef} popup="dialog" text=${name} title=${title} aria-label=${`${L('Модель', 'Model')}: ${name}${levelText && `, ${levelText}`}`} onClick=${() => (open ? setOpen(false) : show())}>
+    <${PickButton} ref=${buttonRef} popup="dialog" aria-expanded=${open} text=${name} title=${title} aria-label=${`${L('Модель', 'Model')}: ${name}${levelText && `, ${levelText}`}`} onClick=${() => (open ? setOpen(false) : show())}>
       ${levelText && html`<span class="mp-lv">${levelText}</span>`}
     <//>
     ${open && html`<${Popover} opener=${buttonRef.current!} align="end" role="dialog" label=${L('Модель', 'Model')} cls="mp-pop" onClose=${() => setOpen(false)}>
@@ -332,9 +329,8 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
           ${g.models.map((m) => {
             n += 1;
             const i = n;
-            return html`<button key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} class=${'opt' + (i === Math.min(active, flat.length - 1) ? ' on' : '') + (m.ref === cur ? ' cur' : '')}
-              onClick=${() => choose(m.ref)}>
-              <span class="opt-l">${m.name}</span>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<span class="opt-d mono">${fmtK(m.contextWindow)}</span></button>`;
+            return html`<${OptionRow} key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} on=${i === Math.min(active, flat.length - 1)} cls=${m.ref === cur ? 'cur' : ''}
+              label=${m.name} hint=${fmtK(m.contextWindow)} mono onClick=${() => choose(m.ref)}>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<//>`;
           })}`)}
         ${flat.length === 0 && html`<div class="mp-empty">${keyed?.size ? L('Ничего не найдено', 'Nothing found') : L('Нет подключённых провайдеров: добавьте ключ в настройках', 'No connected providers: add a key in Settings')}</div>`}
       </div>
