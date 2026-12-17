@@ -29,7 +29,7 @@ import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type Opened
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
-import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
+import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isPathInside, pathKey, samePath } from '../fs-util.ts';
@@ -39,7 +39,6 @@ import { projectFiles } from '../project-files.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import type { Place, Places, Sandbox } from '../sandbox/places.ts';
 import type { SandboxLaunch, SandboxService } from '../sandbox/service.ts';
-import type { PiCommandMap } from '../pi/rpc-client.ts';
 import type { SecretStore } from '../secrets.ts';
 import type { McpStore } from '../mcp.ts';
 import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../settings.ts';
@@ -373,7 +372,7 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * Sends a prompt (or a slash command) with attachments; while a turn runs, pi queues it as a follow-up.
+   * Sends a prompt (or a slash command) with attachments; while a turn runs, pi queues it and hands it to the model after the current step.
    * @returns pi's disposition; `no-api-key` when no key is configured.
    */
   async prompt(sessionId: string, text: string, attachments: PromptAttachment[], move: { worktree?: boolean; sandbox?: boolean } = {}): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
@@ -393,16 +392,18 @@ export class SessionService extends Emitter<EventMap> {
       },
       ...(this.#d.elements ? { element: (token: string) => this.#d.elements!.takeElement(token) } : {}),
     });
-    const fields: PiCommandMap['prompt']['req'] = { message };
-    if (images.length > 0) fields.images = images;
-    if (proc.streaming) fields.streamingBehavior = 'followUp';
-    return unwrap(await proc.request('prompt', fields));
+    return unwrap(await proc.prompt(message, images));
+  }
+
+  async setQueueMode(sessionId: string, text: string, mode: QueueMode): Promise<void> {
+    const proc = this.#used(sessionId);
+    if (proc) unwrap(await proc.setQueueMode(text, mode));
   }
 
   async abort(sessionId: string): Promise<void> {
     const proc = this.#used(sessionId);
     if (!proc) return;
-    unwrap(await proc.request('abort', {}));
+    unwrap(await proc.abort());
   }
 
   async compact(sessionId: string, instructions?: string): Promise<void> {
@@ -627,7 +628,7 @@ export class SessionService extends Emitter<EventMap> {
     const [stateResult, entriesResult] = await Promise.all([proc.refreshState(), proc.request('get_entries', {})]);
     const state = unwrap(stateResult);
     const { entries, leafId } = unwrap(entriesResult);
-    return { sessionId: state.sessionId, state, entries, leafId };
+    return { sessionId: state.sessionId, state, entries, leafId, queued: proc.queued };
   }
 
   #model(choice: ModelChoice): LaunchModel {

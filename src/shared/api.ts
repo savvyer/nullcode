@@ -2,7 +2,7 @@ import type { McpImportResult, McpServerInfo } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
-import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, SessionEntry, ThinkingLevel } from './pi-types.ts';
+import type { PiEvent, PiQueue, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from './pi-types.ts';
 import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
@@ -397,6 +397,8 @@ export interface OpenedSession {
   /** All entries (all branches, append order); `leafId` ends the active branch. */
   entries: SessionEntry[];
   leafId: string | null;
+  /** Messages the model has not got yet, as `queue_update` gives them. */
+  queued: PiQueue;
 }
 
 export interface RevertResult {
@@ -438,12 +440,14 @@ export interface CallMap {
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
   /**
-   * Sends a prompt; while pi streams the main process queues it as a follow-up. `worktree` is the
+   * Sends a prompt; while pi streams it is queued as a steer. `worktree` is the
    * composer's toggle: the first prompt of a project session moves it into its own worktree
    * where `canWorktree` (src/shared/worktrees.ts) allows one. `sandbox` is the other toggle: the
    * first prompt moves the session into its project's container.
    */
   'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean; sandbox?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
+  /** Moves a queued message (its text as pi holds it) to the other mode; nothing happens when the model already got it. */
+  'turn.setQueueMode': { arg: { sessionId: string; text: string; mode: QueueMode }; result: null };
   'turn.abort': { arg: { sessionId: string }; result: null };
   'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
   'turn.setModel': { arg: { sessionId: string; model: string }; result: PiState };

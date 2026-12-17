@@ -597,3 +597,17 @@ test('a level the model lacks is shown as the one pi uses instead', () => {
   assert.equal(clampLevel(['off', 'low', 'medium'], 'max'), 'medium', 'else the next lower one');
   assert.equal(clampLevel([], 'high'), 'off');
 });
+
+test('a queued message stays out of the items until the model gets it, then takes its place there', () => {
+  let t = applyEvent(emptyTranscript(), { type: 'agent_start' }, 0);
+  t = applyEvent(t, { type: 'queue_update', steering: ['<file name="/p/a.txt">\nA\n</file>\nlook', 'and then'], followUp: [] }, 1);
+  assert.deepEqual(t.queued.map((i) => [i.text, i.chips.map((c) => c.name)]), [['look', ['a.txt']], ['and then', []]]);
+  assert.equal(t.items.length, 0);
+  assert.equal(fromEntries([], null, t).queued, t.queued, 'a rebuild keeps the queue');
+  t = applyEvents(t, [
+    [{ type: 'queue_update', steering: [], followUp: ['and then'] }, 2],
+    [{ type: 'message_start', message: { role: 'user', content: 'look' } }, 2],
+  ]);
+  assert.deepEqual(t.queued.map((i) => [i.raw, i.mode]), [['and then', 'followUp']]);
+  assert.deepEqual(t.items.map((i) => i.kind === 'user' && i.text), ['look']);
+});

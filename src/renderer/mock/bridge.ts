@@ -19,7 +19,7 @@ import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
 import { activeBranch, planFork } from '../../shared/fork.ts';
 import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/fuzzy.ts';
 import type { NullcodeBridge } from '../../shared/ipc.ts';
-import { messageText, type AgentMessage, type PiEvent, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
+import { messageText, moveQueued, type AgentMessage, type PiEvent, type PiQueue, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, modelInfos, parseCompatibleList, type ListedModel } from '../../main/catalog/added.ts';
 import type { PiModelEntry } from '../../main/catalog/map.ts';
@@ -52,6 +52,8 @@ interface MockSession {
   checkpoints: CheckpointInfo[];
   turns: number;
   abort: (() => void) | null;
+  /** Messages sent during the turn that the model has not got yet. */
+  queue: PiQueue;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
@@ -158,7 +160,7 @@ function addSession(o: { id?: string; title: string; cwd: string; kind?: 'projec
       createdAt: iso(o.minutesAgo + 2), modifiedAt: iso(o.minutesAgo), messageCount: entries.filter((e) => e.type === 'message').length,
       model: parseModelRef(DEFAULT_MODEL), thinkingLevel: DEFAULT_EFFORT, persisted: true, status: 'stopped',
     },
-    entries, leafId: leaf, model: DEFAULT_MODEL, level: DEFAULT_EFFORT, checkpoints: o.checkpoints ?? [], turns: 0, abort: null,
+    entries, leafId: leaf, model: DEFAULT_MODEL, level: DEFAULT_EFFORT, checkpoints: o.checkpoints ?? [], turns: 0, abort: null, queue: { steering: [], followUp: [] },
   };
   sessions.set(id, s);
   return s;
@@ -263,10 +265,14 @@ function piState(s: MockSession, streaming = false): PiState {
     sessionId: s.summary.id, autoCompactionEnabled: agent.compactionEnabled, messageCount: s.summary.messageCount, pendingMessageCount: 0,
   };
 }
-const opened = (s: MockSession) => ({ sessionId: s.summary.id, state: piState(s), entries: s.entries, leafId: s.leafId });
+const opened = (s: MockSession) => ({ sessionId: s.summary.id, state: piState(s), entries: s.entries, leafId: s.leafId, queued: s.queue });
 const setStatus = (s: MockSession, status: SessionSummary['status']) => {
   s.summary = { ...s.summary, status };
   emit('session.status', { sessionId: s.summary.id, status });
+};
+const setQueue = (s: MockSession, queue: PiQueue) => {
+  s.queue = queue;
+  emit('pi.event', { sessionId: s.summary.id, event: { type: 'queue_update', ...queue } });
 };
 const branchOf = (s: MockSession): SessionEntry[] => activeBranch(s.entries, s.leafId);
 const textOf = (e: SessionEntry) => (e.type === 'message' ? messageText((e as { message: AgentMessage }).message.content) : '');
@@ -329,8 +335,17 @@ async function replay(s: MockSession, text: string): Promise<void> {
   }
   /** When each message was saved, by role: the replay is slower than the recording. */
   const savedAt = new Map<string, string[]>();
+  /** Queued messages by the number of the model's reply they came before. */
+  const delivered = new Map<number, AgentMessage[]>();
+  let replies = 0;
   for (const event of events) {
     if (stopped) break;
+    if (event.type === 'message_start' && event.message.role === 'assistant' && ++replies > 1 && s.queue.steering.length > 0) {
+      const messages = s.queue.steering.map((content): AgentMessage => ({ role: 'user', content, timestamp: Date.now() }));
+      setQueue(s, { ...s.queue, steering: [] });
+      for (const message of messages) emit('pi.event', { sessionId: s.summary.id, event: { type: 'message_start', message } });
+      delivered.set(replies, messages);
+    }
     const ev = event as { type: string; assistantMessageEvent?: { type: string } };
     const delay = ev.type === 'message_update' ? (ev.assistantMessageEvent?.type.endsWith('_delta') ? 45 : 15) : ev.type === 'tool_execution_start' ? 500 : ev.type === 'message_start' ? 120 : 10;
     await sleep(delay);
@@ -365,8 +380,16 @@ async function replay(s: MockSession, text: string): Promise<void> {
   const map = new Map<string, string>();
   let parent = s.leafId;
   const appended: SessionEntry[] = [];
+  replies = 0;
   for (const e of recordedTurn) {
     if (stopped && appended.length > 0) break;
+    if (roleOf(e) === 'assistant') for (const message of delivered.get(++replies) ?? []) {
+      const id = entryId();
+      appended.push({ type: 'message', id, parentId: parent, timestamp: new Date().toISOString(), message } as SessionEntry);
+      // The recorded entries that follow hang on it.
+      if (e.parentId) map.set(e.parentId, id);
+      parent = id;
+    }
     const id = entryId();
     map.set(e.id, id);
     const role = roleOf(e);
@@ -383,6 +406,10 @@ async function replay(s: MockSession, text: string): Promise<void> {
   pushState(s);
   pushStats(s);
   emit('sessions.changed', {});
+  const [next, ...rest] = [...s.queue.steering, ...s.queue.followUp];
+  if (next === undefined || stopped) return;
+  setQueue(s, { steering: [], followUp: rest });
+  void replay(s, next);
 }
 
 function create(cwd: string, kind: 'project' | 'nofolder'): MockSession {
@@ -516,7 +543,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (!s) return fail('not-found', 'no session');
     const { provider } = parseModelRef(s.model);
     if (!isAddedProvider(provider) && !keys.has(keyOwner(provider))) return fail('no-api-key', `No API key for ${provider}`, { provider });
-    if (s.abort) return ok({ disposition: 'queued' as const });
+    if (s.abort) {
+      setQueue(s, { ...s.queue, steering: [...s.queue.steering, text] });
+      return ok({ disposition: 'queued' as const });
+    }
     if (worktree && !s.summary.persisted && !s.summary.worktree && s.summary.kind === 'project' && canWorktree(gitOf(s.summary.project))) {
       s.summary = { ...s.summary, ...placeOf(s.summary.project, worktreeName(text, uuid().slice(-6))) };
     }
@@ -524,6 +554,14 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const blocks = (attachments ?? []).map((a) => (a.kind === 'file' ? fileBlock(`${s.summary.cwd}/${a.path}`, '…') : a.kind === 'chat' ? chatBlock(need(a.sessionId)?.summary.title ?? '', a.sessionId, '…') : fileBlock('/home/demo/Desktop/screenshot.png', null))).join('');
     void replay(s, blocks + text);
     return ok({ disposition: 'started' as const });
+  },
+  'turn.setQueueMode': async ({ sessionId, text, mode }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    await sleep(50);
+    const moved = moveQueued(s.queue, text, mode);
+    if (moved) setQueue(s, moved);
+    return ok(null);
   },
   'turn.abort': ({ sessionId }) => {
     need(sessionId)?.abort?.();

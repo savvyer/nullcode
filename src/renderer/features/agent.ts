@@ -1,7 +1,7 @@
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, answerUi } from '../logic/transcript.ts';
+import { answerUi } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
@@ -53,7 +53,6 @@ export function agentLoop(ctx: Context): void {
       restore(v, text, attachments);
       return false;
     }
-    if (r.value.disposition === 'queued') v.t.value = addLocal(v.t.value, (id) => ({ kind: 'notice', id, code: 'queued', tone: 'info', data: {} }));
     if (r.value.disposition === 'handled') void sessions.refreshStats(v);
     ctx.emit('prompt/sent', { view: v });
     return true;
@@ -64,6 +63,10 @@ export function agentLoop(ctx: Context): void {
       return m ? modelRef(m.provider, m.id) : app.settings.value?.defaultModel ?? '';
     },
     send: (view, text, attachments, mentions) => whileSending(view, () => deliver(view, text, attachments, mentions)),
+    async setQueueMode(v, item, mode) {
+      const r = await call('turn.setQueueMode', { sessionId: v.id, text: item.raw, mode });
+      if (!r.ok) toast(r.error);
+    },
     async abort(v) {
       const r = await call('turn.abort', { sessionId: v.id });
       if (!r.ok) toast(r.error);

@@ -33,6 +33,7 @@ export const CALL_NAMES = [
   'sessions.fork',
   'sessions.entries',
   'turn.prompt',
+  'turn.setQueueMode',
   'turn.abort',
   'turn.compact',
   'turn.setModel',

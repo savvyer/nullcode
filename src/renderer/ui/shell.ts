@@ -10,7 +10,7 @@ import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } f
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Working } from './activity.ts';
 import { Composer } from './composer.ts';
-import { doing, ErrorCard, FallbackItemView } from './items.ts';
+import { doing, ErrorCard, FallbackItemView, Queued } from './items.ts';
 import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
@@ -113,6 +113,7 @@ function Transcript({ s }: ViewProps): VNode {
     ${loading && html`<${Working} text=${L('Открываю сессию', 'Opening the session')} />`}
     ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : rows}
     <${Progress} s=${s} />
+    <${Queued} s=${s} />
   </div></div>`;
 }
 

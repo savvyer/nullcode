@@ -118,6 +118,17 @@ export interface PiState {
   pendingMessageCount: number;
 }
 
+/** `steer`: the model gets the message after the current step; `followUp`: once the agent would stop. */
+export type QueueMode = 'steer' | 'followUp';
+export interface PiQueue { steering: string[]; followUp: string[] }
+
+/** The queue with a message moved to the end of `mode`'s list; null when the other list does not have it. */
+export function moveQueued(queue: PiQueue, text: string, mode: QueueMode): PiQueue | null {
+  const [from, to] = mode === 'steer' ? (['followUp', 'steering'] as const) : (['steering', 'followUp'] as const);
+  const at = queue[from].indexOf(text);
+  return at < 0 ? null : { ...queue, [from]: queue[from].toSpliced(at, 1), [to]: [...queue[to], text] };
+}
+
 /** `get_session_stats` data (the context meter reads `contextUsage`). */
 export interface PiSessionStats {
   sessionFile?: string;
@@ -219,7 +230,8 @@ export type PiEvent =
   | { type: 'tool_execution_start'; toolCallId: string; toolName: string; args: Record<string, unknown>; parentToolCallId?: string }
   | { type: 'tool_execution_update'; toolCallId: string; toolName: string; partialResult: unknown; parentToolCallId?: string }
   | { type: 'tool_execution_end'; toolCallId: string; toolName: string; result: { content: Array<TextContent | ImageContent>; details?: unknown; structuredContent?: unknown }; isError: boolean; durationMs?: number; parentToolCallId?: string }
-  | { type: 'queue_update'; steering: string[]; followUp: string[] }
+  /** The whole queue after a change. A message leaves it right before its `message_start`. */
+  | ({ type: 'queue_update' } & PiQueue)
   | { type: 'thinking_level_changed'; level: ThinkingLevel }
   | { type: 'session_info_changed'; name?: string }
   | { type: 'entry_appended'; entry: SessionEntry }

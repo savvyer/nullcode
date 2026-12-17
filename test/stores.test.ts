@@ -142,11 +142,11 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
 
 test('pi settings writer merges managed keys and keeps the rest', async () => {
   const file = path.join(tmp, 'pi-settings.json');
-  await writeFile(file, JSON.stringify({ steeringMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old' }));
+  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old' }));
   const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false, codemode: 'only' }, null);
   assert.equal(await writePiSettings(file, patch), true);
   const written = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(written.steeringMode, 'all');
+  assert.equal(written.followUpMode, 'all');
   assert.deepEqual(written.compaction, { enabled: true, custom: 1, keepRecentTokens: 20000, reserveTokens: 16384 });
   assert.equal(written.retry.enabled, false);
   assert.equal(written.shellPath, undefined);
