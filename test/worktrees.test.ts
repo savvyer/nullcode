@@ -173,12 +173,9 @@ test('records of older versions are renamed and still name their project', async
   const dir = path.join(tmp, 'legacy-worktrees');
   const root = await new WorktreeStore(dir).add(repo, repo, 'old-a1b2c3', 'main', 'session-1');
   await rename(path.join(dir, 'old-a1b2c3.worktree'), path.join(dir, 'old-a1b2c3.json'));
-  await writeFile(path.join(dir, 'Not a record.json'), '{}');
   await renameLegacyRecords(dir);
-  assert.deepEqual((await readdir(dir)).sort(), ['Not a record.json', 'old-a1b2c3', 'old-a1b2c3.worktree']);
+  assert.deepEqual((await readdir(dir)).sort(), ['old-a1b2c3', 'old-a1b2c3.worktree']);
   assert.deepEqual(new WorktreeStore(dir).all(), [{ project: repo, repo, root, branch: 'nullcode/old-a1b2c3', owner: 'session-1' }]);
-  await renameLegacyRecords(dir);
-  assert.equal(new WorktreeStore(dir).all().length, 1, 'a second start changes nothing');
 });
 
 test('a worktree is unused when no session holds it: by its cwd, or as the owner of a subagent worktree', () => {

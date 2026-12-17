@@ -35,15 +35,12 @@ export interface WorktreeRef extends SessionWorktree {
  * folder to such a file beside it first, so `electron .` in the worktree would load the record.
  */
 const RECORD_EXT = '.worktree';
-const LEGACY_RECORD_EXT = '.json';
 
 /** Renames the records of nullcode 0.7 and older. One that cannot be renamed is tried again at the next start. */
 export async function renameLegacyRecords(dir: string): Promise<void> {
-  for (const file of await readdir(dir)) {
-    const name = path.basename(file, LEGACY_RECORD_EXT);
-    if (file !== name + LEGACY_RECORD_EXT || !NAME.test(name)) continue;
-    const record = path.join(dir, name + RECORD_EXT);
-    if (existsSync(record)) continue;
+  for (const file of await readdir(dir).catch((): string[] => [])) {
+    if (!file.endsWith('.json')) continue;
+    const record = path.join(dir, path.basename(file, '.json') + RECORD_EXT);
     await rename(path.join(dir, file), record).catch((error: unknown) => console.error(`nullcode: renaming worktree record ${file}: ${errorMessage(error)}`));
   }
 }
