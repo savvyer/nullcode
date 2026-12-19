@@ -12,7 +12,7 @@ import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/m
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, useFitRow } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useFitRow } from './kit/index.ts';
 import { toast } from './state.ts';
 
 let attSeq = 0;
@@ -322,8 +322,8 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
       ${levelText && html`<span class="mp-lv">${levelText}</span>`}
     <//>
     ${open && html`<${Popover} opener=${buttonRef.current!} align="end" role="dialog" label=${L('Модель', 'Model')} cls="mp-pop" onClose=${() => setOpen(false)}>
-      <input class="mp-q" type="search" placeholder=${L('Поиск модели', 'Search models')} aria-label=${L('Поиск модели', 'Search models')} ref=${queryRef}
-        value=${query} onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)} onKeyDown=${onKey} />
+      <${SearchField} cls="mp-q" placeholder=${L('Поиск модели', 'Search models')} label=${L('Поиск модели', 'Search models')} inputRef=${queryRef}
+        value=${query} onInput=${setQuery} onKeyDown=${onKey} />
       <div class="mp-list" role="listbox" ref=${listRef}>
         ${groups.map((g) => html`<div class="opt-h" key=${'h:' + g.key}>${g.name}</div>
           ${g.models.map((m) => {

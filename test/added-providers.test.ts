@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ADDED_PROVIDERS_FILE, addedKeyEnv, LLAMA_CPP } from '../src/shared/api.ts';
+import { ADDED_PROVIDERS_FILE, KEY_ENV_PREFIX, KEY_OWNERS, keyEnv, LLAMA_CPP, storedKeyEnv } from '../src/shared/api.ts';
 import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaModels, parseCompatibleList } from '../src/main/catalog/added.ts';
 import { llamaLister } from '../src/main/catalog/llama.ts';
 import { appResources } from '../src/main/paths.ts';
@@ -110,8 +110,8 @@ test('added providers: keys are optional, stored like the others, and reach pi i
   await store.set(LLAMA_CPP, 'llama-secret-0000');
   await assert.rejects(store.set('custom-xyz', 'whatever-123456'), /unknown provider/);
   assert.deepEqual((await store.status()).added[ID]?.last4, '5678');
-  assert.equal(addedKeyEnv(ID), 'NULLCODE_KEY_0A1B2C3D');
-  assert.equal(addedKeyEnv(LLAMA_CPP), 'NULLCODE_KEY_LLAMA_CPP');
+  assert.equal(storedKeyEnv(ID), 'NULLCODE_KEY_0A1B2C3D');
+  assert.equal(storedKeyEnv(LLAMA_CPP), 'NULLCODE_KEY_LLAMA_CPP');
   assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_0A1B2C3D: 'venice-key-12345678', NULLCODE_KEY_LLAMA_CPP: 'llama-secret-0000' });
   assert.equal(await store.addedKey(ID), 'venice-key-12345678');
   const events: number[] = [];
@@ -233,7 +233,7 @@ test('choosing a llama.cpp model with unknown thinking levels has pi load it, th
 test('pi answers with an added provider, with its key or without one', async () => {
   let key: string | null = null;
   server = await startFakeOpenAI((_req, out) => out.text('done'));
-  harness = await startHarness({ root: path.join(tmp, 'pi'), modelsJson: fakeModelsJson(server.url), apiKey: () => null, moreKeys: () => (key ? { [addedKeyEnv(ID)]: key } : {}) });
+  harness = await startHarness({ root: path.join(tmp, 'pi'), modelsJson: fakeModelsJson(server.url), apiKey: () => null, moreKeys: () => (key ? { [storedKeyEnv(ID)]: key } : {}) });
   const input = cleanCompatible({ name: 'Local', baseUrl: server.url });
   const settings = cleanSettings({ compat: { supportsStore: false, maxTokensField: 'max_tokens' }, models: { 'local-model': {} } });
   await writeFile(path.join(harness.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: compatibleConfig({ ...input, settings }, []) }));
@@ -266,7 +266,7 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
   const project = path.join(tmp, 'llama-project');
   await mkdir(project);
   const root = path.join(tmp, 'llama');
-  const llama = await startHarness({ root, modelsJson: fakeModelsJson(router.url), apiKey: () => null, moreKeys: (): Record<string, string> => (key ? { [addedKeyEnv(LLAMA_CPP)]: key } : {}) });
+  const llama = await startHarness({ root, modelsJson: fakeModelsJson(router.url), apiKey: () => null, moreKeys: (): Record<string, string> => (key ? { [storedKeyEnv(LLAMA_CPP)]: key } : {}) });
   try {
     const { piEntry, piPackage } = appResources({ outDir: path.join(root, 'out'), resourcesDir: path.join(root, 'resources') });
     const list = llamaLister({
@@ -375,16 +375,23 @@ test('runtime-env takes every added key variable out of the environment, also a 
   await writeFile(path.join(agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: { name: 'x', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', models: [] } }));
   const saved = { ...process.env };
   process.env['PI_CODING_AGENT_DIR'] = agentDir;
-  process.env[addedKeyEnv(ID)] = 'listed-key';
+  process.env[storedKeyEnv(ID)] = 'listed-key';
   process.env['NULLCODE_KEY_FFFFFFFF'] = 'stray-key';
   const registered: Record<string, { apiKey?: string }> = {};
   try {
     runtimeEnv({ registerProvider: (id: string, config: { apiKey?: string }) => { registered[id] = config; } } as never);
-    assert.equal(process.env[addedKeyEnv(ID)], undefined);
+    assert.equal(process.env[storedKeyEnv(ID)], undefined);
     assert.equal(process.env['NULLCODE_KEY_FFFFFFFF'], undefined, 'a key whose provider is not listed leaves too');
     assert.equal(registered[ID]?.apiKey, 'listed-key');
   } finally {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);
   }
+});
+
+test('every saved key has a variable of its own', () => {
+  const variables = [...KEY_OWNERS.map((p) => p.id), LLAMA_CPP, 'custom-0a1b2c3d'].map((id) => keyEnv(id));
+  assert.equal(new Set(variables).size, variables.length);
+  assert.ok(variables.every((v) => v?.startsWith(KEY_ENV_PREFIX)));
+  assert.equal(keyEnv('opencode'), null, 'Zen uses the OpenCode Go key');
 });

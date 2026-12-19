@@ -178,7 +178,8 @@ export interface AttachmentsService {
 }
 
 export interface SettingsDialogService {
-  open(section?: string): void;
+  /** @param focus What the section shows first (Providers: the provider whose key is missing). */
+  open(section?: string, focus?: string | null): void;
   close(): void;
 }
 

@@ -17,6 +17,7 @@ import { providerHit, type ProviderHay } from '../logic/models.ts';
 import { jsonProblem, jsonTokens, linePaths, modelIds, withModel, withoutModel } from '../logic/json.ts';
 import { fieldHint } from '../logic/model-hints.ts';
 import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
+import { settingsFocus } from './state.ts';
 
 function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void {
   const app = svc('app');
@@ -302,6 +303,8 @@ export function KeysSettings(): VNode {
   const [query, setQuery] = useState('');
   /** `undefined` until the user opens or closes a form. */
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
+  const [focus] = useState(() => settingsFocus.peek());
+  useEffect(() => { settingsFocus.value = null; }, []);
   // A provider connected when the section opened stays in Connected while it is open, so Remove
   // never moves the row away from the pointer.
   const connectedAtOpen = useRef<Set<string> | null>(null);
@@ -317,10 +320,10 @@ export function KeysSettings(): VNode {
     return out;
   }, [catalog]);
   if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
-  // With nothing connected yet (the first-run card leads here), the default provider's form is
-  // open, at the top of the list.
-  const firstRun = picked === undefined && !app.hasKey.value;
-  const open = picked === undefined ? (firstRun ? keyOwner(OPENCODE_GO) : null) : picked;
+  // Until the user picks one, the provider the dialog was opened for (a missing key) leads the list
+  // with its form open; with no key at all (the first-run card), OpenCode Go does.
+  const lead = picked === undefined ? focus ?? (app.hasKey.value ? null : keyOwner(OPENCODE_GO)) : null;
+  const open = picked === undefined ? lead : picked;
   const modelsOf = (ids: readonly string[]) => ids.flatMap((id) => byProvider.get(id) ?? []);
   const close = () => setPicked(null);
   const entries: Entry[] = [
@@ -349,7 +352,7 @@ export function KeysSettings(): VNode {
   const hits = new Map(entries.map((e) => [e.id, providerHit(e.hay, modelsOf(e.hay.ids), query)]));
   const shown = entries.filter((e) => hits.get(e.id)!.match);
   const connected = shown.filter(connectedPart).sort(byName);
-  const first = (e: Entry) => Number(firstRun && e.id === open);
+  const first = (e: Entry) => Number(e.id === lead);
   const available = shown.filter((e) => !connectedPart(e)).sort((a, b) => first(b) - first(a) || byName(a, b));
   const compatibleHit = providerHit({ names: [COMPATIBLE_NAME, 'custom ollama lm studio vllm openai'], ids: [] }, [], query).match;
   const unsupported = UNSUPPORTED_PROVIDERS.filter((p) => providerHit({ names: [p.name], ids: [p.id] }, [], query).match);
@@ -363,9 +366,10 @@ export function KeysSettings(): VNode {
       ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
       ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
       <div class="prov-search">
-        <${SearchField} id="prov-q" value=${query} onInput=${setQuery} onEnter=${onEnter}
-          label=${L('Поиск провайдера', 'Search providers')} placeholder=${L('Провайдер или модель', 'Provider or model')}
-          hint=${searching ? L(`найдено: ${connected.length + available.length}`, `${connected.length + available.length} found`) : L(`всего: ${total}`, `${total} in all`)} />
+        <${SearchField} id="prov-q" value=${query} onInput=${setQuery} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter(); }}
+          label=${L('Поиск провайдера', 'Search providers')} placeholder=${L('Провайдер или модель', 'Provider or model')}>
+          <span class="search-h">${searching ? L(`найдено: ${connected.length + available.length}`, `${connected.length + available.length} found`) : L(`всего: ${total}`, `${total} in all`)}</span>
+        <//>
       </div>
       ${connected.length > 0 && html`<h4 class="set-h prov-h">${L('Подключены', 'Connected')}</h4>`}
       ${connected.map((e) => e.row())}

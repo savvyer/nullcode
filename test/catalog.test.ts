@@ -3,14 +3,15 @@
  * (test/fixtures/opencode-go-models.json, fetched 2026-12-09) against pi's bundled models.
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { buildCatalog, mapCost, mapModel, parseBuiltins, supportedLevels, type OpenCodeModel, type PiModelEntry } from '../src/main/catalog/map.ts';
 import { findPackageFile, resolvePiEntry } from '../src/main/paths.ts';
-import { MODEL_REF, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, UNSUPPORTED_PROVIDERS } from '../src/shared/api.ts';
+import { MODEL_REF, modelRef, OPENCODE_GO, parseModelRef, PI_KEY_VARIABLES, PROVIDERS, UNSUPPORTED_PROVIDERS } from '../src/shared/api.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const PI_DIR = path.resolve(path.dirname(resolvePiEntry()), '..', '..');
@@ -187,7 +188,12 @@ test('model refs split at the first slash; ids may contain slashes and colons', 
   assert.ok(!MODEL_REF.test('Bad/x'));
 });
 
-test('PROVIDERS agree with pi: every variable pi reads the key from and pi\'s default model per provider', async () => {
+/** pi's providers: one model data file each. */
+function piProviderIds(): string[] {
+  return readdirSync(path.dirname(BUILTINS_FILE!)).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -'.json'.length));
+}
+
+test('PROVIDERS agree with pi: the variables pi reads keys from and pi\'s default model per provider', async () => {
   const envKeysJs = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/env-api-keys.js');
   assert.ok(envKeysJs, 'pi-ai env-api-keys.js not found');
   const { getEnvApiKey, findEnvKeys } = (await import(pathToFileURL(envKeysJs).href)) as {
@@ -196,16 +202,18 @@ test('PROVIDERS agree with pi: every variable pi reads the key from and pi\'s de
   };
   const { defaultModelPerProvider } = (await import(pathToFileURL(path.join(PI_DIR, 'dist', 'core', 'model-resolver.js')).href)) as { defaultModelPerProvider: Record<string, string> };
   const everySet = new Proxy({}, { get: () => 'k' }) as Record<string, string>;
+  const piVariables = new Set(piProviderIds().flatMap((id) => findEnvKeys(id, everySet) ?? []));
+  assert.deepEqual(PI_KEY_VARIABLES, piVariables, 'every variable pi reads a key from is dropped from what pi inherits');
   for (const p of PROVIDERS) {
     assert.equal(getEnvApiKey(p.id, { [p.env]: 'k' }), 'k', `${p.id} reads ${p.env}`);
-    assert.deepEqual(new Set(findEnvKeys(p.id, everySet)), new Set([p.env, ...(p.alsoReads ?? [])]), `${p.id} key variables`);
+    assert.ok(findEnvKeys(p.id, everySet)?.includes(p.env), `${p.id} reads ${p.env}`);
     assert.equal(defaultModelPerProvider[p.id], p.defaultModel, `${p.id} default model`);
   }
 });
 
 test('every pi provider is offered or named as not supported yet', async () => {
   assert.ok(BUILTINS_FILE);
-  const piProviders = (await readdir(path.dirname(BUILTINS_FILE))).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -'.json'.length));
+  const piProviders = piProviderIds();
   const ours = [...PROVIDERS, ...UNSUPPORTED_PROVIDERS].map((p) => p.id);
   assert.equal(new Set(ours).size, ours.length, 'no provider is listed twice');
   assert.deepEqual(new Set(ours), new Set(piProviders));

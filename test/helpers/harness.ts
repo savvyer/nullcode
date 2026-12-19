@@ -3,7 +3,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from '../../scripts/build.mjs';
-import { isAddedProvider, parseModelRef, type ModelInfo } from '../../src/shared/api.ts';
+import { isAddedProvider, OPENCODE_GO, parseModelRef, storedKeyEnv, type ModelInfo } from '../../src/shared/api.ts';
 import { Emitter } from '../../src/shared/emitter.ts';
 import { AppFailure } from '../../src/shared/errors.ts';
 import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
@@ -27,7 +27,7 @@ export interface HarnessOptions {
   modelsJson: string;
   /** The OpenCode key pi gets, read at each spawn; null for none. */
   apiKey: () => string | null;
-  /** More key variables pi gets at each spawn (added providers' `addedKeyEnv`). */
+  /** More key variables pi gets at each spawn (added providers' `storedKeyEnv`). */
   moreKeys?: () => Record<string, string>;
   fdPath?: string | null;
   /** `resources/bin/<target>` to put on pi's PATH, or null. */
@@ -88,7 +88,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   const secrets = Object.assign(new Emitter<{ changed: Record<string, never> }>(), {
     envKeys: async (): Promise<Record<string, string>> => {
       const key = options.apiKey();
-      return { ...(key ? { OPENCODE_API_KEY: key } : {}), ...options.moreKeys?.() };
+      return { ...(key ? { [storedKeyEnv(OPENCODE_GO)]: key } : {}), ...options.moreKeys?.() };
     },
     hasKey: (provider: string) => isAddedProvider(provider) || options.apiKey() !== null,
   });

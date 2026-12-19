@@ -1,5 +1,5 @@
 import { html } from 'htm/preact';
-import type { VNode } from 'preact';
+import type { ComponentChildren, Ref, VNode } from 'preact';
 import type { AppError } from '../../../shared/errors.ts';
 import { tx } from '../../i18n.ts';
 import { errorText } from '../../logic/errors.ts';
@@ -32,12 +32,17 @@ export function Field({ id, label, hint, setting, children }: { id: string; labe
   </div>`;
 }
 
-/** A search box; Enter calls `onEnter`. Esc stays Settings' and dialogs' (useEscape), so the clear button is the input's own. */
-export function SearchField({ id, label, placeholder, value, onInput, onEnter, hint }: { id: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter?: () => void; hint?: string }): VNode {
-  return html`<label class="search-f" for=${id}><${I} d=${IC.search} />
-    <input id=${id} type="search" autocomplete="off" spellcheck=${false} aria-label=${label} placeholder=${placeholder} value=${value}
-      onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)}
-      onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter?.(); }} />
-    ${hint && html`<span class="search-h">${hint}</span>`}
+/**
+ * A search box with `children` (a count, a key hint) at its right end. `bare`: no frame, for a
+ * dialog's header. Esc stays the dialogs' (useEscape), so the clear button is the input's own.
+ */
+export function SearchField({ id, label, placeholder, value, onInput, onKeyDown, inputRef, bare, cls = '', children }: {
+  id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void;
+  onKeyDown?: (e: KeyboardEvent) => void; inputRef?: Ref<HTMLInputElement>; bare?: boolean; cls?: string; children?: ComponentChildren;
+}): VNode {
+  return html`<label class=${`search-f${bare ? ' bare' : ''} ${cls}`}><${I} d=${IC.search} />
+    <input id=${id} ref=${inputRef} type="search" autocomplete="off" spellcheck=${false} aria-label=${label} placeholder=${placeholder} value=${value}
+      onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${onKeyDown} />
+    ${children}
   </label>`;
 }

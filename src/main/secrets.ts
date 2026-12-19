@@ -4,7 +4,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once.
  */
-import { addedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { storedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -51,7 +51,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   #envKeys: Promise<Record<string, string>> | null = null;
 
   /**
-   * @param fixed Keys by variable that e2e runs hand in (they cannot write the OS secret store);
+   * @param fixed Keys by pi's variable (`ProviderDef.env`) that e2e runs hand in (they cannot write the OS secret store);
    *   empty in the app, which takes keys from the store only, never from its environment.
    */
   constructor(file: string, crypto: SecretCrypto, fixed: Record<string, string> = {}) {
@@ -127,11 +127,11 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
 
   /** An added provider's key, or null without one. */
   async addedKey(provider: string): Promise<string | null> {
-    return (await this.envKeys())[addedKeyEnv(provider)] ?? null;
+    return (await this.envKeys())[storedKeyEnv(provider)] ?? null;
   }
 
   async #decryptAll(): Promise<Record<string, string>> {
-    const out: Record<string, string> = { ...this.#fixed };
+    const out: Record<string, string> = Object.fromEntries(KEY_OWNERS.flatMap((p) => (this.#fixed[p.env] ? [[storedKeyEnv(p.id), this.#fixed[p.env]!]] : [])));
     let rotated = false;
     for (const [id, stored] of this.#keys) {
       try {

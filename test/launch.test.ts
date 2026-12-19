@@ -56,12 +56,12 @@ test('keys handed to pi as literal config values resolve to themselves', async (
 
 test('the child env is private, offline and has the bundled tools first on PATH', () => {
   const env = buildPiEnv({
-    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', ELECTRON_RUN_AS_NODE: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell' },
+    base: { PATH: '/usr/bin', HOME: '/h', PI_CODING_AGENT_SESSION_DIR: '/x', PI_OFFLINE: '0', NULLCODE_SMOKE: '1', ELECTRON_ENABLE_LOGGING: '1', ELECTRON_RUN_AS_NODE: '1', OPENCODE_API_KEY: 'from-shell', KIMI_API_KEY: 'from-shell', AZURE_OPENAI_API_KEY: 'from-shell', AWS_PROFILE: 'work' },
     agentDir: '/u/pi',
     sessionsDir: '/u/sessions',
     worktreesDir: '/u/worktrees',
     binDir: '/app/bin/darwin-arm64',
-    apiKeys: { OPENCODE_API_KEY: 'saved-key' },
+    apiKeys: { NULLCODE_KEY_OPENCODE_GO: 'saved-key' },
     platform: 'darwin',
     subagentDepth: 2,
     web: true,
@@ -79,8 +79,11 @@ test('the child env is private, offline and has the bundled tools first on PATH'
   assert.equal(env['NULLCODE_SUBAGENT_DEPTH'], '2');
   assert.equal(env['NULLCODE_WEB'], '1');
   assert.equal(env['NULLCODE_BROWSER'], '1');
-  assert.equal(env['OPENCODE_API_KEY'], 'saved-key');
-  assert.equal(env['KIMI_API_KEY'], undefined, 'a key from the shell never reaches pi');
+  assert.equal(env['NULLCODE_KEY_OPENCODE_GO'], 'saved-key');
+  assert.equal(env['OPENCODE_API_KEY'], undefined, 'a key from the shell never reaches pi');
+  assert.equal(env['KIMI_API_KEY'], undefined);
+  assert.equal(env['AZURE_OPENAI_API_KEY'], undefined, 'also of a provider nullcode does not offer');
+  assert.equal(env['AWS_PROFILE'], 'work', 'cloud credentials are not keys');
   assert.equal(env['NULLCODE_MCP'], undefined, 'no servers, no variable');
   assert.equal(env['PATH'], '/app/bin/darwin-arm64:/usr/bin');
   assert.equal(env['HOME'], '/h');

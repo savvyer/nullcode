@@ -20,10 +20,8 @@ export const OPENCODE_GO = 'opencode-go';
 export interface ProviderDef {
   id: string;
   name: string;
-  /** Environment variable pi reads the key from (pi-ai `env-api-keys.js`), the one nullcode sets. */
+  /** Variable pi itself reads the key from (pi-ai `env-api-keys.js`); only e2e runs hand a key in by it. */
   env: string;
-  /** Other variables pi reads a key or token of this provider from: never inherited by pi. */
-  alsoReads?: readonly string[];
   /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
   defaultModel: string;
 }
@@ -38,7 +36,7 @@ export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: 'opencode', name: 'OpenCode Zen', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
   { id: 'kimi-coding', name: 'Kimi Code', env: 'KIMI_API_KEY', defaultModel: 'kimi-for-coding' },
   { id: 'zai', name: 'Z.ai Coding Plan', env: 'ZAI_API_KEY', defaultModel: 'glm-5.3' },
-  { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', alsoReads: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN'], defaultModel: 'claude-opus-5-5' },
+  { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', defaultModel: 'claude-opus-5-5' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
   { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
   { id: 'openai', name: 'OpenAI', env: 'OPENAI_API_KEY', defaultModel: 'gpt-6.2-sol' },
@@ -61,10 +59,10 @@ export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: 'minimax', name: 'MiniMax', env: 'MINIMAX_API_KEY', defaultModel: 'MiniMax-M3' },
   { id: 'minimax-cn', name: 'MiniMax CN', env: 'MINIMAX_CN_API_KEY', defaultModel: 'MiniMax-M3' },
   { id: 'ant-ling', name: 'Ant Ling', env: 'ANT_LING_API_KEY', defaultModel: 'Ling-3.1-flash' },
-  { id: 'qwen-token-plan', name: 'Qwen Token Plan Team', env: 'QWEN_TOKEN_PLAN_TEAM_API_KEY', alsoReads: ['QWEN_TOKEN_PLAN_API_KEY'], defaultModel: 'qwen3.8-max' },
-  { id: 'qwen-token-plan-cn', name: 'Qwen Token Plan Team CN', env: 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', alsoReads: ['QWEN_TOKEN_PLAN_CN_API_KEY'], defaultModel: 'qwen3.8-max' },
-  { id: 'qwen-token-plan-individual', name: 'Qwen Token Plan Individual', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', alsoReads: ['QWEN_TOKEN_PLAN_API_KEY'], defaultModel: 'qwen3.8-max' },
-  { id: 'qwen-token-plan-individual-cn', name: 'Qwen Token Plan Individual CN', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', alsoReads: ['QWEN_TOKEN_PLAN_CN_API_KEY'], defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan', name: 'Qwen Token Plan Team', env: 'QWEN_TOKEN_PLAN_TEAM_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-cn', name: 'Qwen Token Plan Team CN', env: 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-individual', name: 'Qwen Token Plan Individual', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-individual-cn', name: 'Qwen Token Plan Individual CN', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', defaultModel: 'qwen3.8-max' },
   { id: 'xiaomi', name: 'Xiaomi MiMo', env: 'XIAOMI_API_KEY', defaultModel: 'mimo-v2.6-pro' },
   { id: 'xiaomi-token-plan-ams', name: 'Xiaomi Token Plan AMS', env: 'XIAOMI_TOKEN_PLAN_AMS_API_KEY', defaultModel: 'mimo-v2.6-pro' },
   { id: 'xiaomi-token-plan-cn', name: 'Xiaomi Token Plan CN', env: 'XIAOMI_TOKEN_PLAN_CN_API_KEY', defaultModel: 'mimo-v2.6-pro' },
@@ -91,8 +89,21 @@ export const UNSUPPORTED_PROVIDERS: ReadonlyArray<{ id: string; name: string; re
   { id: 'typesafe', name: 'TypeSafe', reason: 'no-chat' },
 ];
 
-/** Every variable pi reads a key of a `PROVIDERS` entry from. */
-export const PROVIDER_KEY_VARIABLES: ReadonlySet<string> = new Set(PROVIDERS.flatMap((p) => [p.env, ...(p.alsoReads ?? [])]));
+/**
+ * Every variable pi reads a provider's key from, for all of pi's providers (test/catalog.test.ts
+ * compares it with pi): never inherited, so pi gets keys only from the secret store, under
+ * `storedKeyEnv` names. Cloud credentials (AWS, Google ADC) are not keys and pass through.
+ */
+export const PI_KEY_VARIABLES: ReadonlySet<string> = new Set([
+  'AI_GATEWAY_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANT_LING_API_KEY', 'AZURE_OPENAI_API_KEY',
+  'BASETEN_API_KEY', 'CEREBRAS_API_KEY', 'CLOUDFLARE_API_KEY', 'COPILOT_GITHUB_TOKEN', 'DEEPSEEK_API_KEY', 'FIREWORKS_API_KEY',
+  'GEMINI_API_KEY', 'GOOGLE_CLOUD_API_KEY', 'GROQ_API_KEY', 'HF_TOKEN', 'KIMI_API_KEY', 'META_API_KEY', 'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY', 'MISTRAL_API_KEY', 'MOONSHOT_API_KEY', 'NVIDIA_API_KEY', 'OPENAI_API_KEY', 'OPENCODE_API_KEY',
+  'OPENROUTER_API_KEY', 'QWEN_TOKEN_PLAN_API_KEY', 'QWEN_TOKEN_PLAN_CN_API_KEY', 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', 'RADIUS_API_KEY',
+  'TOGETHER_API_KEY', 'TYPESAFE_API_KEY', 'XAI_API_KEY', 'XIAOMI_API_KEY', 'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'XIAOMI_TOKEN_PLAN_SGP_API_KEY', 'ZAI_API_KEY', 'ZAI_CODING_CN_API_KEY',
+]);
 
 export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
@@ -144,17 +155,19 @@ export function isAddedProvider(id: string): boolean {
   return id === LLAMA_CPP || COMPATIBLE_ID.test(id);
 }
 
-/** Variables that carry added providers' keys to pi; runtime-env removes every one of them. */
-export const ADDED_KEY_ENV_PREFIX = 'NULLCODE_KEY_';
+/**
+ * Variables that carry saved keys to pi, one per provider that owns a key; runtime-env takes every
+ * one of them out of pi's environment and registers the key with its providers.
+ */
+export const KEY_ENV_PREFIX = 'NULLCODE_KEY_';
 
-export function addedKeyEnv(id: string): string {
-  return `${ADDED_KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
+export function storedKeyEnv(id: string): string {
+  return `${KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
 }
 
 /** The variable a provider's saved key reaches pi in, or null when nullcode stores no key for it. */
 export function keyEnv(id: string): string | null {
-  if (isAddedProvider(id)) return addedKeyEnv(id);
-  return ownsKey(id) ? providerById(id)!.env : null;
+  return isAddedProvider(id) || ownsKey(id) ? storedKeyEnv(id) : null;
 }
 
 /**
