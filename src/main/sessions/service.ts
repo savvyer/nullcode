@@ -428,6 +428,7 @@ export class SessionService extends Emitter<EventMap> {
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
+    if (proc.held) throw new AppFailure('busy', 'stop the background tasks before switching to this model: it needs a restart of the agent');
     const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
     const next = await this.#restart(proc, { model: { provider: info.provider, id: info.id, level } });
     return next.state!;
@@ -868,6 +869,8 @@ export class SessionService extends Emitter<EventMap> {
         break;
       case 'subagent':
       case 'processes':
+        // The host's last word on an exited process: the crash handling decides what comes next.
+        if (proc.phase === 'exited') break;
         // The last running subagent or process of an idle session ended: a pending restart or the idle timer can go on.
         if (!proc.held && !this.#restartIfPending(proc)) this.armIdle();
         break;
