@@ -156,7 +156,7 @@ export interface ProcessesService {
   /** Every process the session's pi reported, by id; those of an earlier pi stay, ended. */
   of(view: SessionView): Signal<Map<string, ProcessSnapshot>>;
   stop(view: LiveView, id: string): Promise<void>;
-  /** Opens the panel's tab, on process `id` when given. */
+  /** Opens the panel's tab, with process `id`'s card open when given. */
   show(view: SessionView, id?: string): void;
 }
 
@@ -212,6 +212,8 @@ export interface PanelDef {
   select?(s: SessionView, id: string): void;
   close(s: SessionView, id: string): void;
   component: ComponentType<ViewProps>;
+  /** Controls in the sidebar's head while the panel is shown. */
+  actions?: ComponentType<ViewProps>;
 }
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }

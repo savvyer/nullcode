@@ -569,19 +569,33 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .tab-dot { position: absolute; top: 5px; right: 5px; }
 
 /* Background tasks: the tab, the line above the composer, the note in the chat. */
-.chg.proc .spin, .proc-h .spin { flex: none; }
-.proc-st { display: inline-flex; flex: none; }
-.proc-st.ok { color: var(--ok); }
-.proc-st.bad { color: var(--err); }
-.proc-st.off { color: var(--faint); }
-.proc-meta { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.proc-h { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.proc-cmd { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; }
-.proc-row { align-items: center; }
-.proc-out { flex: 1; min-height: 160px; max-height: none; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.p-head-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); flex: none; }
+.p-body:has(> .proc-sec) { gap: 24px; }
+.proc-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.proc-sec-h { margin: 0 0 2px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.proc-sec-h button { display: inline-flex; align-items: center; gap: 4px; color: inherit; }
+.proc-sec-h button:hover { color: var(--fg); }
+.proc-sec-h .ic { width: 13px; height: 13px; }
+.proc-card { border-radius: 10px; background: var(--surface); border: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.proc-card-h { display: flex; align-items: center; gap: 4px; padding-right: 6px; min-width: 0; }
+.proc-card-h:hover, .proc-card.open > .proc-card-h { background: var(--hover); }
+.proc-toggle { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; padding: 6px 8px 6px 12px; text-align: left; }
+.proc-toggle > .ic { width: 13px; height: 13px; color: var(--faint); }
+.proc-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+span.proc-title { font-size: 13.5px; }
+.proc-meta { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.proc-meta .bad { color: var(--err); }
+.proc-stop .ic { width: 14px; height: 14px; }
+.proc-card-b { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.proc-cmd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; color: var(--muted); }
+.proc-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.proc-out { min-height: 80px; max-height: 360px; border-radius: 8px; border-top: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.proc-more { align-self: flex-start; padding: 4px 12px; font-size: 12.5px; color: var(--muted); border-radius: 6px; }
+.proc-more:hover { color: var(--fg); background: var(--hover); }
 .proc-chip-row { max-width: 780px; margin: 0 auto 6px; }
 .proc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; }
 .proc-chip:hover { color: var(--fg); background: var(--hover); }
+.proc-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .proc-chip code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .proc-res-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .proc-res-b { margin: 6px 0 0 20px; border-radius: 8px; max-height: 240px; white-space: pre-wrap; }

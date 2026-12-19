@@ -28,12 +28,14 @@ export function fmtDuration(ms: number | null | undefined, lang: Language): stri
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
   if (ms < 50) return lang === 'en' ? '<0.1s' : '<0,1 с';
   const s = ms / 1000;
-  if (s < 60) {
-    const v = s < 10 ? (Math.round(s * 10) / 10).toFixed(1) : String(Math.round(s));
+  // Rounded before the split: 119.6 s is 2m 0s, not 1m 60s.
+  const whole = Math.round(s);
+  if (whole < 60) {
+    const v = s < 10 ? (Math.round(s * 10) / 10).toFixed(1) : String(whole);
     return lang === 'en' ? `${v}s` : `${v.replace('.', ',')} с`;
   }
-  const m = Math.floor(s / 60);
-  const r = Math.round(s % 60);
+  const m = Math.floor(whole / 60);
+  const r = whole % 60;
   return lang === 'en' ? `${m}m ${r}s` : `${m} мин ${r} с`;
 }
 

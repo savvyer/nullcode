@@ -7,7 +7,8 @@ import { store } from '../store.ts';
 import { isLive, type ProcessesService, type SessionView } from '../types.ts';
 import { IC } from '../ui/kit/index.ts';
 import { showPanel } from '../ui/panels.ts';
-import { PROCESSES_PANEL, ProcessesChip, ProcessesPanel, ProcessResultView, selectedProcess } from '../ui/processes.ts';
+import { BackgroundActions, BackgroundChip, BackgroundPanel, BACKGROUND_PANEL, openProcess } from '../ui/background.ts';
+import { ProcessResultView } from '../ui/processes.ts';
 import { persist, toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
@@ -28,9 +29,9 @@ export function processes(ctx: Context): void {
   const tab = signal<boolean>(store.get('nc.processesTab', false));
   persist(tab, 'nc.processesTab');
   const show = (view: SessionView, id?: string) => {
-    if (id) selectedProcess(view).value = id;
+    if (id) openProcess(view).value = id;
     tab.value = true;
-    showPanel(view, PROCESSES_PANEL);
+    showPanel(view, BACKGROUND_PANEL);
   };
   const service: ProcessesService = {
     of: lists,
@@ -60,15 +61,16 @@ export function processes(ctx: Context): void {
   });
 
   const label = T('Фоновые задачи', 'Background tasks');
-  ctx.register('ui.panels', PROCESSES_PANEL, {
+  ctx.register('ui.panels', BACKGROUND_PANEL, {
     label,
     icon: IC.pulse,
     order: 12,
-    tabs: () => (tab.value ? [{ id: PROCESSES_PANEL, title: label }] : []),
+    tabs: () => (tab.value ? [{ id: BACKGROUND_PANEL, title: label }] : []),
     open: (s) => show(s),
     close: () => { tab.value = false; },
-    component: ProcessesPanel,
+    component: BackgroundPanel,
+    actions: BackgroundActions,
   });
-  ctx.register('ui.composer', 'processes', { place: 'above', order: 40, component: ProcessesChip });
+  ctx.register('ui.composer', 'processes', { place: 'above', order: 40, component: BackgroundChip });
   ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, ProcessResultView);
 }
