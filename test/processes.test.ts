@@ -88,7 +88,7 @@ test('a background command returns at once with its first output, and its end wa
   await harness.service.prompt(sessionId, 'PR_BG', []);
   await until(() => requests.some((r) => r.first === 'PR_BG' && r.results.length === 1), 'the tool result');
   const [result] = requests.find((r) => r.first === 'PR_BG' && r.results.length === 1)!.results;
-  assert.match(result!, /^start\n\nStill running in the background as (bg-[a-z0-9]+) \(process group \d+\); its output goes to /);
+  assert.match(result!, /^start\n\nStill running in the background as (bg-[a-z0-9]+)(?: \(process group \d+\))?; its output goes to /, 'no process group on Windows');
   const id = /as (bg-[a-z0-9]+)/.exec(result!)![1]!;
 
   const snap = await ended;
