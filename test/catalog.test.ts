@@ -3,14 +3,14 @@
  * (test/fixtures/opencode-go-models.json, fetched 2026-12-09) against pi's bundled models.
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ModelCatalog } from '../src/main/catalog/catalog.ts';
 import { buildCatalog, mapCost, mapModel, parseBuiltins, supportedLevels, type OpenCodeModel, type PiModelEntry } from '../src/main/catalog/map.ts';
 import { findPackageFile, resolvePiEntry } from '../src/main/paths.ts';
-import { MODEL_REF, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS } from '../src/shared/api.ts';
+import { MODEL_REF, modelRef, OPENCODE_GO, parseModelRef, PROVIDERS, UNSUPPORTED_PROVIDERS } from '../src/shared/api.ts';
 import { tempDir } from './helpers/temp.ts';
 
 const PI_DIR = path.resolve(path.dirname(resolvePiEntry()), '..', '..');
@@ -173,7 +173,7 @@ test('catalog: every offered provider has bundled models, and pi\'s default mode
     assert.equal(found?.ref, modelRef(p.id, p.defaultModel));
   }
   assert.equal(catalog.find('kimi-k3.1-pro'), undefined, 'a ref needs its provider');
-  assert.equal(catalog.find('anthropic/claude-x'), undefined, 'providers nullcode does not offer are not listed');
+  assert.equal(catalog.find('azure/gpt-6.2-sol'), undefined, 'providers nullcode does not offer are not listed');
   assert.ok(catalog.state.models.filter((m) => m.provider === 'openrouter').every((m) => !/image|classifier/i.test(m.api)), 'OpenRouter image and classifier models are dropped');
   assert.ok(catalog.state.models.every((m) => MODEL_REF.test(m.ref)), 'every ref passes the bridge validator');
   assert.equal(catalog.find('opencode/big-pickle')?.free, true, 'Zen price-0 models are marked free');
@@ -187,13 +187,26 @@ test('model refs split at the first slash; ids may contain slashes and colons', 
   assert.ok(!MODEL_REF.test('Bad/x'));
 });
 
-test('PROVIDERS agree with pi: the key variable pi reads and pi\'s default model per provider', async () => {
+test('PROVIDERS agree with pi: every variable pi reads the key from and pi\'s default model per provider', async () => {
   const envKeysJs = findPackageFile(PI_DIR, '@earendil-works/pi-ai', 'dist/env-api-keys.js');
   assert.ok(envKeysJs, 'pi-ai env-api-keys.js not found');
-  const { getEnvApiKey } = (await import(pathToFileURL(envKeysJs).href)) as { getEnvApiKey: (provider: string, env: Record<string, string>) => string | undefined };
+  const { getEnvApiKey, findEnvKeys } = (await import(pathToFileURL(envKeysJs).href)) as {
+    getEnvApiKey: (provider: string, env: Record<string, string>) => string | undefined;
+    findEnvKeys: (provider: string, env: Record<string, string>) => string[] | undefined;
+  };
   const { defaultModelPerProvider } = (await import(pathToFileURL(path.join(PI_DIR, 'dist', 'core', 'model-resolver.js')).href)) as { defaultModelPerProvider: Record<string, string> };
+  const everySet = new Proxy({}, { get: () => 'k' }) as Record<string, string>;
   for (const p of PROVIDERS) {
     assert.equal(getEnvApiKey(p.id, { [p.env]: 'k' }), 'k', `${p.id} reads ${p.env}`);
+    assert.deepEqual(new Set(findEnvKeys(p.id, everySet)), new Set([p.env, ...(p.alsoReads ?? [])]), `${p.id} key variables`);
     assert.equal(defaultModelPerProvider[p.id], p.defaultModel, `${p.id} default model`);
   }
+});
+
+test('every pi provider is offered or named as not supported yet', async () => {
+  assert.ok(BUILTINS_FILE);
+  const piProviders = (await readdir(path.dirname(BUILTINS_FILE))).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -'.json'.length));
+  const ours = [...PROVIDERS, ...UNSUPPORTED_PROVIDERS].map((p) => p.id);
+  assert.equal(new Set(ours).size, ours.length, 'no provider is listed twice');
+  assert.deepEqual(new Set(ours), new Set(piProviders));
 });

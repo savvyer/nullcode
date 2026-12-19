@@ -1,6 +1,6 @@
 /** Pure: no `electron`, no filesystem access, so tests check the exact argv and environment. */
 import path from 'node:path';
-import { PROVIDERS } from '../../shared/api.ts';
+import { PROVIDER_KEY_VARIABLES } from '../../shared/api.ts';
 import { LLAMA_KEY_ENV, LLAMA_URL_ENV } from '../../shared/llama.ts';
 import { SUBAGENT_DEPTH_ENV } from '../../shared/subagents.ts';
 import { SESSIONS_DIR_ENV, WORKTREES_DIR_ENV } from '../../shared/session-data.ts';
@@ -106,7 +106,7 @@ export interface EnvInput {
 }
 
 /** Key variables of the providers nullcode offers: set only from the secret store, never inherited. */
-const KEY_VARIABLES = new Set([...PROVIDERS.map((p) => p.env), LLAMA_KEY_ENV, LLAMA_URL_ENV]);
+const KEY_VARIABLES = new Set([...PROVIDER_KEY_VARIABLES, LLAMA_KEY_ENV, LLAMA_URL_ENV]);
 
 const DROPPED_PREFIXES = ['PI_', 'NULLCODE_', 'ELECTRON_'];
 

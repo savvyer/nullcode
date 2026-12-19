@@ -1,18 +1,22 @@
 /**
- * Rows of the providers the user adds, in the style of the key rows (settings.ts `KeyRow`): a few
- * fields without titles. Everything else about an OpenAI-compatible provider's models is pi's own
- * model config, written as JSON in `SettingsEditor`.
+ * Settings → Providers: the connected providers in full, then every other one pi offers as a line
+ * that opens its form, all under one search. Forms are a few fields without titles; everything
+ * else about an OpenAI-compatible provider's models is pi's own model config, written as JSON in
+ * `SettingsEditor`.
  */
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useMemo, useRef, useState } from 'preact/hooks';
-import { LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, MODEL_FIELDS, type CatalogState, type CompatibleProvider, type FetchStatus, type SecretsStatus } from '../../shared/api.ts';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { keyOwner, LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, OPENCODE_GO, PROVIDERS, UNSUPPORTED_PROVIDERS, type CatalogState, type CompatibleProvider, type FetchStatus, type ModelInfo, type ProviderKeyStatus, type SecretsStatus, type UnsupportedReason } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { L, locale, tx } from '../i18n.ts';
-import { jsonProblem, jsonTokens, withModel } from '../logic/json.ts';
-import { Button, InlineError, StableLabel } from './kit/index.ts';
+import { L, locale, ruCount, tx } from '../i18n.ts';
+import { errorText } from '../logic/errors.ts';
+import { providerHit, type ProviderHay } from '../logic/models.ts';
+import { jsonProblem, jsonTokens, linePaths, withModel, withoutModel } from '../logic/json.ts';
+import { fieldHint } from '../logic/model-hints.ts';
+import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
 
 function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void {
   const app = svc('app');
@@ -29,6 +33,13 @@ function Status({ provider, info }: { provider: string; info: FetchStatus & { ba
     ${info.error && html`<div class="p-note warn">${L('Список моделей не получен', 'Could not get the model list')}: ${info.error.message}</div>`}`;
 }
 
+/** A form opened from the list takes the typing at once (`autofocus` works only on page load). */
+function useFocusOnMount(on: boolean | undefined) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (on) ref.current?.focus(); }, []);
+  return ref;
+}
+
 /**
  * The buttons of every provider's key line, in the grid's button column. Their labels keep one
  * width in every state, so switching Show/Hide or Add/Save never moves the column.
@@ -43,9 +54,10 @@ function KeyActions({ show, onShow, action, disabled, onSubmit }: { show: boolea
 }
 
 /** The key line of every provider's form: the key field and `KeyActions`. */
-export function KeyLine({ id, label, placeholder, value, onInput, onSubmit, action, disabled }: { id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onSubmit: () => void; action: 'add' | 'save'; disabled: boolean }): VNode {
+export function KeyLine({ id, label, placeholder, value, onInput, onSubmit, action, disabled, autoFocus }: { id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onSubmit: () => void; action: 'add' | 'save'; disabled: boolean; autoFocus?: boolean }): VNode {
   const [show, setShow] = useState(false);
-  return html`<input id=${id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
+  const ref = useFocusOnMount(autoFocus);
+  return html`<input ref=${ref} id=${id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !disabled) onSubmit(); }} />
     <${KeyActions} show=${show} onShow=${() => setShow(!show)} action=${action} disabled=${disabled} onSubmit=${onSubmit} />`;
 }
@@ -56,8 +68,9 @@ function addedKeyPlaceholder(saved: SecretsStatus['added'][string] | undefined):
 }
 
 /** A text line of a form: the field, and an empty cell in the button column. */
-function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, title }: { label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter: () => void; mono?: boolean; title?: string }): VNode {
-  return html`<input class=${mono ? '' : 'kf-name'} spellcheck=${false} placeholder=${placeholder} aria-label=${label} title=${title} value=${value}
+function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, title, autoFocus }: { label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter: () => void; mono?: boolean; title?: string; autoFocus?: boolean }): VNode {
+  const ref = useFocusOnMount(autoFocus);
+  return html`<input ref=${ref} class=${mono ? '' : 'kf-name'} spellcheck=${false} placeholder=${placeholder} aria-label=${label} title=${title} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter(); }} />
     <div class="kf-act"></div>`;
 }
@@ -70,7 +83,7 @@ async function removeKey(provider: string): Promise<AppError | null> {
   return null;
 }
 
-export function LlamaRow(): VNode {
+function LlamaRow({ onClose }: { onClose?: () => void }): VNode {
   const app = svc('app');
   const llama = app.catalog.value?.llama ?? null;
   const saved = app.secrets.value?.added[LLAMA_CPP];
@@ -106,9 +119,10 @@ export function LlamaRow(): VNode {
       ${llama && !editing && html`<${Button} small disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}<//>`}
       ${editing && saved && html`<${Button} small disabled=${busy} onClick=${async () => setError(await removeKey(LLAMA_CPP))}>${L('Удалить ключ', 'Remove the key')}<//>`}
       ${editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}<//>`}
+      ${!llama && onClose && html`<${Button} small disabled=${busy} onClick=${onClose}>${L('Отмена', 'Cancel')}<//>`}
     </div>
     ${(!llama || editing) && html`<div class="key-form">
-      <${TextLine} label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
+      <${TextLine} autoFocus=${!llama} label=${L('Адрес сервера llama.cpp', 'llama.cpp server address')} placeholder=${`${L('Адрес сервера', 'Server address')}: ${LLAMA_CPP_DEFAULT_URL}`} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
       <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} placeholder=${addedKeyPlaceholder(saved)} value=${key} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy} action=${llama ? 'save' : 'add'} />
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} info=${llama} />`
@@ -143,14 +157,14 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
     onDone();
   }
   return html`<div class="key-form">
-      <${TextLine} mono=${false} label=${L('Название провайдера', 'Provider name')} placeholder=${L('Название', 'Name')} value=${name} onInput=${setName} onEnter=${() => void save()} />
+      <${TextLine} mono=${false} autoFocus=${!provider} label=${L('Название провайдера', 'Provider name')} placeholder=${L('Название', 'Name')} value=${name} onInput=${setName} onEnter=${() => void save()} />
       <${TextLine} label=${L('Адрес API', 'API address')} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
       <${KeyLine} label=${L('API-ключ', 'API key')} placeholder=${addedKeyPlaceholder(saved)} value=${key} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy || !ready} action=${provider ? 'save' : 'add'} />
     </div>
     <${InlineError} error=${error} />`;
 }
 
-export function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
+function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
   const app = svc('app');
   const [mode, setMode] = useState<'view' | 'edit' | 'models'>('view');
   const [error, setError] = useState<AppError | null>(null);
@@ -179,13 +193,175 @@ export function CompatibleRow({ provider }: { provider: CompatibleProvider }): V
   </div>`;
 }
 
-/** Always the last row: it adds one more OpenAI-compatible provider. */
-export function NewCompatibleRow(): VNode {
+/** The form that adds one more OpenAI-compatible provider. */
+function NewCompatibleRow({ onClose }: { onClose: () => void }): VNode {
   return html`<div class="key-row">
-    <div class="key-top"><b>OpenAI Compatible</b><span class="st off">${L('новый', 'new')}</span></div>
-    <${CompatibleForm} provider=${null} onDone=${() => undefined} />
+    <div class="key-top"><b>${COMPATIBLE_NAME}</b><span class="st off">${L('новый', 'new')}</span><span class="grow"></span><${Button} small onClick=${onClose}>${L('Отмена', 'Cancel')}<//></div>
+    <${CompatibleForm} provider=${null} onDone=${onClose} />
     <div class="p-note">${L('Любой сервер с API OpenAI: Ollama, LM Studio, vLLM, Venice, RunPod… Можно добавить сколько угодно; тонкие настройки моделей — после добавления.', 'Any server with OpenAI\'s API: Ollama, LM Studio, vLLM, Venice, RunPod… Add as many as you like; fine-tune the models once added.')}</div>
   </div>`;
+}
+
+const COMPATIBLE_NAME = 'OpenAI Compatible';
+const NEW_COMPATIBLE = 'new-compatible';
+
+/** A pi provider's key: the key form while editing, its state otherwise. */
+function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }): VNode {
+  const app = svc('app');
+  const [editing, setEditing] = useState(!p.configured);
+  const [val, setVal] = useState('');
+  const [error, setError] = useState<AppError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saved = p.configured;
+  async function save() {
+    const v = val.trim();
+    if (!v) return;
+    setBusy(true);
+    const r = await call('secrets.set', { provider: p.id, key: v });
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    app.secrets.value = r.value;
+    setError(null);
+    setVal('');
+    setEditing(false);
+  }
+  async function remove() {
+    setBusy(true);
+    const r = await call('secrets.remove', { provider: p.id });
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    app.secrets.value = r.value;
+    setEditing(false);
+  }
+  return html`<div class="key-row">
+    <div class="key-top">
+      <b>${p.name}</b>
+      ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
+        : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
+      <span class="grow"></span>
+      ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
+      ${saved && editing && html`<${Button} small onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}<//>`}
+      ${!saved && editing && html`<${Button} small disabled=${busy} onClick=${() => { setVal(''); if (onClose) onClose(); else setEditing(false); }}>${L('Отмена', 'Cancel')}<//>`}
+      ${!saved && !editing && html`<${Button} small kind="primary" onClick=${() => setEditing(true)}>${L('Добавить ключ', 'Add key')}<//>`}
+    </div>
+    ${editing && html`<div class="key-form">
+      <${KeyLine} id=${'key-' + p.id} autoFocus=${!saved} label=${L('API-ключ ', 'API key ') + p.name} placeholder=${L('Вставьте API-ключ', 'Paste the API key')} value=${val} onInput=${setVal}
+        onSubmit=${() => void save()} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} />
+    </div>`}
+    <${InlineError} error=${error} />
+  </div>`;
+}
+
+const modelCount = (n: number): string => L(ruCount(n, 'модель', 'модели', 'моделей'), `${n} ${n === 1 ? 'model' : 'models'}`);
+
+/** A provider not connected yet: one line that opens its form; `matches` are its models the search found. */
+function PickRow({ name, note, count, matches, action, onOpen }: { name: string; note: string; count: number | null; matches: readonly ModelInfo[]; action: string; onOpen: () => void }): VNode {
+  const shown = matches.slice(0, 4);
+  return html`<div class="key-row prov-pick" onClick=${onOpen}>
+    <div class="key-top">
+      <b>${name}</b><span class="prov-n">${note}</span>
+      <span class="grow"></span>
+      ${!!count && html`<span class="prov-n">${modelCount(count)}</span>`}
+      <${Button} small onClick=${(e: Event) => { e.stopPropagation(); onOpen(); }}>${action}<//>
+    </div>
+    ${shown.length > 0 && html`<div class="p-note">${L('Подходят: ', 'Matching: ')}${shown.map((m) => m.name).join(', ')}${matches.length > shown.length ? ` +${matches.length - shown.length}` : ''}</div>`}
+  </div>`;
+}
+
+const UNSUPPORTED_TEXT: Record<UnsupportedReason, readonly [string, string]> = {
+  login: ['нужен вход по подписке', 'needs a subscription sign-in'],
+  fields: ['нужны настройки помимо ключа', 'needs settings beside the key'],
+  cloud: ['нужны учётные данные облака', 'needs cloud account credentials'],
+  'no-chat': ['нет моделей для чата', 'has no chat models'],
+};
+
+interface Entry {
+  id: string;
+  name: string;
+  hay: ProviderHay;
+  connected: boolean;
+  /** The full row (connected, or picked) and the line it starts as. */
+  row: (close?: () => void) => VNode;
+  pick: { note: string; count: number | null; action: string } | null;
+}
+
+export function KeysSettings(): VNode {
+  const app = svc('app');
+  useEffect(() => { void app.refreshSecrets(); }, []);
+  const [query, setQuery] = useState('');
+  /** `undefined` until the user opens or closes a form. */
+  const [picked, setOpen] = useState<string | null | undefined>(undefined);
+  // A provider connected when the section opened stays in Connected while it is open, so Remove
+  // never moves the row away from the pointer.
+  const connectedAtOpen = useRef<Set<string> | null>(null);
+  const st = app.secrets.value;
+  const catalog = app.catalog.value;
+  if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
+  // With nothing connected yet (the first-run card leads here), the default provider's form is open.
+  const open = picked === undefined ? (app.hasKey.value ? null : keyOwner(OPENCODE_GO)) : picked;
+  const models = catalog.models;
+  const count = (ids: readonly string[]) => models.filter((m) => ids.includes(m.provider)).length;
+  const close = () => setOpen(null);
+  const entries: Entry[] = [
+    ...st.providers.map((p): Entry => {
+      const sharing = PROVIDERS.filter((x) => keyOwner(x.id) === p.id);
+      const ids = sharing.map((x) => x.id);
+      return {
+        id: p.id, name: p.name, connected: p.configured, hay: { names: sharing.map((x) => x.name), ids },
+        row: (c) => html`<${KeyRow} key=${p.id} p=${p} onClose=${c} />`,
+        pick: { note: ids.join(' · '), count: count(ids), action: L('Добавить ключ', 'Add key') },
+      };
+    }),
+    {
+      id: LLAMA_CPP, name: LLAMA_CPP_NAME, connected: !!catalog.llama, hay: { names: [LLAMA_CPP_NAME, 'llama-server local gguf'], ids: [LLAMA_CPP] },
+      row: (c) => html`<${LlamaRow} key=${LLAMA_CPP} onClose=${c} />`,
+      pick: { note: L('локальный сервер', 'local server'), count: null, action: L('Подключить', 'Connect') },
+    },
+    ...catalog.compatible.map((p): Entry => ({
+      id: p.id, name: p.name, connected: true, hay: { names: [p.name, COMPATIBLE_NAME], ids: [p.id] },
+      row: () => html`<${CompatibleRow} key=${p.id} provider=${p} />`, pick: null,
+    })),
+  ];
+  connectedAtOpen.current ??= new Set(entries.filter((e) => e.connected).map((e) => e.id));
+  const connectedPart = (e: Entry) => e.connected || connectedAtOpen.current!.has(e.id);
+  const byName = (a: Entry, b: Entry) => a.name.localeCompare(b.name, locale.value, { sensitivity: 'base' });
+  const hits = new Map(entries.map((e) => [e.id, providerHit(e.hay, models, query)]));
+  const shown = entries.filter((e) => hits.get(e.id)!.match);
+  const connected = shown.filter(connectedPart).sort(byName);
+  // The default provider's form opened for a first run leads the list.
+  const first = (e: Entry) => Number(picked === undefined && e.id === open);
+  const available = shown.filter((e) => !connectedPart(e)).sort((a, b) => first(b) - first(a) || byName(a, b));
+  const compatibleHit = providerHit({ names: [COMPATIBLE_NAME, 'custom ollama lm studio vllm openai'], ids: [] }, [], query).match;
+  const unsupported = UNSUPPORTED_PROVIDERS.filter((p) => providerHit({ names: [p.name], ids: [p.id] }, [], query).match);
+  const searching = query.trim() !== '';
+  const nothing = searching && shown.length === 0;
+  // Enter opens the only provider the search left.
+  const onEnter = () => { if (available.length === 1 && connected.length === 0) setOpen(available[0]!.id); };
+  const total = entries.length + 1;
+  return html`
+    <section class="set-sec prov">
+      ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
+      ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
+      <div class="prov-search">
+        <${SearchField} id="prov-q" value=${query} onInput=${setQuery} onEnter=${onEnter}
+          label=${L('Поиск провайдера', 'Search providers')} placeholder=${L('Провайдер или модель', 'Provider or model')}
+          hint=${searching ? L(`найдено: ${connected.length + available.length}`, `${connected.length + available.length} found`) : L(`всего: ${total}`, `${total} in all`)} />
+      </div>
+      ${connected.length > 0 && html`<h4 class="set-h prov-h">${L('Подключены', 'Connected')}</h4>`}
+      ${connected.map((e) => e.row())}
+      ${(available.length > 0 || compatibleHit || nothing) && html`<h4 class="set-h prov-h">${L('Добавить провайдера', 'Add a provider')}</h4>`}
+      ${available.map((e) => (open === e.id || !e.pick ? e.row(close)
+        : html`<${PickRow} key=${e.id} name=${e.name} note=${e.pick.note} count=${e.pick.count} matches=${hits.get(e.id)!.models} action=${e.pick.action} onOpen=${() => setOpen(e.id)} />`))}
+      ${nothing && html`<div class="p-note">${L(`Среди провайдеров pi нет «${query.trim()}». Любой сервер с API OpenAI можно добавить сам:`, `pi has no provider matching "${query.trim()}". Any server with OpenAI's API can be added:`)}</div>`}
+      ${(compatibleHit || nothing) && (open === NEW_COMPATIBLE ? html`<${NewCompatibleRow} onClose=${close} />`
+        : html`<${PickRow} name=${COMPATIBLE_NAME} note=${L('Ollama, LM Studio, vLLM, Venice…', 'Ollama, LM Studio, vLLM, Venice…')} count=${null} matches=${[]} action=${L('Добавить', 'Add')} onOpen=${() => setOpen(NEW_COMPATIBLE)} />`)}
+      ${searching && unsupported.length > 0 && html`<h4 class="set-h prov-h">${L('Пока недоступны', 'Not available yet')}</h4>
+        <ul class="set-list">${unsupported.map((p) => html`<li><b>${p.name}</b> — ${L(...UNSUPPORTED_TEXT[p.reason])}</li>`)}</ul>`}
+      ${!searching && html`<div class="p-note">${L('Ещё есть в pi, но пока не здесь: ', 'Also in pi, not here yet: ')}${UNSUPPORTED_PROVIDERS.filter((p) => p.reason !== 'no-chat').map((p) => p.name).join(', ')}.</div>`}
+    </section>`;
 }
 
 /** What `SettingsEditor` offers to start from, with a real model id of the provider where it has one. */
@@ -205,30 +381,28 @@ function template(modelId: string): string {
   }, null, 2);
 }
 
-const FIELD_HELP: Record<(typeof MODEL_FIELDS)[number], readonly [string, string]> = {
-  name: ['название в списке моделей', 'the name in the model list'],
-  contextWindow: ['окно контекста, токенов', 'context window, tokens'],
-  maxTokens: ['предел длины ответа, токенов', 'reply length limit, tokens'],
-  reasoning: ['модель думает: true или false', 'the model thinks: true or false'],
-  thinkingLevelMap: ['уровень pi → значение для сервера; null скрывает уровень (off, minimal, low, medium, high, xhigh, max)', 'pi level → the value sent to the server; null hides the level (off, minimal, low, medium, high, xhigh, max)'],
-  input: ['["text"] или ["text", "image"]', '["text"] or ["text", "image"]'],
-  compat: ['флаги совместимости: thinkingFormat, maxTokensField, supportsReasoningEffort…', 'compatibility flags: thinkingFormat, maxTokensField, supportsReasoningEffort…'],
-  samplingParams: ['поля в каждый запрос: temperature, top_p…', 'fields added to every request: temperature, top_p…'],
-  inputLimits: ['пределы картинок и размера запроса', 'image and request size limits'],
-  promptCache: ['время жизни кэша промпта, секунд', 'prompt cache lifetime, seconds'],
-  cost: ['цены за миллион токенов: input, output, cacheRead, cacheWrite', 'prices per million tokens: input, output, cacheRead, cacheWrite'],
-};
-
-/** A textarea over a highlighted copy of its text: the browser edits, the copy only colors. */
-export function JsonArea({ value, onInput, label, placeholder }: { value: string; onInput: (v: string) => void; label: string; placeholder?: string }): VNode {
+/**
+ * A textarea over a highlighted copy of its text: the browser edits, the copy only colors. `hints`
+ * (by line) fill a column of their own on the right that scrolls with the lines, so they never
+ * reach the value. `onLine` gets the line under the pointer, else the caret's.
+ */
+export function JsonArea({ value, onInput, label, placeholder, hints, active, onLine }: {
+  value: string; onInput: (v: string) => void; label: string; placeholder?: string;
+  hints?: ReadonlyArray<string | null>; active?: number | null; onLine?: (line: number | null) => void;
+}): VNode {
   const pre = useRef<HTMLPreElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const side = useRef<HTMLDivElement>(null);
+  const caret = useRef<number | null>(null);
   const tokens = useMemo(() => jsonTokens(value), [value]);
+  const lineCount = value.split('\n').length;
   const sync = (e: Event) => {
     const t = e.target as HTMLTextAreaElement;
     if (pre.current) {
       pre.current.scrollTop = t.scrollTop;
       pre.current.scrollLeft = t.scrollLeft;
     }
+    if (side.current) side.current.scrollTop = t.scrollTop;
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Tab' || e.shiftKey) return;
@@ -238,24 +412,51 @@ export function JsonArea({ value, onInput, label, placeholder }: { value: string
     onInput(value.slice(0, at) + '  ' + value.slice(t.selectionEnd));
     requestAnimationFrame(() => { t.selectionStart = t.selectionEnd = at + 2; });
   };
-  return html`<div class="json-ed">
+  const caretLine = (e: Event) => {
+    if (!onLine) return;
+    const t = e.target as HTMLTextAreaElement;
+    caret.current = t.value.slice(0, t.selectionStart).split('\n').length - 1;
+    onLine(caret.current);
+  };
+  const pointerLine = (e: MouseEvent) => {
+    const t = area.current;
+    if (!onLine || !t) return;
+    const style = getComputedStyle(t);
+    const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+    const line = Math.floor((e.clientY - top + t.scrollTop - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight));
+    onLine(line >= 0 && line < lineCount ? line : caret.current);
+  };
+  return html`<div class=${hints ? 'json-ed hinted' : 'json-ed'} onMouseMove=${pointerLine} onMouseLeave=${() => onLine?.(caret.current)}>
     <pre ref=${pre} aria-hidden="true">${tokens.map((t) => (t.kind === 'space' ? t.text : html`<span class=${'j-' + t.kind}>${t.text}</span>`))}${'\n'}</pre>
-    <textarea aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
-      onInput=${(e: Event) => onInput((e.target as HTMLTextAreaElement).value)} onScroll=${sync} onKeyDown=${onKeyDown}></textarea>
+    <textarea ref=${area} aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
+      onInput=${(e: Event) => { onInput((e.target as HTMLTextAreaElement).value); caretLine(e); }} onScroll=${sync} onKeyDown=${onKeyDown}
+      onKeyUp=${caretLine} onClick=${caretLine} onFocus=${caretLine}></textarea>
+    ${hints && html`<div class="json-hints" ref=${side} aria-hidden="true">${Array.from({ length: lineCount }, (_, i) => html`<div class=${i === active ? 'on' : ''}>${hints[i] ?? ''}</div>`)}<div class="pad"></div></div>`}
   </div>`;
 }
 
-/** pi's model config for an OpenAI-compatible provider, as JSON, with a template and a field guide. */
+/** pi's model config for an OpenAI-compatible provider, as JSON, with a hint beside each known field. */
 function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; onDone: () => void }): VNode {
   const app = svc('app');
   const listed = (app.catalog.value?.models ?? []).filter((m) => m.provider === provider.id);
+  const listedIds = useMemo(() => new Set(listed.map((m) => m.id)), [listed.map((m) => m.id).join('\n')]);
   const initial = Object.keys(provider.settings).length > 0 ? JSON.stringify(provider.settings, null, 2) : '';
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
-  const [help, setHelp] = useState(initial === '');
+  const [line, setLine] = useState<number | null>(null);
   const problem = text.trim() ? jsonProblem(text) : null;
-  const own = provider.settings.models ?? {};
+  const lineHints = useMemo(() => linePaths(text).map((p) => (p ? fieldHint(p, listedIds) : null)), [text, listedIds]);
+  const own = useMemo(() => {
+    try {
+      const v = JSON.parse(text || '{}') as { models?: unknown };
+      return new Set(v.models && typeof v.models === 'object' ? Object.keys(v.models) : []);
+    } catch {
+      return new Set<string>();
+    }
+  }, [text]);
+  const activePath = line === null ? null : linePaths(text)[line] ?? null;
+  const activeHint = line === null ? null : lineHints[line] ?? null;
   async function save() {
     setBusy(true);
     const r = await call('compatible.settings', { id: provider.id, settings: text.trim() ? (JSON.parse(text) as Record<string, unknown>) : {} });
@@ -265,14 +466,22 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
     setError(null);
     onDone();
   }
-  const add = (id: string) => {
-    const next = withModel(text, id);
+  const toggle = (id: string) => {
+    const next = own.has(id) ? withoutModel(text, id) : withModel(text, id);
     if (next !== null) setText(next);
   };
   return html`<div class="json-box">
-    <div class="p-note">${L('Настройки моделей в формате pi (models.json). Поле здесь важнее того, что сообщает сервер; модель, которой нет в его списке, добавляется.', 'Model settings in pi\'s format (models.json). A field here wins over what the server reports; a model missing from its list is added.')}</div>
-    <${JsonArea} value=${text} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)} />
-    ${problem && html`<div class="p-note err">${L(`Строка ${problem.line}, символ ${problem.column}: `, `Line ${problem.line}, column ${problem.column}: `)}${problem.message}</div>`}
+    ${listed.length > 0 && html`<div class="json-models">
+      <span class="p-note">${L('Модели сервера — нажмите, чтобы добавить в настройки или убрать:', 'Server models — click to add to the settings or remove:')}</span>
+      <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
+        title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
+    </div>`}
+    <${JsonArea} value=${text} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
+      hints=${lineHints.map((x) => (x ? tx(x.short) : null))} active=${line} onLine=${setLine} />
+    ${problem ? html`<div class="p-note err">${L(`Строка ${problem.line}, символ ${problem.column}: `, `Line ${problem.line}, column ${problem.column}: `)}${problem.message}</div>`
+      : html`<div class="json-help p-note">${activeHint && activePath
+        ? html`<code>${activePath.at(-1)}</code> — ${tx(activeHint.long)}`
+        : L('Формат pi (models.json): поле здесь важнее того, что сообщает сервер. Наведите на строку или поставьте на неё курсор — здесь появится, зачем менять это поле.', 'pi\'s format (models.json): a field here wins over what the server reports. Point at a line or put the caret on it to see why you would change that field.')}</div>`}
     <${InlineError} error=${error} />
     <div class="row">
       <${Button} small kind="primary" disabled=${busy || problem !== null} onClick=${() => void save()}>${busy ? L('Сохраняю…', 'Saving…') : L('Сохранить', 'Save')}<//>
@@ -280,16 +489,6 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
       <span class="grow"></span>
       <${Button} small disabled=${problem !== null || !text.trim()} onClick=${() => setText(JSON.stringify(JSON.parse(text), null, 2))}>${L('Форматировать', 'Format')}<//>
       <${Button} small disabled=${text.trim() !== ''} title=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}<//>
-      <${Button} small aria-expanded=${help} onClick=${() => setHelp(!help)}>${L('Справка', 'Help')}<//>
     </div>
-    ${help && html`<div class="json-help">
-      <div class="p-note"><code>compat</code> — ${L('флаги для всех моделей; ', 'flags for every model; ')}<code>models</code> — ${L('настройки по id модели:', 'settings by model id:')}</div>
-      <ul class="set-list">${MODEL_FIELDS.map((f) => html`<li><code>${f}</code> — ${L(...FIELD_HELP[f])}</li>`)}</ul>
-      <div class="p-note">${L('Адрес, ключ и API задаёт приложение. Что не задано и не сообщено сервером, pi берёт по умолчанию: контекст 128 000, ответ 16 384, без размышлений.', 'The app sets the address, key and API. What neither this nor the server sets takes pi\'s defaults: 128,000 context, 16,384 reply, no thinking.')}</div>
-    </div>`}
-    ${listed.length > 0 && html`<details class="json-models">
-      <summary>${L(`Модели сервера (${listed.length}) — нажмите, чтобы добавить в настройки`, `Server models (${listed.length}) — click to add to the settings`)}</summary>
-      <div class="row">${listed.map((m) => html`<${Button} small kind=${own[m.id] ? 'primary' : undefined} disabled=${problem !== null} title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => add(m.id)}>${m.id}<//>`)}</div>
-    </details>`}
   </div>`;
 }

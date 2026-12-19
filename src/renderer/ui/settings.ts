@@ -1,18 +1,17 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, LLAMA_CPP, LLAMA_CPP_NAME, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type ProviderKeyStatus, type UpdateCheck } from '../../shared/api.ts';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type UpdateCheck } from '../../shared/api.ts';
 import type { AppError, Result } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { modelGroups, providerList, providerRowOrder } from '../logic/models.ts';
+import { modelGroups, providerList } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { Button, Field, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
-import { CompatibleRow, KeyLine, LlamaRow, NewCompatibleRow } from './providers.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 
@@ -82,80 +81,6 @@ export function GeneralSettings(): VNode {
       <${UpdateCheckRow} current=${sys.appVersion} />
       ${sys.gitBash.status === 'missing' && html`<${ErrorCard} error=${{ code: 'git-bash-missing', message: '', detail: { installUrl: sys.gitBash.installUrl } }} />`}
     </section>`}`;
-}
-
-function KeyRow({ p }: { p: ProviderKeyStatus }): VNode {
-  const app = svc('app');
-  const [editing, setEditing] = useState(!p.configured);
-  const [val, setVal] = useState('');
-  const [error, setError] = useState<AppError | null>(null);
-  const [busy, setBusy] = useState(false);
-  const saved = p.configured;
-  async function save() {
-    const v = val.trim();
-    if (!v) return;
-    setBusy(true);
-    const r = await call('secrets.set', { provider: p.id, key: v });
-    setBusy(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    if (app) app.secrets.value = r.value;
-    setError(null);
-    setVal('');
-    setEditing(false);
-  }
-  async function remove() {
-    setBusy(true);
-    const r = await call('secrets.remove', { provider: p.id });
-    setBusy(false);
-    if (!r.ok) setError(r.error);
-    else if (app) app.secrets.value = r.value;
-    setEditing(true);
-  }
-  return html`<div class="key-row">
-    <div class="key-top">
-      <b>${p.name}</b>
-      ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
-        : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
-      <span class="grow"></span>
-      ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
-      ${saved && editing && html`<${Button} small onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}<//>`}
-    </div>
-    ${editing && html`<div class="key-form">
-      <${KeyLine} id=${'key-' + p.id} label=${L('API-ключ ', 'API key ') + p.name} placeholder=${L('Вставьте API-ключ', 'Paste the API key')} value=${val} onInput=${setVal}
-        onSubmit=${() => void save()} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} />
-    </div>`}
-    <${InlineError} error=${error} />
-    <div class="p-note">${L('Переменная для pi: ', 'Variable for pi: ')}<code>${p.env}</code>${p.savedAt ? ` · ${L('сохранён ', 'saved ')}${new Date(p.savedAt).toLocaleString(locale.value)}` : ''}</div>
-  </div>`;
-}
-
-export function KeysSettings(): VNode {
-  const app = svc('app');
-  useEffect(() => { void app.refreshSecrets(); }, []);
-  const st = app.secrets.value;
-  const catalog = app.catalog.value;
-  // Sorted when the section opens, then kept, so a row does not jump on Add, Save or Remove; a
-  // provider added meanwhile stays at the end, where it was entered.
-  const order = useRef<string[] | null>(null);
-  if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
-  const rows = [
-    ...st.providers.map((p) => ({ id: p.id, name: p.name, connected: p.configured, row: html`<${KeyRow} key=${p.id} p=${p} />` })),
-    { id: LLAMA_CPP, name: LLAMA_CPP_NAME, connected: !!catalog.llama, row: html`<${LlamaRow} key=${LLAMA_CPP} />` },
-    ...catalog.compatible.map((p) => ({ id: p.id, name: p.name, connected: true, row: html`<${CompatibleRow} key=${p.id} provider=${p} />` })),
-  ];
-  order.current ??= providerRowOrder(rows, locale.value).map((r) => r.id);
-  const rank = (id: string) => { const i = order.current!.indexOf(id); return i < 0 ? Infinity : i; };
-  rows.sort((a, b) => rank(a.id) - rank(b.id));
-  return html`
-    <section class="set-sec prov">
-      ${st.weak && html`<div class="p-note warn">${L('Системного хранилища секретов нет: Electron хранит ключ почти открыто (basic_text). Установите GNOME Keyring или KWallet.', 'There is no OS secret store: Electron keeps the key almost in plain text (basic_text). Install GNOME Keyring or KWallet.')}</div>`}
-      ${!st.encryptionAvailable && html`<div class="p-note warn">${tx(errorText({ code: 'encryption-unavailable', message: '' }).hint)}</div>`}
-      ${rows.map((r) => r.row)}
-      <${NewCompatibleRow} />
-    </section>`;
 }
 
 type AgentState = { values: AgentSettings; defaults: AgentSettings };

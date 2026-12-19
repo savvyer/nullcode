@@ -98,6 +98,10 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .opt[aria-checked="true"] .ic, .opt.cur .opt-l { color: var(--accent-ink); }
 .opt-l { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt-d { margin-left: auto; padding-left: 12px; min-width: 0; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.search-f { display: flex; align-items: center; gap: 8px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
+.search-f:focus-within { border-color: var(--accent-ink); }
+.search-f input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 13.5px; color: var(--fg); }
+.search-h { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .opt-d.mono { font-family: var(--mono); }
 .opt.on .opt-d, .opt:hover:not(:disabled) .opt-d { color: var(--muted); }
 .opt-h { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); white-space: nowrap; }
@@ -403,7 +407,12 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .stable > * { grid-area: 1 / 1; }
 .stable > .off { visibility: hidden; }
 .key-form input { width: 100%; min-width: 0; padding: 0 10px; font-family: var(--mono); font-size: 12.5px; }
-.add-prov { align-self: flex-start; }
+/* Search stays on top while the list scrolls (.set-main pads 16px above it). */
+.prov-search { position: sticky; top: -16px; z-index: 1; margin-top: -16px; padding: 16px 0 4px; background: var(--surface); }
+.prov-h { margin-top: 6px; color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.key-row.prov-pick { padding: 6px 8px 6px 12px; cursor: pointer; }
+.key-row.prov-pick:hover { background: linear-gradient(var(--hover), var(--hover)) var(--surface); }
+.prov-n { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .set-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
 .set-list b { color: var(--fg); font-weight: 500; }
 .upd { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
@@ -507,8 +516,17 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .j-number, .j-literal { color: var(--warn); }
 .j-punct { color: var(--muted); }
 .j-other { color: var(--err); text-decoration: underline wavy; }
-.json-help { border-top: 1px solid var(--line); padding-top: 6px; }
-.json-models summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+/* Hints: a column right of the text, one row per line at the text's line height, scrolled with it. */
+.json-ed.hinted { --hint-w: min(42%, 280px); }
+.json-ed.hinted pre, .json-ed.hinted textarea { right: var(--hint-w); }
+.json-hints { position: absolute; top: 0; bottom: 0; right: 0; width: var(--hint-w); overflow: hidden; padding: 8px 10px; border-left: 1px solid var(--line); color: var(--faint); font-size: 12px; }
+.json-hints > div { height: calc(12.5px * 1.5); line-height: calc(12.5px * 1.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.json-hints > .on { color: var(--fg); }
+.json-hints > .pad { height: 8px; }
+/* Room for three lines of the field explanation, so the buttons below do not jump between lines. */
+.json-help { min-height: calc(3 * 1.55em); }
+.json-help code { color: var(--fg); }
+.json-models { display: flex; flex-direction: column; gap: 6px; }
 .side-empty { color: var(--faint); font-size: 13px; padding: 4px 8px; }
 .chg-list { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 .chg { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; text-align: left; min-width: 0; color: var(--muted); }

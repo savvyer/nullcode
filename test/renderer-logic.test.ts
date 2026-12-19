@@ -6,7 +6,7 @@ import type { AppErrorCode } from '../src/shared/errors.ts';
 import type { Activity } from '../src/shared/activity.ts';
 import { activityText } from '../src/renderer/logic/activity.ts';
 import type { AssistantMessage, PiEvent, SessionEntry, Usage } from '../src/shared/pi-types.ts';
-import { locale, ruCount } from '../src/renderer/i18n.ts';
+import { locale, ruCount, tx } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
@@ -17,11 +17,12 @@ import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type 
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
-import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
-import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
+import { clampLevel, modelGroups, providerHit } from '../src/renderer/logic/models.ts';
+import { jsonProblem, jsonTokens, linePaths, withModel, withoutModel } from '../src/renderer/logic/json.ts';
+import { fieldHint } from '../src/renderer/logic/model-hints.ts';
 import { terminalText } from '../src/shared/terminal.ts';
 import { firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
-import type { ModelInfo } from '../src/shared/api.ts';
+import { MODEL_FIELDS, type ModelInfo } from '../src/shared/api.ts';
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'src', 'renderer', 'mock', 'recorded-session.json'), 'utf8')) as {
   prompt: string;
@@ -581,15 +582,48 @@ test('settings JSON: tokens join back into the text, problems have a line and co
   assert.equal(withModel('[]', 'a'), null);
 });
 
-test('providers in settings: connected first, then the rest, each by name', () => {
-  const rows = [
-    { name: 'OpenCode Go · OpenCode Zen', connected: false },
-    { name: 'Hugging Face', connected: true },
-    { name: 'llama.cpp', connected: false },
-    { name: 'Venice', connected: true },
-    { name: 'anthropic', connected: false },
-  ];
-  assert.deepEqual(providerRowOrder(rows, 'en').map((r) => r.name), ['Hugging Face', 'Venice', 'anthropic', 'llama.cpp', 'OpenCode Go · OpenCode Zen']);
+test('settings JSON: each line knows its key path, and models are removed', () => {
+  const text = '{\n  "compat": { "maxTokensField": "max_tokens" },\n  "models": {\n    "a/b:1": {\n      "input": ["text"],\n      "cost": { "input": 1 }\n    }\n  }\n}';
+  assert.deepEqual(linePaths(text), [null, ['compat'], ['models'], ['models', 'a/b:1'], ['models', 'a/b:1', 'input'], ['models', 'a/b:1', 'cost'], null, null, null]);
+  assert.deepEqual(linePaths('{\n  "models": {\n    "x": { "maxTo'), [null, ['models'], ['models', 'x']], 'unfinished text');
+  assert.deepEqual(JSON.parse(withoutModel('{"compat": {}, "models": {"a": {}, "b": {}}}', 'a')!), { compat: {}, models: { b: {} } });
+  assert.equal(withoutModel('{"models": {"a": {}}}', 'a'), '', 'nothing left: empty');
+  assert.equal(withoutModel('{', 'a'), null);
+});
+
+test('model settings hints: every model field has one in both languages, and they follow the path', () => {
+  const was = locale.value;
+  try {
+    for (const lang of ['ru', 'en'] as const) {
+      locale.value = lang;
+      for (const field of MODEL_FIELDS) {
+        const hint = fieldHint(['models', 'm', field], new Set());
+        assert.ok(hint && tx(hint.short) && tx(hint.long), `${lang} ${field}`);
+      }
+    }
+  } finally {
+    locale.value = was;
+  }
+  const short = (path: string[], listed: string[] = []) => fieldHint(path, new Set(listed))?.short.en ?? null;
+  assert.equal(short(['models', 'm']), 'not listed — gets added');
+  assert.equal(short(['models', 'm'], ['m']), 'a model the server lists');
+  assert.equal(short(['compat', 'maxTokensField']), short(['models', 'm', 'compat', 'maxTokensField']), 'the same flag, shared or per model');
+  assert.ok(short(['models', 'm', 'thinkingLevelMap', 'high']));
+  assert.equal(short(['models', 'm', 'nope']), null, 'unknown fields have none');
+  assert.equal(short(['other']), null);
+});
+
+test('provider search: by name or id, else by its models, words split between both', () => {
+  const m = pickerModel;
+  const models = [m('openrouter', 'moonshotai/kimi-k3', 'MoonshotAI: Kimi K3'), m('openrouter', 'z/glm', 'Z: GLM'), m('zai', 'kimi-x', 'Kimi X')];
+  const openrouter = { names: ['OpenRouter'], ids: ['openrouter'] };
+  const ids = (r: ReturnType<typeof providerHit>) => [r.match, r.models.map((x) => x.id)];
+  assert.deepEqual(ids(providerHit(openrouter, models, '')), [true, []], 'an empty search shows everything');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'open deepseek')), [false, []], 'every word must match');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'router')), [true, []], 'the provider itself: no model list');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'KIMI')), [true, ['moonshotai/kimi-k3']], 'by its own models only');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'openrouter glm')), [true, ['z/glm']], 'provider and model words together');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'gemini')), [false, []]);
 });
 
 test('a level the model lacks is shown as the one pi uses instead', () => {

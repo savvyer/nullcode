@@ -3,6 +3,7 @@ import type { VNode } from 'preact';
 import type { AppError } from '../../../shared/errors.ts';
 import { tx } from '../../i18n.ts';
 import { errorText } from '../../logic/errors.ts';
+import { I, IC } from './icons.ts';
 
 export function Toggle({ id, on, onChange, label, disabled }: { id: string; on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }): VNode {
   return html`<button id=${id} class="switch" role="switch" aria-label=${label} aria-checked=${!!on} disabled=${!!disabled} onClick=${() => onChange(!on)}></button>`;
@@ -29,4 +30,14 @@ export function Field({ id, label, hint, setting, children }: { id: string; labe
     <label class="set-l" for=${id}><span>${label}</span>${setting && html`<code class="set-key">${setting}</code>`}${hint && html`<small>${hint}</small>`}</label>
     <div class="set-c">${children}</div>
   </div>`;
+}
+
+/** A search box; Enter calls `onEnter`. Esc stays Settings' and dialogs' (useEscape), so the clear button is the input's own. */
+export function SearchField({ id, label, placeholder, value, onInput, onEnter, hint }: { id: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter?: () => void; hint?: string }): VNode {
+  return html`<label class="search-f" for=${id}><${I} d=${IC.search} />
+    <input id=${id} type="search" autocomplete="off" spellcheck=${false} aria-label=${label} placeholder=${placeholder} value=${value}
+      onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)}
+      onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter?.(); }} />
+    ${hint && html`<span class="search-h">${hint}</span>`}
+  </label>`;
 }

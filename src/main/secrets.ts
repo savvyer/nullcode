@@ -83,10 +83,8 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
       return {
         id: p.id,
         name: keyName(p.id),
-        env: p.env,
         configured: stored !== undefined || !!fixed,
         last4: stored?.last4 ?? fixed?.slice(-4) ?? null,
-        savedAt: stored?.savedAt ?? null,
       };
     });
     const added = Object.fromEntries([...this.#keys].filter(([id]) => isAddedProvider(id)).map(([id, k]) => [id, { last4: k.last4, savedAt: k.savedAt }]));

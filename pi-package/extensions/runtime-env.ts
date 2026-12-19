@@ -21,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
-import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, LLAMA_CPP, PROVIDERS } from '../../src/shared/api.ts';
+import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, LLAMA_CPP, PROVIDER_KEY_VARIABLES, PROVIDERS } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { isRecord } from '../../src/shared/guards.ts';
 
@@ -47,7 +47,7 @@ export default function runtimeEnv(pi: ExtensionAPI): void {
   const keys = (stash[KEYS] ??= new Map<string, string>());
   // Keyed by variable: providers that share one (OpenCode Go and Zen) get the same key.
   // Every key variable leaves the environment, also one whose provider the file no longer lists.
-  const variables = [...PROVIDERS.map((p) => p.env), ...Object.keys(process.env).filter((name) => name.startsWith(ADDED_KEY_ENV_PREFIX))];
+  const variables = [...PROVIDER_KEY_VARIABLES, ...Object.keys(process.env).filter((name) => name.startsWith(ADDED_KEY_ENV_PREFIX))];
   for (const name of variables) {
     const value = process.env[name];
     if (value) keys.set(name, value);

@@ -81,6 +81,10 @@ const catalogModels = [
   otherModel('openrouter', 'anthropic/claude-haiku-5.5', 'Anthropic: Claude Haiku 5.5', 200_000),
   otherModel('openrouter', 'openai/gpt-6-luna', 'OpenAI: GPT-6 Luna', 400_000),
   otherModel('huggingface', 'moonshotai/Kimi-K2.7-Code', 'Kimi K2.7 Code', 262_144),
+  otherModel('openai', 'gpt-6.2-sol', 'GPT-6.2 Sol', 400_000),
+  otherModel('google', 'gemini-4-argon', 'Gemini 4 Argon', 1_048_576),
+  otherModel('deepseek', 'deepseek-v4-pro', 'DeepSeek V4 Pro', 1_048_576),
+  otherModel('together', 'moonshotai/Kimi-K3', 'Kimi K3', 262_144),
 ];
 /** pi's models of the mock's llama.cpp router, and what its OpenAI-compatible server lists. */
 const LLAMA_LIST: PiModelEntry[] = [
@@ -844,7 +848,7 @@ function secretsStatus(): SecretsStatus {
     backend: 'keychain', encryptionAvailable: true, weak: false, hasKey: KEY_OWNERS.some((p) => keys.has(p.id)),
     providers: KEY_OWNERS.map((p) => {
       const saved = keys.get(p.id);
-      return { id: p.id, name: keyName(p.id), env: p.env, configured: !!saved, last4: saved?.last4 ?? null, savedAt: saved?.savedAt ?? null };
+      return { id: p.id, name: keyName(p.id), configured: !!saved, last4: saved?.last4 ?? null };
     }),
     added: Object.fromEntries([...keys].filter(([id]) => isAddedProvider(id))),
   };
