@@ -1,7 +1,7 @@
-import { useComputed } from '@preact/signals';
+import { computed } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import type { Activity } from '../../shared/activity.ts';
 import { GIT_FOR_WINDOWS_URL } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
@@ -50,7 +50,7 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   const busy = s.busy.value;
   const mark = !busy ? L('Уйдёт со следующим сообщением', 'Goes with your next message')
     : steer ? L('В очереди: после текущего шага', 'Queued: after the current step') : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
-  const compacting = useComputed(() => s.activity.value?.kind === 'compacting').value;
+  const compacting = useMemo(() => computed(() => s.activity.value?.kind === 'compacting'), [s]).value;
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
     ${busy && !compacting && isLive(s) && html`<${Button} kind="quiet" disabled=${moving} onClick=${() => run(() => agent.setQueueMode(s, it, steer ? 'followUp' : 'steer'))}>${other}<//>`}
@@ -59,8 +59,10 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
 
 /** Messages the model has not got yet, under everything else in the chat. */
 export function Queued({ s }: { s: SessionView }): VNode {
-  // The transcript is a new object at every frame of a stream, its queue only when it changes.
-  const queued = useComputed(() => s.t.value.queued).value;
+  // The transcript is a new object at every frame of a stream, its queue only when it changes. The
+  // chat keeps this component when it shows another session (a draft becomes a session): `useComputed`
+  // would go on reading the first one.
+  const queued = useMemo(() => computed(() => s.t.value.queued), [s]).value;
   return html`${queued.map((it) => html`<${QueuedMessage} key=${it.id} it=${it} s=${s} />`)}`;
 }
 
