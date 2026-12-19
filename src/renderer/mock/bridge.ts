@@ -173,7 +173,7 @@ const SUB_FILE = '/home/demo/.nullcode/sessions/01a2sub0-0000-7000-8000-00000000
 const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: SubagentSnapshot['activity']): SubagentSnapshot => ({
   id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
-  activity, startedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
+  activity, startedAt: Date.now() - 240_000, runStartedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
 const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, { kind: 'running', tool: 'bash', count: 1, since: Date.now() - 20_000, args: { command: 'npm test -- --watch=false' } })];
 const SUB_TASKS: Task[] = [
@@ -192,6 +192,10 @@ const PROC_SNAPS: ProcessSnapshot[] = [
   procSnap('bg-dev1', 'npm run dev', {}),
   procSnap('bg-test2', 'npm test -- --reporter dot', { status: 'exited', exitCode: 1, pid: 4250, startedAt: Date.now() - 200_000, endedAt: Date.now() - 140_000 }),
   procSnap('bg-left3', 'python3 -m http.server 8000 >/dev/null 2>&1 &', { kind: 'left', log: null, pid: 4261, startedAt: Date.now() - 100_000 }),
+  ...['tsc --noEmit', 'npm run lint', 'git fetch --all', 'npm run build', 'du -sh node_modules', 'npm audit', 'ls -R src | wc -l', 'npx prettier --check .', 'npm outdated', 'node scripts/seed.js'].map((command, i) => {
+    const stopped = i === 3;
+    return procSnap(`bg-old${i}`, command, { status: stopped ? 'stopped' : 'exited', stoppedBy: stopped ? 'user' : null, exitCode: stopped ? null : 0, startedAt: Date.now() - 900_000 + i * 20_000, endedAt: Date.now() - 890_000 + i * 25_000 });
+  }),
 ];
 const procLogs = new Map<string, string>([
   [`${PROC_DIR}/bg-dev1.log`, '\u001b[32m  VITE v6.3.1\u001b[0m  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n'],

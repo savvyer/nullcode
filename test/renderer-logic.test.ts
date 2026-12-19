@@ -378,6 +378,8 @@ test('formatting of tokens, sizes, durations and sidebar times', () => {
   assert.equal(fmtDuration(null, 'ru'), '', 'unknown durations show nothing');
   assert.equal(fmtDuration(undefined, 'en'), '');
   assert.equal(fmtDuration(Number.NaN, 'en'), '');
+  assert.equal(fmtDuration(119_600, 'ru'), '2 мин 0 с', 'seconds round before minutes split off');
+  assert.equal(fmtDuration(59_700, 'en'), '1m 0s');
   const now = Date.parse('2026-11-28T12:00:00');
   assert.equal(fmtWhen(new Date(now - 20_000).toISOString(), now, 'ru'), 'сейчас');
   assert.equal(fmtWhen(new Date(now - 5 * 60_000).toISOString(), now, 'en'), '5m');
