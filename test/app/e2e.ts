@@ -535,7 +535,11 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await send('SCENARIO_HOLD a long turn');
       await until(() => $('.send.stop'), 'the running turn');
       await send('queued while it works');
-      const queued = await until(() => byText('.col .queued', /queued while it works/), () => 'the queued message; chat: ' + text($('.col')));
+      // A covered window (Windows CI) draws no frames, so the turn's events wait for one; focus applies them.
+      const queued = await until(() => {
+        window.dispatchEvent(new Event('focus'));
+        return byText('.col .queued', /queued while it works/);
+      }, () => 'the queued message; chat: ' + text($('.col')));
       if (!/В очереди/.test(text($('.queued-m', queued)))) throw new Error('marker: ' + text($('.queued-m', queued)));
       press(prompt(), 'Escape');
       await until(() => /Уйдёт со следующим сообщением/.test(text($('.col .queued .queued-m'))), 'the marker after Stop');
