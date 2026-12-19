@@ -25,11 +25,17 @@ export interface PickerFilter {
   query: string;
 }
 
+/** The words of a search, every one of which must match. */
+const queryWords = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** What a search matches in a model. */
+const modelHay = (m: ModelInfo): string => `${m.name} ${m.id}`.toLowerCase();
+
 export function pickerMatch({ keyed, query }: PickerFilter): (m: ModelInfo) => boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   return (m) => {
     if (!keyed.has(m.provider)) return false;
-    const hay = `${m.name} ${m.id}`.toLowerCase();
+    const hay = modelHay(m);
     return words.every((w) => hay.includes(w));
   };
 }
@@ -44,19 +50,19 @@ export function modelGroups(models: readonly ModelInfo[], filter: PickerFilter, 
   return groups;
 }
 
-/** What Settings → Providers searches in a provider: its names and ids, then its models. */
+/** What Settings → Providers searches in a provider before its models: its names and ids. */
 export interface ProviderHay { names: readonly string[]; ids: readonly string[] }
 
 /**
- * Whether a provider matches the search, and which of its models do when the provider alone does
+ * Whether a provider matches the search, and which of its `models` do when the provider alone does
  * not: every word must be in the provider's text or, with it, in one model's name or id, so
  * "openrouter kimi" finds OpenRouter's Kimi models.
  */
 export function providerHit(p: ProviderHay, models: readonly ModelInfo[], query: string): { match: boolean; models: ModelInfo[] } {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   const own = [...p.names, ...p.ids].join(' ').toLowerCase();
   if (words.every((w) => own.includes(w))) return { match: true, models: [] };
-  const hits = models.filter((m) => p.ids.includes(m.provider) && words.every((w) => own.includes(w) || `${m.name} ${m.id}`.toLowerCase().includes(w)));
+  const hits = models.filter((m) => { const hay = modelHay(m); return words.every((w) => own.includes(w) || hay.includes(w)); });
   return { match: hits.length > 0, models: hits };
 }
 

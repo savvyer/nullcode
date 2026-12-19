@@ -605,8 +605,8 @@ test('model settings hints: every model field has one in both languages, and the
     locale.value = was;
   }
   const short = (path: string[], listed: string[] = []) => fieldHint(path, new Set(listed))?.short.en ?? null;
-  assert.equal(short(['models', 'm']), 'not listed — gets added');
-  assert.equal(short(['models', 'm'], ['m']), 'a model the server lists');
+  assert.equal(short(['models', 'm']), 'new — joins the picker');
+  assert.equal(short(['models', 'm'], ['m']), 'already in the model picker');
   assert.equal(short(['compat', 'maxTokensField']), short(['models', 'm', 'compat', 'maxTokensField']), 'the same flag, shared or per model');
   assert.ok(short(['models', 'm', 'thinkingLevelMap', 'high']));
   assert.equal(short(['models', 'm', 'nope']), null, 'unknown fields have none');
@@ -615,13 +615,13 @@ test('model settings hints: every model field has one in both languages, and the
 
 test('provider search: by name or id, else by its models, words split between both', () => {
   const m = pickerModel;
-  const models = [m('openrouter', 'moonshotai/kimi-k3', 'MoonshotAI: Kimi K3'), m('openrouter', 'z/glm', 'Z: GLM'), m('zai', 'kimi-x', 'Kimi X')];
+  const models = [m('openrouter', 'moonshotai/kimi-k3', 'MoonshotAI: Kimi K3'), m('openrouter', 'z/glm', 'Z: GLM')];
   const openrouter = { names: ['OpenRouter'], ids: ['openrouter'] };
   const ids = (r: ReturnType<typeof providerHit>) => [r.match, r.models.map((x) => x.id)];
   assert.deepEqual(ids(providerHit(openrouter, models, '')), [true, []], 'an empty search shows everything');
   assert.deepEqual(ids(providerHit(openrouter, models, 'open deepseek')), [false, []], 'every word must match');
   assert.deepEqual(ids(providerHit(openrouter, models, 'router')), [true, []], 'the provider itself: no model list');
-  assert.deepEqual(ids(providerHit(openrouter, models, 'KIMI')), [true, ['moonshotai/kimi-k3']], 'by its own models only');
+  assert.deepEqual(ids(providerHit(openrouter, models, 'KIMI')), [true, ['moonshotai/kimi-k3']], 'by its models');
   assert.deepEqual(ids(providerHit(openrouter, models, 'openrouter glm')), [true, ['z/glm']], 'provider and model words together');
   assert.deepEqual(ids(providerHit(openrouter, models, 'gemini')), [false, []]);
 });

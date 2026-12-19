@@ -7,14 +7,14 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { keyOwner, LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, OPENCODE_GO, PROVIDERS, UNSUPPORTED_PROVIDERS, type CatalogState, type CompatibleProvider, type FetchStatus, type ModelInfo, type ProviderKeyStatus, type SecretsStatus, type UnsupportedReason } from '../../shared/api.ts';
+import { KEY_OWNERS, keyOwner, LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, OPENCODE_GO, PROVIDERS, UNSUPPORTED_PROVIDERS, type CatalogState, type CompatibleProvider, type FetchStatus, type ModelInfo, type ProviderKeyStatus, type SecretsStatus, type UnsupportedReason } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { L, locale, ruCount, tx } from '../i18n.ts';
+import { L, locale, ruCount, T, tx, type Tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import { providerHit, type ProviderHay } from '../logic/models.ts';
-import { jsonProblem, jsonTokens, linePaths, withModel, withoutModel } from '../logic/json.ts';
+import { jsonProblem, jsonTokens, linePaths, modelIds, withModel, withoutModel } from '../logic/json.ts';
 import { fieldHint } from '../logic/model-hints.ts';
 import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
 
@@ -54,7 +54,7 @@ function KeyActions({ show, onShow, action, disabled, onSubmit }: { show: boolea
 }
 
 /** The key line of every provider's form: the key field and `KeyActions`. */
-export function KeyLine({ id, label, placeholder, value, onInput, onSubmit, action, disabled, autoFocus }: { id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onSubmit: () => void; action: 'add' | 'save'; disabled: boolean; autoFocus?: boolean }): VNode {
+function KeyLine({ id, label, placeholder, value, onInput, onSubmit, action, disabled, autoFocus }: { id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void; onSubmit: () => void; action: 'add' | 'save'; disabled: boolean; autoFocus?: boolean }): VNode {
   const [show, setShow] = useState(false);
   const ref = useFocusOnMount(autoFocus);
   return html`<input ref=${ref} id=${id} type=${show ? 'text' : 'password'} autocomplete="off" spellcheck=${false} placeholder=${placeholder} aria-label=${label} value=${value}
@@ -213,6 +213,11 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
   const saved = p.configured;
+  const cancel = () => {
+    setVal('');
+    if (!saved && onClose) onClose();
+    else setEditing(false);
+  };
   async function save() {
     const v = val.trim();
     if (!v) return;
@@ -243,8 +248,7 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
       ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
-      ${saved && editing && html`<${Button} small onClick=${() => { setEditing(false); setVal(''); }}>${L('Отмена', 'Cancel')}<//>`}
-      ${!saved && editing && html`<${Button} small disabled=${busy} onClick=${() => { setVal(''); if (onClose) onClose(); else setEditing(false); }}>${L('Отмена', 'Cancel')}<//>`}
+      ${editing && html`<${Button} small disabled=${busy} onClick=${cancel}>${L('Отмена', 'Cancel')}<//>`}
       ${!saved && !editing && html`<${Button} small kind="primary" onClick=${() => setEditing(true)}>${L('Добавить ключ', 'Add key')}<//>`}
     </div>
     ${editing && html`<div class="key-form">
@@ -271,21 +275,25 @@ function PickRow({ name, note, count, matches, action, onOpen }: { name: string;
   </div>`;
 }
 
-const UNSUPPORTED_TEXT: Record<UnsupportedReason, readonly [string, string]> = {
-  login: ['нужен вход по подписке', 'needs a subscription sign-in'],
-  fields: ['нужны настройки помимо ключа', 'needs settings beside the key'],
-  cloud: ['нужны учётные данные облака', 'needs cloud account credentials'],
-  'no-chat': ['нет моделей для чата', 'has no chat models'],
+const UNSUPPORTED_TEXT: Record<UnsupportedReason, Tx> = {
+  login: T('нужен вход по подписке', 'needs a subscription sign-in'),
+  fields: T('нужны настройки помимо ключа', 'needs settings beside the key'),
+  cloud: T('нужны учётные данные облака', 'needs cloud account credentials'),
+  'no-chat': T('нет моделей для чата', 'has no chat models'),
 };
+
+/** The providers that use each key owner's key (OpenCode Go and Zen share one). */
+const SHARING = new Map(KEY_OWNERS.map((o) => [o.id, PROVIDERS.filter((p) => keyOwner(p.id) === o.id)]));
 
 interface Entry {
   id: string;
   name: string;
   hay: ProviderHay;
   connected: boolean;
-  /** The full row (connected, or picked) and the line it starts as. */
+  /** The full row (connected, or picked). */
   row: (close?: () => void) => VNode;
-  pick: { note: string; count: number | null; action: string } | null;
+  /** The line it starts as while not connected; none for a provider that is always connected. */
+  pick?: { note: string; count: number | null; action: string };
 }
 
 export function KeysSettings(): VNode {
@@ -293,26 +301,36 @@ export function KeysSettings(): VNode {
   useEffect(() => { void app.refreshSecrets(); }, []);
   const [query, setQuery] = useState('');
   /** `undefined` until the user opens or closes a form. */
-  const [picked, setOpen] = useState<string | null | undefined>(undefined);
+  const [picked, setPicked] = useState<string | null | undefined>(undefined);
   // A provider connected when the section opened stays in Connected while it is open, so Remove
   // never moves the row away from the pointer.
   const connectedAtOpen = useRef<Set<string> | null>(null);
   const st = app.secrets.value;
   const catalog = app.catalog.value;
+  const byProvider = useMemo(() => {
+    const out = new Map<string, ModelInfo[]>();
+    for (const m of catalog?.models ?? []) {
+      const list = out.get(m.provider);
+      if (list) list.push(m);
+      else out.set(m.provider, [m]);
+    }
+    return out;
+  }, [catalog]);
   if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
-  // With nothing connected yet (the first-run card leads here), the default provider's form is open.
-  const open = picked === undefined ? (app.hasKey.value ? null : keyOwner(OPENCODE_GO)) : picked;
-  const models = catalog.models;
-  const count = (ids: readonly string[]) => models.filter((m) => ids.includes(m.provider)).length;
-  const close = () => setOpen(null);
+  // With nothing connected yet (the first-run card leads here), the default provider's form is
+  // open, at the top of the list.
+  const firstRun = picked === undefined && !app.hasKey.value;
+  const open = picked === undefined ? (firstRun ? keyOwner(OPENCODE_GO) : null) : picked;
+  const modelsOf = (ids: readonly string[]) => ids.flatMap((id) => byProvider.get(id) ?? []);
+  const close = () => setPicked(null);
   const entries: Entry[] = [
     ...st.providers.map((p): Entry => {
-      const sharing = PROVIDERS.filter((x) => keyOwner(x.id) === p.id);
+      const sharing = SHARING.get(p.id) ?? [];
       const ids = sharing.map((x) => x.id);
       return {
         id: p.id, name: p.name, connected: p.configured, hay: { names: sharing.map((x) => x.name), ids },
         row: (c) => html`<${KeyRow} key=${p.id} p=${p} onClose=${c} />`,
-        pick: { note: ids.join(' · '), count: count(ids), action: L('Добавить ключ', 'Add key') },
+        pick: { note: ids.join(' · '), count: modelsOf(ids).length, action: L('Добавить ключ', 'Add key') },
       };
     }),
     {
@@ -322,24 +340,23 @@ export function KeysSettings(): VNode {
     },
     ...catalog.compatible.map((p): Entry => ({
       id: p.id, name: p.name, connected: true, hay: { names: [p.name, COMPATIBLE_NAME], ids: [p.id] },
-      row: () => html`<${CompatibleRow} key=${p.id} provider=${p} />`, pick: null,
+      row: () => html`<${CompatibleRow} key=${p.id} provider=${p} />`,
     })),
   ];
   connectedAtOpen.current ??= new Set(entries.filter((e) => e.connected).map((e) => e.id));
   const connectedPart = (e: Entry) => e.connected || connectedAtOpen.current!.has(e.id);
   const byName = (a: Entry, b: Entry) => a.name.localeCompare(b.name, locale.value, { sensitivity: 'base' });
-  const hits = new Map(entries.map((e) => [e.id, providerHit(e.hay, models, query)]));
+  const hits = new Map(entries.map((e) => [e.id, providerHit(e.hay, modelsOf(e.hay.ids), query)]));
   const shown = entries.filter((e) => hits.get(e.id)!.match);
   const connected = shown.filter(connectedPart).sort(byName);
-  // The default provider's form opened for a first run leads the list.
-  const first = (e: Entry) => Number(picked === undefined && e.id === open);
+  const first = (e: Entry) => Number(firstRun && e.id === open);
   const available = shown.filter((e) => !connectedPart(e)).sort((a, b) => first(b) - first(a) || byName(a, b));
   const compatibleHit = providerHit({ names: [COMPATIBLE_NAME, 'custom ollama lm studio vllm openai'], ids: [] }, [], query).match;
   const unsupported = UNSUPPORTED_PROVIDERS.filter((p) => providerHit({ names: [p.name], ids: [p.id] }, [], query).match);
   const searching = query.trim() !== '';
   const nothing = searching && shown.length === 0;
   // Enter opens the only provider the search left.
-  const onEnter = () => { if (available.length === 1 && connected.length === 0) setOpen(available[0]!.id); };
+  const onEnter = () => { if (available.length === 1 && connected.length === 0) setPicked(available[0]!.id); };
   const total = entries.length + 1;
   return html`
     <section class="set-sec prov">
@@ -354,12 +371,12 @@ export function KeysSettings(): VNode {
       ${connected.map((e) => e.row())}
       ${(available.length > 0 || compatibleHit || nothing) && html`<h4 class="set-h prov-h">${L('Добавить провайдера', 'Add a provider')}</h4>`}
       ${available.map((e) => (open === e.id || !e.pick ? e.row(close)
-        : html`<${PickRow} key=${e.id} name=${e.name} note=${e.pick.note} count=${e.pick.count} matches=${hits.get(e.id)!.models} action=${e.pick.action} onOpen=${() => setOpen(e.id)} />`))}
+        : html`<${PickRow} key=${e.id} name=${e.name} note=${e.pick.note} count=${e.pick.count} matches=${hits.get(e.id)!.models} action=${e.pick.action} onOpen=${() => setPicked(e.id)} />`))}
       ${nothing && html`<div class="p-note">${L(`Среди провайдеров pi нет «${query.trim()}». Любой сервер с API OpenAI можно добавить сам:`, `pi has no provider matching "${query.trim()}". Any server with OpenAI's API can be added:`)}</div>`}
       ${(compatibleHit || nothing) && (open === NEW_COMPATIBLE ? html`<${NewCompatibleRow} onClose=${close} />`
-        : html`<${PickRow} name=${COMPATIBLE_NAME} note=${L('Ollama, LM Studio, vLLM, Venice…', 'Ollama, LM Studio, vLLM, Venice…')} count=${null} matches=${[]} action=${L('Добавить', 'Add')} onOpen=${() => setOpen(NEW_COMPATIBLE)} />`)}
+        : html`<${PickRow} name=${COMPATIBLE_NAME} note=${L('Ollama, LM Studio, vLLM, Venice…', 'Ollama, LM Studio, vLLM, Venice…')} count=${null} matches=${[]} action=${L('Добавить', 'Add')} onOpen=${() => setPicked(NEW_COMPATIBLE)} />`)}
       ${searching && unsupported.length > 0 && html`<h4 class="set-h prov-h">${L('Пока недоступны', 'Not available yet')}</h4>
-        <ul class="set-list">${unsupported.map((p) => html`<li><b>${p.name}</b> — ${L(...UNSUPPORTED_TEXT[p.reason])}</li>`)}</ul>`}
+        <ul class="set-list">${unsupported.map((p) => html`<li><b>${p.name}</b> — ${tx(UNSUPPORTED_TEXT[p.reason])}</li>`)}</ul>`}
       ${!searching && html`<div class="p-note">${L('Ещё есть в pi, но пока не здесь: ', 'Also in pi, not here yet: ')}${UNSUPPORTED_PROVIDERS.filter((p) => p.reason !== 'no-chat').map((p) => p.name).join(', ')}.</div>`}
     </section>`;
 }
@@ -394,6 +411,8 @@ export function JsonArea({ value, onInput, label, placeholder, hints, active, on
   const area = useRef<HTMLTextAreaElement>(null);
   const side = useRef<HTMLDivElement>(null);
   const caret = useRef<number | null>(null);
+  /** The textarea's top padding and line height, read once: they come from the stylesheet. */
+  const metrics = useRef<{ top: number; line: number } | null>(null);
   const tokens = useMemo(() => jsonTokens(value), [value]);
   const lineCount = value.split('\n').length;
   const sync = (e: Event) => {
@@ -421,9 +440,12 @@ export function JsonArea({ value, onInput, label, placeholder, hints, active, on
   const pointerLine = (e: MouseEvent) => {
     const t = area.current;
     if (!onLine || !t) return;
-    const style = getComputedStyle(t);
+    if (!metrics.current) {
+      const style = getComputedStyle(t);
+      metrics.current = { top: parseFloat(style.paddingTop), line: parseFloat(style.lineHeight) };
+    }
     const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top;
-    const line = Math.floor((e.clientY - top + t.scrollTop - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight));
+    const line = Math.floor((e.clientY - top + t.scrollTop - metrics.current.top) / metrics.current.line);
     onLine(line >= 0 && line < lineCount ? line : caret.current);
   };
   return html`<div class=${hints ? 'json-ed hinted' : 'json-ed'} onMouseMove=${pointerLine} onMouseLeave=${() => onLine?.(caret.current)}>
@@ -438,24 +460,17 @@ export function JsonArea({ value, onInput, label, placeholder, hints, active, on
 /** pi's model config for an OpenAI-compatible provider, as JSON, with a hint beside each known field. */
 function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; onDone: () => void }): VNode {
   const app = svc('app');
-  const listed = (app.catalog.value?.models ?? []).filter((m) => m.provider === provider.id);
-  const listedIds = useMemo(() => new Set(listed.map((m) => m.id)), [listed.map((m) => m.id).join('\n')]);
+  const catalog = app.catalog.value;
+  const listed = useMemo(() => (catalog?.models ?? []).filter((m) => m.provider === provider.id), [catalog, provider.id]);
+  const listedIds = useMemo(() => new Set(listed.map((m) => m.id)), [listed]);
   const initial = Object.keys(provider.settings).length > 0 ? JSON.stringify(provider.settings, null, 2) : '';
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [line, setLine] = useState<number | null>(null);
-  const problem = text.trim() ? jsonProblem(text) : null;
-  const lineHints = useMemo(() => linePaths(text).map((p) => (p ? fieldHint(p, listedIds) : null)), [text, listedIds]);
-  const own = useMemo(() => {
-    try {
-      const v = JSON.parse(text || '{}') as { models?: unknown };
-      return new Set(v.models && typeof v.models === 'object' ? Object.keys(v.models) : []);
-    } catch {
-      return new Set<string>();
-    }
-  }, [text]);
-  const activePath = line === null ? null : linePaths(text)[line] ?? null;
+  const { problem, paths, own } = useMemo(() => ({ problem: text.trim() ? jsonProblem(text) : null, paths: linePaths(text), own: modelIds(text) }), [text]);
+  const lineHints = useMemo(() => paths.map((p) => (p ? fieldHint(p, listedIds) : null)), [paths, listedIds]);
+  const activePath = line === null ? null : paths[line] ?? null;
   const activeHint = line === null ? null : lineHints[line] ?? null;
   async function save() {
     setBusy(true);
@@ -472,7 +487,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
   };
   return html`<div class="json-box">
     ${listed.length > 0 && html`<div class="json-models">
-      <span class="p-note">${L('Модели сервера — нажмите, чтобы добавить в настройки или убрать:', 'Server models — click to add to the settings or remove:')}</span>
+      <span class="p-note">${L('Модели провайдера — нажмите, чтобы добавить в настройки или убрать:', 'The provider\'s models — click to add to the settings or remove:')}</span>
       <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
         title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
     </div>`}

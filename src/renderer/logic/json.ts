@@ -42,15 +42,26 @@ export function jsonProblem(text: string): JsonProblem | null {
   }
 }
 
-/** Adds `models[id] = {}` to valid settings text, keeping the rest; null when the text is not an object. */
-export function withModel(text: string, id: string): string | null {
-  let value: unknown;
+/** Settings text as an object (empty text is `{}`); null when it does not parse to one. */
+function settingsObject(text: string): Record<string, unknown> | null {
   try {
-    value = JSON.parse(text.trim() || '{}');
+    const value: unknown = JSON.parse(text.trim() || '{}');
+    return isRecord(value) ? value : null;
   } catch {
     return null;
   }
-  if (!isRecord(value)) return null;
+}
+
+/** Model ids under `models` in settings text; none when it does not parse. */
+export function modelIds(text: string): Set<string> {
+  const models = settingsObject(text)?.['models'];
+  return new Set(isRecord(models) ? Object.keys(models) : []);
+}
+
+/** Adds `models[id] = {}` to valid settings text, keeping the rest; null when the text is not an object. */
+export function withModel(text: string, id: string): string | null {
+  const value = settingsObject(text);
+  if (!value) return null;
   const models = { ...(isRecord(value['models']) ? value['models'] : {}) };
   models[id] ??= {};
   return JSON.stringify({ ...value, models }, null, 2);
@@ -58,13 +69,8 @@ export function withModel(text: string, id: string): string | null {
 
 /** Removes `models[id]` from valid settings text, and `models` when it empties; null when the text is not an object. */
 export function withoutModel(text: string, id: string): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text.trim() || '{}');
-  } catch {
-    return null;
-  }
-  if (!isRecord(value)) return null;
+  const value = settingsObject(text);
+  if (!value) return null;
   const { models: raw, ...rest } = value;
   const models = { ...(isRecord(raw) ? raw : {}) };
   delete models[id];

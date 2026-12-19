@@ -101,16 +101,17 @@ const MODELS = h(T('настройки по id модели', 'settings by model
   T('Добавляйте модель, когда сервер сообщает о ней неверно или ничего: тогда pi берёт значения по умолчанию (контекст 128 000, ответ 16 384, без размышлений).',
     'Add a model when the server reports it wrong or not at all: pi then uses its defaults (128,000 context, 16,384 reply, no thinking).'));
 
-/** @param listed Model ids the server lists. */
+const LISTED = h(T('уже в выборе моделей', 'already in the model picker'), T('Поля здесь заменяют то, что о модели известно (от сервера или из сохранённых настроек), только для неё.', 'Fields here replace what is known about the model (from the server or the saved settings), for this model only.'));
+const UNLISTED = h(T('новая — появится в выборе', 'new — joins the picker'), T('Такой модели ещё нет в выборе моделей: после сохранения она появится там. Удобно, когда сервер не отдаёт список или отдаёт не всё.', 'This model is not in the model picker yet: it appears there once saved. Handy when the server lists nothing or not everything.'));
+
+/** @param listed Model ids of the provider in the model picker: what the server lists and what saved settings added. */
 export function fieldHint(path: readonly string[], listed: ReadonlySet<string>): FieldHint | null {
   const [top, id, field, sub] = path;
   if (top === 'compat') return path.length === 1 ? COMPAT : path.length === 2 ? COMPAT_FIELD[id!] ?? null : null;
   if (top !== 'models') return null;
   if (path.length === 1) return MODELS;
   if (path.length === 2) {
-    return listed.has(id!)
-      ? h(T('модель сервера', 'a model the server lists'), T('Поля здесь заменяют то, что сообщает сервер, только для этой модели.', 'Fields here replace what the server reports, for this model only.'))
-      : h(T('нет у сервера — добавится', 'not listed — gets added'), T('Сервер не называет эту модель, но она появится в выборе моделей. Удобно, когда сервер не отдаёт список или отдаёт не всё.', 'The server does not list this model, yet it appears in the picker. Handy when the server lists nothing or not everything.'));
+    return listed.has(id!) ? LISTED : UNLISTED;
   }
   if (path.length === 3) return MODEL_FIELD[field!] ?? null;
   if (path.length === 4) {

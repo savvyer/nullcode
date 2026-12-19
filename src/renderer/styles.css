@@ -98,14 +98,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .opt[aria-checked="true"] .ic, .opt.cur .opt-l { color: var(--accent-ink); }
 .opt-l { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt-d { margin-left: auto; padding-left: 12px; min-width: 0; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.search-f { display: flex; align-items: center; gap: 8px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
-.search-f:focus-within { border-color: var(--accent-ink); }
-.search-f input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 13.5px; color: var(--fg); }
-.search-h { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .opt-d.mono { font-family: var(--mono); }
 .opt.on .opt-d, .opt:hover:not(:disabled) .opt-d { color: var(--muted); }
 .opt-h { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); white-space: nowrap; }
 .opt-line { height: 1px; margin: 4px 10px; background: var(--line); }
+.search-f { display: flex; align-items: center; gap: 8px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
+.search-f:focus-within { border-color: var(--accent-ink); }
+.search-f input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 13.5px; color: var(--fg); }
+.search-h { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .modal-scrim { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .35); display: flex; justify-content: center; align-items: flex-start; padding: max(10vh, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); }
 .modal { width: min(640px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); outline: none; animation: appear .12s ease-out; }
 @keyframes appear { from { opacity: 0; } }
