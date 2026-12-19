@@ -60,17 +60,19 @@ function fromSubagent(x: SubagentSnapshot): Task {
   const problem = x.status === 'error' || x.status === 'stopped' ? { text: STATUS_LABEL[x.status](), bad: x.status === 'error' }
     : x.partial && !running ? { text: L('лимит ходов', 'turn limit'), bad: false } : null;
   return {
-    kind: 'subagent', x, id: x.id, title: x.description, tip: [x.description, x.error].filter(Boolean).join('\n'), running, startedAt: x.startedAt, endedAt: x.endedAt, problem,
+    kind: 'subagent', x, id: x.id, title: x.description, tip: [x.description, x.error].filter(Boolean).join('\n'), running, startedAt: x.runStartedAt, endedAt: x.endedAt, problem,
   };
 }
 
 /** Every task of the session that the user did not clear; one list for the tab, its head and the composer. */
 const tasksOf = viewState((s) => computed(() => {
   const hidden = cleared(s).value;
+  // A command opened from its note in the chat shows even when it was cleared.
+  const wanted = openProcess(s).value;
   return [
     ...[...svc('processes').of(s).value.values()].map(fromProcess),
     ...[...svc('subagents').of(s).value.values()].map(fromSubagent),
-  ].filter((t) => t.running || !hidden.has(clearKey(t)));
+  ].filter((t) => t.running || t.id === wanted || !hidden.has(clearKey(t)));
 }));
 
 function stop(t: Task, s: SessionView): void {
@@ -80,8 +82,9 @@ function stop(t: Task, s: SessionView): void {
 }
 
 function Took({ t }: { t: Task }): VNode | null {
-  if (t.endedAt === null) return html`<${Elapsed} key=${t.startedAt} since=${t.startedAt} />`;
-  return html`<span class="elapsed">${fmtDuration(t.endedAt - t.startedAt, locale.value)}</span>`;
+  if (t.running) return html`<${Elapsed} key=${t.startedAt} since=${t.startedAt} />`;
+  // A subagent reopened from its file has no end time.
+  return t.endedAt === null ? null : html`<span class="elapsed">${fmtDuration(t.endedAt - t.startedAt, locale.value)}</span>`;
 }
 
 /** A command reads as code, a subagent as its description. */

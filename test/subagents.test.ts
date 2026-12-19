@@ -106,7 +106,7 @@ const subagentResult = async (sessionId: string) => messagesOf((await harness.se
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
     id: 'sa-abc', parentId: null, toolCallId: 'c', depth: 1, description: 'd', background: true, status: 'running', partial: false,
-    file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, startedAt: 1, endedAt: null, error: null,
+    file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, startedAt: 1, runStartedAt: 1, endedAt: null, error: null,
   };
   assert.deepEqual(parseEvent(eventMessage('subagent', snap)), { channel: 'subagent', value: snap });
   assert.ok(isSnapshot(snap));
