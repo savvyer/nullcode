@@ -32,7 +32,7 @@ export function showSubagent(s: SessionView, o: OpenSubagent): void {
 /** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
 interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
 
-const STATUS_LABEL: Record<CardData['status'], () => string> = {
+export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   pending: () => L('запускается', 'starting'),
   running: () => L('работает', 'working'),
   idle: () => L('готово', 'done'),

@@ -17,6 +17,7 @@ import { sessionLog } from './sessions.ts';
 import { commands, i18n, settings, uiShell } from './shell.ts';
 import { subagents } from './subagents.ts';
 import { processes } from './processes.ts';
+import { background } from './background.ts';
 import { tasks } from './tasks.ts';
 import { transcriptCards } from './transcript-cards.ts';
 import { worktrees } from './worktrees.ts';
@@ -41,6 +42,7 @@ export const FEATURES: Feature[] = [
   subagents,
   tasks,
   processes,
+  background,
   browser,
   worktrees,
   sandbox,

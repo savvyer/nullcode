@@ -31,8 +31,6 @@ export function statusText(p: Pick<ProcessSnapshot, 'status' | 'exitCode' | 'sto
   }
 }
 
-export const succeeded = (p: ProcessSnapshot) => p.status === 'gone' || (p.status === 'exited' && p.exitCode === 0);
-
 /** The log read so far, read on while the process runs. */
 function useOutput(p: ProcessSnapshot): { text: string; error: string | null } {
   const [state, setState] = useState<{ log: string; text: string; next: number; error: string | null } | null>(null);
@@ -93,7 +91,7 @@ export function ProcessResultView({ it, s }: ItemProps): VNode {
       <button class="sub-res-h" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>
         <${I} d=${IC.chev} cls=${expanded ? 'rot' : ''} />${L('Фоновая команда', 'Background command')}${d.command ? html` <code>${d.command}</code>` : ''}${how && ` · ${how}`}
       </button>
-      ${id && html`<${Button} kind="quiet" onClick=${() => svc('processes').show(s, id)}>${L('Открыть', 'Open')}<//>`}
+      ${id && html`<${Button} kind="quiet" onClick=${() => svc('background').show(s, id)}>${L('Открыть', 'Open')}<//>`}
     </span>
     ${expanded && html`<pre class="tool-b term proc-res-b">${body}</pre>`}
   </div>`;

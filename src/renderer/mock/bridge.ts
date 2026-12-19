@@ -191,8 +191,11 @@ const procSnap = (id: string, command: string, o: Partial<ProcessSnapshot>): Pro
 const PROC_SNAPS: ProcessSnapshot[] = [
   procSnap('bg-dev1', 'npm run dev', {}),
   procSnap('bg-test2', 'npm test -- --reporter dot', { status: 'exited', exitCode: 1, pid: 4250, startedAt: Date.now() - 200_000, endedAt: Date.now() - 140_000 }),
-  procSnap('bg-left3', 'python3 -m http.server 8000 >/dev/null 2>&1 &', { kind: 'left', log: null, pid: 4261, startedAt: Date.now() - 100_000 }),  ...['tsc --noEmit', 'npm run lint', 'git fetch --all', 'npm run build', 'du -sh node_modules', 'npm audit', 'ls -R src | wc -l', 'npx prettier --check .', 'npm outdated', 'node scripts/seed.js']
-    .map((command, i) => procSnap(`bg-old${i}`, command, { status: i === 3 ? 'stopped' : 'exited', stoppedBy: i === 3 ? 'user' : null, exitCode: i === 3 ? null : 0, startedAt: Date.now() - 900_000 + i * 20_000, endedAt: Date.now() - 890_000 + i * 25_000 })),
+  procSnap('bg-left3', 'python3 -m http.server 8000 >/dev/null 2>&1 &', { kind: 'left', log: null, pid: 4261, startedAt: Date.now() - 100_000 }),
+  ...['tsc --noEmit', 'npm run lint', 'git fetch --all', 'npm run build', 'du -sh node_modules', 'npm audit', 'ls -R src | wc -l', 'npx prettier --check .', 'npm outdated', 'node scripts/seed.js'].map((command, i) => {
+    const stopped = i === 3;
+    return procSnap(`bg-old${i}`, command, { status: stopped ? 'stopped' : 'exited', stoppedBy: stopped ? 'user' : null, exitCode: stopped ? null : 0, startedAt: Date.now() - 900_000 + i * 20_000, endedAt: Date.now() - 890_000 + i * 25_000 });
+  }),
 ];
 const procLogs = new Map<string, string>([
   [`${PROC_DIR}/bg-dev1.log`, '\u001b[32m  VITE v6.3.1\u001b[0m  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n'],
