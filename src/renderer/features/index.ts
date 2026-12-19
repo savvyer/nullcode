@@ -16,6 +16,7 @@ import { sessionSidebar } from './session-sidebar.ts';
 import { sessionLog } from './sessions.ts';
 import { commands, i18n, settings, uiShell } from './shell.ts';
 import { subagents } from './subagents.ts';
+import { processes } from './processes.ts';
 import { tasks } from './tasks.ts';
 import { transcriptCards } from './transcript-cards.ts';
 import { worktrees } from './worktrees.ts';
@@ -39,6 +40,7 @@ export const FEATURES: Feature[] = [
   projectTrust,
   subagents,
   tasks,
+  processes,
   browser,
   worktrees,
   sandbox,

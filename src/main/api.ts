@@ -9,6 +9,8 @@ import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/error
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
+import type { ProcessService } from './processes.ts';
+import { PROCESS_ID } from '../shared/processes.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
 import { parseTaskList } from '../shared/tasks.ts';
 import { taskListFile } from './session-paths.ts';
@@ -39,6 +41,7 @@ export interface ApiDeps {
   files: FileService;
   checkpoints: CheckpointService;
   subagents: SubagentService;
+  processes: ProcessService;
   systemInfo: () => SystemInfo;
   checkForUpdate: () => Promise<UpdateCheck>;
   /** null when cancelled. */
@@ -85,6 +88,7 @@ function on<A, R>(check: Check<A>, run: (arg: A) => Promise<R>): Handler<R> {
 }
 
 const subagentId = str({ min: 4, max: 40, pattern: SUBAGENT_ID });
+const processId = str({ min: 4, max: 20, pattern: PROCESS_ID });
 
 const token = str({ max: 64, pattern: /^[0-9a-f-]{36}$/ });
 const attachment = variant('kind', {
@@ -313,6 +317,10 @@ export function createHandlers(d: ApiDeps): Handlers {
     'subagents.stop': on(obj({ sessionId, id: subagentId }), async (a) => d.subagents.stop(a.sessionId, a.id)),
     'subagents.send': on(obj({ sessionId, id: subagentId, message: str({ min: 1, max: 1_000_000, trim: true }) }), async (a) => d.subagents.send(a.sessionId, a.id, a.message)),
     'subagents.entries': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.subagents.entries(a.file, a.from ?? 0)),
+
+    'processes.list': on(session, async (a) => d.processes.list(a.sessionId)),
+    'processes.stop': on(obj({ sessionId, id: processId }), async (a) => d.processes.stop(a.sessionId, a.id)),
+    'processes.output': on(obj({ file: absPath, from: optional(int(0, Number.MAX_SAFE_INTEGER)) }), async (a) => d.processes.output(a.file, a.from ?? 0)),
 
     // Read from the file, so a session without a running process shows its list too.
     'tasks.list': on(session, async (a) => parseTaskList(await readJson(taskListFile(d.sessions.sessionsDirOf(a.sessionId), a.sessionId)))?.tasks ?? []),

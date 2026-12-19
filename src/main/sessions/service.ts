@@ -428,6 +428,7 @@ export class SessionService extends Emitter<EventMap> {
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
+    if (proc.held) throw new AppFailure('busy', 'stop the background tasks before switching to this model: it needs a restart of the agent');
     const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
     const next = await this.#restart(proc, { model: { provider: info.provider, id: info.id, level } });
     return next.state!;
@@ -482,8 +483,8 @@ export class SessionService extends Emitter<EventMap> {
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
         if (proc.phase !== 'ready') return;
-        // Running subagents live in the process: a restart would end them, and a compaction's work.
-        if (proc.busy || proc.compacting || rec.moving) rec.restartPending = true;
+        // Running subagents and background processes live in the process: a restart would end them, and a compaction's work.
+        if (proc.held || proc.compacting || rec.moving) rec.restartPending = true;
         else await this.#restartLogged(proc, true);
       }),
     );
@@ -606,7 +607,7 @@ export class SessionService extends Emitter<EventMap> {
     await this.#reconfiguring;
     const inside = [...this.#procs].filter(([, rec]) => this.#d.places.of(rec.spec.sessionDir).sandbox === sandbox).map(([proc]) => proc);
     const starting = [...this.#starting.keys()].some((id) => this.sandboxOf(id) === sandbox);
-    if (starting || inside.some((proc) => proc.busy || proc.compacting)) throw new AppFailure('busy', 'stop the agents in this sandbox before resetting it');
+    if (starting || inside.some((proc) => proc.held || proc.compacting)) throw new AppFailure('busy', 'stop the agents and their background tasks in this sandbox before resetting it');
     await Promise.all(inside.map((proc) => {
       this.#retire(proc, true);
       return this.#d.host.stop(proc);
@@ -722,7 +723,7 @@ export class SessionService extends Emitter<EventMap> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.busy || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
+      out.push({ proc, lastActive: rec.lastActive, busy: proc.held || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
     }
     return out;
   }
@@ -800,7 +801,7 @@ export class SessionService extends Emitter<EventMap> {
    */
   #restartIfPending(proc: PiProcess): boolean {
     const rec = this.#procs.get(proc);
-    if (proc.busy || proc.compacting || !rec?.restartPending || rec.moving) return false;
+    if (proc.held || proc.compacting || !rec?.restartPending || rec.moving) return false;
     void this.#restartLogged(proc);
     return true;
   }
@@ -867,8 +868,11 @@ export class SessionService extends Emitter<EventMap> {
         void this.#pushStats(proc);
         break;
       case 'subagent':
-        // The last running subagent of an idle session ended: a pending restart or the idle timer can go on.
-        if (!proc.busy && !this.#restartIfPending(proc)) this.armIdle();
+      case 'processes':
+        // The host's last word on an exited process: the crash handling decides what comes next.
+        if (proc.phase === 'exited') break;
+        // The last running subagent or process of an idle session ended: a pending restart or the idle timer can go on.
+        if (!proc.held && !this.#restartIfPending(proc)) this.armIdle();
         break;
       case 'session_info_changed':
         void this.#refreshIndex(proc);

@@ -9,10 +9,12 @@
       "./extensions/progress.js",
       "./extensions/checkpoints.js",
       "./extensions/tasks.js",
+      "./extensions/processes.js",
       "./extensions/subagents.js",
       "./extensions/web.js",
       "./extensions/browser.js",
       "./extensions/mcp.js",
+      "./extensions/wake.js",
       "./extensions/prompt.js"
     ],
     "prompts": ["./prompts"]

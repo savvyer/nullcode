@@ -10,7 +10,7 @@
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-subagents <nonce>` lists, `/nc-subagent-stop <nonce> <id>` stops,
  *   `/nc-subagent-send <nonce> <base64url JSON SendRequest>` writes to a subagent from its card,
- *   `/nc-subagent-results <nonce> <ResultsMode>` keeps queued results while the queue is rebuilt.
+ *   results reach the session through pi-package/extensions/wake.ts.
  */
 import { isActivity, type Activity } from './activity.ts';
 import { isCount, isRecord } from './guards.ts';
@@ -37,10 +37,6 @@ export const SUBAGENT_CHANNEL = 'subagent';
 export const LIST_COMMAND = 'nc-subagents';
 export const STOP_COMMAND = 'nc-subagent-stop';
 export const SEND_COMMAND = 'nc-subagent-send';
-export const RESULTS_COMMAND = 'nc-subagent-results';
-/** `hold`: pi's queue is about to be emptied. `wake`, `note`: queue the results again; only `wake` starts a turn when the session is idle. */
-export const RESULTS_MODES = ['hold', 'wake', 'note'] as const;
-export type ResultsMode = (typeof RESULTS_MODES)[number];
 
 export const SUBAGENT_ID = /^sa-[a-z0-9]{1,32}$/;
 

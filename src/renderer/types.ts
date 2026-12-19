@@ -1,5 +1,6 @@
 import type { Activity, ActivityTracker } from '../shared/activity.ts';
 import type { SubagentSnapshot } from '../shared/subagents.ts';
+import type { ProcessSnapshot } from '../shared/processes.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
@@ -151,6 +152,14 @@ export interface SubagentsService {
   send(view: LiveView, id: string, message: string): Promise<boolean>;
 }
 
+export interface ProcessesService {
+  /** Every process the session's pi reported, by id; those of an earlier pi stay, ended. */
+  of(view: SessionView): Signal<Map<string, ProcessSnapshot>>;
+  stop(view: LiveView, id: string): Promise<void>;
+  /** Opens the panel's tab, on process `id` when given. */
+  show(view: SessionView, id?: string): void;
+}
+
 export interface TasksService {
   /** As the session's file or the extension's last event has it. */
   of(view: SessionView): Signal<Task[]>;
@@ -266,6 +275,7 @@ declare module './kernel.ts' {
     checkpoints: CheckpointsService;
     subagents: SubagentsService;
     tasks: TasksService;
+    processes: ProcessesService;
     browser: BrowserViewService;
     attachments: AttachmentsService;
     seen: SeenService;

@@ -5,7 +5,8 @@
  *
  * - `<timestamp>_<id>.jsonl`: the transcript, written by pi;
  * - `<id>/`: everything else, written by nullcode's extensions: the task list (`taskListFile`),
- *   subagent transcripts (`subagentsDir`) and old file contents for revert (`blobFile`).
+ *   subagent transcripts (`subagentsDir`), logs of background processes (`processLogFile`) and old
+ *   file contents for revert (`blobFile`).
  *
  * Deleting a session removes both. A branch that reverts a change made before it branched off a
  * deleted session finds the old content gone, and revert reports that.

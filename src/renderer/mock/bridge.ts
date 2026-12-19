@@ -13,6 +13,7 @@ import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import type { SubagentSnapshot } from '../../shared/subagents.ts';
+import type { ProcessSnapshot } from '../../shared/processes.ts';
 import { addTasks, EMPTY_LIST, formatTasks, type Task } from '../../shared/tasks.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
@@ -181,6 +182,27 @@ const SUB_TASKS: Task[] = [
   { id: 3, subject: 'Исправить найденные ошибки', status: 'pending' },
   { id: 4, subject: 'Обновить CHANGELOG', status: 'pending' },
 ];
+/** Demo of background tasks: a dev server that keeps printing, failed tests and a process left running. */
+const PROC_DIR = `/home/demo/.nullcode/sessions/${SUB_SESSION}/processes`;
+const procSnap = (id: string, command: string, o: Partial<ProcessSnapshot>): ProcessSnapshot => ({
+  id, command, kind: 'bash', status: 'running', exitCode: null, stoppedBy: null, pid: 4242, log: `${PROC_DIR}/${id}.log`, subagent: null, toolCallId: `call_${id}`,
+  startedAt: Date.now() - 300_000, endedAt: null, ...o,
+});
+const PROC_SNAPS: ProcessSnapshot[] = [
+  procSnap('bg-dev1', 'npm run dev', {}),
+  procSnap('bg-test2', 'npm test -- --reporter dot', { status: 'exited', exitCode: 1, pid: 4250, startedAt: Date.now() - 200_000, endedAt: Date.now() - 140_000 }),
+  procSnap('bg-left3', 'python3 -m http.server 8000 >/dev/null 2>&1 &', { kind: 'left', log: null, pid: 4261, startedAt: Date.now() - 100_000 }),
+];
+const procLogs = new Map<string, string>([
+  [`${PROC_DIR}/bg-dev1.log`, '\u001b[32m  VITE v6.3.1\u001b[0m  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n'],
+  [`${PROC_DIR}/bg-test2.log`, 'running 48 tests\n' + '.'.repeat(46) + 'FF\n\n✗ store › saves notes (src/store.test.js:42)\n  expected 3, got 2\n✗ store › loads notes\n  ENOENT: notes.json\n\n46 passed, 2 failed\n'],
+]);
+let devLines = 0;
+setInterval(() => {
+  const file = `${PROC_DIR}/bg-dev1.log`;
+  if (PROC_SNAPS[0]!.status === 'running') procLogs.set(file, `${procLogs.get(file)}${new Date().toLocaleTimeString()} [vite] hmr update /src/App.tsx (x${++devLines})\n`);
+}, 2000);
+
 function subagentDemo(): SessionEntry[] {
   const out: SessionEntry[] = [];
   const add = (message: AgentMessage | null, extra?: Record<string, unknown>) => {
@@ -201,6 +223,9 @@ function subagentDemo(): SessionEntry[] {
   add({ role: 'assistant', content: [{ type: 'text', text: 'Запустил двух субагентов: ревью и тесты. Сообщу, когда они закончат.' }], stopReason: 'stop', timestamp: Date.now() });
   add(null, { type: 'custom_message', customType: 'nc-subagent-result', display: true, details: { id: 'sa-review1', status: 'idle' }, content: '<subagent_result id="sa-review1" status="idle">\nНашёл одну ошибку:\n\n- `src/store.js:42`: `JSON.parse` без `try` — повреждённая строка роняет загрузку.\n</subagent_result>' });
   add({ role: 'assistant', content: [{ type: 'text', text: 'Ревью готово: одна ошибка в `src/store.js:42`. Тесты ещё идут.' }], stopReason: 'stop', timestamp: Date.now() });
+  add({ role: 'assistant', content: [{ type: 'toolCall', id: 'call_bg-test2', name: 'bash', arguments: { command: 'npm test -- --reporter dot', background: true } }], stopReason: 'toolUse', timestamp: Date.now() });
+  add({ role: 'toolResult', toolCallId: 'call_bg-test2', toolName: 'bash', content: [{ type: 'text', text: 'running 48 tests\n\nStill running in the background as bg-test2.' }], isError: false, timestamp: Date.now() } as AgentMessage);
+  add(null, { type: 'custom_message', customType: 'nc-process-result', display: true, details: { id: 'bg-test2', status: 'exited', exitCode: 1, stoppedBy: null, command: 'npm test -- --reporter dot' }, content: '<background_result id="bg-test2">\nThe background command `npm test -- --reporter dot` exited with code 1.\nLast output:\n✗ store › saves notes (src/store.test.js:42)\n  expected 3, got 2\n\n46 passed, 2 failed\nFull output: ' + PROC_DIR + '/bg-test2.log\n</background_result>' });
   return out;
 }
 const SUB_CHILD: SessionEntry[] = [
@@ -744,6 +769,18 @@ const handlers: { [K in CallName]: Handler<K> } = {
     return ok(snap);
   },
   'subagents.send': () => fail('not-found', 'the mock does not run subagents'),
+  'processes.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? PROC_SNAPS : []),
+  'processes.stop': ({ id }) => {
+    const snap = PROC_SNAPS.find((x) => x.id === id);
+    if (!snap) return fail('not-found', 'no process');
+    Object.assign(snap, { status: 'stopped', stoppedBy: 'user', endedAt: Date.now() });
+    return ok(snap);
+  },
+  'processes.output': ({ file, from }) => {
+    const bytes = new TextEncoder().encode(procLogs.get(file) ?? '');
+    const start = Math.min(from ?? 0, bytes.length);
+    return ok({ text: new TextDecoder().decode(bytes.subarray(start)), from: start, next: bytes.length });
+  },
   'tasks.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_TASKS : []),
   'subagents.entries': ({ file, from }) => (file === SUB_FILE ? ok({ entries: from ? [] : SUB_CHILD, next: 1 }) : fail('not-found', 'no subagent')),
 

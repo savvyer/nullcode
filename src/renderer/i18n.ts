@@ -14,3 +14,11 @@ export const L = (ru: string, en: string): string => (locale.value === 'en' ? en
 export const T = (ru: string, en: string): Tx => ({ ru, en });
 
 export const tx = (value: Tx | string | null | undefined): string => (value == null ? '' : typeof value === 'string' ? value : value[locale.value]);
+
+const RU_PLURAL = new Intl.PluralRules('ru');
+
+/** "1 фоновая задача", "2 фоновые задачи", "5 фоновых задач". */
+export function ruCount(n: number, one: string, few: string, many: string): string {
+  const form = RU_PLURAL.select(n);
+  return `${n} ${form === 'one' ? one : form === 'few' ? few : many}`;
+}

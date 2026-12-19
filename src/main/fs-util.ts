@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { PROCESS_ID } from '../shared/processes.ts';
 
 /**
  * On Windows a rename onto a file fails while another process has it open (pi reading its
@@ -111,6 +112,13 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
   const c = pathKey(child, platform);
   if (c === p) return true;
   return c.startsWith(p.endsWith(api.sep) ? p : p + api.sep);
+}
+
+/** A log `processLogFile` names in `sessionsDir`. */
+export function isProcessLog(sessionsDir: string, file: string): boolean {
+  const resolved = path.resolve(file);
+  const dir = path.dirname(resolved);
+  return resolved.endsWith('.log') && PROCESS_ID.test(path.basename(resolved, '.log')) && path.basename(dir) === 'processes' && samePath(path.dirname(path.dirname(dir)), sessionsDir);
 }
 
 /**

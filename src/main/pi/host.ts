@@ -9,10 +9,12 @@ import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, fail, ok, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
-import { isSnapshot, RESULTS_COMMAND, SUBAGENT_CHANNEL, type ResultsMode, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
+import { isSnapshot, SUBAGENT_CHANNEL, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
+import { WAKE_COMMAND, type WakeMode } from '../../shared/wake.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
+import { isProcessList, PROCESSES_CHANNEL, type ProcessSnapshot } from '../../shared/processes.ts';
 import { moveQueued, type ImageContent, type PiEvent, type PiQueue, type PiState, type QueueMode } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
@@ -80,6 +82,8 @@ export class PiProcess {
   /** True between `agent_start` and `agent_settled`. */
   streaming = false;
   readonly subagents = new Map<string, SubagentStatus>();
+  /** Background processes (src/shared/processes.ts) as the extension last reported them; they belong to the process, not to one session. */
+  processes: ProcessSnapshot[] = [];
   /** A compaction runs: a `/compact` of the user's is model work outside a run. */
   compacting = false;
   phase: 'starting' | 'ready' | 'exited' = 'starting';
@@ -154,6 +158,11 @@ export class PiProcess {
     return this.streaming || this.subagentsRunning > 0;
   }
 
+  /** Busy, or background processes run, which a stop or restart would end. */
+  get held(): boolean {
+    return this.busy || this.processes.some((p) => p.status === 'running');
+  }
+
   /** The session pi currently runs (changes after fork, clone, new and switch). */
   get sessionId(): string | null {
     return this.#state?.sessionId ?? null;
@@ -179,8 +188,8 @@ export class PiProcess {
     return this.request('abort', {});
   }
 
-  #subagentResults(mode: ResultsMode): Promise<Result<string>> {
-    return this.callExtension(`/${RESULTS_COMMAND}`, [mode]);
+  #backgroundResults(mode: WakeMode): Promise<Result<string>> {
+    return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
   /** pi cannot move one queued message, so the whole queue is taken out and sent again. */
@@ -193,11 +202,11 @@ export class PiProcess {
     this.#aborted = false;
     const running = this.streaming;
     try {
-      // `clear_queue` also drops the results of subagents, and does not name them.
-      const held = await this.#subagentResults('hold');
+      // `clear_queue` also drops the results of subagents and processes, and does not name them.
+      const held = await this.#backgroundResults('hold');
       if (!held.ok) return held;
       const taken = await this.request('clear_queue', {});
-      const released = await this.#subagentResults(running && !this.#aborted ? 'wake' : 'note');
+      const released = await this.#backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
       const queue = moveQueued(taken.value, text, mode) ?? taken.value;
       let result: Result<null> = released.ok ? ok(null) : released;
@@ -271,6 +280,11 @@ export class PiProcess {
 /** A subagent's snapshot with its file as the host names it. */
 export function hostSnapshot(snapshot: SubagentSnapshot): SubagentSnapshot {
   return snapshot.file ? { ...snapshot, file: hostPath(snapshot.file) } : snapshot;
+}
+
+/** A background process with its log as the host names it. */
+export function hostProcess(snapshot: ProcessSnapshot): ProcessSnapshot {
+  return snapshot.log ? { ...snapshot, log: hostPath(snapshot.log) } : snapshot;
 }
 
 export class PiHost extends Emitter<HostEvents> {
@@ -383,6 +397,12 @@ export class PiHost extends Emitter<HostEvents> {
       proc.streaming = false;
       proc.compacting = false;
       proc.client.close({ code: 'pi-exited', message: `pi exited (${signal ?? code})` });
+      // Its background processes ended with it (pi-package/extensions/processes.ts).
+      if (proc.processes.some((p) => p.status === 'running')) {
+        const endedAt = Date.now();
+        proc.processes = proc.processes.map((p) => (p.status === 'running' ? { ...p, status: 'stopped', stoppedBy: 'quit', endedAt } : p));
+        this.emit('event', { process: proc, event: { type: 'processes', processes: proc.processes } });
+      }
       this.#processes.delete(proc);
       this.emit('status', { process: proc });
       if (!proc.stopping) this.emit('crashed', { process: proc, code, signal, stderr: proc.stderr });
@@ -403,6 +423,9 @@ export class PiHost extends Emitter<HostEvents> {
           this.emit('event', { process: proc, event: { type: 'subagent', snapshot: hostSnapshot(pushed.value) } });
         } else if (pushed.channel === TASKS_CHANNEL && Array.isArray(pushed.value) && pushed.value.every(isTask)) {
           this.emit('event', { process: proc, event: { type: 'tasks', tasks: pushed.value } });
+        } else if (pushed.channel === PROCESSES_CHANNEL && isProcessList(pushed.value)) {
+          proc.processes = pushed.value.map(hostProcess);
+          this.emit('event', { process: proc, event: { type: 'processes', processes: proc.processes } });
         } else if (pushed.channel === PROGRESS_CHANNEL && isProgress(pushed.value)) {
           this.emit('event', { process: proc, event: { type: 'progress', progress: pushed.value } });
         } else if (pushed.channel === BROWSER_CHANNEL && isBrowserRequest(pushed.value)) {

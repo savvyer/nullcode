@@ -6,6 +6,7 @@ import type { PiEvent, PiQueue, PiSessionStats, PiSlashCommand, PiState, QueueMo
 import { REPO_URL } from './release.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
+import type { ProcessOutput, ProcessSnapshot } from './processes.ts';
 import type { SandboxStatus } from './sandbox.ts';
 import type { GitInfo, SessionWorktree } from './worktrees.ts';
 
@@ -521,6 +522,12 @@ export interface CallMap {
   'subagents.send': { arg: { sessionId: string; id: string; message: string }; result: SubagentSnapshot };
   /** Entries of a subagent's session file (`subagentsDir`, src/main/session-paths.ts) from byte `from`, and the offset to continue from. */
   'subagents.entries': { arg: { file: string; from?: number }; result: { entries: SessionEntry[]; next: number } };
+
+  /** Background processes of the session's running pi (src/shared/processes.ts); [] when it is not running. */
+  'processes.list': { arg: { sessionId: string }; result: ProcessSnapshot[] };
+  'processes.stop': { arg: { sessionId: string; id: string }; result: ProcessSnapshot };
+  /** A process's log (`ProcessSnapshot.log`) from byte `from`. */
+  'processes.output': { arg: { file: string; from?: number }; result: ProcessOutput };
 
   /** The session's task list (src/shared/tasks.ts); [] when it has none. */
   'tasks.list': { arg: { sessionId: string }; result: Task[] };

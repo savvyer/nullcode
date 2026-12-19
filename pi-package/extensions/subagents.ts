@@ -20,7 +20,8 @@
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
  *   registers them again from the process-wide stash, checkpoints, which records its edits,
- *   tasks, on the task list of the top-level session, web, whose tools exist only while the
+ *   tasks, on the task list of the top-level session, processes, whose background commands it
+ *   hears of while its run lasts, web, whose tools exist only while the
  *   Agent setting `webTools` is on, and prompt.
  * - A subagent trusts the project exactly when its caller does (`ctx.isProjectTrusted()`);
  *   `SettingsManager.create` would otherwise trust it.
@@ -51,8 +52,6 @@ import {
   MAX_RESULT_CHARS,
   MAX_RUNNING_SUBAGENTS,
   RESULT_MESSAGE,
-  RESULTS_COMMAND,
-  RESULTS_MODES,
   SEND_COMMAND,
   STOP_COMMAND,
   SUBAGENT_CHANNEL,
@@ -68,11 +67,13 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
+import { createProcesses } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
+import { tellSession, type WakeMessage } from './wake.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
@@ -137,13 +138,8 @@ let starting = 0;
 let shutdowns = 0;
 /** The depth setting, read by the session's own instance. */
 let maxDepth = 0;
-/** The top-level session: where results of the subagents it started go. */
+/** The top-level session, whose tools a subagent chooses from. */
 let topPi: ExtensionAPI | null = null;
-type ResultMessage = { customType: string; content: string; display: boolean; details: Pick<SubagentSnapshot, 'id' | 'status'> };
-/** Results sent to the top-level session that its model has not got yet: emptying pi's queue drops them without a trace. */
-let undelivered: ResultMessage[] = [];
-/** The queue is being emptied: results wait in `undelivered` only. */
-let holding = false;
 /** Notify function of the top-level session (subagent sessions have no UI). */
 let publishNotify: ((message: string) => void) | null = null;
 
@@ -284,6 +280,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
+    { name: 'nullcode-processes', factory: createProcesses({ subagent: id, rootId: () => env.rootId }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
     { name: 'nullcode-web', factory: web },
     { name: 'nullcode-prompt', factory: createPrompt(true) },
@@ -425,13 +422,8 @@ function continueRun(child: Child, text: string): void {
  */
 async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   const s = child.snapshot;
-  const message: ResultMessage = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
-  if (!s.parentId) {
-    // Without a wake pi writes it into the session, past the queue.
-    if (wake) undelivered.push(message);
-    if (!wake || !holding) topPi?.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
-    return;
-  }
+  const message: WakeMessage = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
+  if (!s.parentId) return tellSession(message, wake);
   const parent = children.get(s.parentId) ?? (s.file ? loadChild(s.parentId, path.dirname(s.file), child.env) : null);
   if (!parent) return;
   if (parent.snapshot.status === 'running') {
@@ -754,20 +746,12 @@ export function createSubagents(level: Level): ExtensionFactory {
       children.clear();
       // Runs that end after this would notify through the ended session's context.
       publishNotify = null;
-      undelivered = [];
-      holding = false;
     });
 
     // The session's own instance: results, snapshots and the card commands of the main process.
     topPi = pi;
     pi.on('session_start', (_event, ctx) => {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
-    });
-
-    pi.on('message_start', ({ message }) => {
-      if (message.role !== 'custom' || message.customType !== RESULT_MESSAGE) return;
-      const at = undelivered.findIndex((m) => m.details.id === (message.details as ResultMessage['details']).id);
-      if (at >= 0) undelivered.splice(at, 1);
     });
 
     const reply = (ctx: ExtensionContext, nonce: string, value: { ok: true } | ListReply | ActionReply) => ctx.ui.notify(replyMessage(nonce, value), 'info');
@@ -791,23 +775,6 @@ export function createSubagents(level: Level): ExtensionFactory {
         if (!child) return reply(ctx, nonce, { ok: false, code: 'not-found', message: `subagent ${id} is not running` });
         await stopChild(child);
         reply(ctx, nonce, { ok: true, snapshot: child.snapshot });
-      },
-    });
-
-    pi.registerCommand(RESULTS_COMMAND, {
-      description: 'nullcode: keep subagent results while the queue is rebuilt',
-      handler: async (args, ctx) => {
-        const [nonce = '', mode = ''] = args.trim().split(/\s+/);
-        if (!NONCE.test(nonce)) return;
-        if (!(RESULTS_MODES as readonly string[]).includes(mode)) return reply(ctx, nonce, invalid('unknown mode'));
-        holding = mode === 'hold';
-        if (!holding) {
-          const wake = mode === 'wake';
-          const results = undelivered;
-          if (!wake) undelivered = [];
-          for (const message of [...results]) pi.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
-        }
-        reply(ctx, nonce, { ok: true });
       },
     });
 
