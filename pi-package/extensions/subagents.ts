@@ -208,6 +208,7 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     activity: null,
     endedAt: null,
     error: null,
+    runStartedAt: init.startedAt,
     ...init,
   };
   return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null };
@@ -378,6 +379,7 @@ function startRun(child: Child, text: string): Promise<void> {
   s.partial = false;
   s.error = null;
   s.endedAt = null;
+  s.runStartedAt = Date.now();
   child.tracker.reset();
   s.activity = null;
   child.runTurns = 0;

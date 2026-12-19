@@ -71,6 +71,8 @@ export interface SubagentSnapshot {
   activity: Activity | null;
   /** Start of the first run and end of the last one (ms since epoch). */
   startedAt: number;
+  /** Start of the current run, or of the last one. */
+  runStartedAt: number;
   endedAt: number | null;
   error: string | null;
 }
@@ -105,7 +107,7 @@ export function isSnapshot(v: unknown): v is SubagentSnapshot {
     && typeof v['description'] === 'string' && typeof v['background'] === 'boolean' && STATUSES.includes(v['status'] as string)
     && typeof v['partial'] === 'boolean' && nullableString(v['file']) && nullableString(v['model']) && (v['thinking'] === null || isThinkingLevel(v['thinking']))
     && isCount(v['turns']) && ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'].every((k) => isCount(usage[k]))
-    && (v['activity'] === null || isActivity(v['activity'])) && isCount(v['startedAt']) && (v['endedAt'] === null || isCount(v['endedAt'])) && nullableString(v['error']);
+    && (v['activity'] === null || isActivity(v['activity'])) && isCount(v['startedAt']) && isCount(v['runStartedAt']) && (v['endedAt'] === null || isCount(v['endedAt'])) && nullableString(v['error']);
 }
 
 export function depthFromEnv(value: string | undefined): number {

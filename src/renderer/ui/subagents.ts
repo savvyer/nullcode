@@ -23,10 +23,16 @@ export interface OpenSubagent { id: string | null; file: string | null; title: s
 /** The subagent whose tab is open in the session. */
 export const openSubagent = viewState(() => signal<OpenSubagent | null>(null));
 
+/** Opens the subagent's tab in the right sidebar. */
+export function showSubagent(s: SessionView, o: OpenSubagent): void {
+  openSubagent(s).value = o;
+  showPanel(s, SUBAGENT_PANEL);
+}
+
 /** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
 interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
 
-const STATUS_LABEL: Record<CardData['status'], () => string> = {
+export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   pending: () => L('запускается', 'starting'),
   running: () => L('работает', 'working'),
   idle: () => L('готово', 'done'),
@@ -88,10 +94,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
   const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
   const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
   const d = cardData(t, snap);
-  const open = () => {
-    openSubagent(s).value = { id: d.id, file: d.file, title: d.title };
-    showPanel(s, SUBAGENT_PANEL);
-  };
+  const open = () => showSubagent(s, { id: d.id, file: d.file, title: d.title });
   return html`<div class=${'tool sub ' + d.status}>
     <div class="sub-h">
       <span class="tool-st"><${StatusIcon} status=${d.status} /></span>

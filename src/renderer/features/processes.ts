@@ -2,13 +2,9 @@ import { signal } from '@preact/signals';
 import { MAX_ENDED, RESULT_MESSAGE, type ProcessSnapshot } from '../../shared/processes.ts';
 import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
-import { T } from '../i18n.ts';
-import { store } from '../store.ts';
 import { isLive, type ProcessesService, type SessionView } from '../types.ts';
-import { IC } from '../ui/kit/index.ts';
-import { showPanel } from '../ui/panels.ts';
-import { PROCESSES_PANEL, ProcessesChip, ProcessesPanel, ProcessResultView, selectedProcess } from '../ui/processes.ts';
-import { persist, toast } from '../ui/state.ts';
+import { ProcessResultView } from '../ui/processes.ts';
+import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
 export function processes(ctx: Context): void {
@@ -24,14 +20,6 @@ export function processes(ctx: Context): void {
     for (const p of ended.slice(0, Math.max(0, ended.length - MAX_ENDED))) next.delete(p.id);
     lists(view).value = next;
   };
-  /** The tab is open, in every session. */
-  const tab = signal<boolean>(store.get('nc.processesTab', false));
-  persist(tab, 'nc.processesTab');
-  const show = (view: SessionView, id?: string) => {
-    if (id) selectedProcess(view).value = id;
-    tab.value = true;
-    showPanel(view, PROCESSES_PANEL);
-  };
   const service: ProcessesService = {
     of: lists,
     async stop(view, id) {
@@ -39,7 +27,6 @@ export function processes(ctx: Context): void {
       if (r.ok) put(view, [r.value]);
       else toast(r.error);
     },
-    show,
   };
   ctx.provide('processes', service);
   ctx.on('pi/event', ({ view, event }) => {
@@ -58,17 +45,5 @@ export function processes(ctx: Context): void {
     if (!isLive(view) || lists(view).value.size > 0) return;
     void call('processes.list', { sessionId: view.id }).then((r) => { if (r.ok && r.value.length) put(view, r.value); });
   });
-
-  const label = T('Фоновые задачи', 'Background tasks');
-  ctx.register('ui.panels', PROCESSES_PANEL, {
-    label,
-    icon: IC.pulse,
-    order: 12,
-    tabs: () => (tab.value ? [{ id: PROCESSES_PANEL, title: label }] : []),
-    open: (s) => show(s),
-    close: () => { tab.value = false; },
-    component: ProcessesPanel,
-  });
-  ctx.register('ui.composer', 'processes', { place: 'above', order: 40, component: ProcessesChip });
   ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, ProcessResultView);
 }

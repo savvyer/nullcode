@@ -113,6 +113,7 @@ export function Panel({ s }: ViewProps): VNode {
       </div>`}
       <${IconButton} cls="ptab-add" icon=${IC.plus} label=${add} aria-haspopup="menu" onClick=${(e: MouseEvent) => openMenu(e, add, choices(s))} />
       <span class="grow"></span>
+      ${shown?.p.actions && html`<${shown.p.actions} s=${s} /><span class="p-head-sep"></span>`}
       <${IconButton} icon=${max ? IC.collapse : IC.expand} label=${maxLabel} aria-pressed=${max} onClick=${() => { panelMax.value = !max; }} />
       <${PanelToggle} s=${s} />
     </div>

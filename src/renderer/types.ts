@@ -156,8 +156,12 @@ export interface ProcessesService {
   /** Every process the session's pi reported, by id; those of an earlier pi stay, ended. */
   of(view: SessionView): Signal<Map<string, ProcessSnapshot>>;
   stop(view: LiveView, id: string): Promise<void>;
-  /** Opens the panel's tab, on process `id` when given. */
-  show(view: SessionView, id?: string): void;
+}
+
+/** The Background tasks tab: commands and subagents of the session. */
+export interface BackgroundService {
+  /** Opens the tab, with the card of process `processId` open when given. */
+  show(view: SessionView, processId?: string): void;
 }
 
 export interface TasksService {
@@ -212,6 +216,8 @@ export interface PanelDef {
   select?(s: SessionView, id: string): void;
   close(s: SessionView, id: string): void;
   component: ComponentType<ViewProps>;
+  /** Controls in the sidebar's head while the panel is shown. */
+  actions?: ComponentType<ViewProps>;
 }
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
@@ -276,6 +282,7 @@ declare module './kernel.ts' {
     subagents: SubagentsService;
     tasks: TasksService;
     processes: ProcessesService;
+    background: BackgroundService;
     browser: BrowserViewService;
     attachments: AttachmentsService;
     seen: SeenService;
