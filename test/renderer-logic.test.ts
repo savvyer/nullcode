@@ -6,7 +6,7 @@ import type { AppErrorCode } from '../src/shared/errors.ts';
 import type { Activity } from '../src/shared/activity.ts';
 import { activityText } from '../src/renderer/logic/activity.ts';
 import type { AssistantMessage, PiEvent, SessionEntry, Usage } from '../src/shared/pi-types.ts';
-import { locale } from '../src/renderer/i18n.ts';
+import { locale, ruCount } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
@@ -19,7 +19,7 @@ import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerRowOrder } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, withModel } from '../src/renderer/logic/json.ts';
-import { ruCount, terminalText } from '../src/renderer/logic/terminal.ts';
+import { terminalText } from '../src/shared/terminal.ts';
 import { firstNew, firstNewSince, loadUnread, markRead, markUnread, pruneUnread, seenItems, type Unread } from '../src/renderer/logic/unread.ts';
 import type { ModelInfo } from '../src/shared/api.ts';
 

@@ -14,6 +14,7 @@
       "./extensions/web.js",
       "./extensions/browser.js",
       "./extensions/mcp.js",
+      "./extensions/wake.js",
       "./extensions/prompt.js"
     ],
     "prompts": ["./prompts"]

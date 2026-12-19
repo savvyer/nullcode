@@ -11,12 +11,11 @@
  *   wherever its command sent it.
  * - The extension reports the whole list after every change on the `processes` event channel of
  *   src/shared/extension-rpc.ts; the pi host turns it into a `processes` event.
- * - The main process calls `/nc-processes <nonce>` (list) and `/nc-process-stop <nonce> <id>`.
+ * - The main process keeps the last list it got and stops a process with `/nc-process-stop <nonce> <id>`.
  */
 import { isCount, isRecord } from './guards.ts';
 
 export const PROCESSES_CHANNEL = 'processes';
-export const LIST_COMMAND = 'nc-processes';
 export const STOP_COMMAND = 'nc-process-stop';
 export const STOP_TOOL = 'bash_stop';
 /** Custom message type of the note that tells the agent a process ended. */
@@ -36,7 +35,7 @@ export const MAX_LOG_BYTES = 1024 ** 3;
  * `running`; `exited`: it ended by itself, with `exitCode`; `stopped`: someone ended it (`stoppedBy`);
  * `gone`: a process left behind that is no longer there, its exit code unknown.
  */
-export type ProcessStatus = 'running' | 'exited' | 'stopped' | 'gone';
+type ProcessStatus = 'running' | 'exited' | 'stopped' | 'gone';
 /** `limit`: its log reached `MAX_LOG_BYTES`; `quit`: its pi process ended. */
 export type StoppedBy = 'user' | 'agent' | 'timeout' | 'limit' | 'quit';
 
@@ -64,7 +63,7 @@ const STATUSES: readonly string[] = ['running', 'exited', 'stopped', 'gone'];
 const STOPPERS: readonly string[] = ['user', 'agent', 'timeout', 'limit', 'quit'];
 
 /** Checked like a subagent snapshot: the renderer shows its fields. */
-export function isProcessSnapshot(v: unknown): v is ProcessSnapshot {
+function isProcessSnapshot(v: unknown): v is ProcessSnapshot {
   if (!isRecord(v)) return false;
   return typeof v['id'] === 'string' && PROCESS_ID.test(v['id']) && typeof v['command'] === 'string'
     && (v['kind'] === 'bash' || v['kind'] === 'left') && STATUSES.includes(v['status'] as string)
@@ -77,7 +76,12 @@ export function isProcessSnapshot(v: unknown): v is ProcessSnapshot {
 export const isProcessList = (v: unknown): v is ProcessSnapshot[] => Array.isArray(v) && v.every(isProcessSnapshot);
 
 export type StopReply = { ok: true; snapshot: ProcessSnapshot } | { ok: false; code: 'not-found'; message: string };
-export type ListReply = { ok: true; processes: ProcessSnapshot[] };
+
+/** A command as one short line, for lists and notes. */
+export function firstLine(command: string): string {
+  const line = command.trim().split('\n')[0] ?? '';
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+}
 
 /** The part of a process's log the panel reads. */
 export interface ProcessOutput {

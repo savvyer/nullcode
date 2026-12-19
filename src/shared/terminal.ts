@@ -1,4 +1,4 @@
-/** What a terminal would show of a command's raw output, as plain text. */
+/** What a terminal would show of a command's raw output, as plain text: for the agent (pi-package/extensions/processes.ts) and the panel. */
 
 /** CSI and OSC sequences, and the other two-character escapes. */
 const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
@@ -14,12 +14,4 @@ export function terminalText(raw: string): string {
     .split('\n')
     .map((line) => line.slice(line.lastIndexOf('\r') + 1))
     .join('\n');
-}
-
-/** "1 фоновая задача", "2 фоновые задачи", "5 фоновых задач". */
-export function ruCount(n: number, one: string, few: string, many: string): string {
-  const tens = n % 100;
-  const units = n % 10;
-  const word = tens >= 11 && tens <= 14 ? many : units === 1 ? one : units >= 2 && units <= 4 ? few : many;
-  return `${n} ${word}`;
 }

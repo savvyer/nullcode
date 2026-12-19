@@ -606,7 +606,7 @@ export class SessionService extends Emitter<EventMap> {
     await this.#reconfiguring;
     const inside = [...this.#procs].filter(([, rec]) => this.#d.places.of(rec.spec.sessionDir).sandbox === sandbox).map(([proc]) => proc);
     const starting = [...this.#starting.keys()].some((id) => this.sandboxOf(id) === sandbox);
-    if (starting || inside.some((proc) => proc.busy || proc.compacting)) throw new AppFailure('busy', 'stop the agents in this sandbox before resetting it');
+    if (starting || inside.some((proc) => proc.held || proc.compacting)) throw new AppFailure('busy', 'stop the agents and their background tasks in this sandbox before resetting it');
     await Promise.all(inside.map((proc) => {
       this.#retire(proc, true);
       return this.#d.host.stop(proc);

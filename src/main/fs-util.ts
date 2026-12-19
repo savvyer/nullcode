@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { PROCESS_ID } from '../shared/processes.ts';
 
 /**
  * On Windows a rename onto a file fails while another process has it open (pi reading its
@@ -113,17 +114,17 @@ export function isPathInside(parent: string, child: string, platform: NodeJS.Pla
   return c.startsWith(p.endsWith(api.sep) ? p : p + api.sep);
 }
 
-/**
- * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
- * (`subagentsDir`, src/main/session-paths.ts).
- */
 /** A log `processLogFile` names in `sessionsDir`. */
 export function isProcessLog(sessionsDir: string, file: string): boolean {
   const resolved = path.resolve(file);
   const dir = path.dirname(resolved);
-  return /^bg-[a-z0-9]+\.log$/.test(path.basename(resolved)) && path.basename(dir) === 'processes' && samePath(path.dirname(path.dirname(dir)), sessionsDir);
+  return resolved.endsWith('.log') && PROCESS_ID.test(path.basename(resolved, '.log')) && path.basename(dir) === 'processes' && samePath(path.dirname(path.dirname(dir)), sessionsDir);
 }
 
+/**
+ * Whether a path is a subagent transcript: exactly `<sessionsDir>/<session id>/subagents/<name>.jsonl`
+ * (`subagentsDir`, src/main/session-paths.ts).
+ */
 export function isSubagentFile(sessionsDir: string, file: string): boolean {
   const dir = path.dirname(path.resolve(file));
   return file.endsWith('.jsonl') && path.basename(dir) === 'subagents' && samePath(path.dirname(path.dirname(dir)), sessionsDir);

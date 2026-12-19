@@ -52,8 +52,6 @@ import {
   MAX_RESULT_CHARS,
   MAX_RUNNING_SUBAGENTS,
   RESULT_MESSAGE,
-  RESULTS_COMMAND,
-  RESULTS_MODES,
   SEND_COMMAND,
   STOP_COMMAND,
   SUBAGENT_CHANNEL,
@@ -75,7 +73,7 @@ import { createPrompt } from './prompt.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
-import { delivered, tellSession, wakeState, type WakeMessage } from './wake.ts';
+import { tellSession, type WakeMessage } from './wake.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
@@ -748,18 +746,12 @@ export function createSubagents(level: Level): ExtensionFactory {
       children.clear();
       // Runs that end after this would notify through the ended session's context.
       publishNotify = null;
-      Object.assign(wakeState(), { pi: null, undelivered: [], holding: false });
     });
 
     // The session's own instance: results, snapshots and the card commands of the main process.
     topPi = pi;
-    wakeState().pi = pi;
     pi.on('session_start', (_event, ctx) => {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
-    });
-
-    pi.on('message_start', ({ message }) => {
-      if (message.role === 'custom') delivered(message.customType, message.details);
     });
 
     const reply = (ctx: ExtensionContext, nonce: string, value: { ok: true } | ListReply | ActionReply) => ctx.ui.notify(replyMessage(nonce, value), 'info');
@@ -783,24 +775,6 @@ export function createSubagents(level: Level): ExtensionFactory {
         if (!child) return reply(ctx, nonce, { ok: false, code: 'not-found', message: `subagent ${id} is not running` });
         await stopChild(child);
         reply(ctx, nonce, { ok: true, snapshot: child.snapshot });
-      },
-    });
-
-    pi.registerCommand(RESULTS_COMMAND, {
-      description: 'nullcode: keep results of subagents and processes while the queue is rebuilt',
-      handler: async (args, ctx) => {
-        const [nonce = '', mode = ''] = args.trim().split(/\s+/);
-        if (!NONCE.test(nonce)) return;
-        if (!(RESULTS_MODES as readonly string[]).includes(mode)) return reply(ctx, nonce, invalid('unknown mode'));
-        const state = wakeState();
-        state.holding = mode === 'hold';
-        if (!state.holding) {
-          const wake = mode === 'wake';
-          const results = state.undelivered;
-          if (!wake) state.undelivered = [];
-          for (const message of [...results]) pi.sendMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
-        }
-        reply(ctx, nonce, { ok: true });
       },
     });
 

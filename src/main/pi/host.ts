@@ -9,7 +9,8 @@ import type { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage, fail, ok, type AppError, type Result } from '../../shared/errors.ts';
 import { parseEvent, parseReply } from '../../shared/extension-rpc.ts';
-import { isSnapshot, RESULTS_COMMAND, SUBAGENT_CHANNEL, type ResultsMode, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
+import { isSnapshot, SUBAGENT_CHANNEL, type SubagentSnapshot, type SubagentStatus } from '../../shared/subagents.ts';
+import { WAKE_COMMAND, type WakeMode } from '../../shared/wake.ts';
 import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
@@ -157,13 +158,9 @@ export class PiProcess {
     return this.streaming || this.subagentsRunning > 0;
   }
 
-  get processesRunning(): number {
-    return this.processes.filter((p) => p.status === 'running').length;
-  }
-
   /** Busy, or background processes run, which a stop or restart would end. */
   get held(): boolean {
-    return this.busy || this.processesRunning > 0;
+    return this.busy || this.processes.some((p) => p.status === 'running');
   }
 
   /** The session pi currently runs (changes after fork, clone, new and switch). */
@@ -191,8 +188,8 @@ export class PiProcess {
     return this.request('abort', {});
   }
 
-  #subagentResults(mode: ResultsMode): Promise<Result<string>> {
-    return this.callExtension(`/${RESULTS_COMMAND}`, [mode]);
+  #backgroundResults(mode: WakeMode): Promise<Result<string>> {
+    return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
   /** pi cannot move one queued message, so the whole queue is taken out and sent again. */
@@ -206,10 +203,10 @@ export class PiProcess {
     const running = this.streaming;
     try {
       // `clear_queue` also drops the results of subagents and processes, and does not name them.
-      const held = await this.#subagentResults('hold');
+      const held = await this.#backgroundResults('hold');
       if (!held.ok) return held;
       const taken = await this.request('clear_queue', {});
-      const released = await this.#subagentResults(running && !this.#aborted ? 'wake' : 'note');
+      const released = await this.#backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
       const queue = moveQueued(taken.value, text, mode) ?? taken.value;
       let result: Result<null> = released.ok ? ok(null) : released;
@@ -400,6 +397,12 @@ export class PiHost extends Emitter<HostEvents> {
       proc.streaming = false;
       proc.compacting = false;
       proc.client.close({ code: 'pi-exited', message: `pi exited (${signal ?? code})` });
+      // Its background processes ended with it (pi-package/extensions/processes.ts).
+      if (proc.processes.some((p) => p.status === 'running')) {
+        const endedAt = Date.now();
+        proc.processes = proc.processes.map((p) => (p.status === 'running' ? { ...p, status: 'stopped', stoppedBy: 'quit', endedAt } : p));
+        this.emit('event', { process: proc, event: { type: 'processes', processes: proc.processes } });
+      }
       this.#processes.delete(proc);
       this.emit('status', { process: proc });
       if (!proc.stopping) this.emit('crashed', { process: proc, code, signal, stderr: proc.stderr });

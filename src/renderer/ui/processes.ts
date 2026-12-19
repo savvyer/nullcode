@@ -2,13 +2,13 @@
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { MAX_OUTPUT_READ, type ProcessSnapshot } from '../../shared/processes.ts';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { firstLine, MAX_OUTPUT_READ, type ProcessSnapshot } from '../../shared/processes.ts';
+import { terminalText } from '../../shared/terminal.ts';
 import { call } from '../bridge.ts';
 import { svc, viewState } from '../ctx.ts';
-import { L, locale } from '../i18n.ts';
+import { L, locale, ruCount } from '../i18n.ts';
 import { fmtDuration } from '../logic/format.ts';
-import { ruCount, terminalText } from '../logic/terminal.ts';
 import type { CustomItem } from '../logic/transcript.ts';
 import { isLive, type ComposerSlotProps, type ItemProps, type ViewProps } from '../types.ts';
 import { Elapsed } from './activity.ts';
@@ -21,14 +21,12 @@ export const selectedProcess = viewState(() => signal<string | null>(null));
 /** How often the output of a running process is read again. */
 const POLL_MS = 700;
 
-const firstLine = (command: string): string => command.trim().split('\n')[0] ?? '';
-
 /** Running first, newest first. */
 function ordered(map: Map<string, ProcessSnapshot>): ProcessSnapshot[] {
   return [...map.values()].sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || b.startedAt - a.startedAt);
 }
 
-function statusText(p: ProcessSnapshot): string {
+function statusText(p: Pick<ProcessSnapshot, 'status' | 'exitCode' | 'stoppedBy'>): string {
   switch (p.status) {
     case 'running':
       return L('работает', 'running');
@@ -71,6 +69,7 @@ function useOutput(p: ProcessSnapshot): { text: string; error: string | null } {
       if (stopped) return;
       if (!r.ok) return setState({ log, text: known?.text ?? '', next: known?.next ?? 0, error: r.error.message });
       const { text, from, next } = r.value;
+      if (known && !known.error && !text && next === known.next) return;
       // Only the end of a long log came: what was read before is no longer next to it.
       const joined = known && from === known.next ? known.text + text : text;
       setState({ log, text: joined.length > MAX_OUTPUT_READ ? joined.slice(-MAX_OUTPUT_READ) : joined, next, error: null });
@@ -84,7 +83,8 @@ function useOutput(p: ProcessSnapshot): { text: string; error: string | null } {
     };
   }, [log, status]);
   const current = state?.log === log ? state : null;
-  return { text: current ? terminalText(current.text) : '', error: current?.error ?? null };
+  const text = useMemo(() => (current ? terminalText(current.text) : ''), [current?.text]);
+  return { text, error: current?.error ?? null };
 }
 
 function Output({ p }: { p: ProcessSnapshot }): VNode {
@@ -141,9 +141,9 @@ export function ProcessResultView({ it, s }: ItemProps): VNode {
   const [expanded, setExpanded] = useState(false);
   const d = (c.details ?? {}) as Partial<ProcessSnapshot>;
   const id = typeof d.id === 'string' ? d.id : '';
-  // Written for the model: its last output, and where the full one is.
-  const body = c.text.split('\n').slice(2, -1).join('\n');
-  const how = d.status ? statusText({ status: d.status, exitCode: d.exitCode ?? null, stoppedBy: d.stoppedBy ?? null } as ProcessSnapshot) : '';
+  // Written for the model: what happened, its last output, and where the full one is.
+  const body = c.text.replace(/^<background_result[^>]*>\n/, '').replace(/\n?<\/background_result>\s*$/, '');
+  const how = d.status ? statusText({ status: d.status, exitCode: d.exitCode ?? null, stoppedBy: d.stoppedBy ?? null }) : '';
   return html`<div class="sub-res">
     <span class="proc-res-h">
       <button class="sub-res-h" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>

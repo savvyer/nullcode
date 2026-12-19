@@ -6,7 +6,7 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { AppFailure } from '../shared/errors.ts';
 import { parseExtensionReply } from '../shared/extension-rpc.ts';
-import { LIST_COMMAND, MAX_OUTPUT_READ, STOP_COMMAND, type ListReply, type ProcessOutput, type ProcessSnapshot, type StopReply } from '../shared/processes.ts';
+import { MAX_OUTPUT_READ, STOP_COMMAND, type ProcessOutput, type ProcessSnapshot, type StopReply } from '../shared/processes.ts';
 import { isProcessLog } from './fs-util.ts';
 import { hostProcess, type PiProcess } from './pi/host.ts';
 import { unwrap } from './sessions/service.ts';
@@ -70,11 +70,9 @@ export class ProcessService {
     this.#processOf = processOf;
   }
 
-  async list(sessionId: string): Promise<ProcessSnapshot[]> {
-    const proc = this.#processOf(sessionId);
-    if (!proc) return [];
-    const reply = parseExtensionReply<ListReply, never>(unwrap(await proc.callExtension(`/${LIST_COMMAND}`)), {}, 'process');
-    return reply.processes.map(hostProcess);
+  /** As the extension last reported them. */
+  list(sessionId: string): ProcessSnapshot[] {
+    return this.#processOf(sessionId)?.processes ?? [];
   }
 
   async stop(sessionId: string, id: string): Promise<ProcessSnapshot> {
