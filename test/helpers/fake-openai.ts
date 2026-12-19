@@ -235,7 +235,7 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
       if (demo.tool) res.write(toolCall(`call_${demo.tool.name}_${toolResults}`, demo.tool.name, demo.tool.args));
       res.write(chunk({}, demo.tool ? 'tool_calls' : 'stop'));
     } else if (keyScenario && toolResults === 0) {
-      res.write(toolCall('call_bash_key', 'bash', { command: 'env; echo "K=${OPENCODE_API_KEY:-unset}"' }));
+      res.write(toolCall('call_bash_key', 'bash', { command: 'env; echo "K=${NULLCODE_KEY_OPENCODE_GO:-unset}"' }));
       res.write(chunk({}, 'tool_calls'));
     } else if (envScenario && toolResults === 0) {
       res.write(toolCall('call_bash_0', 'bash', { command: 'echo "P=$PATH"' }));

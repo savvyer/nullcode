@@ -26,6 +26,8 @@ export const sideW = signal<number>(store.get('nc.sideW', SIDE_W.def));
 export const panelW = signal<number>(store.get('nc.panelW', PANEL_W.def));
 /** Open settings section ('' = first), or null when closed. */
 export const settingsOpen = signal<string | null>(null);
+/** What the open section shows first (Providers: a provider id); cleared when Settings closes. */
+export const settingsFocus = signal<string | null>(null);
 export const searchOpen = signal(false);
 /** Session ids whose branches the user collapsed. */
 export const collapsed = signal<Set<string>>(new Set(store.get<string[]>('nc.collapsed', [])));

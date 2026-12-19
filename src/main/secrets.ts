@@ -4,7 +4,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once.
  */
-import { addedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { storedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -51,7 +51,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   #envKeys: Promise<Record<string, string>> | null = null;
 
   /**
-   * @param fixed Keys by variable that e2e runs hand in (they cannot write the OS secret store);
+   * @param fixed Keys by key owner's id that e2e runs hand in (they cannot write the OS secret store);
    *   empty in the app, which takes keys from the store only, never from its environment.
    */
   constructor(file: string, crypto: SecretCrypto, fixed: Record<string, string> = {}) {
@@ -79,14 +79,12 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     const backend = this.#crypto.backend();
     const providers: ProviderKeyStatus[] = KEY_OWNERS.map((p) => {
       const stored = this.#keys.get(p.id);
-      const fixed = this.#fixed[p.env];
+      const fixed = this.#fixed[p.id];
       return {
         id: p.id,
         name: keyName(p.id),
-        env: p.env,
         configured: stored !== undefined || !!fixed,
         last4: stored?.last4 ?? fixed?.slice(-4) ?? null,
-        savedAt: stored?.savedAt ?? null,
       };
     });
     const added = Object.fromEntries([...this.#keys].filter(([id]) => isAddedProvider(id)).map(([id, k]) => [id, { last4: k.last4, savedAt: k.savedAt }]));
@@ -112,7 +110,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   hasKey(provider: string): boolean {
     if (isAddedProvider(provider)) return true;
     const owner = providerById(keyOwner(provider));
-    return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.env]);
+    return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.id]);
   }
 
   /**
@@ -129,11 +127,11 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
 
   /** An added provider's key, or null without one. */
   async addedKey(provider: string): Promise<string | null> {
-    return (await this.envKeys())[addedKeyEnv(provider)] ?? null;
+    return (await this.envKeys())[storedKeyEnv(provider)] ?? null;
   }
 
   async #decryptAll(): Promise<Record<string, string>> {
-    const out: Record<string, string> = { ...this.#fixed };
+    const out: Record<string, string> = Object.fromEntries(Object.entries(this.#fixed).map(([id, key]) => [storedKeyEnv(id), key]));
     let rotated = false;
     for (const [id, stored] of this.#keys) {
       try {

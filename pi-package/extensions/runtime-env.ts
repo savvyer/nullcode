@@ -1,8 +1,9 @@
 /**
  * Removes from pi's own environment, once pi runs, the provider keys its tool subprocesses must not
  * inherit (pi's bash tool spawns every command with `...process.env`, `utils/shell.js getShellEnv`).
- * The key of each provider nullcode offers moves into pi's memory as the provider's literal
- * `apiKey` (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
+ * Keys arrive under nullcode's own names (`storedKeyEnv`), never pi's: the app drops pi's key
+ * variables from what pi inherits. Each key moves into pi's memory as the literal `apiKey` of the
+ * providers that use it (`pi.registerProvider`), so model requests still authenticate while npm scripts, tests
  * and dependency lifecycle scripts the agent runs never see it. Nothing is written to auth.json or
  * any other file.
  *
@@ -21,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
-import { ADDED_KEY_ENV_PREFIX, ADDED_PROVIDERS_FILE, addedKeyEnv, isAddedProvider, LLAMA_CPP, PROVIDERS } from '../../src/shared/api.ts';
+import { ADDED_PROVIDERS_FILE, isAddedProvider, KEY_ENV_PREFIX, keyOwner, LLAMA_CPP, PROVIDERS, storedKeyEnv } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { isRecord } from '../../src/shared/guards.ts';
 
@@ -45,21 +46,20 @@ export const storedKey = (variable: string): string | undefined => (globalThis a
 export default function runtimeEnv(pi: ExtensionAPI): void {
   const stash = globalThis as KeyStash;
   const keys = (stash[KEYS] ??= new Map<string, string>());
-  // Keyed by variable: providers that share one (OpenCode Go and Zen) get the same key.
-  // Every key variable leaves the environment, also one whose provider the file no longer lists.
-  const variables = [...PROVIDERS.map((p) => p.env), ...Object.keys(process.env).filter((name) => name.startsWith(ADDED_KEY_ENV_PREFIX))];
-  for (const name of variables) {
+  // Every key variable leaves the environment, also one whose provider is no longer listed.
+  for (const name of Object.keys(process.env).filter((n) => n.startsWith(KEY_ENV_PREFIX))) {
     const value = process.env[name];
     if (value) keys.set(name, value);
     delete process.env[name];
   }
   for (const provider of PROVIDERS) {
-    const key = keys.get(provider.env);
+    // Providers that share a key (OpenCode Go and Zen) get their owner's.
+    const key = keys.get(storedKeyEnv(keyOwner(provider.id)));
     if (key) pi.registerProvider(provider.id, { apiKey: literalConfigValue(key) });
   }
   for (const [id, config] of Object.entries(readAdded())) {
     try {
-      pi.registerProvider(id, { ...config, apiKey: literalConfigValue(keys.get(addedKeyEnv(id)) ?? NO_KEY) });
+      pi.registerProvider(id, { ...config, apiKey: literalConfigValue(keys.get(storedKeyEnv(id)) ?? NO_KEY) });
     } catch (error) {
       console.error(`nullcode: provider ${id} was not registered: ${errorMessage(error)}`);
     }

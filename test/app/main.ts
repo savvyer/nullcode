@@ -42,7 +42,7 @@ function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
       // The seeded catalog cache points a model at a local fake server.
       allowLoopbackHttp: true,
       pickFolder: async () => project,
-      fixedKeys: Object.fromEntries(KEY_OWNERS.flatMap((p) => (env[p.env] ? [[p.env, env[p.env]!]] : []))),
+      fixedKeys: Object.fromEntries(KEY_OWNERS.flatMap((p) => (env[p.env] ? [[p.id, env[p.env]!]] : []))),
       check: {
         label: 'e2e',
         deadlineMs: e2eTimeoutMs(scenario),

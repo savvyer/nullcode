@@ -8,7 +8,7 @@ import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, Ret
 import { IC, Menu } from '../ui/kit/index.ts';
 import { ConfirmModal, SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings } from '../ui/settings.ts';
-import { panelMax, settingsOpen, toast } from '../ui/state.ts';
+import { panelMax, settingsFocus, settingsOpen, toast } from '../ui/state.ts';
 
 function matches(combo: string, e: KeyboardEvent): boolean {
   const mod = combo.startsWith('mod+');
@@ -47,7 +47,15 @@ export function uiShell(ctx: Context): void {
 }
 
 export function settings(ctx: Context): void {
-  ctx.provide('settings', { open: (section = '') => { settingsOpen.value = section; }, close: () => { settingsOpen.value = null; } });
+  ctx.provide('settings', {
+    open: (section = '', focus = null) => {
+      settingsFocus.value = focus;
+      settingsOpen.value = section;
+    },
+    close: () => { settingsOpen.value = null; },
+  });
+  // However Settings closes, what it was opened for does not outlive it.
+  effect(() => { if (settingsOpen.value === null) settingsFocus.value = null; });
   ctx.register('ui.overlays', 'settings', { order: 10, component: SettingsModal });
   ctx.register('ui.sidebar', 'settings', { label: T('Настройки', 'Settings'), icon: IC.gear, order: 30, run: () => { settingsOpen.value = ''; } });
   ctx.register('ui.keys', 'settings', {

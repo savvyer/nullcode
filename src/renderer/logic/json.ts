@@ -42,16 +42,74 @@ export function jsonProblem(text: string): JsonProblem | null {
   }
 }
 
-/** Adds `models[id] = {}` to valid settings text, keeping the rest; null when the text is not an object. */
-export function withModel(text: string, id: string): string | null {
-  let value: unknown;
+/** Settings text as an object (empty text is `{}`); null when it does not parse to one. */
+function settingsObject(text: string): Record<string, unknown> | null {
   try {
-    value = JSON.parse(text.trim() || '{}');
+    const value: unknown = JSON.parse(text.trim() || '{}');
+    return isRecord(value) ? value : null;
   } catch {
     return null;
   }
-  if (!isRecord(value)) return null;
+}
+
+/** Model ids under `models` in settings text; none when it does not parse. */
+export function modelIds(text: string): Set<string> {
+  const models = settingsObject(text)?.['models'];
+  return new Set(isRecord(models) ? Object.keys(models) : []);
+}
+
+/** Adds `models[id] = {}` to valid settings text, keeping the rest; null when the text is not an object. */
+export function withModel(text: string, id: string): string | null {
+  const value = settingsObject(text);
+  if (!value) return null;
   const models = { ...(isRecord(value['models']) ? value['models'] : {}) };
   models[id] ??= {};
   return JSON.stringify({ ...value, models }, null, 2);
+}
+
+/** Removes `models[id]` from valid settings text, and `models` when it empties; null when the text is not an object. */
+export function withoutModel(text: string, id: string): string | null {
+  const value = settingsObject(text);
+  if (!value) return null;
+  const { models: raw, ...rest } = value;
+  const models = { ...(isRecord(raw) ? raw : {}) };
+  delete models[id];
+  const next = Object.keys(models).length > 0 ? { ...rest, models } : rest;
+  return Object.keys(next).length > 0 ? JSON.stringify(next, null, 2) : '';
+}
+
+/** A key's text without its quotes (as typed, when it is not valid JSON yet). */
+function keyText(token: string): string {
+  try {
+    return JSON.parse(token) as string;
+  } catch {
+    return token.replace(/^"|"$/g, '');
+  }
+}
+
+/**
+ * For each line of the text (valid or not), the path of keys to the first key written on it, as
+ * `["models", "<id>", "contextWindow"]`; null for a line without a key. An array item counts as
+ * `[]` in the path.
+ */
+export function linePaths(text: string): Array<string[] | null> {
+  const out: Array<string[] | null> = [null];
+  const stack: string[] = [];
+  let pending: string | null = null;
+  for (const t of jsonTokens(text)) {
+    if (t.kind === 'space') {
+      for (let i = 0; i < t.text.split('\n').length - 1; i++) out.push(null);
+    } else if (t.kind === 'key') {
+      pending = keyText(t.text);
+      // stack[0] is the top-level object itself.
+      out[out.length - 1] ??= [...stack.slice(1), pending];
+    } else if (t.text === '{' || t.text === '[') {
+      stack.push(pending ?? '[]');
+      pending = null;
+    } else if (t.text === '}' || t.text === ']') {
+      stack.pop();
+      pending = null;
+    } else if (t.kind !== 'punct') pending = null;
+  }
+  return out;
 }

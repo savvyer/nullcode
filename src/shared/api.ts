@@ -20,15 +20,16 @@ export const OPENCODE_GO = 'opencode-go';
 export interface ProviderDef {
   id: string;
   name: string;
-  /** Environment variable pi reads the key from (pi-ai `env-api-keys.js`). */
+  /** Variable pi itself reads the key from (pi-ai `env-api-keys.js`); the app never sets it, e2e runs read their key from it. */
   env: string;
   /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
   defaultModel: string;
 }
 
 /**
- * Providers nullcode offers, in picker order; test/catalog.test.ts compares `env` and
- * `defaultModel` with pi.
+ * Every pi provider that works with an API key alone, in picker order: OpenCode Go first (the
+ * default), then the rest. test/catalog.test.ts checks this list and `UNSUPPORTED_PROVIDERS`
+ * against pi's registry, so a provider a pi update adds fails it until it is placed in one.
  */
 export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: OPENCODE_GO, name: 'OpenCode Go', env: 'OPENCODE_API_KEY', defaultModel: 'kimi-k3.1-pro' },
@@ -38,7 +39,71 @@ export const PROVIDERS: ReadonlyArray<ProviderDef> = [
   { id: 'anthropic', name: 'Anthropic', env: 'ANTHROPIC_API_KEY', defaultModel: 'claude-opus-5-5' },
   { id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', defaultModel: 'moonshotai/kimi-k2.7-code' },
   { id: 'huggingface', name: 'Hugging Face', env: 'HF_TOKEN', defaultModel: 'moonshotai/Kimi-K2.7-Code' },
+  { id: 'openai', name: 'OpenAI', env: 'OPENAI_API_KEY', defaultModel: 'gpt-6.2-sol' },
+  { id: 'google', name: 'Google Gemini', env: 'GEMINI_API_KEY', defaultModel: 'gemini-4-argon' },
+  { id: 'google-vertex', name: 'Google Vertex AI', env: 'GOOGLE_CLOUD_API_KEY', defaultModel: 'gemini-4-argon' },
+  { id: 'xai', name: 'xAI', env: 'XAI_API_KEY', defaultModel: 'grok-4.7' },
+  { id: 'deepseek', name: 'DeepSeek', env: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-pro' },
+  { id: 'mistral', name: 'Mistral', env: 'MISTRAL_API_KEY', defaultModel: 'mistral-medium-latest' },
+  { id: 'meta', name: 'Meta', env: 'META_API_KEY', defaultModel: 'muse-spark-1.3' },
+  { id: 'groq', name: 'Groq', env: 'GROQ_API_KEY', defaultModel: 'openai/gpt-oss-120b' },
+  { id: 'cerebras', name: 'Cerebras', env: 'CEREBRAS_API_KEY', defaultModel: 'gpt-oss-120b' },
+  { id: 'fireworks', name: 'Fireworks', env: 'FIREWORKS_API_KEY', defaultModel: 'accounts/fireworks/models/kimi-k3' },
+  { id: 'together', name: 'Together', env: 'TOGETHER_API_KEY', defaultModel: 'moonshotai/Kimi-K3' },
+  { id: 'baseten', name: 'Baseten', env: 'BASETEN_API_KEY', defaultModel: 'zai-org/GLM-5.3' },
+  { id: 'nvidia', name: 'NVIDIA', env: 'NVIDIA_API_KEY', defaultModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+  { id: 'vercel-ai-gateway', name: 'Vercel AI Gateway', env: 'AI_GATEWAY_API_KEY', defaultModel: 'zai/glm-5.3' },
+  { id: 'moonshotai', name: 'Moonshot AI', env: 'MOONSHOT_API_KEY', defaultModel: 'kimi-k2.7-code' },
+  { id: 'moonshotai-cn', name: 'Moonshot AI CN', env: 'MOONSHOT_API_KEY', defaultModel: 'kimi-k2.7-code' },
+  { id: 'zai-coding-cn', name: 'Z.ai Coding CN', env: 'ZAI_CODING_CN_API_KEY', defaultModel: 'glm-5.3' },
+  { id: 'minimax', name: 'MiniMax', env: 'MINIMAX_API_KEY', defaultModel: 'MiniMax-M3' },
+  { id: 'minimax-cn', name: 'MiniMax CN', env: 'MINIMAX_CN_API_KEY', defaultModel: 'MiniMax-M3' },
+  { id: 'ant-ling', name: 'Ant Ling', env: 'ANT_LING_API_KEY', defaultModel: 'Ling-3.1-flash' },
+  { id: 'qwen-token-plan', name: 'Qwen Token Plan Team', env: 'QWEN_TOKEN_PLAN_TEAM_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-cn', name: 'Qwen Token Plan Team CN', env: 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-individual', name: 'Qwen Token Plan Individual', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'qwen-token-plan-individual-cn', name: 'Qwen Token Plan Individual CN', env: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', defaultModel: 'qwen3.8-max' },
+  { id: 'xiaomi', name: 'Xiaomi MiMo', env: 'XIAOMI_API_KEY', defaultModel: 'mimo-v2.6-pro' },
+  { id: 'xiaomi-token-plan-ams', name: 'Xiaomi Token Plan AMS', env: 'XIAOMI_TOKEN_PLAN_AMS_API_KEY', defaultModel: 'mimo-v2.6-pro' },
+  { id: 'xiaomi-token-plan-cn', name: 'Xiaomi Token Plan CN', env: 'XIAOMI_TOKEN_PLAN_CN_API_KEY', defaultModel: 'mimo-v2.6-pro' },
+  { id: 'xiaomi-token-plan-sgp', name: 'Xiaomi Token Plan SGP', env: 'XIAOMI_TOKEN_PLAN_SGP_API_KEY', defaultModel: 'mimo-v2.6-pro' },
 ];
+
+/**
+ * Why a pi provider is not in `PROVIDERS` (todo.md): `login`, a subscription sign-in (or Radius,
+ * which fetches its catalog itself); `fields`, settings beside the key (Azure's endpoint,
+ * Cloudflare's account); `cloud`, a cloud account's credentials; `no-chat`, no chat models.
+ */
+export type UnsupportedReason = 'login' | 'fields' | 'cloud' | 'no-chat';
+
+/** pi's providers nullcode does not offer yet; Settings → Providers search names them. */
+export const UNSUPPORTED_PROVIDERS: ReadonlyArray<{ id: string; name: string; reason: UnsupportedReason }> = [
+  { id: 'github-copilot', name: 'GitHub Copilot', reason: 'login' },
+  { id: 'openai-codex', name: 'OpenAI Codex (ChatGPT Plus/Pro)', reason: 'login' },
+  { id: 'google-ai-ultra', name: 'Google AI Ultra', reason: 'login' },
+  { id: 'radius', name: 'Radius', reason: 'login' },
+  { id: 'azure', name: 'Azure OpenAI', reason: 'fields' },
+  { id: 'cloudflare-workers-ai', name: 'Cloudflare Workers AI', reason: 'fields' },
+  { id: 'cloudflare-ai-gateway', name: 'Cloudflare AI Gateway', reason: 'fields' },
+  { id: 'amazon-bedrock', name: 'Amazon Bedrock', reason: 'cloud' },
+  { id: 'typesafe', name: 'TypeSafe', reason: 'no-chat' },
+];
+
+/**
+ * Every variable pi reads a provider's key from, for all of pi's providers (a test compares it with
+ * pi): never inherited, so pi's keys come only from the secret store. Cloud credentials (AWS,
+ * Google ADC) are not keys and pass through.
+ */
+export const PI_KEY_VARIABLES: ReadonlySet<string> = new Set([
+  'AI_GATEWAY_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANT_LING_API_KEY', 'AZURE_OPENAI_API_KEY',
+  'BASETEN_API_KEY', 'CEREBRAS_API_KEY', 'CLOUDFLARE_API_KEY', 'COPILOT_GITHUB_TOKEN', 'DEEPSEEK_API_KEY', 'FIREWORKS_API_KEY',
+  'GEMINI_API_KEY', 'GOOGLE_CLOUD_API_KEY', 'GROQ_API_KEY', 'HF_TOKEN', 'KIMI_API_KEY', 'META_API_KEY', 'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY', 'MISTRAL_API_KEY', 'MOONSHOT_API_KEY', 'NVIDIA_API_KEY', 'OPENAI_API_KEY', 'OPENCODE_API_KEY',
+  'OPENROUTER_API_KEY', 'QWEN_TOKEN_PLAN_API_KEY', 'QWEN_TOKEN_PLAN_CN_API_KEY', 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', 'RADIUS_API_KEY',
+  'TOGETHER_API_KEY', 'TYPESAFE_API_KEY', 'XAI_API_KEY', 'XIAOMI_API_KEY', 'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'XIAOMI_TOKEN_PLAN_SGP_API_KEY', 'ZAI_API_KEY', 'ZAI_CODING_CN_API_KEY',
+]);
 
 export function providerById(id: string): ProviderDef | undefined {
   return PROVIDERS.find((p) => p.id === id);
@@ -90,17 +155,23 @@ export function isAddedProvider(id: string): boolean {
   return id === LLAMA_CPP || COMPATIBLE_ID.test(id);
 }
 
-/** Variables that carry added providers' keys to pi; runtime-env removes every one of them. */
-export const ADDED_KEY_ENV_PREFIX = 'NULLCODE_KEY_';
+/** Prefix of the variables that carry saved keys to pi: runtime-env deletes every variable with it. */
+export const KEY_ENV_PREFIX = 'NULLCODE_KEY_';
 
-export function addedKeyEnv(id: string): string {
-  return `${ADDED_KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
+export function storedKeyEnv(id: string): string {
+  return `${KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
 }
 
-/** The variable a provider's saved key reaches pi in, or null when nullcode stores no key for it. */
+/** The provider whose key form serves a provider (OpenCode Zen: OpenCode Go's), or null when nullcode stores no key for it. */
+export function keyHolder(id: string): string | null {
+  if (isAddedProvider(id)) return id;
+  const owner = keyOwner(id);
+  return ownsKey(owner) ? owner : null;
+}
+
+/** The variable a provider's saved key reaches pi in, or null when nullcode stores none under this id. */
 export function keyEnv(id: string): string | null {
-  if (isAddedProvider(id)) return addedKeyEnv(id);
-  return ownsKey(id) ? providerById(id)!.env : null;
+  return keyHolder(id) === id ? storedKeyEnv(id) : null;
 }
 
 /**
@@ -282,10 +353,8 @@ export type SecretBackend = 'keychain' | 'dpapi' | 'libsecret' | 'kwallet' | 'ba
 export interface ProviderKeyStatus {
   id: string;
   name: string;
-  env: string;
   configured: boolean;
   last4: string | null;
-  savedAt: string | null;
 }
 
 export interface SecretsStatus {

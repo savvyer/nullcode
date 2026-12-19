@@ -7,7 +7,7 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { addedKeyEnv, LLAMA_CPP } from '../../src/shared/api.ts';
+import { storedKeyEnv, LLAMA_CPP } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { isRecord } from '../../src/shared/guards.ts';
@@ -53,7 +53,7 @@ export default function llama(pi: ExtensionAPI): void {
   pi.on('session_start', (_event, ctx) => {
     const own = ctx.modelRegistry.getProvider(LLAMA_CPP);
     if (!own) return;
-    const key = storedKey(addedKeyEnv(LLAMA_CPP));
+    const key = storedKey(storedKeyEnv(LLAMA_CPP));
     const auth = own.auth.apiKey;
     const refresh = own.refreshModels;
     // pi's provider takes a key only as its stored credential (auth.json, a file) or LLAMA_API_KEY
@@ -103,7 +103,7 @@ export default function llama(pi: ExtensionAPI): void {
 async function loadModel(id: string): Promise<void> {
   const address = process.env[LLAMA_URL_ENV];
   if (!address) throw new Error('no llama.cpp address');
-  const key = storedKey(addedKeyEnv(LLAMA_CPP));
+  const key = storedKey(storedKeyEnv(LLAMA_CPP));
   const headers: Record<string, string> = key ? { authorization: `Bearer ${key}` } : {};
   const signal = AbortSignal.timeout(LLAMA_LOAD_TIMEOUT_MS);
   const ask = async (path: string, body?: unknown): Promise<unknown> => {

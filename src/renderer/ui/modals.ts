@@ -8,7 +8,7 @@ import { reg, sorted, svc } from '../ctx.ts';
 import { L, locale, tx } from '../i18n.ts';
 import { errorText } from '../logic/errors.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
-import { Button, I, IC, IconButton, Modal, OptionRow } from './kit/index.ts';
+import { Button, I, IC, IconButton, Modal, OptionRow, SearchField } from './kit/index.ts';
 import { searchOpen, settingsOpen, toast, toasts } from './state.ts';
 
 export function SettingsModal(): VNode | null {
@@ -95,10 +95,8 @@ export function SearchModal(): VNode | null {
   }
   const now = Date.now();
   return html`<${Modal} label=${L('Поиск по сессиям', 'Search sessions')} onClose=${close}>
-    <div class="m-search"><${I} d=${IC.search} />
-      <input id="session-search" ref=${inp} placeholder=${L('Искать в сессиях', 'Search sessions')} aria-label=${L('Искать в сессиях', 'Search sessions')}
-        value=${q} onInput=${(e: Event) => { setQ((e.target as HTMLInputElement).value); setSel(0); }} onKeyDown=${onKey} />
-      <kbd>Esc</kbd></div>
+    <${SearchField} cls="bare" id="session-search" inputRef=${inp} placeholder=${L('Искать в сессиях', 'Search sessions')} label=${L('Искать в сессиях', 'Search sessions')}
+      value=${q} onInput=${(v: string) => { setQ(v); setSel(0); }} onKeyDown=${onKey}><kbd>Esc</kbd><//>
     <div class="m-list" role="listbox" ref=${listRef}>
       ${!q.trim() && results.length > 0 && html`<div class="opt-h">${L('Недавние', 'Recent')}</div>`}
       ${results.map((r, i) => {

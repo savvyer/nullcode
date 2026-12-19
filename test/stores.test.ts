@@ -7,7 +7,7 @@ import { resolvePiEntry } from '../src/main/paths.ts';
 import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
-import { AGENT_DEFAULTS } from '../src/shared/api.ts';
+import { AGENT_DEFAULTS, KEY_OWNERS } from '../src/shared/api.ts';
 import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -28,8 +28,11 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   assert.equal(go?.configured, true);
   assert.equal(go?.last4, 'abcd');
   assert.doesNotMatch(JSON.stringify(status), /sk-test/);
-  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'sk-test-1234567890abcd', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
-  assert.deepEqual(status.providers.map((p) => p.id), ['opencode-go', 'kimi-coding', 'zai', 'anthropic', 'openrouter', 'huggingface'], 'Zen has no key row of its own');
+  assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'sk-test-1234567890abcd', NULLCODE_KEY_KIMI_CODING: 'sk-kimi-zzzz-9999' }, 'under nullcode\'s names, never pi\'s');
+  const ids = status.providers.map((p) => p.id);
+  assert.ok(!ids.includes('opencode') && !ids.includes('moonshotai-cn'), 'Zen and Moonshot CN have no key row of their own');
+  assert.deepEqual(ids, KEY_OWNERS.map((p) => p.id));
+  assert.equal(status.providers.find((p) => p.id === 'moonshotai')?.name, 'Moonshot AI · Moonshot AI CN');
   assert.equal(status.providers[0]?.name, 'OpenCode Go · OpenCode Zen');
   assert.equal(store.hasKey('opencode'), true, 'Zen uses the OpenCode Go key');
   await assert.rejects(store.set('opencode', 'sk-zen-1234567890'), /unknown provider/);
@@ -46,20 +49,20 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
   await cached.envKeys();
   assert.equal(decrypted, 2, 'each key decrypted once until the keys change');
   await cached.set('opencode-go', 'sk-test-0000000000wxyz');
-  assert.deepEqual(await cached.envKeys(), { OPENCODE_API_KEY: 'sk-test-0000000000wxyz', KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
+  assert.deepEqual(await cached.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'sk-test-0000000000wxyz', NULLCODE_KEY_KIMI_CODING: 'sk-kimi-zzzz-9999' });
   assert.equal(decrypted, 4);
   assert.equal(changes.length, 1);
   const reloaded = new SecretStore(file, fakeCrypto());
   await reloaded.load();
   assert.equal((await reloaded.status()).providers.find((p) => p.id === 'kimi-coding')?.last4, '9999');
   await reloaded.remove('opencode-go');
-  assert.deepEqual(await reloaded.envKeys(), { KIMI_API_KEY: 'sk-kimi-zzzz-9999' });
+  assert.deepEqual(await reloaded.envKeys(), { NULLCODE_KEY_KIMI_CODING: 'sk-kimi-zzzz-9999' });
   assert.equal((await reloaded.status()).hasKey, true, 'another provider still has a key');
   assert.equal(reloaded.hasKey('opencode-go'), false);
 });
 
 test('secrets: validation, unavailable encryption, e2e keys, backends', async () => {
-  const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { OPENCODE_API_KEY: 'env-key' });
+  const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { 'opencode-go': 'env-key' });
   await store.load();
   await assert.rejects(store.set('opencode-go', 'short'), /8-512/);
   await assert.rejects(store.set('opencode-go', 'has a space key'), /8-512/);
@@ -68,7 +71,7 @@ test('secrets: validation, unavailable encryption, e2e keys, backends', async ()
   const status = await store.status();
   assert.equal(status.weak, true);
   assert.equal(status.providers[0]?.configured, true);
-  assert.deepEqual(await store.envKeys(), { OPENCODE_API_KEY: 'env-key' });
+  assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'env-key' }, 'a key handed in for a provider goes on under its variable');
   assert.equal(store.hasKey('opencode-go'), true);
   assert.equal(backendName('darwin'), 'keychain');
   assert.equal(backendName('win32'), 'dpapi');

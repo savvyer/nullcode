@@ -1,6 +1,7 @@
 import { T } from '../i18n.ts';
 import { OpenKeysAction } from '../ui/items.ts';
-import { FirstRunCard, KeysSettings } from '../ui/settings.ts';
+import { KeysSettings } from '../ui/providers.ts';
+import { FirstRunCard } from '../ui/settings.ts';
 import type { Context } from '../kernel.ts';
 
 export function providers(ctx: Context): void {
