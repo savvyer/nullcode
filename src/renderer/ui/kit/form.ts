@@ -33,14 +33,14 @@ export function Field({ id, label, hint, setting, children }: { id: string; labe
 }
 
 /**
- * A search box with `children` (a count, a key hint) at its right end. `bare`: no frame, for a
- * dialog's header. Esc stays the dialogs' (useEscape), so the clear button is the input's own.
+ * A search box with `children` (a count, a key hint) at its right end; `cls="bare"` drops the frame,
+ * for a dialog's header. Esc stays the dialogs' (useEscape), so the clear button is the input's own.
  */
-export function SearchField({ id, label, placeholder, value, onInput, onKeyDown, inputRef, bare, cls = '', children }: {
+export function SearchField({ id, label, placeholder, value, onInput, onKeyDown, inputRef, cls = '', children }: {
   id?: string; label: string; placeholder: string; value: string; onInput: (v: string) => void;
-  onKeyDown?: (e: KeyboardEvent) => void; inputRef?: Ref<HTMLInputElement>; bare?: boolean; cls?: string; children?: ComponentChildren;
+  onKeyDown?: (e: KeyboardEvent) => void; inputRef?: Ref<HTMLInputElement>; cls?: string; children?: ComponentChildren;
 }): VNode {
-  return html`<label class=${`search-f${bare ? ' bare' : ''} ${cls}`}><${I} d=${IC.search} />
+  return html`<label class=${`search-f ${cls}`}><${I} d=${IC.search} />
     <input id=${id} ref=${inputRef} type="search" autocomplete="off" spellcheck=${false} aria-label=${label} placeholder=${placeholder} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${onKeyDown} />
     ${children}

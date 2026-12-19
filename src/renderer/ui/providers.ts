@@ -303,8 +303,9 @@ export function KeysSettings(): VNode {
   const [query, setQuery] = useState('');
   /** `undefined` until the user opens or closes a form. */
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
-  const [focus] = useState(() => settingsFocus.peek());
-  useEffect(() => { settingsFocus.value = null; }, []);
+  const focus = settingsFocus.value;
+  // A Connect pressed while the section is open hands its provider over again.
+  useEffect(() => { if (focus) setPicked(undefined); }, [focus]);
   // A provider connected when the section opened stays in Connected while it is open, so Remove
   // never moves the row away from the pointer.
   const connectedAtOpen = useRef<Set<string> | null>(null);

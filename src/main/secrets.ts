@@ -51,7 +51,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   #envKeys: Promise<Record<string, string>> | null = null;
 
   /**
-   * @param fixed Keys by pi's variable (`ProviderDef.env`) that e2e runs hand in (they cannot write the OS secret store);
+   * @param fixed Keys by key owner's id that e2e runs hand in (they cannot write the OS secret store);
    *   empty in the app, which takes keys from the store only, never from its environment.
    */
   constructor(file: string, crypto: SecretCrypto, fixed: Record<string, string> = {}) {
@@ -79,7 +79,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
     const backend = this.#crypto.backend();
     const providers: ProviderKeyStatus[] = KEY_OWNERS.map((p) => {
       const stored = this.#keys.get(p.id);
-      const fixed = this.#fixed[p.env];
+      const fixed = this.#fixed[p.id];
       return {
         id: p.id,
         name: keyName(p.id),
@@ -110,7 +110,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   hasKey(provider: string): boolean {
     if (isAddedProvider(provider)) return true;
     const owner = providerById(keyOwner(provider));
-    return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.env]);
+    return !!owner && (this.#keys.has(owner.id) || !!this.#fixed[owner.id]);
   }
 
   /**
@@ -131,7 +131,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
   }
 
   async #decryptAll(): Promise<Record<string, string>> {
-    const out: Record<string, string> = Object.fromEntries(KEY_OWNERS.flatMap((p) => (this.#fixed[p.env] ? [[storedKeyEnv(p.id), this.#fixed[p.env]!]] : [])));
+    const out: Record<string, string> = Object.fromEntries(Object.entries(this.#fixed).map(([id, key]) => [storedKeyEnv(id), key]));
     let rotated = false;
     for (const [id, stored] of this.#keys) {
       try {

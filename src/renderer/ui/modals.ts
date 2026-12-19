@@ -95,7 +95,7 @@ export function SearchModal(): VNode | null {
   }
   const now = Date.now();
   return html`<${Modal} label=${L('Поиск по сессиям', 'Search sessions')} onClose=${close}>
-    <${SearchField} bare id="session-search" inputRef=${inp} placeholder=${L('Искать в сессиях', 'Search sessions')} label=${L('Искать в сессиях', 'Search sessions')}
+    <${SearchField} cls="bare" id="session-search" inputRef=${inp} placeholder=${L('Искать в сессиях', 'Search sessions')} label=${L('Искать в сессиях', 'Search sessions')}
       value=${q} onInput=${(v: string) => { setQ(v); setSel(0); }} onKeyDown=${onKey}><kbd>Esc</kbd><//>
     <div class="m-list" role="listbox" ref=${listRef}>
       ${!q.trim() && results.length > 0 && html`<div class="opt-h">${L('Недавние', 'Recent')}</div>`}

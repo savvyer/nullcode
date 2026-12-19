@@ -3,7 +3,7 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Activity } from '../../shared/activity.ts';
-import { GIT_FOR_WINDOWS_URL, keyOwner, ownsKey } from '../../shared/api.ts';
+import { GIT_FOR_WINDOWS_URL, keyHolder } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { SUBAGENT_TOOL } from '../../shared/subagents.ts';
@@ -270,13 +270,12 @@ function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {
   return [busy, run];
 }
 
-/** `open-keys`: Settings → Providers (registered by the providers feature). */
-/** Opens Settings → Providers at the provider whose key pi missed (its own form, when it owns one). */
+/** `open-keys`: Settings → Providers (registered by the providers feature), at the form of the provider whose key pi missed. */
 export function OpenKeysAction({ error }: ErrorActionProps): VNode | null {
   const settings = svc('settings');
   const provider = error.detail?.['provider'];
-  const owner = typeof provider === 'string' && ownsKey(keyOwner(provider)) ? keyOwner(provider) : null;
-  return html`<${Button} small kind="primary" icon=${IC.key} onClick=${() => settings.open('keys', owner)}>${L('Подключить', 'Connect')}<//>`;
+  const holder = typeof provider === 'string' ? keyHolder(provider) : null;
+  return html`<${Button} small kind="primary" icon=${IC.key} onClick=${() => settings.open('keys', holder)}>${L('Подключить', 'Connect')}<//>`;
 }
 
 /** `restart`: re-opens the session, which starts pi again. */

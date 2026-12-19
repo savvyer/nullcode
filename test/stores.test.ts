@@ -62,7 +62,7 @@ test('secrets: encrypted on disk, status shows only last 4, env gets each provid
 });
 
 test('secrets: validation, unavailable encryption, e2e keys, backends', async () => {
-  const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { OPENCODE_API_KEY: 'env-key' });
+  const store = new SecretStore(path.join(tmp, 's2.json'), fakeCrypto(false, 'basic_text'), { 'opencode-go': 'env-key' });
   await store.load();
   await assert.rejects(store.set('opencode-go', 'short'), /8-512/);
   await assert.rejects(store.set('opencode-go', 'has a space key'), /8-512/);
@@ -71,7 +71,7 @@ test('secrets: validation, unavailable encryption, e2e keys, backends', async ()
   const status = await store.status();
   assert.equal(status.weak, true);
   assert.equal(status.providers[0]?.configured, true);
-  assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'env-key' }, 'a key handed in by pi\'s variable goes on under nullcode\'s');
+  assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'env-key' }, 'a key handed in for a provider goes on under its variable');
   assert.equal(store.hasKey('opencode-go'), true);
   assert.equal(backendName('darwin'), 'keychain');
   assert.equal(backendName('win32'), 'dpapi');

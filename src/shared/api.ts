@@ -20,7 +20,7 @@ export const OPENCODE_GO = 'opencode-go';
 export interface ProviderDef {
   id: string;
   name: string;
-  /** Variable pi itself reads the key from (pi-ai `env-api-keys.js`); only e2e runs hand a key in by it. */
+  /** Variable pi itself reads the key from (pi-ai `env-api-keys.js`); the app never sets it, e2e runs read their key from it. */
   env: string;
   /** pi's default model of the provider (`defaultModelPerProvider`, core/model-resolver.js). */
   defaultModel: string;
@@ -90,9 +90,9 @@ export const UNSUPPORTED_PROVIDERS: ReadonlyArray<{ id: string; name: string; re
 ];
 
 /**
- * Every variable pi reads a provider's key from, for all of pi's providers (test/catalog.test.ts
- * compares it with pi): never inherited, so pi gets keys only from the secret store, under
- * `storedKeyEnv` names. Cloud credentials (AWS, Google ADC) are not keys and pass through.
+ * Every variable pi reads a provider's key from, for all of pi's providers (a test compares it with
+ * pi): never inherited, so pi's keys come only from the secret store. Cloud credentials (AWS,
+ * Google ADC) are not keys and pass through.
  */
 export const PI_KEY_VARIABLES: ReadonlySet<string> = new Set([
   'AI_GATEWAY_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANT_LING_API_KEY', 'AZURE_OPENAI_API_KEY',
@@ -155,19 +155,23 @@ export function isAddedProvider(id: string): boolean {
   return id === LLAMA_CPP || COMPATIBLE_ID.test(id);
 }
 
-/**
- * Variables that carry saved keys to pi, one per provider that owns a key; runtime-env takes every
- * one of them out of pi's environment and registers the key with its providers.
- */
+/** Prefix of the variables that carry saved keys to pi: runtime-env deletes every variable with it. */
 export const KEY_ENV_PREFIX = 'NULLCODE_KEY_';
 
 export function storedKeyEnv(id: string): string {
   return `${KEY_ENV_PREFIX}${id.replace(/^custom-/, '').replace(/[-.]/g, '_').toUpperCase()}`;
 }
 
-/** The variable a provider's saved key reaches pi in, or null when nullcode stores no key for it. */
+/** The provider whose key form serves a provider (OpenCode Zen: OpenCode Go's), or null when nullcode stores no key for it. */
+export function keyHolder(id: string): string | null {
+  if (isAddedProvider(id)) return id;
+  const owner = keyOwner(id);
+  return ownsKey(owner) ? owner : null;
+}
+
+/** The variable a provider's saved key reaches pi in, or null when nullcode stores none under this id. */
 export function keyEnv(id: string): string | null {
-  return isAddedProvider(id) || ownsKey(id) ? storedKeyEnv(id) : null;
+  return keyHolder(id) === id ? storedKeyEnv(id) : null;
 }
 
 /**
