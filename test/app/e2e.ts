@@ -529,6 +529,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(await until(() => byText('.modal.confirm button', /^Удалить$/), 'the confirmation'), 'confirm');
       await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.length === 0 && !$('.sess-list .sess'), 'no sessions left');
       return true;`);
+    await page('a message sent while the first turn of a new session runs shows as queued, and stays after Stop', `
+      click(byText('.side-acts .side-act', /Новая сессия/), 'the new-session button');
+      await until(() => $('.col .empty'), 'the empty draft');
+      await send('SCENARIO_HOLD a long turn');
+      await until(() => $('.send.stop'), 'the running turn');
+      await send('queued while it works');
+      const queued = await until(() => byText('.col .queued', /queued while it works/), () => 'the queued message; chat: ' + text($('.col')));
+      if (!/В очереди/.test(text($('.queued-m', queued)))) throw new Error('marker: ' + text($('.queued-m', queued)));
+      press(prompt(), 'Escape');
+      await until(() => /Уйдёт со следующим сообщением/.test(text($('.col .queued .queued-m'))), 'the marker after Stop');
+      return true;`);
     await page('connecting llama.cpp lists the models with their thinking levels, as pi reports them', `
       const r = await window.nullcode.call('llama.save', { baseUrl: ${JSON.stringify(process.env['E2E_LLAMA_URL'])} });
       if (!r.ok) throw new Error(r.error.message);
