@@ -27,7 +27,7 @@ let server: FakeServer;
 let harness: Harness;
 let project = '';
 
-const CORE = ['read', 'bash', 'bash_stop', 'edit', 'write', CODEMODE_TOOL];
+const CORE = ['read', 'bash', 'background_stop', 'edit', 'write', CODEMODE_TOOL];
 
 before(async () => {
   server = await startFakeOpenAI((req, out) => {
@@ -62,7 +62,7 @@ const dateNotes = (req: Req) => req.dates.length;
 
 let sessionId = '';
 
-test('the first request declares pi\'s four tools, bash_stop and codemode; the other tools are namespaces of its section', async () => {
+test('the first request declares pi\'s four tools, background_stop and codemode; the other tools are namespaces of its section', async () => {
   sessionId = (await harness.service.create(project)).sessionId;
   const [first] = await turn(sessionId, 'hi');
   assert.deepEqual([...first!.tools].sort(), [...CORE].sort());

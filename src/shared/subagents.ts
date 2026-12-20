@@ -25,11 +25,10 @@ export const MAX_RUNNING_SUBAGENTS = 10;
 /** Longest final reply handed to the parent; the full reply stays in the subagent's session file. */
 export const MAX_RESULT_CHARS = 50_000;
 
-/** Tool names the extension registers; a subagent never gets them unless it may nest. */
+/** Tool names the extension registers; a subagent never gets them unless it may nest. `background_stop` stops one (src/shared/processes.ts). */
 export const SUBAGENT_TOOL = 'subagent';
 export const SUBAGENT_SEND_TOOL = 'subagent_send';
-export const SUBAGENT_STOP_TOOL = 'subagent_stop';
-export const SUBAGENT_TOOLS: readonly string[] = [SUBAGENT_TOOL, SUBAGENT_SEND_TOOL, SUBAGENT_STOP_TOOL];
+export const SUBAGENT_TOOLS: readonly string[] = [SUBAGENT_TOOL, SUBAGENT_SEND_TOOL];
 
 /** Custom message type of a background subagent's result, sent to the parent. */
 export const RESULT_MESSAGE = 'nc-subagent-result';

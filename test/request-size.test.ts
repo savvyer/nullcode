@@ -35,7 +35,7 @@ before(async () => {
  */
 const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   // With codemode active pi adds to read's and bash's descriptions what a script's call resolves to.
-  builtIn: { tools: /^(read|bash|bash_stop|edit|write)$/, max: 3700 },
+  builtIn: { tools: /^(read|bash|background_stop|edit|write)$/, max: 3700 },
   // pi's: its description is not ours to shorten. Measured without the path of pi's docs, which differs between machines.
   codemode: { tools: /^codemode$/, max: 1400 },
 };

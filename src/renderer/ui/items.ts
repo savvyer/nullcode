@@ -146,8 +146,11 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
     // `load_tool`: sessions of nullcode 0.7 and older.
     case 'load_tool':
       return { label: L('Подключение инструментов', 'Loading tools'), target: str(a['name']), kind: 'code', text: t.output, lines: null, open: failed };
+    case 'background_stop':
+    // Sessions of nullcode before `background_stop`.
     case 'bash_stop':
-      return { label: L('Остановка фоновой команды', 'Stop background command'), target: str(a['id']), kind: 'code', text: t.output, lines: null, open: failed };
+    case 'subagent_stop':
+      return { label: L('Остановка фоновой задачи', 'Stop background task'), target: str(a['id']), kind: 'code', text: t.output, lines: null, open: failed };
     case 'tool_search':
       return { label: L('Поиск инструментов', 'Tool search'), target: str(a['query']), kind: 'code', text: t.output, lines: null, open: failed };
     case 'codemode': {

@@ -1,5 +1,5 @@
 /**
- * Every tool beyond pi's `read`, `bash`, `edit`, `write` and our `bash_stop` is registered `deferred`
+ * Every tool beyond pi's `read`, `bash`, `edit`, `write` and our `background_stop` is registered `deferred`
  * in one of these namespaces and called from `codemode` scripts. pi's `codemode` section names each
  * namespace in one line, and a script reads a namespace's API and rules with `api()` when it needs
  * them. That answer is a tool result, after the cached prefix: the declarations and the system
@@ -26,7 +26,7 @@ const namespace = (name: string, tools: readonly string[], purpose: string): Too
 
 export const NAMESPACES = {
   browser: namespace('browser', ['browser'], 'Drive the app\'s built-in browser, which the user sees: open pages, read them, click, type, take screenshots, debug console and network.'),
-  subagents: namespace('subagents', SUBAGENT_TOOLS, 'Delegate a self-contained task to an agent with a fresh context that returns only its final reply; also whenever the user asks for a subagent.'),
+  subagents: namespace('subagents', SUBAGENT_TOOLS, 'Delegate a self-contained task to an agent with a fresh context that returns only its final reply; also whenever the user asks for a subagent. Stop one with background_stop.'),
   tasks: namespace('tasks', TASK_TOOLS, 'A task list the user sees, for work of three or more steps: create it at the start and update each task as you go.'),
   web: namespace('web', WEB_TOOLS, 'Search the web and read public pages as Markdown, for current information and docs.'),
 } as const satisfies Record<string, ToolNamespace>;

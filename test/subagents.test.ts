@@ -52,6 +52,8 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('SA_NESTBG')) out.call('subagent', { prompt: 'CHILD_NESTBG', description: 'nest bg' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_STOPTOOL')) out.call('subagent', { prompt: 'CHILD_HOLD stop by tool', description: 'stop by tool' });
+    else if (last?.role === 'user' && lastText.startsWith('STOP ')) out.call('background_stop', { id: lastText.slice(5) });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_RO')) out.call('subagent', { prompt: 'CHILD_RO look', tools: ['read', 'grep'], background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
@@ -102,6 +104,12 @@ const childGot = (text: string, since: number) => requests.slice(since).some((r)
 
 const assistantTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'assistant').map((m) => messageText(m.content));
 const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
+
+/** Waits for a tool result of the session that matches. */
+async function toolSaid(sessionId: string, match: RegExp): Promise<void> {
+  for (let i = 0; i < 1500 && !match.test(await subagentResult(sessionId)); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(await subagentResult(sessionId), match);
+}
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
@@ -216,6 +224,33 @@ test('the card continues a finished subagent, and a stopped one too', async () =
   await subagents.send(opened.sessionId, id, 'CONTINUE after stop');
   await continued;
   await until(() => childGot('CONTINUE after stop', 0), 'the continued run');
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+});
+
+test('background_stop stops a subagent the session started, which continues later; an unknown id lists what runs', async () => {
+  const opened = await harness.service.create(project);
+  const started = snapshot(opened.sessionId, (x) => x.status === 'running');
+  const before = requests.length;
+  await harness.service.prompt(opened.sessionId, 'SA_STOPTOOL go', []);
+  const { id } = await started;
+  await until(() => server.held === 1 && harness.service.status(opened.sessionId) === 'background', 'the held subagent');
+  const child = requests.slice(before).find((r) => r.who === 'child')!;
+  assert.ok(child.tools.includes('background_stop'), `with bash it can stop its commands: ${child.tools.join(',')}`);
+
+  await harness.service.prompt(opened.sessionId, 'STOP sa-nothere', []);
+  await toolSaid(opened.sessionId, /sa-nothere/);
+  assert.match(await subagentResult(opened.sessionId), new RegExp(`No background command or subagent sa-nothere is running\\. Running: ${id} \\(stop by tool\\)\\.`));
+
+  const stopped = snapshot(opened.sessionId, (x) => x.id === id && x.status === 'stopped');
+  await harness.service.prompt(opened.sessionId, `STOP ${id}`, []);
+  await stopped;
+  server.release();
+  await toolSaid(opened.sessionId, /Stopped subagent/);
+  assert.match(await subagentResult(opened.sessionId), new RegExp(`Stopped subagent ${id}\\. It can be continued later with subagent_send\\.`));
+
+  const continued = snapshot(opened.sessionId, (x) => x.id === id && x.status === 'idle');
+  await subagents.send(opened.sessionId, id, 'CONTINUE after the tool stopped it');
+  await continued;
   await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
 });
 

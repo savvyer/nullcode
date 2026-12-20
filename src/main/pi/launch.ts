@@ -51,7 +51,7 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   else if (spec.session) args.push('--session-id', spec.session.id);
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,
   // tool-search); explicit -e paths still load. llama.cpp offers nothing until llama.ts hands it a
-  // server. codemode is declared from the start: every tool beyond read, bash, bash_stop, edit and write is
+  // server. codemode is declared from the start: every tool beyond read, bash, background_stop, edit and write is
   // reached through its scripts (src/shared/tool-namespaces.ts). The MCP extension connects the
   // servers of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
   // Extensions' handlers run in this order: our package's before codemode's, which writes its section

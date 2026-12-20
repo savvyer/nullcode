@@ -1,11 +1,15 @@
 /**
  * Background processes (src/shared/processes.ts): pi's `bash` tool with a `background` option, the
- * `bash_stop` tool, and the processes a `bash` command leaves running.
+ * background commands' part of `background_stop` (background.ts), and the processes a `bash`
+ * command leaves running.
  *
  * - `bash` stays pi's own: this override runs pi's tool definition with pi's local shell operations,
- *   so output, truncation, timeouts and the shell settings work as before. A background call runs
- *   them on an abort signal of its own, waits `EARLY_MS` for the command to fail fast, and returns
- *   what it printed so far; the rest goes to its log.
+ *   so output, truncation and the shell settings work as before. A background call runs them on an
+ *   abort signal of its own, waits `EARLY_MS` for the command to fail fast, and returns what it
+ *   printed so far; the rest goes to its log.
+ * - A foreground command still running at its `timeout` goes on the same way, as OpenCode's does,
+ *   instead of being killed: its call returns as a background call would. Not in a codemode script,
+ *   which needs the call's final result: there the timeout ends it, as in pi.
  * - pi's operations do not tell the shell's pid: it is taken from Node's `child_process`
  *   diagnostics channel, in the async context of the call. On POSIX pi spawns the shell detached,
  *   so its pid is its process group, and a group that outlives the shell is what the command left running.
@@ -21,7 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { subscribe } from 'node:diagnostics_channel';
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processLogFile } from '../../src/main/session-paths.ts';
@@ -35,6 +39,7 @@ import {
   MAX_LOG_BYTES,
   MAX_RUNNING,
   PROCESSES_CHANNEL,
+  LEGACY_STOP_TOOLS,
   RESULT_MESSAGE,
   STOP_COMMAND,
   STOP_TOOL,
@@ -43,6 +48,7 @@ import {
   type StoppedBy,
 } from '../../src/shared/processes.ts';
 import { terminalText } from '../../src/shared/terminal.ts';
+import { registerStopTool, setBackgroundKind } from './background.ts';
 import { sessionsDirFromEnv } from './env.ts';
 import { tellSession, type WakeMessage } from './wake.ts';
 
@@ -272,6 +278,15 @@ interface Options {
 }
 
 const BACKGROUND_PARAM = 'Return at once and let it run: for servers, watchers, long tests or builds. A message with its last output arrives when it ends. Use this, not & or nohup.';
+const TIMEOUT_PARAM = 'Seconds; a command still running then moves to the background (in a script it ends).';
+/** pi's own bound of `timeout` (a Node timer's). */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** A timeout pi would accept, in ms; for any other value pi's tool reports the error. */
+function timeoutMs(timeout: unknown): number | null {
+  if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0 || timeout * 1000 > MAX_TIMEOUT_MS) return null;
+  return timeout * 1000;
+}
 
 export function createProcesses(options: Options): ExtensionFactory {
   return (pi: ExtensionAPI) => {
@@ -288,10 +303,16 @@ export function createProcesses(options: Options): ExtensionFactory {
       }
     };
 
+    // A script awaits the call's result, and a command moved to the background would leave it none.
+    const scriptCalls = new Set<string>();
+    pi.on('tool_call', (event) => {
+      if (event.toolName === 'bash' && event.parentToolCallId !== undefined) scriptCalls.add(event.toolCallId);
+    });
+
     // Typed loosely: its details and structured result add to pi's.
     pi.registerTool({
       ...base,
-      parameters: { ...params, properties: { ...params.properties, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
+      parameters: { ...params, properties: { ...params.properties, timeout: { type: 'number', description: TIMEOUT_PARAM }, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
       // A background call reports its id instead of an exit code.
       ...(outputSchema ? { outputSchema: { ...outputSchema, required: outputSchema.required?.filter((k) => k !== 'exit_code'), properties: { ...outputSchema.properties, background_id: { type: 'string', description: 'Set while the command runs in the background.' } } } as never } : {}),
       async execute(toolCallId: string, raw: unknown, signal: AbortSignal | undefined, onUpdate: BashArgs[3], ctx: BashArgs[4]) {
@@ -303,18 +324,25 @@ export function createProcesses(options: Options): ExtensionFactory {
         const st = state();
         const slot: { child?: ChildProcess } = {};
         const args = { command, ...(timeout !== undefined ? { timeout } : {}) };
+        const inScript = scriptCalls.delete(toolCallId);
+        /** A foreground command's timeout, at which it moves to the background. */
+        const moveAt = background || inScript ? null : timeoutMs(timeout);
 
-        if (!background) {
-          const operations: BashOperations = { exec: (c, cwd, o) => st.spawns.run(slot, () => local.exec(c, cwd, o)) };
-          const result = await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, signal, onUpdate, ctx) as BashResult;
+        /** Records what a foreground command left running in its process group. */
+        const withLeft = async (result: BashResult): Promise<BashResult> => {
           const pid = await leftRunning(slot.child);
           if (pid === null) return result;
           const s = adopt(command, pid, toolCallId, options.subagent);
           const note = `[It left processes running in the background as ${s.id} (process group ${pid}). You are not told when they end; ${STOP_TOOL} with this id stops them.]`;
           return { ...appendText(result, note, false), details: withProcess(result.details, s) };
+        };
+
+        if (!background && moveAt === null) {
+          const operations: BashOperations = { exec: (c, cwd, o) => st.spawns.run(slot, () => local.exec(c, cwd, o)) };
+          return withLeft(await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, signal, onUpdate, ctx) as BashResult);
         }
 
-        if (running().length >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} background commands are already running; stop one with ${STOP_TOOL} first.`);
+        if (background && running().length >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} background commands are already running; stop one with ${STOP_TOOL} first.`);
         const id = newId();
         const log = processLogFile(sessionsDirFromEnv(), options.rootId(ctx), id);
         let started: Proc | null = null;
@@ -330,33 +358,68 @@ export function createProcesses(options: Options): ExtensionFactory {
               tell,
               ended: new Promise((resolve) => { done = resolve; }),
             };
-            st.procs.set(id, p);
-            publish();
+            // A foreground command is listed only once it moved to the background.
+            if (background) {
+              st.procs.set(id, p);
+              publish();
+            }
             let early = true;
+            let endedEarly = false;
             const run = st.spawns.run(slot, () => local.exec(c, cwd, {
               onData: (data) => {
                 write(p, data);
                 if (early) o.onData(data);
               },
               signal: p.abort!.signal,
-              ...(o.timeout !== undefined ? { timeout: o.timeout } : {}),
+              // A foreground command's timeout moves it to the background instead of ending it.
+              ...(background && o.timeout !== undefined ? { timeout: o.timeout } : {}),
               ...(o.env ? { env: o.env } : {}),
             }));
             const outcome = run.then((r) => ({ exitCode: r.exitCode }), (error: unknown) => ({ error }));
             void outcome.then((r) => {
-              // Before the call's own wait sees it: the call then returns the result itself.
-              if (early) p.tell = null;
-              settle(p, r);
+              endedEarly = early;
+              if (early && !background) {
+                // It ended before its timeout: an ordinary command, which keeps no log.
+                if (p.fd !== null) closeSync(p.fd);
+                p.fd = null;
+                rmSync(log, { force: true });
+              } else {
+                // Before the call's own wait sees it: the call then returns the result itself.
+                if (early) p.tell = null;
+                settle(p, r);
+              }
               done();
             });
-            // The user stopping the turn leaves the command running: the call returns as for a slow one.
-            const aborted = new Promise<null>((resolve) => signal?.addEventListener('abort', () => resolve(null), { once: true }));
-            const first = await Promise.race([outcome, delay(EARLY_MS, null, { ref: false }), aborted]);
+            let first: Awaited<typeof outcome> | null;
+            if (background) {
+              // The user stopping the turn leaves the command running: the call returns as for a slow one.
+              const aborted = new Promise<null>((resolve) => signal?.addEventListener('abort', () => resolve(null), { once: true }));
+              first = await Promise.race([outcome, delay(EARLY_MS, null, { ref: false }), aborted]);
+            } else {
+              // Until it moved, stopping the turn ends it, as it does any foreground command.
+              const abort = () => p.abort!.abort();
+              signal?.addEventListener('abort', abort, { once: true });
+              if (signal?.aborted) abort();
+              first = await Promise.race([outcome, delay(moveAt!, null, { ref: false })]);
+              signal?.removeEventListener('abort', abort);
+            }
             early = false;
+            // It may have ended between the wait's end and this.
+            if (!first && endedEarly) first = await outcome;
             p.snapshot.pid = POSIX ? (slot.child?.pid ?? null) : null;
             if (first) {
               if ('error' in first) throw first.error;
               return first;
+            }
+            if (!background) {
+              if (running().length >= MAX_RUNNING) {
+                // No room in the background: it ends at its timeout, as pi's own tool would end it.
+                p.tell = null;
+                await stop(p, 'timeout');
+                rmSync(log, { force: true });
+                throw new Error(`timeout:${o.timeout}`);
+              }
+              st.procs.set(id, p);
             }
             started = p;
             publish();
@@ -365,32 +428,26 @@ export function createProcesses(options: Options): ExtensionFactory {
         };
         const result = await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, undefined, onUpdate, ctx) as BashResult;
         const p = started as Proc | null;
-        if (!p) return result;
+        if (!p) return background ? result : withLeft(result);
         const s = p.snapshot;
-        const note = `Still running in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}. A message with its last output arrives when it ends: do not poll, sleep or read the log just to wait for it. ${STOP_TOOL} with this id stops it.`;
+        const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
+        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. A message with its last output arrives when it ends: do not poll, sleep or read the log just to wait for it. ${STOP_TOOL} with this id stops it.`;
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
         const { exit_code: _running, ...rest } = structured;
         return { ...appendText(result, note, true), details: withProcess(result.details, s), structuredContent: { ...rest, full_output_path: log, background_id: s.id } };
       },
     } as unknown as typeof base);
 
-    pi.registerTool({
-      name: STOP_TOOL,
-      label: 'Stop background command',
-      // Declared like bash, whose `background` it belongs to: a model that started a command with
-      // one tool should not need a codemode script to stop it.
-      description: 'Stop a command running in the background, by the id bash gave it.',
-      parameters: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string' } } } as never,
-      async execute(_toolCallId, raw) {
-        const { id } = raw as { id: string };
+    registerStopTool(pi);
+    setBackgroundKind({
+      prefix: 'bg-',
+      async stop(id) {
         const p = state().procs.get(id);
-        if (!p || p.snapshot.status !== 'running') {
-          const others = running().map((r) => `${r.snapshot.id} \`${firstLine(r.snapshot.command)}\``);
-          throw new Error(`No background command ${id} is running. ${others.length ? `Running: ${others.join(', ')}.` : 'None is running.'}`);
-        }
+        if (!p || p.snapshot.status !== 'running') return null;
         await stop(p, 'agent');
-        return { content: [{ type: 'text', text: `Stopped ${id}.` }], details: { id } };
+        return { text: `Stopped ${id}.` };
       },
+      running: () => running().map((r) => `${r.snapshot.id} \`${firstLine(r.snapshot.command)}\``),
     });
 
     if (options.subagent) return;
@@ -447,7 +504,7 @@ function goneNote(ctx: ExtensionContext): GoneNote | null {
     if (entry.type === 'message' && entry.message.role === 'toolResult') {
       const p = isRecord(entry.message.details) ? entry.message.details['process'] : undefined;
       if (isRecord(p) && typeof p['id'] === 'string') started.set(p['id'], String(p['command'] ?? ''));
-      const stopped = entry.message.toolName === STOP_TOOL && isRecord(entry.message.details) ? entry.message.details['id'] : undefined;
+      const stopped = (entry.message.toolName === STOP_TOOL || LEGACY_STOP_TOOLS.includes(entry.message.toolName)) && isRecord(entry.message.details) ? entry.message.details['id'] : undefined;
       if (typeof stopped === 'string') ended.add(stopped);
     } else if (entry.type === 'custom_message' && (entry.customType === RESULT_MESSAGE || entry.customType === GONE_MESSAGE) && isRecord(entry.details)) {
       const ids = entry.details['ids'] ?? [entry.details['id']];
