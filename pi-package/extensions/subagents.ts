@@ -46,7 +46,7 @@ import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktree
 import { canWorktree } from '../../src/shared/worktrees.ts';
 import { CODEMODE_TOOL, NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import { isMcpTool } from '../../src/shared/mcp.ts';
-import { LEGACY_STOP_TOOLS, STOP_TOOL } from '../../src/shared/processes.ts';
+import { isStopTool, STOP_TOOL } from '../../src/shared/processes.ts';
 import { messageText, THINKING_LEVELS, type PiEvent, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -68,7 +68,7 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
-import { setBackgroundKind } from './background.ts';
+import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
 import { createProcesses } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
@@ -81,12 +81,6 @@ import { tellSession, type WakeMessage } from './wake.ts';
 const SNAPSHOT_INTERVAL_MS = 150;
 /** Custom entry in a subagent's session file with its call options. */
 const CONFIG_ENTRY = 'nc-subagent';
-/**
- * Custom entry of the caller's session: a subagent it started and that subagent's file. A clone or
- * fork copies it and finds the subagent by it. The `subagent` tool result carries the same, but a
- * call from a codemode script leaves no tool result of its own in the transcript.
- */
-const STARTED_ENTRY = 'nc-subagent-started';
 
 type ChildSession = Awaited<ReturnType<typeof createAgentSession>>['session'];
 
@@ -344,7 +338,7 @@ function toolOptions(given: readonly string[], depth: number): { tools?: string[
   if (!topPi) throw new Error('a subagent needs its top-level session');
   const all = topPi.getAllTools();
   // Files of earlier versions name the stop tools it replaced; it comes with what it stops instead.
-  const named = given.filter((name) => name !== STOP_TOOL && !LEGACY_STOP_TOOLS.includes(name));
+  const named = given.filter((name) => !isStopTool(name));
   const stops = named.includes('bash') || (named.includes(CODEMODE_TOOL) && depth < maxDepth);
   const tools = stops ? [...named, STOP_TOOL] : named;
   const reached = tools.includes(CODEMODE_TOOL) ? all.filter((tool) => tool.exposure === 'deferred').map((tool) => tool.name) : [];
@@ -506,12 +500,10 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
   return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
 }
 
-/** The session file of a subagent, from the caller's record of it or its `subagent` tool result. */
+/** The session file of a subagent, from the caller's record of it or, in sessions of earlier versions, its `subagent` tool result. */
 function fileOf(id: string, ctx: ExtensionContext): string | undefined {
   for (const e of ctx.sessionManager.getEntries()) {
-    const details = e.type === 'custom' && e.customType === STARTED_ENTRY ? e.data
-      : e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === SUBAGENT_TOOL ? e.message.details
-        : undefined;
+    const details = backgroundRecord(e) ?? (e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === SUBAGENT_TOOL ? e.message.details : undefined);
     if (isRecord(details) && details['id'] === id && typeof details['file'] === 'string') return details['file'];
   }
   return undefined;
@@ -693,7 +685,7 @@ export function createSubagents(level: Level): ExtensionFactory {
             starting--;
           }
           const { id } = child.snapshot;
-          pi.appendEntry(STARTED_ENTRY, { id, file: child.snapshot.file });
+          recordBackground(pi, { id, file: child.snapshot.file });
           if (child.snapshot.background) {
             void startRun(child, params.prompt);
             return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply. ${STOP_TOOL} with this id stops it.`, { id, file: child.snapshot.file });

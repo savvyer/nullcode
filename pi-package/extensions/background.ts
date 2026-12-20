@@ -3,10 +3,15 @@
  * (processes.ts) and subagents (subagents.ts). Each of those registers how it stops and lists its
  * own work here; neither reaches into the other.
  *
+ * Both also record here, in the session that started it, what was started and stopped: a call from
+ * a codemode script leaves no tool result of its own, and a resumed session, a clone or a fork reads
+ * this record to know its background work.
+ *
  * Process-wide on `globalThis`: each extension is bundled with its own copy of this module, and pi
  * re-imports extensions for every runtime it builds.
  */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { isRecord } from '../../src/shared/guards.ts';
 import { STOP_TOOL } from '../../src/shared/processes.ts';
 
 export interface BackgroundKind {
@@ -19,6 +24,25 @@ export interface BackgroundKind {
 }
 
 const KEY = Symbol.for('nullcode.background');
+const RECORD_ENTRY = 'nc-background';
+
+/** Started: a command with `command`, a subagent with its session `file`; or `stopped` by the agent. */
+export interface BackgroundRecord {
+  id: string;
+  command?: string;
+  file?: string | null;
+  stopped?: true;
+}
+
+export function recordBackground(pi: ExtensionAPI, record: BackgroundRecord): void {
+  pi.appendEntry(RECORD_ENTRY, record);
+}
+
+/** The record an entry of the session holds, if it is one. */
+export function backgroundRecord(entry: { type: string; customType?: string; data?: unknown }): BackgroundRecord | null {
+  if (entry.type !== 'custom' || entry.customType !== RECORD_ENTRY || !isRecord(entry.data) || typeof entry.data['id'] !== 'string') return null;
+  return entry.data as unknown as BackgroundRecord;
+}
 
 function kinds(): Map<string, BackgroundKind> {
   const stash = globalThis as { [KEY]?: Map<string, BackgroundKind> };
@@ -45,6 +69,7 @@ export function registerStopTool(pi: ExtensionAPI): void {
         const others = all.flatMap((k) => k.running());
         throw new Error(`No background command or subagent ${id} is running. ${others.length ? `Running: ${others.join(', ')}.` : 'None is running.'}`);
       }
+      recordBackground(pi, { id, stopped: true });
       return { content: [{ type: 'text', text: result.text }], details: { id } };
     },
   });

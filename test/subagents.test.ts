@@ -106,10 +106,7 @@ const assistantTexts = async (sessionId: string) => messagesOf((await harness.se
 const subagentResult = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
 
 /** Waits for a tool result of the session that matches. */
-async function toolSaid(sessionId: string, match: RegExp): Promise<void> {
-  for (let i = 0; i < 1500 && !match.test(await subagentResult(sessionId)); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.match(await subagentResult(sessionId), match);
-}
+const toolSaid = (sessionId: string, match: RegExp) => until(async () => match.test(await subagentResult(sessionId)), `a tool result matching ${match}`);
 
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {

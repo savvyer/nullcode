@@ -22,10 +22,29 @@ export function createPrompt(subagent: boolean): (pi: ExtensionAPI) => void {
 
 export default createPrompt(false);
 
+/** As pi's first prompt waits for MCP servers whose tools are declared (pi 1.10.0). */
+const CONNECT_WAIT_MS = 10_000;
+
 function install(pi: ExtensionAPI, subagent: boolean): void {
-  // This extension loads last (`pi.extensions` in pi-package/package.json), so the rules include
-  // what the other extensions' handlers added.
-  pi.on('before_agent_start', (event, ctx) => {
+  /** Connects waited for already: a server that never connects delays one prompt, not every one. */
+  const waited = new WeakSet<Promise<unknown>>();
+
+  // This extension loads last of our package (`pi.extensions` in pi-package/package.json), so the
+  // rules include what its other extensions' handlers added. pi's codemode and MCP extensions run
+  // after it (src/main/pi/launch.ts) and write only sections of their own.
+  pi.on('before_agent_start', async (event, ctx) => {
+    // A connecting MCP server is listed as such in pi's `codemode` section, whose line then changes
+    // once it is there. Waiting here, before that section is written, keeps the first prompt's line;
+    // a server that connects, reconnects or fails later still changes it.
+    const pending = pi.getPendingNamespaces().map(({ ready }) => ready).filter((ready) => !waited.has(ready));
+    if (pending.length > 0) {
+      for (const ready of pending) waited.add(ready);
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise((resolve) => { timer = setTimeout(resolve, CONNECT_WAIT_MS); });
+      await Promise.race([Promise.allSettled(pending), limit]);
+      clearTimeout(timer);
+    }
+
     const options = event.systemPromptOptions;
     const files = projectFiles(ctx.cwd, requireEnv('PI_CODING_AGENT_DIR'));
     options.contextFiles = options.contextFiles.filter((file) => files.context(file.path));

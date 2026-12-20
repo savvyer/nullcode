@@ -55,8 +55,8 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   // reached through its scripts (src/shared/tool-namespaces.ts). The MCP extension connects the
   // servers of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
   // Extensions' handlers run in this order: our package's before codemode's, which writes its section
-  // after the package waited for connecting servers, and MCP's last, which lists in its own section
-  // only the servers the codemode section does not.
+  // after our prompt extension waited for connecting servers, and MCP's last, which lists in its own
+  // section only the servers the codemode section does not.
   args.push('--no-extensions', '-e', 'builtin:llama.cpp', '-e', spec.piPackage, '-e', 'builtin:codemode', '-e', 'builtin:mcp', '--tools', '+codemode');
   if (spec.trust === 'approve') args.push('--approve');
   if (spec.trust === 'deny') args.push('--no-approve');

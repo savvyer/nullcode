@@ -64,9 +64,9 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <script>fetch('/api/data')</script>
 </body></html>`;
 
-/** A tool's own text in the result of a `scriptCalling` script: without the script's header, the line of a saved image, and an error's prefix and list of the calls before it. */
+/** A tool's own text in the result of a `scriptCalling` script, or the whole result of a direct call. */
 function toolText(result: string): string {
-  return result.replace(/^Script (?:completed|failed)\nWall time [^\n]*\nOutput:\n\n/, '').replace(/^Script error:\nError: /, '').replace(/^\[Image saved to [^\n]*\]\n/, '').replace(/\n\nTool calls made before the failure[\s\S]*$/, '').trimEnd();
+  return TOOL_TEXT.exec(result)?.[1] ?? result;
 }
 
 export function browserStep(origin: string, raw: string[]): { call: Record<string, unknown> } | { text: string } {
@@ -108,15 +108,31 @@ export function browserStep(origin: string, raw: string[]): { call: Record<strin
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
+const [DATE_BEFORE, DATE_AFTER] = dateMessage('\0').split('\0') as [string, string];
+
+/** The date a date note (src/shared/prompt.ts `dateMessage`) tells; null for any other text. */
+function dateIn(text: string): string | null {
+  return text.startsWith(DATE_BEFORE) && text.endsWith(DATE_AFTER) ? text.slice(DATE_BEFORE.length, text.length - DATE_AFTER.length) : null;
+}
+
+/** Marks the tool's own text in a script's result, which pi frames in a format of its own. */
+const TOOL_TEXT = /<tool-text>([\s\S]*)<\/tool-text>/;
+
 /**
  * A script that calls one tool as a model would, showing an image the tool returns. Used for a tool
  * that is reached only from codemode scripts (src/shared/tool-namespaces.ts).
  */
-/** A date note, with the date as its group. */
-const DATE_NOTE = new RegExp(`^${dateMessage('DATE').replaceAll('.', '\\.').replace('DATE', '(\\d{4}-\\d{2}-\\d{2})')}$`);
-
 export function scriptCalling(name: string, args: unknown): string {
-  return `const r = await tools.${name}(${JSON.stringify(args)});\nif (r && typeof r === 'object' && r.type === 'image') { image(r); return r.note; }\nreturn r;`;
+  return [
+    'const text = (t) => `<tool-text>${t}</tool-text>`;',
+    'try {',
+    `  const r = await tools.${name}(${JSON.stringify(args)});`,
+    "  if (r && typeof r === 'object' && r.type === 'image') { image(r); return text(r.note); }",
+    "  return text(typeof r === 'string' ? r : JSON.stringify(r));",
+    '} catch (error) {',
+    '  return text(error.message);',
+    '}',
+  ].join('\n');
 }
 
 /** The system prompt of a request as the model reads it. */
@@ -191,8 +207,13 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     }
     const raw = await readBody(req);
     const sent = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
-    const dates = sent.messages.flatMap((m) => (m.role === 'user' ? DATE_NOTE.exec(textOf(m.content))?.slice(1) ?? [] : []));
-    const body = { ...sent, messages: sent.messages.filter((m) => m.role !== 'user' || !DATE_NOTE.test(textOf(m.content))) };
+    const dates: string[] = [];
+    const messages = sent.messages.filter((m) => {
+      const date = m.role === 'user' ? dateIn(textOf(m.content)) : null;
+      if (date !== null) dates.push(date);
+      return date === null;
+    });
+    const body = { ...sent, messages };
     const firstUser = body.messages.find((m) => m.role === 'user');
     requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization, templateKwargs: (body as { chat_template_kwargs?: unknown }).chat_template_kwargs, reasoningEffort: (body as { reasoning_effort?: unknown }).reasoning_effort });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;

@@ -25,7 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { subscribe } from 'node:diagnostics_channel';
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processLogFile } from '../../src/main/session-paths.ts';
@@ -35,11 +35,11 @@ import { isRecord } from '../../src/shared/guards.ts';
 import {
   firstLine,
   GONE_MESSAGE,
+  isStopTool,
   MAX_ENDED,
   MAX_LOG_BYTES,
   MAX_RUNNING,
   PROCESSES_CHANNEL,
-  LEGACY_STOP_TOOLS,
   RESULT_MESSAGE,
   STOP_COMMAND,
   STOP_TOOL,
@@ -48,7 +48,7 @@ import {
   type StoppedBy,
 } from '../../src/shared/processes.ts';
 import { terminalText } from '../../src/shared/terminal.ts';
-import { registerStopTool, setBackgroundKind } from './background.ts';
+import { backgroundRecord, recordBackground, registerStopTool, setBackgroundKind } from './background.ts';
 import { sessionsDirFromEnv } from './env.ts';
 import { tellSession, type WakeMessage } from './wake.ts';
 
@@ -63,6 +63,8 @@ const STOP_GRACE_MS = 1000;
 const TAIL_BYTES = 4096;
 const TAIL_LINES = 30;
 const MAX_COMMAND = 2000;
+/** What a foreground command printed before its timeout that its log keeps, should it move to the background. */
+const PENDING_BYTES = 1024 ** 2;
 const POSIX = process.platform !== 'win32';
 
 interface Proc {
@@ -333,6 +335,7 @@ export function createProcesses(options: Options): ExtensionFactory {
           const pid = await leftRunning(slot.child);
           if (pid === null) return result;
           const s = adopt(command, pid, toolCallId, options.subagent);
+          recordBackground(pi, { id: s.id, command: firstLine(command) });
           const note = `[It left processes running in the background as ${s.id} (process group ${pid}). You are not told when they end; ${STOP_TOOL} with this id stops them.]`;
           return { ...appendText(result, note, false), details: withProcess(result.details, s) };
         };
@@ -348,16 +351,22 @@ export function createProcesses(options: Options): ExtensionFactory {
         let started: Proc | null = null;
         const operations: BashOperations = {
           exec: async (c, cwd, o) => {
-            mkdirSync(path.dirname(log), { recursive: true });
+            const openLog = () => {
+              mkdirSync(path.dirname(log), { recursive: true });
+              return openSync(log, 'a', 0o600);
+            };
             let done!: () => void;
             const p: Proc = {
               snapshot: snapshotOf(id, command, 'bash', toolCallId, options.subagent, log, null),
               abort: new AbortController(),
-              fd: openSync(log, 'a', 0o600),
+              fd: background ? openLog() : null,
               written: 0,
               tell,
               ended: new Promise((resolve) => { done = resolve; }),
             };
+            // Most foreground commands end before their timeout: their output goes to a log only once they moved.
+            let pending: Buffer[] | null = background ? null : [];
+            let pendingBytes = 0;
             // A foreground command is listed only once it moved to the background.
             if (background) {
               st.procs.set(id, p);
@@ -367,7 +376,11 @@ export function createProcesses(options: Options): ExtensionFactory {
             let endedEarly = false;
             const run = st.spawns.run(slot, () => local.exec(c, cwd, {
               onData: (data) => {
-                write(p, data);
+                if (pending) {
+                  pending.push(data);
+                  pendingBytes += data.length;
+                  while (pendingBytes > PENDING_BYTES && pending.length > 1) pendingBytes -= pending.shift()!.length;
+                } else write(p, data);
                 if (early) o.onData(data);
               },
               signal: p.abort!.signal,
@@ -378,12 +391,8 @@ export function createProcesses(options: Options): ExtensionFactory {
             const outcome = run.then((r) => ({ exitCode: r.exitCode }), (error: unknown) => ({ error }));
             void outcome.then((r) => {
               endedEarly = early;
-              if (early && !background) {
-                // It ended before its timeout: an ordinary command, which keeps no log.
-                if (p.fd !== null) closeSync(p.fd);
-                p.fd = null;
-                rmSync(log, { force: true });
-              } else {
+              // A foreground command that ended before its timeout is an ordinary one: nothing to settle.
+              if (!early || background) {
                 // Before the call's own wait sees it: the call then returns the result itself.
                 if (early) p.tell = null;
                 settle(p, r);
@@ -416,9 +425,11 @@ export function createProcesses(options: Options): ExtensionFactory {
                 // No room in the background: it ends at its timeout, as pi's own tool would end it.
                 p.tell = null;
                 await stop(p, 'timeout');
-                rmSync(log, { force: true });
                 throw new Error(`timeout:${o.timeout}`);
               }
+              p.fd = openLog();
+              for (const chunk of pending!) write(p, chunk);
+              pending = null;
               st.procs.set(id, p);
             }
             started = p;
@@ -430,6 +441,7 @@ export function createProcesses(options: Options): ExtensionFactory {
         const p = started as Proc | null;
         if (!p) return background ? result : withLeft(result);
         const s = p.snapshot;
+        recordBackground(pi, { id: s.id, command: firstLine(command) });
         const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
         const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. A message with its last output arrives when it ends: do not poll, sleep or read the log just to wait for it. ${STOP_TOOL} with this id stops it.`;
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
@@ -501,10 +513,14 @@ function goneNote(ctx: ExtensionContext): GoneNote | null {
   const started = new Map<string, string>();
   const ended = new Set<string>();
   for (const entry of ctx.sessionManager.getBranch()) {
-    if (entry.type === 'message' && entry.message.role === 'toolResult') {
+    const record = backgroundRecord(entry);
+    if (record?.stopped) ended.add(record.id);
+    else if (record?.command !== undefined) started.set(record.id, record.command);
+    else if (entry.type === 'message' && entry.message.role === 'toolResult') {
+      // Sessions of earlier versions have no record: their tool results tell the same.
       const p = isRecord(entry.message.details) ? entry.message.details['process'] : undefined;
       if (isRecord(p) && typeof p['id'] === 'string') started.set(p['id'], String(p['command'] ?? ''));
-      const stopped = (entry.message.toolName === STOP_TOOL || LEGACY_STOP_TOOLS.includes(entry.message.toolName)) && isRecord(entry.message.details) ? entry.message.details['id'] : undefined;
+      const stopped = isStopTool(entry.message.toolName) && isRecord(entry.message.details) ? entry.message.details['id'] : undefined;
       if (typeof stopped === 'string') ended.add(stopped);
     } else if (entry.type === 'custom_message' && (entry.customType === RESULT_MESSAGE || entry.customType === GONE_MESSAGE) && isRecord(entry.details)) {
       const ids = entry.details['ids'] ?? [entry.details['id']];
