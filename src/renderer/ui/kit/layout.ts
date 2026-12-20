@@ -1,9 +1,35 @@
 import type { Signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useCallback, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 const SHOWN = 'nc-shown';
+
+/** A textarea that grows with its text up to 200px; it refits when its width changes, since its text then wraps anew. */
+export function useAutoGrow(ref: { current: HTMLTextAreaElement | null }, inputs: readonly unknown[]): void {
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  };
+  useLayoutEffect(fit, inputs);
+  // Keyed on the element: the subagent panel mounts its field only once it can write.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let w = 0;
+    const ro = new ResizeObserver(([e]) => {
+      const nw = Math.round(e?.contentRect.width ?? 0);
+      if (nw !== w) {
+        w = nw;
+        fit();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref.current]);
+}
 
 /** Scrolls a `useStickToBottom` element to show `child` at its top; it follows the growth again once the user is at the end. */
 export function showInStuck(el: HTMLElement, child: Element): void {

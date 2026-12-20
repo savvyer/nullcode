@@ -70,7 +70,7 @@ export function PanelToggle({ s }: ViewProps): VNode {
     else openPanel();
     requestAnimationFrame(() => document.getElementById('panel-toggle')?.focus());
   };
-  return html`<${IconButton} id="panel-toggle" cls="panel-toggle" icon=${IC.panel} label=${label} aria-expanded=${on} onClick=${toggle}><//>`;
+  return html`<${IconButton} id="panel-toggle" cls="panel-toggle" icon=${IC.panel} label=${label} aria-expanded=${on} onClick=${toggle} />`;
 }
 
 function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: SessionView; on: boolean }): VNode {

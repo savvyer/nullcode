@@ -1,7 +1,7 @@
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
-import { answerUi } from '../logic/transcript.ts';
+import { answerUi, withQueued } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
@@ -74,7 +74,7 @@ export function agentLoop(ctx: Context): void {
         return false;
       }
       // pi announces the new queue; the text goes to the composer at once so it can be edited.
-      v.draft.value = [item.text, v.draft.value].filter((text) => text.trim()).join('\n\n');
+      v.draft.value = withQueued([item.text], v.draft.value);
       return true;
     },
     async abort(v) {

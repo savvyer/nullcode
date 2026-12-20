@@ -54,7 +54,7 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
     ${busy && !compacting && isLive(s) && html`<${Button} kind="quiet" disabled=${moving} onClick=${() => run(() => agent.setQueueMode(s, it, steer ? 'followUp' : 'steer'))}>${other}<//>`}
-    ${isLive(s) && !compacting && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(() => agent.dequeue(s, it).then((moved) => { if (moved) document.getElementById('prompt')?.focus(); }))}>${L('Изменить', 'Edit')}<//>`}
+    ${isLive(s) && !compacting && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(async () => { if (await agent.dequeue(s, it)) document.getElementById('prompt')?.focus(); })}>${L('Изменить', 'Edit')}<//>`}
   </div></div>`;
 }
 

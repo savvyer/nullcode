@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -9,9 +9,9 @@ import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { fromEntries, toolItem, type CustomItem, type ToolItem } from '../logic/transcript.ts';
-import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
+import { isLive, type ItemProps, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Elapsed, Working } from './activity.ts';
-import { I, IC, IconButton, Status } from './kit/index.ts';
+import { I, IC, IconButton, Status, useAutoGrow } from './kit/index.ts';
 import { Markdown } from './md.ts';
 import { doing, str } from './items.ts';
 import { ItemBody } from './shell.ts';
@@ -77,6 +77,11 @@ function liveCall({ activity: a }: SubagentSnapshot): ToolItem | null {
   return { ...toolItem('', a.tool ?? '', a.args ?? {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
 }
 
+function StopSub({ s, id, title }: { s: LiveView; id: string; title: string }): VNode {
+  const stop = L('Остановить', 'Stop');
+  return html`<${IconButton} small icon=${IC.stop} label=${`${stop}: ${title}`} tip=${stop} onClick=${() => void svc('subagents').stop(s, id)} />`;
+}
+
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {
   return html`<${Status} st=${status === 'running' || status === 'pending' ? 'running' : status === 'idle' ? 'done' : status === 'error' ? 'error' : 'cancelled'} />`;
 }
@@ -87,7 +92,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
   const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
   const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
   const d = cardData(t, snap);
-  // The whole card opens the subagent's tab; a call with nowhere to open stays a plain card.
+  // The whole card opens the subagent's tab.
   const openable = !!(d.file || d.id);
   const open = () => showSubagent(s, { id: d.id, file: d.file, title: d.title });
   return html`<div class=${`tool sub ${d.status}${openable ? ' openable' : ''}`}>
@@ -109,7 +114,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
         </span>
       </span>
     <//>
-    ${d.status === 'running' && d.id && isLive(s) && html`<${IconButton} small icon=${IC.stop} label=${`${L('Остановить', 'Stop')}: ${d.title}`} tip=${L('Остановить', 'Stop')} onClick=${() => void subs.stop(s, d.id!)} />`}
+    ${d.status === 'running' && d.id && isLive(s) && html`<${StopSub} s=${s} id=${d.id} title=${d.title} />`}
   </div>`;
 }
 
@@ -175,13 +180,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   // The same rows while only the snapshot changes, which is several times a second.
   const rows = useMemo(() => items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`), [items, s]);
   const ta = useRef<HTMLTextAreaElement>(null);
-  // The field grows with its text like the main composer's, so the empty box stays one line.
-  useLayoutEffect(() => {
-    const el = ta.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+  useAutoGrow(ta, [text]);
   if (!o) return null;
   const live = running ? liveCall(snap) : null;
   const showLive = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running'));
@@ -196,7 +195,7 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
       ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
-      ${running && o.id && isLive(s) && html`<${IconButton} small icon=${IC.stop} label=${`${L('Остановить', 'Stop')}: ${snap?.description ?? o.title}`} tip=${L('Остановить', 'Stop')} onClick=${() => void subs.stop(s, o.id!)} />`}
+      ${running && o.id && isLive(s) && html`<${StopSub} s=${s} id=${o.id} title=${snap?.description ?? o.title} />`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}

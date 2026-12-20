@@ -276,7 +276,6 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 
 .panel { position: relative; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .p-head { display: flex; align-items: center; gap: 4px; padding: 10px 16px 10px 12px; border-bottom: 1px solid var(--line); min-height: 56px; }
-.panel-toggle { position: relative; }
 .panel-toggle .ic { width: 18px; height: 18px; }
 /* Tabs of the right sidebar (ui/panels.ts). */
 .ptabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -621,6 +620,6 @@ span.proc-title { font-size: 13.5px; }
 .proc-chip code { color: var(--faint); }
 .proc-res-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .proc-res-h > .sub-res-h { flex: 1; min-width: 0; white-space: nowrap; }
-.proc-res-h > .sub-res-h > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proc-res-h > .sub-res-h > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .proc-res-h > .quiet { flex: none; }
 .proc-res-b { margin: 6px 0 0 20px; border-radius: 8px; max-height: 240px; white-space: pre-wrap; }
