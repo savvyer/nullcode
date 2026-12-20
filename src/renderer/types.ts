@@ -200,8 +200,6 @@ export interface PanelTab {
   loading?: boolean;
   /** The agent works in this tab. */
   agent?: { label: string; busy: boolean };
-  /** Something new happened here while another tab was shown. */
-  dot?: boolean;
 }
 /** A tool of the right sidebar (`ui.panels`). Its component shows the panel's current tab and is mounted only while there is one. */
 export interface PanelDef {

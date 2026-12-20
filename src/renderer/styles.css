@@ -591,7 +591,6 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-frame { position: absolute; border: 1px solid var(--line-strong); border-radius: 3px; pointer-events: none; }
 .br-size { position: absolute; left: 0; right: 0; text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .br-covered { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
-.tab-dot { position: absolute; top: 5px; right: 5px; }
 
 /* Background tasks: the tab, the line above the composer, the note in the chat. */
 .p-head-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); flex: none; }
