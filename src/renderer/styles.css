@@ -205,12 +205,15 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-imgs { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; background: var(--raised); border-radius: 0 0 10px 10px; }
 .tool-imgs img { display: block; max-width: 100%; max-height: 360px; border: 1px solid var(--line); border-radius: 6px; }
 /* Subagent card, result line and panel (src/renderer/ui/subagents.ts). */
+/* The stop button is a sibling of the open button, so the card lays them out as a row. */
+.tool.sub { display: flex; align-items: center; gap: 6px; padding-right: 8px; }
+.sub-open { flex: 1; min-width: 0; text-align: left; }
+.tool.sub.openable .sub-open:hover .tool-t { color: var(--fg); }
 .sub-h { padding: 8px 12px 2px; min-width: 0; }
 .tool.sub.idle .tool-st { color: var(--ok); }
 .tool.sub.error .tool-st, .tool.sub.stopped .tool-st { color: var(--err); }
 .sub-b { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px 36px; min-width: 0; }
 .sub-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 0; }
-.sub-act { color: var(--muted); }
 .sub-res-h { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .sub-res-h:hover { color: var(--fg); }
 .sub-res-b { margin: 6px 0 0 20px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 13.5px; }
