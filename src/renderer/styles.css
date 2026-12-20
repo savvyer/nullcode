@@ -16,6 +16,8 @@
   --ok: light-dark(#516f03, #a9d750); --ok-soft: light-dark(#e7f5d4, #262f16);
   --warn: light-dark(#975f00, #ebb25f); --warn-soft: light-dark(#ffebd2, #372813);
   --err: light-dark(#ba3533, #f07f76); --err-fg: light-dark(#ffffff, #221615); --err-soft: light-dark(#fee9e6, #3f221f);
+  /* The tooltip: dark on the light theme; on the dark one a step above --raised, since an inverted (white) tip glares there. */
+  --tip-bg: light-dark(#2a2924, #34342f); --tip-fg: light-dark(#f8f7f2, #e8e8e5); --tip-line: light-dark(transparent, #4a4a46);
   --code: light-dark(#eeede6, #292927); --term-bg: light-dark(#1c1c1a, #10100e); --term-fg: light-dark(#e9e8e3, #e8e8e5);
   --add: light-dark(#e3f2ce, #26330e); --del: light-dark(#fee4e1, #47211e);
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
@@ -112,7 +114,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .modal { width: min(640px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); outline: none; animation: appear .12s ease-out; }
 @keyframes appear { from { opacity: 0; } }
 /* The tooltip (ui/kit/tooltip.ts): above every other surface, and never under the pointer's way. */
-.tip { position: fixed; z-index: 100; max-width: min(360px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 6px; background: var(--fg); color: var(--bg); font-size: 12.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow); animation: appear .08s ease-out; }
+.tip { position: fixed; z-index: 100; max-width: min(360px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 6px; border: 1px solid var(--tip-line); background: var(--tip-bg); color: var(--tip-fg); font-size: 12.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow); animation: appear .08s ease-out; }
 @media (prefers-reduced-motion: reduce) { .popover, .pop, .modal, .tip { animation: none; } }
 
 /* The chat keeps at least --chat-min beside the sidebar and the docked panel; the composer row fits that. */
