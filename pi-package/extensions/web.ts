@@ -26,6 +26,7 @@ import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isRecord } from '../../src/shared/guards.ts';
 import { WEB_ENV, wrapUntrusted } from '../../src/shared/web.ts';
+import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
 const TIMEOUT_MS = 30_000;
@@ -260,6 +261,8 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       label: 'Web search',
       description: searchText(),
       promptSnippet: 'Search the web for current information',
+      exposure: 'deferred',
+      namespace: NAMESPACES.web,
       parameters: SEARCH_PARAMS as never,
       async execute(_id, raw, signal) {
         const { query, numResults } = raw as { query: unknown; numResults?: number };
@@ -274,6 +277,8 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       label: 'Web fetch',
       description: FETCH_TEXT,
       promptSnippet: 'Read web pages by URL',
+      exposure: 'deferred',
+      namespace: NAMESPACES.web,
       parameters: FETCH_PARAMS as never,
       async execute(_id, raw, signal) {
         const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };

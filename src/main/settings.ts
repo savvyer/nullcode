@@ -104,7 +104,8 @@ export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'default
     steeringMode: 'all',
     shellPath: agent.shellPath || detectedShell || undefined,
     enableSkillCommands: agent.skillCommands,
-    codemode: { mode: agent.codemode === 'only' ? 'only' : 'on' },
+    // Declared tools stay declared; the other tools are named in the codemode section.
+    codemode: { mode: 'on' },
     // Skills shared with other agents stay out; a project's own and those in the agent dir load.
     skills: ['!~/.agents/skills/**'],
     // Privacy: no analytics.

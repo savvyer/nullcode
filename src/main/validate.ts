@@ -4,7 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { CODEMODES, IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
+import { IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
@@ -170,7 +170,6 @@ export const AGENT_FIELDS: FieldChecks<AgentSettings> = {
   baseDelayMs: int(0, 600_000),
   shellPath,
   skillCommands: bool,
-  codemode: oneOf(CODEMODES),
   subagentDepth: int(0, MAX_SUBAGENT_DEPTH),
   webTools: bool,
   browserTools: bool,

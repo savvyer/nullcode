@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { worktreePrompt } from '../src/main/pi/launch.ts';
-import { OUTPUT_RULE } from '../src/shared/more-tools.ts';
+import { NAMESPACE_RULE, OUTPUT_RULE } from '../src/shared/tool-namespaces.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { BASH_RULE, envSection, PREAMBLE, preamble, rulesSection, SUBAGENT_PREAMBLE, WEB_PREAMBLE } from '../src/shared/prompt.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -13,7 +13,7 @@ import { killPi, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
-interface Req { first: string; system: string; systemMessages: number; tools: string[] }
+interface Req { first: string; system: string; systemMessages: number; tools: string[]; dates: string[] }
 
 // Registered before `tempDir`, whose removal is also an `after` hook (see test/subagents.test.ts).
 after(async () => {
@@ -31,7 +31,7 @@ before(async () => {
   server = await startFakeOpenAI((req, out) => {
     const last = req.messages.at(-1);
     const first = messageText(req.messages.find((m) => m.role === 'user')?.content);
-    requests.push({ first, system: req.system, systemMessages: req.messages.filter((m) => m.role === 'system' || m.role === 'developer').length, tools: req.tools });
+    requests.push({ first, system: req.system, systemMessages: req.messages.filter((m) => m.role === 'system' || m.role === 'developer').length, tools: req.tools, dates: req.dates });
     if (last?.role === 'user' && messageText(last.content) === 'SPAWN') out.call('subagent', { prompt: 'CHILD look', systemPrompt: 'Reply as a reviewer.', background: false });
     else out.text('ok');
   });
@@ -49,7 +49,7 @@ async function turn(sessionId: string, text: string, worktree = false): Promise<
   return requests.slice(from);
 }
 
-const ENV = /<env>\nDate: \d{4}-\d{2}-\d{2}\nSystem: (macOS|Windows|Linux) \(\w+\)\nShell: [^\n]+\n<\/env>$/;
+const ENV = /<env>\nSystem: (macOS|Windows|Linux) \(\w+\)\nShell: [^\n]+\n<\/env>/;
 
 test('the texts: a web preamble for web-only subagents, rules without pi\'s own, the shell by platform', () => {
   assert.equal(preamble(['read', 'bash'], false), PREAMBLE);
@@ -72,18 +72,17 @@ test('the texts: a web preamble for web-only subagents, rules without pi\'s own,
   assert.equal(rulesSection(['web_search'], guidelines, []), null);
   assert.equal(rulesSection(['edit'], { edit: ['Use edit for targeted changes.', 'Each edits[].oldText must exactly and uniquely match the original file.'] }, []), '- Use edit for targeted changes.');
 
-  const now = new Date(2026, 0, 5, 23, 59);
-  assert.equal(envSection({ now, platform: 'darwin', arch: 'arm64', shell: '' }), 'Date: 2026-01-05\nSystem: macOS (arm64)\nShell: bash');
-  assert.equal(envSection({ now, platform: 'linux', arch: 'x64', shell: '/usr/bin/zsh' }), 'Date: 2026-01-05\nSystem: Linux (x64)\nShell: zsh');
-  assert.equal(envSection({ now, platform: 'win32', arch: 'x64', shell: 'C:\\Program Files\\Git\\bin\\bash.exe' }), 'Date: 2026-01-05\nSystem: Windows (x64)\nShell: Git Bash');
-  assert.equal(envSection({ now, platform: 'win32', arch: 'x64', shell: '' }), 'Date: 2026-01-05\nSystem: Windows (x64)\nShell: Git Bash');
-  assert.equal(envSection({ now, platform: 'win32', arch: 'x64', shell: 'C:\\msys64\\usr\\bin\\zsh.exe' }), 'Date: 2026-01-05\nSystem: Windows (x64)\nShell: zsh');
-  assert.equal(envSection({ now, platform: 'freebsd', arch: 'x64', shell: null }), 'Date: 2026-01-05\nSystem: freebsd (x64)');
+  assert.equal(envSection({ platform: 'darwin', arch: 'arm64', shell: '' }), 'System: macOS (arm64)\nShell: bash');
+  assert.equal(envSection({ platform: 'linux', arch: 'x64', shell: '/usr/bin/zsh' }), 'System: Linux (x64)\nShell: zsh');
+  assert.equal(envSection({ platform: 'win32', arch: 'x64', shell: 'C:\\Program Files\\Git\\bin\\bash.exe' }), 'System: Windows (x64)\nShell: Git Bash');
+  assert.equal(envSection({ platform: 'win32', arch: 'x64', shell: '' }), 'System: Windows (x64)\nShell: Git Bash');
+  assert.equal(envSection({ platform: 'win32', arch: 'x64', shell: 'C:\\msys64\\usr\\bin\\zsh.exe' }), 'System: Windows (x64)\nShell: zsh');
+  assert.equal(envSection({ platform: 'freebsd', arch: 'x64', shell: null }), 'System: freebsd (x64)');
 });
 
 let session = '';
 
-test('a project session gets nullcode\'s prompt: no pi, no tool list, no docs; the rules, then the date and system last', async () => {
+test('a project session gets nullcode\'s prompt: no pi, no tool list, no docs, no date; the rules and the system', async () => {
   session = (await harness.service.create(project)).sessionId;
   const [first] = await turn(session, 'hi');
   const system = first!.system;
@@ -95,8 +94,11 @@ test('a project session gets nullcode\'s prompt: no pi, no tool list, no docs; t
   assert.match(rules, /^- Use read to examine files/m);
   assert.match(rules, /^- Use edit for targeted changes/m);
   assert.ok(rules.includes(`- ${OUTPUT_RULE}`));
+  assert.ok(rules.includes(`- ${NAMESPACE_RULE}`));
   assert.ok(rules.split('\n').every((line) => line.startsWith('- ')), rules);
   assert.match(system, ENV);
+  assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system), 'no date');
+  assert.equal(first!.dates.length, 1, 'the date comes as a message');
 });
 
 test('a later turn, a restart, a clone and a fork send the same prompt, as one message', async () => {
@@ -111,21 +113,21 @@ test('a later turn, a restart, a clone and a fork send the same prompt, as one m
   for (const req of [next, resumed, cloned, forked]) assert.deepEqual([req!.system, req!.systemMessages], [first!.system, 1]);
 });
 
-test('a session resumed on another day is told the new date, in a patch of the env section alone', async () => {
+test('a session resumed on another day is told the new date in a message; the prompt stays', async () => {
   await harness.index.refresh();
   const file = harness.index.get(session)!.file;
   await harness.service.close(session);
-  const today = /Date: (\d{4}-\d{2}-\d{2})/.exec(requests[0]!.system)![1]!;
+  const today = requests[0]!.dates[0]!;
   const saved = await readFile(file, 'utf8');
-  assert.ok(saved.includes(`Date: ${today}`));
-  await writeFile(file, saved.replaceAll(`Date: ${today}`, 'Date: 2020-02-02'));
+  assert.ok(saved.includes(`"date":"${today}"`));
+  await writeFile(file, saved.replaceAll(today, '2020-02-02'));
+  const systems = () => readFile(file, 'utf8').then((text) => text.split('\n').filter((line) => line.includes('"role":"system"')).length);
+  const before = await systems();
 
   const [resumed] = await turn(session, 'a day later');
-  assert.ok(!resumed!.system.includes('2020-02-02') && resumed!.system.includes(`Date: ${today}`), resumed!.system.slice(-300));
-  const patches = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as { type: string; message?: { role: string; sections?: Record<string, string | null> } })
-    .filter((e) => e.type === 'message' && e.message?.role === 'system').map((e) => Object.keys(e.message!.sections ?? {}));
-  assert.deepEqual(patches.at(-1), ['env']);
-  assert.ok(patches.length > 1 && patches[0]!.includes('rules'));
+  assert.deepEqual(resumed!.dates, ['2020-02-02', today]);
+  assert.equal(resumed!.system, requests[0]!.system);
+  assert.equal(await systems(), before, 'no prompt patch');
 });
 
 test('a session without a folder gets the same preamble, rules and env as a project', async () => {
@@ -196,9 +198,9 @@ test('a subagent gets the preamble without the reply ceiling and the same rules,
   assert.match(child.system, /<rules>\n[\s\S]*- Use edit for targeted changes/);
   assert.ok(!/<docs>|<tools>|inside pi/.test(child.system));
   assert.match(child.system, ENV);
-  // The rules of a group arrive with the user message after the one that loaded it.
-  assert.ok(!all.at(-1)!.system.includes('subagent_send'));
+  // The rules of a namespace come with its API, never into the prompt.
   const [later] = await turn(sessionId, 'and now');
-  assert.match(/<rules>\n([\s\S]*?)\n<\/rules>/.exec(later!.system.slice(later!.system.lastIndexOf('<rules>')))![1]!, /subagent_send/);
+  assert.ok(!later!.system.includes('pass it with subagent_send'));
+  assert.equal(later!.system, all[0]!.system);
 });
 

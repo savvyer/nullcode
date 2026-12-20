@@ -15,7 +15,7 @@
  *   options are stored in it (a `nc-subagent` custom entry), its pi session is freed when a run
  *   ends, and writing to it later, after a restart too, finds the file (`SessionManager.findById`)
  *   and opens it with the same options.
- * - The three tools are declared on demand (src/shared/more-tools.ts), in subagents too.
+ * - The three tools are reached from codemode scripts (src/shared/tool-namespaces.ts), in subagents too.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
@@ -29,7 +29,7 @@
  *   caller's last commit on a new `nullcode/` branch; the caller merges that branch. The worktree
  *   belongs to the top-level session and is removed with it.
  */
-import { createAgentSession, createCodemodeExtension, createToolSearchExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -43,7 +43,7 @@ import { subagentsDir } from '../../src/main/session-paths.ts';
 import { requireEnv, sessionsDirFromEnv, worktreesDirFromEnv } from './env.ts';
 import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktrees.ts';
 import { canWorktree } from '../../src/shared/worktrees.ts';
-import { CODEMODE_TOOL, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
+import { CODEMODE_TOOL, NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import { isMcpTool } from '../../src/shared/mcp.ts';
 import { messageText, THINKING_LEVELS, type PiEvent, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
@@ -79,6 +79,12 @@ import { tellSession, type WakeMessage } from './wake.ts';
 const SNAPSHOT_INTERVAL_MS = 150;
 /** Custom entry in a subagent's session file with its call options. */
 const CONFIG_ENTRY = 'nc-subagent';
+/**
+ * Custom entry of the caller's session: a subagent it started and that subagent's file. A clone or
+ * fork copies it and finds the subagent by it. The `subagent` tool result carries the same, but a
+ * call from a codemode script leaves no tool result of its own in the transcript.
+ */
+const STARTED_ENTRY = 'nc-subagent-started';
 
 type ChildSession = Awaited<ReturnType<typeof createAgentSession>>['session'];
 
@@ -286,8 +292,6 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-web', factory: web },
     { name: 'nullcode-prompt', factory: createPrompt(true) },
   ];
-  const nests = config.depth < maxDepth;
-  if (nests) factories.push(createToolSearchExtension());
   if (config.tools.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());
   const cwd = config.worktree ?? env.cwd;
   // `projectTrusted` defaults to true: without it a child loads `.pi/` resources of a project the user declined.
@@ -313,7 +317,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
-    ...toolOptions(config.tools, nests ? SUBAGENT_TOOLS : []),
+    ...toolOptions(config.tools),
     resourceLoader: loader,
     settingsManager,
     sessionManager,
@@ -326,17 +330,19 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
 }
 
 /**
- * pi's `tools` and `excludeTools` for a subagent that has exactly `tools` and may load `onDemand`.
- * A plain `tools` list is an allowlist, and pi declares every tool on one whenever its registry
- * changes and does not restore what the transcript declared (pi 1.10.0), so nothing could wait
- * for `tool_search` or stay loaded when the subagent is continued. `+name` entries with every other
- * tool excluded give the same tools without either. The top-level session registers every tool a
- * subagent can have.
+ * pi's `tools` and `excludeTools` for a subagent that declares exactly `tools`; with codemode among
+ * them its scripts also reach every `deferred` tool it registers (the subagent tools only below the
+ * depth limit). A plain `tools` list is an allowlist, and pi declares every tool on one whenever its
+ * registry changes (pi 1.10.0), so a deferred tool would be declared too. `+name` entries with every
+ * other tool excluded give the same tools without that. The top-level session registers every tool
+ * a subagent can have.
  */
-function toolOptions(tools: readonly string[], onDemand: readonly string[]): { tools?: string[]; excludeTools: string[] } {
+function toolOptions(tools: readonly string[]): { tools?: string[]; excludeTools: string[] } {
   if (!topPi) throw new Error('a subagent needs its top-level session');
-  const kept = new Set([...tools, ...onDemand, ...(onDemand.length > 0 ? [TOOL_SEARCH] : [])]);
-  const excludeTools = topPi.getAllTools().map((tool) => tool.name).filter((name) => !kept.has(name));
+  const all = topPi.getAllTools();
+  const reached = tools.includes(CODEMODE_TOOL) ? all.filter((tool) => tool.exposure === 'deferred').map((tool) => tool.name) : [];
+  const kept = new Set([...tools, ...reached]);
+  const excludeTools = all.map((tool) => tool.name).filter((name) => !kept.has(name));
   // An empty list would be an allowlist of nothing; pi's default tools are excluded by name instead.
   return tools.length > 0 ? { tools: tools.map((name) => `+${name}`), excludeTools } : { excludeTools };
 }
@@ -493,11 +499,12 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
   return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
 }
 
-/** The session file of a subagent, from the caller's `subagent` tool result. */
+/** The session file of a subagent, from the caller's record of it or its `subagent` tool result. */
 function fileOf(id: string, ctx: ExtensionContext): string | undefined {
   for (const e of ctx.sessionManager.getEntries()) {
-    if (e.type !== 'message' || e.message.role !== 'toolResult' || e.message.toolName !== SUBAGENT_TOOL) continue;
-    const details = e.message.details;
+    const details = e.type === 'custom' && e.customType === STARTED_ENTRY ? e.data
+      : e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === SUBAGENT_TOOL ? e.message.details
+        : undefined;
     if (isRecord(details) && details['id'] === id && typeof details['file'] === 'string') return details['file'];
   }
   return undefined;
@@ -570,7 +577,7 @@ const SPAWN_PARAMS = {
     background: { type: 'boolean', description: 'Default true: returns the subagent id at once, and the final reply arrives later as a message. false: this call waits and returns the final reply; use it only when your very next step needs the result.' },
     model: { type: 'string', description: 'provider/id of the model. Omit to use your model; set it only when the user or a skill asks.' },
     thinking: { type: 'string', enum: THINKING_LEVELS, description: 'Thinking level. Omit to use yours.' },
-    tools: { type: 'array', items: { type: 'string' }, description: 'Names of the tools it may use, for example read-only tools for research. Omit to give it your active tools.' },
+    tools: { type: 'array', items: { type: 'string' }, description: 'Names of the tools it may call directly, for example ["read", "bash"] for research. With "codemode" among them its scripts also reach the tools of the codemode namespaces. Omit to give it your tools.' },
     contextFiles: { type: 'boolean', description: 'Load the project\'s context files (AGENTS.md, CLAUDE.md). Default true.' },
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
     systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
@@ -642,8 +649,8 @@ export function createSubagents(level: Level): ExtensionFactory {
         description: params.description ?? params.prompt.slice(0, 80),
         model: params.model ?? (ctx.model ? modelRef(ctx.model.provider, ctx.model.id) : null),
         thinking: params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
-        // The depth decides about the subagent tools and their search. A subagent has no MCP servers.
-        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && name !== TOOL_SEARCH && !isMcpTool(name)),
+        // The depth decides about the subagent tools. A subagent has no MCP servers.
+        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && !isMcpTool(name)),
         contextFiles: params.contextFiles !== false,
         skills: params.skills !== false,
         systemPrompt: params.systemPrompt ?? null,
@@ -669,9 +676,10 @@ export function createSubagents(level: Level): ExtensionFactory {
           'Start a subagent: an agent with a fresh context that works on one task and returns only its final reply.',
           'It has not seen this conversation, so the prompt must be a complete brief.',
           'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
-          `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
+          `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, tools, context files, skills.`,
         ].join(' '),
         exposure: 'deferred',
+        namespace: NAMESPACES.subagents,
         promptGuidelines: SPAWN_GUIDELINES,
         parameters: SPAWN_PARAMS as never,
         async execute(toolCallId, raw, signal, _onUpdate, ctx) {
@@ -685,6 +693,7 @@ export function createSubagents(level: Level): ExtensionFactory {
             starting--;
           }
           const { id } = child.snapshot;
+          pi.appendEntry(STARTED_ENTRY, { id, file: child.snapshot.file });
           if (child.snapshot.background) {
             void startRun(child, params.prompt);
             return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
@@ -706,6 +715,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         label: 'Message subagent',
         description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished or stopped one continues with its whole history, and its new final reply arrives as a message.',
         exposure: 'deferred',
+        namespace: NAMESPACES.subagents,
         parameters: SEND_PARAMS as never,
         async execute(_toolCallId, raw, _signal, _onUpdate, ctx) {
           const { id, message } = raw as { id: string; message: string };
@@ -720,6 +730,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         label: 'Stop subagent',
         description: 'Stop the current work of a subagent you started, for example when its task is no longer needed. It can be continued later with subagent_send.',
         exposure: 'deferred',
+        namespace: NAMESPACES.subagents,
         parameters: STOP_PARAMS as never,
         async execute(_toolCallId, raw) {
           const { id } = raw as { id: string };

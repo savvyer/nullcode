@@ -656,7 +656,7 @@ export class SessionService extends Emitter<EventMap> {
     // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
     if (existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      cwd, model, session, sessionDir: place.sessionsDir, trust, codemode: this.#d.settings.agent().codemode, piPackage: this.#d.resources.piPackage,
+      cwd, model, session, sessionDir: place.sessionsDir, trust, piPackage: this.#d.resources.piPackage,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }
@@ -671,8 +671,7 @@ export class SessionService extends Emitter<EventMap> {
     const agent = this.#d.settings.agent();
     const [apiKeys, mcp, box, token] = await Promise.all([
       this.#d.secrets.envKeys(),
-      // With codemode off, tool_search declares the tools of a server on demand.
-      this.#d.mcp.launchServers(spec.codemode === 'off' ? 'deferred' : 'codemode'),
+      this.#d.mcp.launchServers(),
       place.sandbox ? (launch ?? this.#d.sandbox.prepare(place)) : null,
       place.sandbox && agent.sandboxGithub ? this.#d.sandbox.githubToken() : null,
       place.sandbox || !synced ? this.syncPiSettings(place) : null,
@@ -778,7 +777,7 @@ export class SessionService extends Emitter<EventMap> {
       const cwd = parked?.cwd ?? saved!.cwd;
       if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppFailure('not-found', `the folder of this session no longer exists: ${cwd}`, { cwd });
       if (parked) {
-        // Launch flags (trust, codemode, extensions) follow the current settings, as on any restart.
+        // Launch flags (trust, extensions) follow the current settings, as on any restart.
         const session: LaunchSpec['session'] = saved ? { file: saved.file } : parked.session;
         return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session, this.#d.places.of(parked.sessionDir)));
       }
@@ -810,7 +809,7 @@ export class SessionService extends Emitter<EventMap> {
    * Replaces a process with a fresh one for the same session, optionally on another model, in
    * another cwd or in another place (a worktree, a sandbox: only before the session has a file,
    * whose header pi writes then).
-   * Launch flags (trust, codemode, extensions) follow the current settings.
+   * Launch flags (trust, extensions) follow the current settings.
    * @param synced pi's settings.json was just written.
    */
   async #restart(proc: PiProcess, change: { model?: LaunchModel; cwd?: string; place?: Place; launch?: SandboxLaunch | undefined }, synced = false): Promise<PiProcess> {

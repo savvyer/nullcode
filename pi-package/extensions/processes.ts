@@ -377,6 +377,8 @@ export function createProcesses(options: Options): ExtensionFactory {
     pi.registerTool({
       name: STOP_TOOL,
       label: 'Stop background command',
+      // Declared like bash, whose `background` it belongs to: a model that started a command with
+      // one tool should not need a codemode script to stop it.
       description: 'Stop a command running in the background, by the id bash gave it.',
       parameters: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string' } } } as never,
       async execute(_toolCallId, raw) {

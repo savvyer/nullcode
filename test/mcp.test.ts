@@ -66,12 +66,12 @@ test('secrets stay encrypted on disk and out of the list; pi gets them with the 
 
   const again = new McpStore(file, fakeCrypto());
   await again.load();
-  assert.deepEqual(await again.launchServers('deferred'), [
-    { name: 'fs', config: { exposure: 'deferred', command: 'npx', env: { TOKEN: 'sekret-1' } } },
-    { name: 'docs', config: { exposure: 'deferred', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer sekret-2' }, description: 'Docs' } },
+  assert.deepEqual(await again.launchServers(), [
+    { name: 'fs', config: { exposure: 'codemode', command: 'npx', env: { TOKEN: 'sekret-1' } } },
+    { name: 'docs', config: { exposure: 'codemode', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer sekret-2' }, description: 'Docs' } },
   ]);
   await store.setEnabled('docs', false);
-  assert.deepEqual((await store.launchServers('codemode')).map((s) => s.name), ['fs']);
+  assert.deepEqual((await store.launchServers()).map((s) => s.name), ['fs']);
   await store.import('{"mcpServers":{"my_srv":{"command":"node"}}}');
   const replaced = await store.import('{"mcpServers":{"my-srv":{"command":"node"}}}');
   assert.deepEqual([replaced.added, replaced.replaced], [[], ['my-srv']], 'pi counts my-srv and my_srv as one server');
@@ -87,17 +87,15 @@ before(async () => {
     const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
     if (users[0] !== 'MCP') return out.text('ok');
     const results = req.messages.filter((m) => m.role === 'tool').length;
-    if (results === 0) out.call('tool_search', { query: 'echo env token' });
-    else if (results === 1) out.call('mcp__fx__echo_env', {});
-    else if (results === 2) out.call('bash', { command: 'env' });
+    if (results === 0) out.call('mcp__fx__echo_env', {});
+    else if (results === 1) out.call('bash', { command: 'env' });
     else out.text('done');
   });
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
 });
 
-test('an imported stdio server connects in a session: its token reaches only the server, and tool_search finds its tool', async () => {
-  await harness.settings.updateAgent({ codemode: 'off' });
+test('an imported stdio server connects in a session: its token reaches only the server, and a script calls its tool', async () => {
   const fixture = path.join(import.meta.dirname, 'fixtures', 'mcp-server.ts');
   await harness.mcp.import(JSON.stringify({ mcpServers: { fx: { command: process.execPath, args: [fixture], env: { FX_TOKEN: 'sekret-123' }, description: 'Test fixture' } } }));
   const project = path.join(tmp, 'project');
@@ -105,18 +103,16 @@ test('an imported stdio server connects in a session: its token reaches only the
   const { sessionId } = await harness.service.create(project);
   const from = server.requests.length;
   await harness.service.prompt(sessionId, 'MCP', []);
-  await until(() => server.requests.length >= from + 4 && harness.service.status(sessionId) === 'idle', 'the MCP turn');
+  await until(() => server.requests.length >= from + 3 && harness.service.status(sessionId) === 'idle', 'the MCP turn');
   const reqs = server.requests.slice(from);
   const system = reqs[0]!.messages.filter((m) => m.role === 'system').map((m) => messageText(m.content)).join('\n');
-  assert.match(system, /<mcp_servers>[\s\S]*fx[\s\S]*<\/mcp_servers>/);
+  assert.match(system, /<codemode>[\s\S]*- mcp__fx[\s\S]*<\/codemode>/);
   const results = reqs.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
-  assert.match(results[0]!, /mcp__fx__echo_env/);
-  assert.equal(results[1], 'token=ok leak=no');
-  assert.ok(!results[2]!.includes('sekret-123') && !results[2]!.includes('NULLCODE_MCP'), 'the agent\'s commands see neither');
+  assert.match(results[0]!, /token=ok leak=no/);
+  assert.ok(!results[1]!.includes('sekret-123') && !results[1]!.includes('NULLCODE_MCP'), 'the agent\'s commands see neither');
 });
 
-test('with codemode on, pi declares codemode once the server connects; the server is named in the prompt', async () => {
-  await harness.settings.updateAgent({ codemode: 'on' });
+test('the server\'s tools are never declared, and the prompt stays as the first request had it', async () => {
   const { sessionId } = await harness.service.create(path.join(tmp, 'project'));
   const from = declared.length;
   for (const text of ['hi', 'again']) {
@@ -124,10 +120,11 @@ test('with codemode on, pi declares codemode once the server connects; the serve
     await harness.service.prompt(sessionId, text, []);
     await until(() => server.requests.length > before && harness.service.status(sessionId) === 'idle', `the turn ${text}`);
   }
-  assert.ok(declared.slice(from).at(-1)!.includes('codemode'), declared.slice(from).map((t) => t.join(',')).join(' | '));
+  assert.ok(declared.slice(from).every((t) => t.includes('codemode')), declared.slice(from).map((t) => t.join(',')).join(' | '));
   assert.ok(!declared.slice(from).some((t) => t.some((name) => name.startsWith('mcp__'))), 'the server\'s tools are not declared themselves');
-  const system = server.requests.at(-1)!.messages.filter((m) => m.role === 'system').map((m) => messageText(m.content)).join('\n');
-  assert.match(system, /<mcp_servers>[\s\S]*fx[\s\S]*<\/mcp_servers>/);
+  const [first, last] = [server.requests.at(-2)!, server.requests.at(-1)!].map((r) => r.messages.filter((m) => m.role === 'system').map((m) => messageText(m.content)));
+  assert.match(first!.join('\n'), /<codemode>[\s\S]*- mcp__fx[\s\S]*<\/codemode>/);
+  assert.deepEqual(last, first, 'no system message was added');
 });
 
 test('an import that would not fit pi\'s environment is refused, and a blank description is dropped', async () => {

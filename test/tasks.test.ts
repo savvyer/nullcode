@@ -7,7 +7,7 @@ import { REMIND_AFTER_TURNS } from '../pi-package/extensions/tasks.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { taskListFile } from '../src/main/session-paths.ts';
 import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, updateTask, type Task, type TaskList } from '../src/shared/tasks.ts';
-import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { fakeModelsJson, namespaces, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
@@ -19,7 +19,7 @@ after(async () => {
 });
 
 const tmp = await tempDir('nullcode-tasks-');
-const requests: Array<{ who: 'session' | 'child'; tools: string[]; users: string[] }> = [];
+const requests: Array<{ who: 'session' | 'child'; tools: string[]; users: string[]; system: string }> = [];
 let server: FakeServer;
 let harness: Harness;
 let project = '';
@@ -28,7 +28,7 @@ let project = '';
 async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const who = users[0]?.startsWith('CHILD') ? 'child' : 'session';
-  requests.push({ who, tools: req.tools, users });
+  requests.push({ who, tools: req.tools, users, system: req.system });
   const tools = req.messages.filter((m) => m.role === 'tool').length;
   if (who === 'child') {
     if (tools === 0) out.call('task_update', { id: 2, status: 'completed', owner: 'child' });
@@ -63,8 +63,8 @@ test('the session and its subagent share one list; each change is reported; dele
   off();
 
   const session = requests.find((r) => r.who === 'session')!;
-  for (const tool of ['task_create', 'task_update', 'task_list']) assert.ok(session.tools.includes(tool), tool);
-  assert.ok(requests.find((r) => r.who === 'child')!.tools.includes('task_update'), 'the subagent gets the task tools');
+  assert.ok(namespaces(session.system)?.includes('tasks'), session.system);
+  assert.ok(namespaces(requests.find((r) => r.who === 'child')!.system)?.includes('tasks'), 'the subagent gets the task tools');
 
   const list = parseTaskList(JSON.parse(await readFile(listFile(sessionId), 'utf8')));
   assert.deepEqual(list?.tasks.map((t) => [t.id, t.status, t.owner ?? null]), [[1, 'pending', null], [2, 'completed', 'child'], [3, 'pending', null]]);

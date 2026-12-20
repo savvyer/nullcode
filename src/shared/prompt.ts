@@ -76,7 +76,6 @@ export function rulesSection(declared: readonly string[], toolGuidelines: Readon
 const SYSTEMS: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 
 export interface EnvFacts {
-  now: Date;
   /** `process.platform`. */
   platform: string;
   arch: string;
@@ -85,7 +84,7 @@ export interface EnvFacts {
 }
 
 /** The user's local date: the model is asked about "today" in their terms. */
-function localDate(now: Date): string {
+export function localDate(now: Date): string {
   const two = (n: number) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
@@ -100,7 +99,17 @@ function shellName(shell: string, platform: string): string {
 }
 
 export function envSection(facts: EnvFacts): string {
-  const lines = [`Date: ${localDate(facts.now)}`, `System: ${SYSTEMS[facts.platform] ?? facts.platform} (${facts.arch})`];
+  const lines = [`System: ${SYSTEMS[facts.platform] ?? facts.platform} (${facts.arch})`];
   if (facts.shell !== null) lines.push(`Shell: ${shellName(facts.shell, facts.platform)}`);
   return lines.join('\n');
+}
+
+/**
+ * `customType` of the message that tells the model the date, at a session's first run and the first
+ * run of each new day: in the `env` section it would change the prompt, a cache miss.
+ */
+export const DATE_MESSAGE = 'nc-date';
+
+export function dateMessage(date: string): string {
+  return `Automatic note, not from the user; do not mention it. Today is ${date}.`;
 }

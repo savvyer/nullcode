@@ -102,17 +102,17 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
 
   /**
    * The enabled servers as pi `mcpServers` entries with their secrets. A server whose secrets fail
-   * to decrypt (secret store reset, other user) is left out and reported.
-   * @param exposure How the model reaches the tools: `codemode` scripts, or `deferred` for `tool_search` when codemode is off.
+   * to decrypt (secret store reset, other user) is left out and reported. Their tools are reached
+   * from codemode scripts, like every optional tool (src/shared/tool-namespaces.ts).
    */
-  async launchServers(exposure: 'codemode' | 'deferred'): Promise<McpLaunchServer[]> {
+  async launchServers(): Promise<McpLaunchServer[]> {
     const secrets = await (this.#secrets ??= this.#decryptAll());
     return this.#servers.flatMap(({ name, enabled, command, args, cwd, url, description, timeout, secret }) => {
       const values = secrets.get(name);
       if (!enabled || (secret && !values)) return [];
       const transport = command !== undefined ? { command, args, cwd, env: values?.env } : { url, headers: values?.headers };
       // JSON drops the fields left undefined, as it does when the entries reach pi.
-      const config = JSON.parse(JSON.stringify({ exposure, ...transport, description, timeout })) as Record<string, unknown>;
+      const config = JSON.parse(JSON.stringify({ exposure: 'codemode', ...transport, description, timeout })) as Record<string, unknown>;
       return [{ name, config }];
     });
   }

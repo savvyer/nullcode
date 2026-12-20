@@ -285,8 +285,8 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
       await llama.settings.update({ defaultModel: `${LLAMA_CPP}/qwen`, defaultEffort: 'xhigh' });
       const { sessionId } = await llama.service.create(project);
       await llama.service.prompt(sessionId, 'SPAWN', []);
-      // tool_search, the subagent call, the subagent's own request, then the caller's reply.
-      await until(() => router.requests.length >= 4 && llama.service.status(sessionId) === 'idle', 'the llama.cpp replies, a subagent\'s among them');
+      // The script that starts the subagent, the subagent's own request, then the caller's reply.
+      await until(() => router.requests.length >= 3 && llama.service.status(sessionId) === 'idle', 'the llama.cpp replies, a subagent\'s among them');
       assert.ok(router.requests.some((r) => r.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('CHILD look'))), 'the subagent reaches the server');
       for (const request of router.requests) assert.deepEqual(request.templateKwargs, { enable_thinking: true, reasoning_effort: 'xhigh' });
       assert.deepEqual([...new Set([...router.llama, ...router.requests].map((c) => c.authorization))], [sent], 'the key on every request');
@@ -296,7 +296,7 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
     await llama.settings.update({ defaultEffort: 'off' });
     const { sessionId } = await llama.service.create(project);
     await llama.service.prompt(sessionId, 'SPAWN', []);
-    await until(() => router.requests.length >= 4 && llama.service.status(sessionId) === 'idle', 'the replies with thinking off');
+    await until(() => router.requests.length >= 3 && llama.service.status(sessionId) === 'idle', 'the replies with thinking off');
     for (const request of router.requests) {
       assert.deepEqual([request.templateKwargs, request.reasoningEffort], [{ enable_thinking: false }, 'none'], 'off also against a server preset, subagents too');
     }
