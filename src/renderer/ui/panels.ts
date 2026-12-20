@@ -88,14 +88,14 @@ function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: Ses
   useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on]);
   const title = tx(t.title);
   const close = L('Закрыть вкладку', 'Close tab');
-  return html`<div class=${'ptab' + (on ? ' on' : '') + (t.loading ? ' loading' : '')} role="presentation" title=${t.tip ?? title} ref=${ref}>
+  return html`<div class=${'ptab' + (on ? ' on' : '') + (t.loading ? ' loading' : '')} role="presentation" data-tip=${t.tip ?? title} ref=${ref}>
     <button class="ptab-b" role="tab" aria-selected=${on} onClick=${() => { p.select?.(s, t.id); showPanel(s, id); }}>
       <${I} d=${p.icon} />
-      ${t.agent && html`<span class=${'dot agent' + (t.agent.busy ? ' busy' : '')} role="img" title=${t.agent.label} aria-label=${t.agent.label}></span>`}
+      ${t.agent && html`<span class=${'dot agent' + (t.agent.busy ? ' busy' : '')} role="img" data-tip=${t.agent.label} aria-label=${t.agent.label}></span>`}
       <span class="ptab-t">${title}</span>
       ${t.dot && html`<${NewDot} />`}
     </button>
-    <${IconButton} mini cls="ptab-x" icon=${IC.x} title=${close} label=${`${close}: ${title}`} onClick=${() => p.close(s, t.id)} />
+    <${IconButton} mini cls="ptab-x" icon=${IC.x} tip=${close} label=${`${close}: ${title}`} onClick=${() => p.close(s, t.id)} />
   </div>`;
 }
 

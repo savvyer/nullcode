@@ -18,8 +18,8 @@ function openLink(e: MouseEvent, url: string): void {
 }
 
 function link(key: number, href: string, children: ComponentChild): ComponentChild {
-  if (!isWebUrl(href)) return h('span', { key, class: 'lnk', title: href }, children);
-  return h('a', { key, class: 'lnk', href, title: href, onClick: (e: MouseEvent) => openLink(e, href), onAuxClick: (e: MouseEvent) => e.button === 1 && openLink(e, href) }, children);
+  if (!isWebUrl(href)) return h('span', { key, class: 'lnk', 'data-tip': href }, children);
+  return h('a', { key, class: 'lnk', href, 'data-tip': href, onClick: (e: MouseEvent) => openLink(e, href), onAuxClick: (e: MouseEvent) => e.button === 1 && openLink(e, href) }, children);
 }
 
 function inline(tokens: Token[] | undefined): ComponentChild[] {

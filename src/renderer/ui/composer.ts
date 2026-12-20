@@ -198,7 +198,7 @@ export function Composer({ s }: ViewProps): VNode {
       return html`${head}<${OptionRow} key=${x.key} role="option" aria-selected=${i === sel} disabled=${!!x.disabled} on=${i === sel} icon=${x.icon} label=${x.label} hint=${x.hint} mono
         onMouseDown=${(ev: MouseEvent) => { ev.preventDefault(); choose(x); }} onMouseMove=${() => { if (i !== sel) setSel(i); }} />`;
     })}</div>`}
-    ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id} title=${a.kind === 'element' ? a.url : undefined}>
+    ${atts.length > 0 && html`<div class="att-row">${atts.map((a) => html`<span class="att" key=${a.id} data-tip=${a.kind === 'element' ? a.url : undefined}>
       <${I} d=${a.kind === 'chat' ? IC.chat : a.kind === 'element' ? IC.pointer : a.fileKind === 'image' ? IC.image : IC.file} /><span class="att-n">${a.name}</span>
       ${a.kind === 'upload' && html`<span class="att-s">${fmtSize(a.size, locale.value)}</span>`}
       <button class="att-x" aria-label=${L('Убрать ', 'Remove ') + a.name} onClick=${() => removeAtt(a)}><${I} d=${IC.x} /></button>
@@ -208,8 +208,8 @@ export function Composer({ s }: ViewProps): VNode {
       <textarea id="prompt" ref=${ta} rows="1" aria-label=${L('Сообщение агенту', 'Message to the agent')} placeholder=${L('Опишите задачу', 'Describe the task') + (hints ? '.  ' + hints : '')}
         value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
       ${busy && empty && isLive(s)
-        ? html`<button class="send stop" onClick=${() => agent.abort(s)} title=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
-        : html`<button class="send" onClick=${() => void submit()} disabled=${empty} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} title=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
+        ? html`<button class="send stop" onClick=${() => agent.abort(s)} data-tip=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
+        : html`<button class="send" onClick=${() => void submit()} disabled=${empty} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} data-tip=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
     </div>
   </div>
   ${below.length > 0 && html`<div class="c-below" ref=${belowRef}>
@@ -245,7 +245,7 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     ]);
   };
   return html`<${PickButton} id="project" shrink="name-icon" icon=${cur ? IC.folder : IC.chat} text=${text} aria-label=${`${L('Проект', 'Project')}: ${text}`}
-    title=${cur ?? L('Без папки: своя пустая папка, удаляется вместе с сессией', 'No folder: an empty folder of its own, deleted with the session')} onClick=${show} />`;
+    data-tip=${cur ?? L('Без папки: своя пустая папка, удаляется вместе с сессией', 'No folder: an empty folder of its own, deleted with the session')} onClick=${show} />`;
 }
 
 /** The model and its effort level; either choice also becomes the default. */
@@ -318,7 +318,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const levelText = hasLevels ? tx(EFFORT_LABEL[level]) : '';
   let n = -1;
   return html`<div class="mp" data-shrink="name">
-    <${PickButton} ref=${buttonRef} popup="dialog" aria-expanded=${open} text=${name} title=${title} aria-label=${`${L('Модель', 'Model')}: ${name}${levelText && `, ${levelText}`}`} onClick=${() => (open ? setOpen(false) : show())}>
+    <${PickButton} ref=${buttonRef} popup="dialog" aria-expanded=${open} text=${name} data-tip=${title} aria-label=${`${L('Модель', 'Model')}: ${name}${levelText && `, ${levelText}`}`} onClick=${() => (open ? setOpen(false) : show())}>
       ${levelText && html`<span class="mp-lv">${levelText}</span>`}
     <//>
     ${open && html`<${Popover} opener=${buttonRef.current!} align="end" role="dialog" label=${L('Модель', 'Model')} cls="mp-pop" onClose=${() => setOpen(false)}>
@@ -350,7 +350,7 @@ export function CtxMeter({ s }: ComposerSlotProps): VNode {
   const pct = window ? Math.min(1, tokens / window) : 0;
   const percent = Math.round(pct * 100);
   const text = window ? `${fmtK(tokens)} / ${fmtK(window)} · ${percent}%` : `${fmtK(tokens)} / —`;
-  return html`<div class="ctx" role="meter" aria-label=${L('Контекст', 'Context')} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent} aria-valuetext=${text} title=${text}>
+  return html`<div class="ctx" role="meter" aria-label=${L('Контекст', 'Context')} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent} aria-valuetext=${text} data-tip=${text}>
     <div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div></div>`;
 }
 

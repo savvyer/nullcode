@@ -54,9 +54,9 @@ export function PickButton({ text, icon, popup = 'menu', shrink, framed, cls = '
 }
 
 /** An on/off choice as a borderless button of the composer row; `locked`: shown, but not the user's to change. */
-export function PickToggle({ on, label, icon, title, locked, onChange }: { on: boolean; label: string; icon: string; title: string; locked?: boolean; onChange: (v: boolean) => void }): VNode {
+export function PickToggle({ on, label, icon, tip, locked, onChange }: { on: boolean; label: string; icon: string; tip: string; locked?: boolean; onChange: (v: boolean) => void }): VNode {
   const state = on ? L('включён', 'on') : L('выключен', 'off');
   // aria-disabled, not disabled: the tooltip and focus still tell why it is locked.
-  return html`<button class=${'pick wt' + (locked ? ' static' : '')} data-shrink="label" aria-label=${label} aria-pressed=${on} aria-disabled=${!!locked} title=${`${label}: ${state}\n${title}`}
+  return html`<button class=${'pick wt' + (locked ? ' static' : '')} data-shrink="label" aria-label=${label} aria-pressed=${on} aria-disabled=${!!locked} data-tip=${`${label}: ${state}\n${tip}`}
     onClick=${() => { if (!locked) onChange(!on); }}><${I} d=${icon} /><span>${label}</span></button>`;
 }

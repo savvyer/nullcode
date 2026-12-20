@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { ComponentChildren, VNode } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { place } from '../../logic/place.ts';
+import { place, type Placement } from '../../logic/place.ts';
 
 /** The callback of the latest render, for listeners that outlive a render. */
 function useLatest(fn: () => void): () => void {
@@ -32,6 +32,13 @@ export function useEscape(close: () => void): void {
   }, []);
 }
 
+/** A surface placed again keeps no side of its previous placement. */
+export function setPlacement(el: HTMLElement, p: Placement): void {
+  el.style.left = `${p.left}px`;
+  el.style.top = p.top !== undefined ? `${p.top}px` : '';
+  el.style.bottom = p.bottom !== undefined ? `${p.bottom}px` : '';
+}
+
 /** Closes each open popover and gives the focus back to its button. */
 const dismissals = new Set<() => void>();
 
@@ -59,9 +66,7 @@ export function Popover({ opener, at, align = 'start', role, label, cls = '', on
     const el = box.current!;
     const anchor = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : opener.getBoundingClientRect();
     const p = place(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }, align, at ? 0 : undefined);
-    el.style.left = `${p.left}px`;
-    if (p.top !== undefined) el.style.top = `${p.top}px`;
-    if (p.bottom !== undefined) el.style.bottom = `${p.bottom}px`;
+    setPlacement(el, p);
     el.style.maxHeight = `${p.maxHeight}px`;
   }, [opener, at]);
   useLayoutEffect(() => {

@@ -16,6 +16,8 @@
   --ok: light-dark(#516f03, #a9d750); --ok-soft: light-dark(#e7f5d4, #262f16);
   --warn: light-dark(#975f00, #ebb25f); --warn-soft: light-dark(#ffebd2, #372813);
   --err: light-dark(#ba3533, #f07f76); --err-fg: light-dark(#ffffff, #221615); --err-soft: light-dark(#fee9e6, #3f221f);
+  /* The tooltip: dark on the light theme; on the dark one a step above --raised, since an inverted (white) tip glares there. */
+  --tip-bg: light-dark(#2a2924, #34342f); --tip-fg: light-dark(#f8f7f2, #e8e8e5); --tip-line: light-dark(transparent, #4a4a46);
   --code: light-dark(#eeede6, #292927); --term-bg: light-dark(#1c1c1a, #10100e); --term-fg: light-dark(#e9e8e3, #e8e8e5);
   --add: light-dark(#e3f2ce, #26330e); --del: light-dark(#fee4e1, #47211e);
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
@@ -66,7 +68,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .icon-btn.sm { width: var(--ctl-sm); height: var(--ctl-sm); }
 .icon-btn.sm[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: var(--ctl-sm); padding: 0 8px; border-radius: var(--r); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
-.pick:hover, .pick[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+.pick:hover, .pick[aria-expanded="true"], .ctx:hover { background: var(--hover); color: var(--fg); }
 .pick:focus-visible { outline-offset: 1px; }
 .pick .ic { width: 14px; height: 14px; }
 .pick .chev { width: 12px; height: 12px; opacity: .7; }
@@ -111,7 +113,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .modal-scrim { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .35); display: flex; justify-content: center; align-items: flex-start; padding: max(10vh, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); }
 .modal { width: min(640px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); outline: none; animation: appear .12s ease-out; }
 @keyframes appear { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .popover, .pop, .modal { animation: none; } }
+/* The tooltip (ui/kit/tooltip.ts) lets the pointer through, so the element under it keeps its hover. */
+.tip { position: fixed; z-index: 100; max-width: min(360px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 6px; border: 1px solid var(--tip-line); background: var(--tip-bg); color: var(--tip-fg); font-size: 12.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow); animation: appear .08s ease-out; }
+@media (prefers-reduced-motion: reduce) { .popover, .pop, .modal, .tip { animation: none; } }
 
 /* The chat keeps at least --chat-min beside the sidebar and the docked panel; the composer row fits that. */
 .shell { --chat-min: 440px; --side-fit: min(var(--side-w, 264px), calc(100vw - var(--chat-min))); display: grid; grid-template-columns: var(--side-fit) minmax(0, 1fr); height: 100%; }
@@ -254,9 +258,9 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .composer:focus-within { border-color: var(--faint); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 24px; max-height: 200px; padding: 2px 0; line-height: 1.5; }
 .c-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-.ctx { display: flex; align-items: center; height: var(--ctl-sm); padding: 0 8px; }
+.ctx { display: flex; align-items: center; height: var(--ctl-sm); padding: 0 8px; border-radius: var(--r); color: var(--muted); }
 .ctx-bar { width: 64px; height: 5px; border-radius: 3px; background: var(--line-strong); overflow: hidden; }
-.ctx-bar i { display: block; height: 100%; background: var(--muted); border-radius: 3px; transition: width .3s; }
+.ctx-bar i { display: block; height: 100%; background: currentColor; border-radius: 3px; transition: width .3s; }
 .ctx-bar i.hot { background: var(--warn); }
 .send { width: var(--ctl); height: var(--ctl); border-radius: var(--r); background: var(--accent); color: var(--accent-fg); display: inline-flex; align-items: center; justify-content: center; }
 .send:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #fff); }
@@ -346,6 +350,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .att-s { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .att-x { display: inline-flex; padding: 2px; border-radius: 5px; color: var(--faint); }
 .att-x:hover { color: var(--fg); background: var(--hover); }
+.att[data-tip]:hover { border-color: var(--line-strong); }
 .att-row.in-msg { margin-bottom: 6px; }
 .att-row.in-msg .att { padding-right: 8px; background: var(--surface); }
 .composer { padding: 8px 8px 8px 8px; }
@@ -450,6 +455,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .msg-wrap:hover .msg-acts, .msg-wrap:focus-within .msg-acts { opacity: 1; }
 @media (hover: none) { .msg-acts, .grp-tog .ic { opacity: 1; } }
 .msg-time { align-self: center; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: default; }
+.msg-time:hover { color: var(--fg); }
 .crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .crumb { flex: 0 1 auto; min-width: 24px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; padding: 2px 5px; border-radius: 5px; color: var(--muted); }
 .crumb:hover { background: var(--hover); color: var(--fg); }

@@ -38,7 +38,7 @@ const chipIcon = (kind: string) => (kind === 'chat' ? IC.chat : kind === 'elemen
 export function UserItemView({ it }: ItemProps): VNode {
   const u = it as UserItem;
   return html`<div class="u"><div class="u-b">
-    ${u.chips.length > 0 && html`<div class="att-row in-msg">${u.chips.map((c, i) => html`<span class="att" key=${i} title=${c.path}><${I} d=${chipIcon(c.kind)} /><span class="att-n">${c.name}</span></span>`)}</div>`}
+    ${u.chips.length > 0 && html`<div class="att-row in-msg">${u.chips.map((c, i) => html`<span class="att" key=${i} data-tip=${c.path}><${I} d=${chipIcon(c.kind)} /><span class="att-n">${c.name}</span></span>`)}</div>`}
     ${u.text}</div></div>`;
 }
 
@@ -201,7 +201,7 @@ export function ToolItemView({ it }: ItemProps): VNode {
     <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
       <span class="tool-st"><${Status} st=${t.status} /></span>
       <span class="tool-n">${v.label}</span>
-      <code class="tool-t" title=${v.target}>${v.target}</code>
+      <code class="tool-t" data-tip=${v.target}>${v.target}</code>
       <span class="tool-d">${toolState(t)}</span>
       <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
     </button>

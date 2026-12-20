@@ -48,7 +48,7 @@ export function WorktreeToggle({ s }: ComposerSlotProps): VNode | null {
   if (summary?.worktree || !project || !canMove(s) || !git || !canWorktree(git)) return null;
   const title = L(`Сессия работает в своей копии репозитория (git worktree) на новой ветке от ${git.defaultBranch ?? 'HEAD'}, и параллельные сессии не правят одни и те же файлы.`,
     `The session works in its own copy of the repository (git worktree) on a new branch from ${git.defaultBranch ?? 'HEAD'}, so parallel sessions do not edit the same files.`);
-  return html`<${PickToggle} label=${L('Worktree', 'Worktree')} icon=${IC.fork} title=${title} on=${worktreePref.value} onChange=${(v: boolean) => { worktreePref.value = v; }} />`;
+  return html`<${PickToggle} label=${L('Worktree', 'Worktree')} icon=${IC.fork} tip=${title} on=${worktreePref.value} onChange=${(v: boolean) => { worktreePref.value = v; }} />`;
 }
 
 /** The branch of the folder the session works in, read again after each turn and on return to the window: the user or the agent may switch it. */
@@ -82,5 +82,5 @@ export function BranchPicker({ s }: ComposerSlotProps): VNode | null {
     { label: T('Открыть в терминале', 'Open in terminal'), icon: IC.term, run: () => void terminal() },
   ]);
   const text = branch ?? L('без ветки', 'detached');
-  return html`<${PickButton} cls="git-br" shrink="name-icon" icon=${IC.branch} text=${text} title=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} onClick=${show} />`;
+  return html`<${PickButton} cls="git-br" shrink="name-icon" icon=${IC.branch} text=${text} data-tip=${title} aria-label=${L('Ветка: ', 'Branch: ') + text} onClick=${show} />`;
 }

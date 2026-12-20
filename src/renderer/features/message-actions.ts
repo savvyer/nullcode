@@ -17,7 +17,7 @@ const now = signal(Date.now());
 
 function Ago({ at }: { at: number }): VNode {
   const ago = useComputed(() => fmtAgo(at, now.value, locale.value));
-  return html`<time class="msg-time" dateTime=${new Date(at).toISOString()} title=${fmtFullTime(at, locale.value)}>${ago.value}</time>`;
+  return html`<time class="msg-time" dateTime=${new Date(at).toISOString()} data-tip=${fmtFullTime(at, locale.value)}>${ago.value}</time>`;
 }
 
 function TimeAction({ it }: ItemProps): VNode | null {
@@ -27,7 +27,7 @@ function TimeAction({ it }: ItemProps): VNode | null {
 
 function CopyAction({ it }: ItemProps): VNode {
   const text = it.kind === 'user' || it.kind === 'text' ? it.text : '';
-  return html`<${CopyButton} kind="quiet" text=${text} title=${L('Копировать сообщение', 'Copy message')} />`;
+  return html`<${CopyButton} kind="quiet" text=${text} tip=${L('Копировать сообщение', 'Copy message')} />`;
 }
 
 export function messageActions(ctx: Context): void {

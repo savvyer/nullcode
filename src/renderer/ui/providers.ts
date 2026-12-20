@@ -69,9 +69,9 @@ function addedKeyPlaceholder(saved: SecretsStatus['added'][string] | undefined):
 }
 
 /** A text line of a form: the field, and an empty cell in the button column. */
-function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, title, autoFocus }: { label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter: () => void; mono?: boolean; title?: string; autoFocus?: boolean }): VNode {
+function TextLine({ label, placeholder, value, onInput, onEnter, mono = true, tip, autoFocus }: { label: string; placeholder: string; value: string; onInput: (v: string) => void; onEnter: () => void; mono?: boolean; tip?: string; autoFocus?: boolean }): VNode {
   const ref = useFocusOnMount(autoFocus);
-  return html`<input ref=${ref} class=${mono ? '' : 'kf-name'} spellcheck=${false} placeholder=${placeholder} aria-label=${label} title=${title} value=${value}
+  return html`<input ref=${ref} class=${mono ? '' : 'kf-name'} spellcheck=${false} placeholder=${placeholder} aria-label=${label} data-tip=${tip} value=${value}
       onInput=${(e: Event) => onInput((e.target as HTMLInputElement).value)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter') onEnter(); }} />
     <div class="kf-act"></div>`;
 }
@@ -159,7 +159,7 @@ function CompatibleForm({ provider, onDone }: { provider: CompatibleProvider | n
   }
   return html`<div class="key-form">
       <${TextLine} mono=${false} autoFocus=${!provider} label=${L('Название провайдера', 'Provider name')} placeholder=${L('Название', 'Name')} value=${name} onInput=${setName} onEnter=${() => void save()} />
-      <${TextLine} label=${L('Адрес API', 'API address')} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} title=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
+      <${TextLine} label=${L('Адрес API', 'API address')} placeholder=${L('Адрес API, …/v1', 'API address, …/v1')} tip=${L('Например http://127.0.0.1:11434/v1 или https://api.venice.ai/api/v1', 'E.g. http://127.0.0.1:11434/v1 or https://api.venice.ai/api/v1')} value=${url} onInput=${setUrl} onEnter=${() => void save()} />
       <${KeyLine} label=${L('API-ключ', 'API key')} placeholder=${addedKeyPlaceholder(saved)} value=${key} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy || !ready} action=${provider ? 'save' : 'add'} />
     </div>
     <${InlineError} error=${error} />`;
@@ -494,7 +494,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
     ${listed.length > 0 && html`<div class="json-models">
       <span class="p-note">${L('Модели провайдера — нажмите, чтобы добавить в настройки или убрать:', 'The provider\'s models — click to add to the settings or remove:')}</span>
       <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
-        title=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
+        data-tip=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
     </div>`}
     <${JsonArea} value=${text} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
       hints=${lineHints.map((x) => (x ? tx(x.short) : null))} active=${line} onLine=${setLine} />
@@ -508,7 +508,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
       <${Button} small disabled=${busy} onClick=${onDone}>${L('Отмена', 'Cancel')}<//>
       <span class="grow"></span>
       <${Button} small disabled=${problem !== null || !text.trim()} onClick=${() => setText(JSON.stringify(JSON.parse(text), null, 2))}>${L('Форматировать', 'Format')}<//>
-      <${Button} small disabled=${text.trim() !== ''} title=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}<//>
+      <${Button} small disabled=${text.trim() !== ''} data-tip=${L('Пример для пустого редактора', 'An example for an empty editor')} onClick=${() => setText(template(listed[0]?.id ?? 'model-id'))}>${L('Шаблон', 'Template')}<//>
     </div>
   </div>`;
 }

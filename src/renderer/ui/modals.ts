@@ -19,7 +19,7 @@ export function SettingsModal(): VNode | null {
   const cur = secs.find(([k]) => k === settingsOpen.value) ?? secs[0];
   return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} onClose=${close}>
     <div class="set-head"><b>${L('Настройки', 'Settings')}</b><span class="grow"></span>
-      <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} title=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
+      <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} tip=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
     <div class="set-body">
       <nav class="set-nav" aria-label=${L('Разделы настроек', 'Settings sections')}>
         ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { settingsOpen.value = k; }} />`)}

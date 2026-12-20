@@ -5,7 +5,7 @@ import { sorted } from '../ctx.ts';
 import type { Completer } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
-import { IC, Menu } from '../ui/kit/index.ts';
+import { IC, Menu, Tooltips } from '../ui/kit/index.ts';
 import { ConfirmModal, SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings } from '../ui/settings.ts';
 import { panelMax, settingsFocus, settingsOpen, toast } from '../ui/state.ts';
@@ -43,6 +43,7 @@ export function uiShell(ctx: Context): void {
   ctx.register('ui.composer', 'project', { place: 'below', order: 5, component: ProjectPicker });
   ctx.register('ui.overlays', 'confirm', { order: 40, component: ConfirmModal });
   ctx.register('ui.overlays', 'menu', { order: 50, component: Menu });
+  ctx.register('ui.overlays', 'tooltips', { order: 98, component: Tooltips });
   ctx.register('ui.overlays', 'toasts', { order: 99, component: Toasts });
 }
 

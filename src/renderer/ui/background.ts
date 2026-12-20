@@ -111,13 +111,13 @@ function Row({ t, s }: { t: Task; s: SessionView }): VNode {
   const go = t.kind === 'subagent' ? () => showSubagent(s, { id: t.id, file: t.x.file, title: t.title }) : () => { opened.value = open ? null : t.id; };
   return html`<div class=${'tool proc-card' + (open ? ' open' : '')} ref=${ref}>
     <div class="proc-card-h">
-      <button class="proc-toggle" aria-expanded=${t.kind === 'process' ? open : undefined} title=${t.tip} onClick=${go}>
+      <button class="proc-toggle" aria-expanded=${t.kind === 'process' ? open : undefined} data-tip=${t.tip} onClick=${go}>
         <${Title} t=${t} cls="proc-title" />
         <${I} d=${t.kind === 'subagent' ? IC.forward : IC.chev} cls=${open ? 'rot' : ''} />
         <span class="grow"></span>
         <span class="proc-meta">${t.problem && html`<span class=${t.problem.bad ? 'bad' : ''}>${t.problem.text} · </span>`}<${Took} t=${t} /></span>
       </button>
-      ${t.running && isLive(s) && html`<${IconButton} small icon=${IC.stop} label=${`${L('Остановить', 'Stop')}: ${t.title}`} title=${L('Остановить', 'Stop')} onClick=${() => stop(t, s)} />`}
+      ${t.running && isLive(s) && html`<${IconButton} small icon=${IC.stop} label=${`${L('Остановить', 'Stop')}: ${t.title}`} tip=${L('Остановить', 'Stop')} onClick=${() => stop(t, s)} />`}
     </div>
     ${t.kind === 'process' && open && html`<${ProcessBody} p=${t.p} />`}
   </div>`;
@@ -169,7 +169,7 @@ export function BackgroundChip({ s }: ComposerSlotProps): VNode | null {
   const n = running.length;
   const one = n === 1 ? running[0]! : null;
   const text = locale.value === 'en' ? `${n} background task${n === 1 ? '' : 's'}` : ruCount(n, 'фоновая задача', 'фоновые задачи', 'фоновых задач');
-  return html`<div class="proc-chip-row"><button class="proc-chip" title=${running.map((t) => t.title).join('\n')} onClick=${() => svc('background').show(s, one?.kind === 'process' ? one.id : undefined)}>
+  return html`<div class="proc-chip-row"><button class="proc-chip" data-tip=${running.map((t) => t.title).join('\n')} onClick=${() => svc('background').show(s, one?.kind === 'process' ? one.id : undefined)}>
     <span class="spin"></span>${text}${one && html`<${Title} t=${one} cls="proc-chip-t" />`}
   </button></div>`;
 }

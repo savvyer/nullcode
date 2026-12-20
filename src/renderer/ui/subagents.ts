@@ -99,7 +99,7 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
     <div class="sub-h">
       <span class="tool-st"><${StatusIcon} status=${d.status} /></span>
       <span class="tool-n">${L('Субагент', 'Subagent')}</span>
-      <span class="tool-t" title=${d.title}>${d.title}</span>
+      <span class="tool-t" data-tip=${d.title}>${d.title}</span>
       <span class="tool-d">${STATUS_LABEL[d.status]()}</span>
     </div>
     <div class="sub-b">

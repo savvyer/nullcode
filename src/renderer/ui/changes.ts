@@ -116,11 +116,11 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     ${changes.length > 1 && html`<div class="chg-list">${changes.map((c) => {
       const l = linesOf(c);
       const st = l ? stats(l) : null;
-      return html`<button key=${c.path} class=${'chg' + (c === cur ? ' on' : '') + (c.reverted ? ' reverted' : '')} title=${c.path} onClick=${() => setSelected(c.path)}>
+      return html`<button key=${c.path} class=${'chg' + (c === cur ? ' on' : '') + (c.reverted ? ' reverted' : '')} data-tip=${c.path} onClick=${() => setSelected(c.path)}>
         <${I} d=${IC.file} /><code>${c.rel}</code>${st && html`<span class="add-n">+${st.add}</span><span class="del-n">−${st.del}</span>`}${c.reverted && html`<span class="st off">${L('откачено', 'reverted')}</span>`}
       </button>`;
     })}</div>`}
-    <div class="diff-file"><${I} d=${IC.file} /><code title=${cur.path}>${cur.rel}</code>${lines && html`<span class="add-n">+${stats(lines).add}</span><span class="del-n">−${stats(lines).del}</span>`}</div>
+    <div class="diff-file"><${I} d=${IC.file} /><code data-tip=${cur.path}>${cur.rel}</code>${lines && html`<span class="add-n">+${stats(lines).add}</span><span class="del-n">−${stats(lines).del}</span>`}</div>
     ${lines
       ? html`<pre class=${'diff' + (cur.reverted ? ' reverted' : '')}><${DiffText} lines=${lines} /></pre>`
       : html`<div class="p-note">${cur.tool ? L('Загружаю дифф…', 'Loading the diff…') : L('Дифф недоступен: правка сделана не инструментом этой сессии (например, из скрипта code mode).', 'No diff: the change was not made by a tool call shown in this session (for example from a code mode script).')}</div>`}
