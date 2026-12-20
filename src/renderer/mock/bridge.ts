@@ -602,7 +602,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(50);
     const next = dropQueued(s.queue, text, mode);
     if (next) setQueue(s, next);
-    return ok({ removed: next !== null });
+    return ok({ removed: next !== null, error: null });
   },
   'turn.abort': ({ sessionId }) => {
     need(sessionId)?.abort?.();

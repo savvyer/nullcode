@@ -402,11 +402,11 @@ test('a queued message taken out for editing never reaches the model, the others
     await service.prompt(sessionId, 'keep me', []);
     assert.deepEqual(await queue(), { steering: ['edit me', 'keep me'], followUp: [] });
     updates.length = 0;
-    assert.equal(await service.dequeue(sessionId, 'edit me', 'followUp'), false, 'only the list the message is in');
-    assert.equal(await service.dequeue(sessionId, 'edit me', 'steer'), true);
+    assert.deepEqual(await service.dequeue(sessionId, 'edit me', 'followUp'), { removed: false, error: null }, 'only the list the message is in');
+    assert.deepEqual(await service.dequeue(sessionId, 'edit me', 'steer'), { removed: true, error: null });
     assert.deepEqual(await queue(), { steering: ['keep me'], followUp: [] });
     assert.deepEqual(updates, [[1, 0]], 'the window sees only the result');
-    assert.equal(await service.dequeue(sessionId, 'never queued', 'steer'), false);
+    assert.deepEqual(await service.dequeue(sessionId, 'never queued', 'steer'), { removed: false, error: null });
     assert.deepEqual(await queue(), { steering: ['keep me'], followUp: [] }, 'a message pi does not hold is left alone');
     server.release();
     await held();

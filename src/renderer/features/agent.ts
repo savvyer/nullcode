@@ -73,6 +73,7 @@ export function agentLoop(ctx: Context): void {
         toast(r.error);
         return false;
       }
+      if (r.value.error) toast(r.value.error);
       // The model already got it: in the composer too it would be sent twice.
       if (!r.value.removed) return false;
       // pi announces the new queue; the text goes to the composer at once so it can be edited.

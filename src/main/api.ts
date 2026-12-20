@@ -193,9 +193,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.sessions.setQueueMode(a.sessionId, a.text, a.mode);
       return null;
     }),
-    'turn.dequeue': on(obj({ sessionId, text: str({ max: 20_000_000 }), mode: oneOf(['steer', 'followUp']) }), async (a) => ({
-      removed: await d.sessions.dequeue(a.sessionId, a.text, a.mode),
-    })),
+    'turn.dequeue': on(obj({ sessionId, text: str({ max: 20_000_000 }), mode: oneOf(['steer', 'followUp']) }), (a) => d.sessions.dequeue(a.sessionId, a.text, a.mode)),
     'turn.abort': on(session, async (a) => {
       await d.sessions.abort(a.sessionId);
       return null;

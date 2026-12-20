@@ -192,12 +192,15 @@ export class PiProcess {
     return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
-  /** pi cannot change one queued message, so the whole queue is taken out and sent again. True when `apply` changed pi's queue. */
-  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<boolean>> {
+  /**
+   * pi cannot change one queued message, so the whole queue is taken out and sent again. `changed`: `apply` changed pi's queue;
+   * `failure`: a message could not be sent again, which happens only after the queue was changed.
+   */
+  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<{ changed: boolean; failure: AppError | null }>> {
     if (this.#requeueing) return fail('busy', 'another queued message is being moved');
     // Before a compaction inside a turn pi has already taken the messages it delivers after it, but still lists them.
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
-    if (!apply(this.#queued)) return ok(false);
+    if (!apply(this.#queued)) return ok({ changed: false, failure: null });
     this.#requeueing = true;
     this.#aborted = false;
     const running = this.streaming;
@@ -211,7 +214,7 @@ export class PiProcess {
       // pi may have delivered the message since the window asked.
       const changed = apply(taken.value);
       const queue = changed ?? taken.value;
-      let result: Result<boolean> = released.ok ? ok(changed !== null) : released;
+      let failure = released.ok ? null : released.error;
       // One at a time: pi reads the next command before it has queued the last.
       for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
         for (const message of messages) {
@@ -220,10 +223,10 @@ export class PiProcess {
           // The turn may have ended while the queue was out: only a prompt makes pi go on with it.
           if (running && !this.#aborted && (await this.request('prompt', { ...fields, streamingBehavior })).ok) continue;
           const sent = await this.request(type, fields);
-          if (!sent.ok) result = sent;
+          if (!sent.ok) failure = sent.error;
         }
       }
-      return result;
+      return ok({ changed: changed !== null, failure });
     } finally {
       this.#requeueing = false;
       // An exited pi has no queue: the window already gave the messages back.
@@ -231,13 +234,16 @@ export class PiProcess {
     }
   }
 
-  setQueueMode(text: string, mode: QueueMode): Promise<Result<boolean>> {
-    return this.#requeue((queue) => moveQueued(queue, text, mode));
+  async setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
+    const r = await this.#requeue((queue) => moveQueued(queue, text, mode));
+    if (!r.ok) return r;
+    return r.value.failure ? { ok: false, error: r.value.failure } : ok(null);
   }
 
-  /** Takes one queued message out of `mode`'s list; false when pi no longer held it. */
-  dequeue(text: string, mode: QueueMode): Promise<Result<boolean>> {
-    return this.#requeue((queue) => dropQueued(queue, text, mode));
+  /** Takes one queued message out of `mode`'s list. A failure to send the others again does not undo the removal, so it comes with it. */
+  async dequeue(text: string, mode: QueueMode): Promise<Result<{ removed: boolean; error: AppError | null }>> {
+    const r = await this.#requeue((queue) => dropQueued(queue, text, mode));
+    return r.ok ? ok({ removed: r.value.changed, error: r.value.failure }) : r;
   }
 
   async refreshState(): Promise<Result<PiState>> {
