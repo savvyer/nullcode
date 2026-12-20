@@ -440,7 +440,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     }
     await page('a click on a page element puts it into the composer at once; the message carries it', `
       const chip = await until(() => ${CHIP}, () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
-      if (!/strict$/.test(chip.getAttribute('data-tip') || '')) throw new Error('chip title ' + chip.getAttribute('data-tip'));
+      if (!/strict$/.test(chip.getAttribute('data-tip') || '')) throw new Error('chip tip ' + chip.getAttribute('data-tip'));
       return true;`);
     const resizes = (await guest.executeJavaScript('window.__resizes')) as number;
     check('picking an element does not resize the page', resizes === 0, `the page got ${resizes} resize events`);

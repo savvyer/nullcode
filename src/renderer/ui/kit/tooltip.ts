@@ -2,6 +2,7 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { place } from '../../logic/place.ts';
+import { setPlacement } from './popover.ts';
 
 /** Before the first tip shows; the native `title` waits about a second and is too small to read. */
 const DELAY = 400;
@@ -20,19 +21,24 @@ export function Tooltips(): VNode | null {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     let timer = 0;
+    let pending: HTMLElement | null = null;
     let shown: HTMLElement | null = null;
+    let text = '';
     let hiddenAt = 0;
     /** Pressed or scrolled: no tip on it again until the pointer leaves it. */
     let spent: HTMLElement | null = null;
+    // The parent's children too: an element removed under the pointer gets no pointerout.
     const watch = new MutationObserver(() => {
-      const text = shown?.dataset['tip'];
-      if (!shown || !text || !shown.isConnected) hide();
-      else setTip({ el: shown, text });
+      const next = shown?.dataset['tip'];
+      if (!shown || !next || !shown.isConnected || shown.getAttribute('aria-expanded') === 'true') hide();
+      else if (next !== text) setTip({ el: shown, text: (text = next) });
     });
     const show = (el: HTMLElement) => {
-      const text = el.dataset['tip'];
-      if (!text || el.getAttribute('aria-expanded') === 'true') return;
+      pending = null;
+      const next = el.dataset['tip'];
+      if (!next || !el.isConnected || el.getAttribute('aria-expanded') === 'true') return;
       shown = el;
+      text = next;
       el.setAttribute('aria-describedby', ID);
       watch.observe(el, { attributes: true, attributeFilter: ['data-tip', 'aria-expanded'] });
       if (el.parentNode) watch.observe(el.parentNode, { childList: true });
@@ -40,6 +46,7 @@ export function Tooltips(): VNode | null {
     };
     const hide = () => {
       clearTimeout(timer);
+      pending = null;
       if (!shown) return;
       if (shown.getAttribute('aria-describedby') === ID) shown.removeAttribute('aria-describedby');
       shown = null;
@@ -48,12 +55,16 @@ export function Tooltips(): VNode | null {
       setTip(null);
     };
     const aim = (el: HTMLElement | null) => {
-      if (el === shown) return;
+      // The pointer crossing the element's own children does not restart the delay.
+      if (el === shown || (el && el === pending)) return;
       const warm = shown !== null || Date.now() - hiddenAt < WARM;
       hide();
       if (!el || el === spent) return;
       if (warm) show(el);
-      else timer = window.setTimeout(() => show(el), DELAY);
+      else {
+        pending = el;
+        timer = window.setTimeout(() => show(el), DELAY);
+      }
     };
     const target = (e: Event) => (e.target instanceof Element ? e.target.closest<HTMLElement>('[data-tip]') : null);
     const onOver = (e: PointerEvent) => {
@@ -68,7 +79,7 @@ export function Tooltips(): VNode | null {
       }
     };
     const onPress = () => {
-      spent = shown ?? spent;
+      spent = shown ?? pending ?? spent;
       hide();
       hiddenAt = 0;
     };
@@ -82,27 +93,21 @@ export function Tooltips(): VNode | null {
     const onBlur = (e: FocusEvent) => {
       if (e.target === shown) hide();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && shown) hide();
-    };
-    document.addEventListener('pointerover', onOver, true);
-    document.documentElement.addEventListener('pointerleave', onLeave);
-    window.addEventListener('pointerdown', onPress, true);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('focusin', onFocus);
-    window.addEventListener('focusout', onBlur);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('blur', hide);
+    const off = new AbortController();
+    const { signal } = off;
+    // Capture: scroll events do not bubble, and a press hides the tip before the element reacts.
+    document.addEventListener('pointerover', onOver, { capture: true, signal });
+    document.documentElement.addEventListener('pointerleave', onLeave, { signal });
+    window.addEventListener('pointerdown', onPress, { capture: true, signal });
+    window.addEventListener('scroll', onScroll, { capture: true, signal });
+    window.addEventListener('focusin', onFocus, { signal });
+    window.addEventListener('focusout', onBlur, { signal });
+    // Any key, as the native title: a shortcut can hide or move the element without a pointer event.
+    window.addEventListener('keydown', hide, { capture: true, signal });
+    window.addEventListener('blur', hide, { signal });
     return () => {
       hide();
-      document.removeEventListener('pointerover', onOver, true);
-      document.documentElement.removeEventListener('pointerleave', onLeave);
-      window.removeEventListener('pointerdown', onPress, true);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('focusin', onFocus);
-      window.removeEventListener('focusout', onBlur);
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('blur', hide);
+      off.abort();
     };
   }, []);
   useLayoutEffect(() => {
@@ -111,10 +116,7 @@ export function Tooltips(): VNode | null {
     const r = tip.el.getBoundingClientRect();
     const w = el.offsetWidth;
     const mid = (r.left + r.right) / 2;
-    const p = place({ left: mid - w / 2, right: mid + w / 2, top: r.top, bottom: r.bottom }, { width: w, height: el.offsetHeight }, { width: innerWidth, height: innerHeight });
-    el.style.left = `${p.left}px`;
-    el.style.top = p.top !== undefined ? `${p.top}px` : '';
-    el.style.bottom = p.bottom !== undefined ? `${p.bottom}px` : '';
+    setPlacement(el, place({ left: mid - w / 2, right: mid + w / 2, top: r.top, bottom: r.bottom }, { width: w, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }));
   }, [tip]);
   return tip && html`<div class="tip" role="tooltip" id=${ID} ref=${box}>${tip.text}</div>`;
 }

@@ -68,7 +68,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .icon-btn.sm { width: var(--ctl-sm); height: var(--ctl-sm); }
 .icon-btn.sm[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: var(--ctl-sm); padding: 0 8px; border-radius: var(--r); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
-.pick:hover, .pick[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+.pick:hover, .pick[aria-expanded="true"], .ctx:hover { background: var(--hover); color: var(--fg); }
 .pick:focus-visible { outline-offset: 1px; }
 .pick .ic { width: 14px; height: 14px; }
 .pick .chev { width: 12px; height: 12px; opacity: .7; }
@@ -113,7 +113,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .modal-scrim { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .35); display: flex; justify-content: center; align-items: flex-start; padding: max(10vh, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); }
 .modal { width: min(640px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); outline: none; animation: appear .12s ease-out; }
 @keyframes appear { from { opacity: 0; } }
-/* The tooltip (ui/kit/tooltip.ts): above every other surface, and never under the pointer's way. */
+/* The tooltip (ui/kit/tooltip.ts) lets the pointer through, so the element under it keeps its hover. */
 .tip { position: fixed; z-index: 100; max-width: min(360px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 6px; border: 1px solid var(--tip-line); background: var(--tip-bg); color: var(--tip-fg); font-size: 12.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow); animation: appear .08s ease-out; }
 @media (prefers-reduced-motion: reduce) { .popover, .pop, .modal, .tip { animation: none; } }
 
@@ -258,12 +258,10 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .composer:focus-within { border-color: var(--faint); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: none; min-height: 24px; max-height: 200px; padding: 2px 0; line-height: 1.5; }
 .c-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-.ctx { display: flex; align-items: center; height: var(--ctl-sm); padding: 0 8px; border-radius: var(--r); }
-.ctx:hover { background: var(--hover); }
+.ctx { display: flex; align-items: center; height: var(--ctl-sm); padding: 0 8px; border-radius: var(--r); color: var(--muted); }
 .ctx-bar { width: 64px; height: 5px; border-radius: 3px; background: var(--line-strong); overflow: hidden; }
-.ctx-bar i { display: block; height: 100%; background: var(--muted); border-radius: 3px; transition: width .3s; }
-.ctx:hover .ctx-bar i { background: var(--fg); }
-.ctx-bar i.hot, .ctx:hover .ctx-bar i.hot { background: var(--warn); }
+.ctx-bar i { display: block; height: 100%; background: currentColor; border-radius: 3px; transition: width .3s; }
+.ctx-bar i.hot { background: var(--warn); }
 .send { width: var(--ctl); height: var(--ctl); border-radius: var(--r); background: var(--accent); color: var(--accent-fg); display: inline-flex; align-items: center; justify-content: center; }
 .send:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #fff); }
 .send.stop, .send.stop:hover { background: var(--fg); color: var(--bg); }

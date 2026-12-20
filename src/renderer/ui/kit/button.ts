@@ -34,7 +34,7 @@ export function CopyButton({ text, label, kind, small, tip }: { text: string; la
     setTimeout(() => setState('idle'), 1500);
   };
   const shown = state === 'done' ? L('Скопировано', 'Copied') : state === 'fail' ? L('Не удалось скопировать', 'Copy failed') : (label ?? L('Копировать', 'Copy'));
-  return html`<${Button} kind=${kind} small=${small} icon=${state === 'done' ? IC.check : IC.copy} data-tip=${tip ?? shown} aria-live="polite" onClick=${copy}>${shown}<//>`;
+  return html`<${Button} kind=${kind} small=${small} icon=${state === 'done' ? IC.check : IC.copy} data-tip=${tip} aria-live="polite" onClick=${copy}>${shown}<//>`;
 }
 
 /**
