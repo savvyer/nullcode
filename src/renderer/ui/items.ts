@@ -52,11 +52,9 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
     : steer ? L('В очереди: после текущего шага', 'Queued: after the current step') : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
   const compacting = useMemo(() => computed(() => s.activity.value?.kind === 'compacting'), [s]).value;
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
-  // Attachments cannot go back into the composer, so taking the message out would lose them.
-  const editable = it.chips.length === 0;
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
     ${busy && !compacting && isLive(s) && html`<${Button} kind="quiet" disabled=${moving} onClick=${() => run(() => agent.setQueueMode(s, it, steer ? 'followUp' : 'steer'))}>${other}<//>`}
-    ${isLive(s) && !compacting && editable && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(async () => { if (await agent.dequeue(s, it)) document.getElementById('prompt')?.focus(); })}>${L('Изменить', 'Edit')}<//>`}
+    ${isLive(s) && !compacting && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(async () => { if (await agent.dequeue(s, it)) document.getElementById('prompt')?.focus(); })}>${L('Изменить', 'Edit')}<//>`}
   </div></div>`;
 }
 
