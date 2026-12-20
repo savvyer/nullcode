@@ -217,8 +217,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .sub-panel { display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
 .sub-p-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
 .sub-p-items { display: flex; flex-direction: column; gap: 10px; flex: 1; }
-.sub-p-in { position: sticky; bottom: -18px; display: flex; gap: 8px; align-items: flex-end; padding: 10px 0 18px; background: var(--surface); }
-.sub-p-in textarea { flex: 1; resize: vertical; min-height: 56px; font: inherit; }
+.sub-p-in { position: sticky; bottom: -18px; padding: 10px 0 18px; background: var(--surface); }
 .dl { display: block; padding: 0 6px; margin: 0 -6px; }
 .dl.add { background: var(--add); } .dl.del { background: var(--del); }
 

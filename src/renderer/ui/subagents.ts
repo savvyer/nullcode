@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { SessionEntry } from '../../shared/pi-types.ts';
 import type { SubagentSnapshot, SubagentStatus } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -178,6 +178,14 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null, undefined, running).items : []), [current?.entries, running]);
   // The same rows while only the snapshot changes, which is several times a second.
   const rows = useMemo(() => items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`), [items, s]);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  // The field grows with its text like the main composer's, so the empty box stays one line.
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
   if (!o) return null;
   const live = running ? liveCall(snap) : null;
   const showLive = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running'));
@@ -198,11 +206,13 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
     <div class="sub-p-items">${rows}${showLive && html`<${ItemBody} key="live" it=${live} s=${s} />`}
       ${running && html`<${Working} text=${doing(snap.activity)} since=${snap.activity?.since} />`}</div>
-    ${canWrite && html`<div class="sub-p-in">
-      <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
-        onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
-        onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
-      <${Button} disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}<//>
-    </div>`}
+    ${canWrite && html`<div class="sub-p-in"><div class="composer">
+      <div class="c-line">
+        <textarea rows="1" ref=${ta} aria-label=${L('Сообщение субагенту', 'Message to the subagent')} value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
+          onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
+          onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
+        <button class="send" disabled=${!text.trim()} onClick=${() => void send()} aria-label=${L('Отправить', 'Send')} data-tip=${L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>
+      </div>
+    </div></div>`}
   </div>`;
 }
