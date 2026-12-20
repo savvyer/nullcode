@@ -143,7 +143,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(boxes[1], 'the Sandbox toggle');
       await until(() => on(boxes[0]) && on(boxes[1]), 'both on');
       await sleep(1500);
-      if (!on(boxes[1])) throw new Error('the toggle is off: ' + boxes[1].title);
+      if (!on(boxes[1])) throw new Error('the toggle is off: ' + boxes[1].dataset.tip);
       return true;`);
     await page('the agent runs in the container, and the built-in browser shows its server', `
       await send('SANDBOX');
@@ -223,8 +223,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       const top = $('.top-title');
       if ($$('.top-title > *').length !== 1 || !$('.tt', top)) throw new Error('the title area has ' + top.innerHTML);
       if (top.textContent.includes('/')) throw new Error('a path in the title: ' + top.textContent);
-      const pick = $('.c-below .pick[title]');
-      if (!pick || pick.title !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.title));
+      const pick = $('.c-below .pick[data-tip]');
+      if (!pick || pick.dataset.tip !== ${JSON.stringify(options.project)}) throw new Error('picker tooltip is ' + (pick && pick.dataset.tip));
       return true;`);
     await page('New session opens an empty session without a folder, without creating it', `
       click(byText('.side-acts .side-act', /Новая сессия|New session/), 'the new-session button');
@@ -327,7 +327,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
       return true;`);
     await page('the context meter shows the size of the last request', `
-      const v = $('.c-below .ctx').title;
+      const v = $('.c-below .ctx').dataset.tip;
       const n = Number((v.split(' / ')[0] || '').replace('k', 'e3'));
       if (!(n > 100)) throw new Error('meter shows ' + v);
       return true;`);
@@ -440,7 +440,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
     }
     await page('a click on a page element puts it into the composer at once; the message carries it', `
       const chip = await until(() => ${CHIP}, () => 'the element chip; chips: ' + $$('.composer .att').map(text).join(' | '));
-      if (!/strict$/.test(chip.getAttribute('title') || '')) throw new Error('chip title ' + chip.getAttribute('title'));
+      if (!/strict$/.test(chip.getAttribute('data-tip') || '')) throw new Error('chip title ' + chip.getAttribute('data-tip'));
       return true;`);
     const resizes = (await guest.executeJavaScript('window.__resizes')) as number;
     check('picking an element does not resize the page', resizes === 0, `the page got ${resizes} resize events`);

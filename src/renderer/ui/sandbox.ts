@@ -71,7 +71,7 @@ export function SandboxToggle({ s }: ComposerSlotProps): VNode | null {
   const summary = s.id ? svc('sessions').summary(s.id) : undefined;
   if (summary?.sandbox) {
     const show = (e: MouseEvent) => openMenu(e, L('Песочница', 'Sandbox'), [{ label: T('Сбросить песочницу', 'Reset the sandbox'), icon: IC.trash, run: () => askReset(summary.id) }]);
-    return html`<${PickButton} cls="wt" shrink="label" icon=${IC.shield} text=${L('Sandbox', 'Sandbox')} aria-label=${L('Sandbox', 'Sandbox')} title=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} onClick=${show} />`;
+    return html`<${PickButton} cls="wt" shrink="label" icon=${IC.shield} text=${L('Sandbox', 'Sandbox')} aria-label=${L('Sandbox', 'Sandbox')} data-tip=${L('Агент работает в контейнере Docker: видит только папку проекта', 'The agent works in a Docker container: it sees only the project folder')} onClick=${show} />`;
   }
   return canMove(s) ? html`<${NewSessionToggle} />` : null;
 }
@@ -89,5 +89,5 @@ function NewSessionToggle(): VNode {
     };
   }, []);
   const title = reason ?? L('Агент работает в Linux-контейнере Docker, одном на проект: видит только папку проекта и ставит пакеты туда, а не на ваш компьютер.', 'The agent works in a Linux container of Docker, one per project: it sees only the project folder and installs packages there, not on your computer.');
-  return html`<${PickToggle} label=${L('Sandbox', 'Sandbox')} icon=${IC.shield} title=${title} on=${wantsSandbox()} locked=${reason !== null} onChange=${setSandbox} />`;
+  return html`<${PickToggle} label=${L('Sandbox', 'Sandbox')} icon=${IC.shield} tip=${title} on=${wantsSandbox()} locked=${reason !== null} onChange=${setSandbox} />`;
 }

@@ -9,3 +9,4 @@ export { OptionRow } from './option.ts';
 export { PickButton, PickToggle, useFitRow } from './picker.ts';
 export { Popover } from './popover.ts';
 export { DiffText, Status } from './status.ts';
+export { Tooltips } from './tooltip.ts';

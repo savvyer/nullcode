@@ -170,7 +170,7 @@ function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st
   const asks = d.origin ? L(`${d.origin} спрашивает: `, `${d.origin} says: `) : L('Страница спрашивает: ', 'The page says: ');
   const answer = (accept: boolean) => void call('browser.dialog', { sessionId: view.id, tabId: tab.id, accept, ...(d.type === 'prompt' && accept ? { text } : {}) }).then((r) => apply(view, r));
   return html`<div class="br-bar br-alt br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
-    <${I} d=${IC.warn} /><span class="br-msg" title=${asks + d.message}>${asks}<b>${d.message}</b></span>
+    <${I} d=${IC.warn} /><span class="br-msg" data-tip=${asks + d.message}>${asks}<b>${d.message}</b></span>
     ${d.type === 'prompt' && html`<input class="br-input" value=${text} aria-label=${L('Ответ', 'Answer')} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
     <${Button} small kind="primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}<//>
     ${d.type !== 'alert' && html`<${Button} small onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}<//>`}
@@ -244,8 +244,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
-        title=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
-      <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} title=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
+        data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
+      <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>

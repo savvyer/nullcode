@@ -22,7 +22,7 @@ function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, Message
   return html`<div class="msg-acts">
     ${acts.map(([k, a]) => (a.component
       ? html`<${a.component} key=${k} it=${it} s=${s} />`
-      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} title=${tx(a.label)} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${tx(a.label)}<//>`))}
+      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} data-tip=${tx(a.label)} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${tx(a.label)}<//>`))}
   </div>`;
 }
 
@@ -184,15 +184,15 @@ function Sidebar(): VNode {
         : html`<span class="sess-tog"></span>`}
       ${edit
         ? html`<div class=${'sess' + (on ? ' on' : '')}>${dotView}<${RenameField} id=${n.id} title=${x.name ?? title} done=${() => setRenaming(null)} /></div>`
-        : html`<button class=${'sess' + (on ? ' on' : '')} aria-current=${on ? 'page' : null} title=${title} onClick=${() => sessions.select(n.id)}>
+        : html`<button class=${'sess' + (on ? ' on' : '')} aria-current=${on ? 'page' : null} data-tip=${title} onClick=${() => sessions.select(n.id)}>
         ${dotView}
         <span class="sess-main"><span class="sess-t">${title}</span>
           ${parent && html`<span class="sess-meta">↳ ${L('от', 'from')} «${parent}»</span>`}</span>
         ${n.hasKids && !n.open
-          ? html`<span class="sess-n" title=${L('Скрытых веток: ', 'Hidden branches: ') + n.descendants}>${n.descendants}</span>`
+          ? html`<span class="sess-n" data-tip=${L('Скрытых веток: ', 'Hidden branches: ') + n.descendants}>${n.descendants}</span>`
           : html`<span class="sess-w">${x.persisted ? fmtWhen(x.modifiedAt, now, locale.value) : ''}</span>`}
       </button>
-      <${IconButton} mini cls="sess-more" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + title} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)} />`}
+      <${IconButton} mini cls="sess-more" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + title} tip=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${(e: MouseEvent) => sessionMenu(e, n.id)} />`}
     </div>`;
   };
   const render = (nodes: TreeNode[]): VNode[] => nodes.map((n) => html`<div class="sess-node" key=${n.id}>${row(n)}${n.children.length > 0 ? html`<div class="sess-kids">${render(n.children)}</div>` : null}</div>`);
@@ -211,12 +211,12 @@ function Sidebar(): VNode {
       { label: T('Удалить все сессии', 'Delete all sessions'), icon: IC.trash, danger: true, run: removeAll },
     ]);
     return html`<div class=${'grp' + (g.open ? '' : ' shut')} key=${g.key}>
-      <div class="grp-h" title=${project ?? ''} onContextMenu=${groupMenu}>
+      <div class="grp-h" data-tip=${project ?? ''} onContextMenu=${groupMenu}>
         <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
           <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
         </button>
-        <${IconButton} mini cls="grp-b" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + name} title=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu} />
-        <${IconButton} mini cls="grp-b" icon=${IC.plus} label=${L('Новая сессия в ', 'New session in ') + name} title=${L('Новая сессия', 'New session')} onClick=${newHere} />
+        <${IconButton} mini cls="grp-b" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + name} tip=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu} />
+        <${IconButton} mini cls="grp-b" icon=${IC.plus} label=${L('Новая сессия в ', 'New session in ') + name} tip=${L('Новая сессия', 'New session')} onClick=${newHere} />
       </div>
       ${render(g.nodes)}
     </div>`;
@@ -225,7 +225,7 @@ function Sidebar(): VNode {
   return html`<aside class="side">
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
-      <button class="side-act" onClick=${() => sessions.newDraft(null)} title=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
+      <button class="side-act" onClick=${() => sessions.newDraft(null)} data-tip=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
       ${links.filter(([, l]) => l.place === 'top').map(([k, l]) => html`<button key=${k} class="side-act" onClick=${l.run}><${I} d=${l.icon} />${tx(l.label)}${l.hint && html`<span class="side-hint">${l.hint}</span>`}</button>`)}
     </div>
     <nav class="sess-list" aria-label=${L('Сессии', 'Sessions')}>
@@ -247,9 +247,9 @@ function Crumbs({ s }: ViewProps): VNode {
   const hidden = chain.slice(1, -2).map((y) => sessions.title(y.id)).join(' › ');
   return html`<nav class="crumbs" aria-label=${L('Путь ветки', 'Branch path')}>
     ${shown.map((x, i) => html`${i > 0 && html`<span class="crumb-sep" aria-hidden="true">›</span>`}${x === null
-      ? html`<button class="crumb" title=${hidden} onClick=${() => setFull(true)}>…</button>`
-      : x.id === s.id ? html`<h1 class="tt crumb-cur" aria-current="page" title=${title}>${title}</h1>`
-      : html`<button class="crumb" title=${sessions.title(x.id)} onClick=${() => sessions.select(x.id)}>${sessions.title(x.id)}</button>`}`)}
+      ? html`<button class="crumb" data-tip=${hidden} onClick=${() => setFull(true)}>…</button>`
+      : x.id === s.id ? html`<h1 class="tt crumb-cur" aria-current="page" data-tip=${title}>${title}</h1>`
+      : html`<button class="crumb" data-tip=${sessions.title(x.id)} onClick=${() => sessions.select(x.id)}>${sessions.title(x.id)}</button>`}`)}
   </nav>`;
 }
 

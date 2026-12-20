@@ -108,6 +108,6 @@ export function Resizer({ side, sig, lim, label }: { side: 'r' | 'l'; sig: Signa
     e.preventDefault();
   }
   return html`<div class=${'resizer ' + side + (active ? ' active' : '')} role="separator" aria-orientation="vertical" tabindex="0"
-    aria-label=${label} aria-valuenow=${sig.value} aria-valuemin=${lim.min} aria-valuemax=${lim.max} title=${label}
+    aria-label=${label} aria-valuenow=${sig.value} aria-valuemin=${lim.min} aria-valuemax=${lim.max} data-tip=${label}
     onPointerDown=${down} onKeyDown=${key} onDblClick=${() => commit(lim.def)}></div>`;
 }

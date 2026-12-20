@@ -13,9 +13,9 @@ export function Button({ kind, small, icon, cls = '', children, ...rest }: Rest 
   return html`<button ...${rest} class=${kind === 'quiet' ? `quiet ${cls}` : `btn${small ? ' sm' : ''}${kind ? ` ${kind}` : ''} ${cls}`}>${icon && html`<${I} d=${icon} />`}${children}</button>`;
 }
 
-/** A frameless button that shows only an icon. `label` names it; `title` replaces the label in the tooltip. `small`: for toolbars; `mini`: shown only while its row is under the pointer. */
-export function IconButton({ icon, label, title = label, small, mini, cls = '', children, ...rest }: Rest & { icon: string; label: string; title?: string; small?: boolean; mini?: boolean }): VNode {
-  return html`<button ...${rest} class=${`${mini ? 'mini-btn' : 'icon-btn'}${small ? ' sm' : ''} ${cls}`} title=${title} aria-label=${label}><${I} d=${icon} />${children}</button>`;
+/** A frameless button that shows only an icon. `label` names it; `tip` replaces the label in the tooltip. `small`: for toolbars; `mini`: shown only while its row is under the pointer. */
+export function IconButton({ icon, label, tip = label, small, mini, cls = '', children, ...rest }: Rest & { icon: string; label: string; tip?: string; small?: boolean; mini?: boolean }): VNode {
+  return html`<button ...${rest} class=${`${mini ? 'mini-btn' : 'icon-btn'}${small ? ' sm' : ''} ${cls}`} data-tip=${tip} aria-label=${label}><${I} d=${icon} />${children}</button>`;
 }
 
 /**
@@ -27,14 +27,14 @@ export async function copyText(text: string): Promise<boolean> {
   return (await call('clipboard.writeText', { text })).ok;
 }
 
-export function CopyButton({ text, label, kind, small, title }: { text: string; label?: string; kind?: 'quiet'; small?: boolean; title?: string }): VNode {
+export function CopyButton({ text, label, kind, small, tip }: { text: string; label?: string; kind?: 'quiet'; small?: boolean; tip?: string }): VNode {
   const [state, setState] = useState<'idle' | 'done' | 'fail'>('idle');
   const copy = async () => {
     setState((await copyText(text)) ? 'done' : 'fail');
     setTimeout(() => setState('idle'), 1500);
   };
   const shown = state === 'done' ? L('Скопировано', 'Copied') : state === 'fail' ? L('Не удалось скопировать', 'Copy failed') : (label ?? L('Копировать', 'Copy'));
-  return html`<${Button} kind=${kind} small=${small} icon=${state === 'done' ? IC.check : IC.copy} title=${title ?? shown} aria-live="polite" onClick=${copy}>${shown}<//>`;
+  return html`<${Button} kind=${kind} small=${small} icon=${state === 'done' ? IC.check : IC.copy} data-tip=${tip ?? shown} aria-live="polite" onClick=${copy}>${shown}<//>`;
 }
 
 /**
