@@ -513,6 +513,8 @@ export interface CallMap {
   'turn.prompt': { arg: { sessionId: string; text: string; attachments?: PromptAttachment[]; worktree?: boolean; sandbox?: boolean }; result: { disposition: 'started' | 'queued' | 'handled' } };
   /** Moves a queued message (its text as pi holds it) to the other mode; nothing happens when the model already got it. */
   'turn.setQueueMode': { arg: { sessionId: string; text: string; mode: QueueMode }; result: null };
+  /** Takes a queued message (its text as pi holds it) out of the queue; nothing happens when the model already got it. */
+  'turn.dequeue': { arg: { sessionId: string; text: string }; result: null };
   'turn.abort': { arg: { sessionId: string }; result: null };
   'turn.compact': { arg: { sessionId: string; instructions?: string }; result: null };
   'turn.setModel': { arg: { sessionId: string; model: string }; result: PiState };

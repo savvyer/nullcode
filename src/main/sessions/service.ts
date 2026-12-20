@@ -400,6 +400,11 @@ export class SessionService extends Emitter<EventMap> {
     if (proc) unwrap(await proc.setQueueMode(text, mode));
   }
 
+  async dequeue(sessionId: string, text: string): Promise<void> {
+    const proc = this.#used(sessionId);
+    if (proc) unwrap(await proc.dequeue(text));
+  }
+
   async abort(sessionId: string): Promise<void> {
     const proc = this.#used(sessionId);
     if (!proc) return;

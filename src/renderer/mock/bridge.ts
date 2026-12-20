@@ -20,7 +20,7 @@ import { errorMessage, fail, ok, type Result } from '../../shared/errors.ts';
 import { activeBranch, planFork } from '../../shared/fork.ts';
 import { fuzzyMatch, lastSegment, rankEntries, splitQuery } from '../../shared/fuzzy.ts';
 import type { NullcodeBridge } from '../../shared/ipc.ts';
-import { messageText, moveQueued, type AgentMessage, type PiEvent, type PiQueue, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
+import { dropQueued, messageText, moveQueued, type AgentMessage, type PiEvent, type PiQueue, type PiSessionStats, type PiSlashCommand, type PiState, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, modelInfos, parseCompatibleList, type ListedModel } from '../../main/catalog/added.ts';
 import type { PiModelEntry } from '../../main/catalog/map.ts';
@@ -594,6 +594,14 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(50);
     const moved = moveQueued(s.queue, text, mode);
     if (moved) setQueue(s, moved);
+    return ok(null);
+  },
+  'turn.dequeue': async ({ sessionId, text }) => {
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    await sleep(50);
+    const next = dropQueued(s.queue, text);
+    if (next) setQueue(s, next);
     return ok(null);
   },
   'turn.abort': ({ sessionId }) => {

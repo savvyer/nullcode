@@ -67,6 +67,16 @@ export function agentLoop(ctx: Context): void {
       const r = await call('turn.setQueueMode', { sessionId: v.id, text: item.raw, mode });
       if (!r.ok) toast(r.error);
     },
+    async dequeue(v, item) {
+      const r = await call('turn.dequeue', { sessionId: v.id, text: item.raw });
+      if (!r.ok) {
+        toast(r.error);
+        return false;
+      }
+      // pi announces the new queue; the text goes to the composer at once so it can be edited.
+      v.draft.value = [item.text, v.draft.value].filter((text) => text.trim()).join('\n\n');
+      return true;
+    },
     async abort(v) {
       const r = await call('turn.abort', { sessionId: v.id });
       if (!r.ok) toast(r.error);

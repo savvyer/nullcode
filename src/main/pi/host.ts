@@ -15,7 +15,7 @@ import { isTask, TASKS_CHANNEL } from '../../shared/tasks.ts';
 import { BROWSER_CHANNEL, isBrowserRequest, type BrowserRequest } from '../../shared/browser.ts';
 import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
 import { isProcessList, PROCESSES_CHANNEL, type ProcessSnapshot } from '../../shared/processes.ts';
-import { moveQueued, type ImageContent, type PiEvent, type PiQueue, type PiState, type QueueMode } from '../../shared/pi-types.ts';
+import { dropQueued, moveQueued, type ImageContent, type PiEvent, type PiQueue, type PiState, type QueueMode } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import { LineDecoder } from './jsonl.ts';
@@ -192,12 +192,12 @@ export class PiProcess {
     return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
-  /** pi cannot move one queued message, so the whole queue is taken out and sent again. */
-  async setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
+  /** pi cannot change one queued message, so the whole queue is taken out and sent again. */
+  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<null>> {
     if (this.#requeueing) return fail('busy', 'another queued message is being moved');
     // Before a compaction inside a turn pi has already taken the messages it delivers after it, but still lists them.
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
-    if (!moveQueued(this.#queued, text, mode)) return ok(null);
+    if (!apply(this.#queued)) return ok(null);
     this.#requeueing = true;
     this.#aborted = false;
     const running = this.streaming;
@@ -208,7 +208,7 @@ export class PiProcess {
       const taken = await this.request('clear_queue', {});
       const released = await this.#backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
-      const queue = moveQueued(taken.value, text, mode) ?? taken.value;
+      const queue = apply(taken.value) ?? taken.value;
       let result: Result<null> = released.ok ? ok(null) : released;
       // One at a time: pi reads the next command before it has queued the last.
       for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
@@ -227,6 +227,15 @@ export class PiProcess {
       // An exited pi has no queue: the window already gave the messages back.
       if (this.phase !== 'exited') this.queued = this.#queued;
     }
+  }
+
+  setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
+    return this.#requeue((queue) => moveQueued(queue, text, mode));
+  }
+
+  /** Takes one queued message out; the window puts its text in the composer to edit. */
+  dequeue(text: string): Promise<Result<null>> {
+    return this.#requeue((queue) => dropQueued(queue, text));
   }
 
   async refreshState(): Promise<Result<PiState>> {

@@ -34,6 +34,7 @@ export const CALL_NAMES = [
   'sessions.entries',
   'turn.prompt',
   'turn.setQueueMode',
+  'turn.dequeue',
   'turn.abort',
   'turn.compact',
   'turn.setModel',
