@@ -128,7 +128,7 @@ export interface FavoritesService {
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   setQueueMode(view: LiveView, item: QueuedItem, mode: QueueMode): Promise<void>;
-  /** Takes a queued message out into the composer for editing; false when it failed (shown as a toast). */
+  /** Takes a queued message out into the composer for editing; false when it failed (shown as a toast) or the model already got it. */
   dequeue(view: LiveView, item: QueuedItem): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
   setModel(view: SessionView, ref: string): Promise<void>;

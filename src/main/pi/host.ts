@@ -192,12 +192,12 @@ export class PiProcess {
     return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
-  /** pi cannot change one queued message, so the whole queue is taken out and sent again. */
-  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<null>> {
+  /** pi cannot change one queued message, so the whole queue is taken out and sent again. True when `apply` changed pi's queue. */
+  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<boolean>> {
     if (this.#requeueing) return fail('busy', 'another queued message is being moved');
     // Before a compaction inside a turn pi has already taken the messages it delivers after it, but still lists them.
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
-    if (!apply(this.#queued)) return ok(null);
+    if (!apply(this.#queued)) return ok(false);
     this.#requeueing = true;
     this.#aborted = false;
     const running = this.streaming;
@@ -208,8 +208,10 @@ export class PiProcess {
       const taken = await this.request('clear_queue', {});
       const released = await this.#backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
-      const queue = apply(taken.value) ?? taken.value;
-      let result: Result<null> = released.ok ? ok(null) : released;
+      // pi may have delivered the message since the window asked.
+      const changed = apply(taken.value);
+      const queue = changed ?? taken.value;
+      let result: Result<boolean> = released.ok ? ok(changed !== null) : released;
       // One at a time: pi reads the next command before it has queued the last.
       for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
         for (const message of messages) {
@@ -229,13 +231,13 @@ export class PiProcess {
     }
   }
 
-  setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
+  setQueueMode(text: string, mode: QueueMode): Promise<Result<boolean>> {
     return this.#requeue((queue) => moveQueued(queue, text, mode));
   }
 
-  /** Takes one queued message out; the window puts its text in the composer to edit. */
-  dequeue(text: string): Promise<Result<null>> {
-    return this.#requeue((queue) => dropQueued(queue, text));
+  /** Takes one queued message out of `mode`'s list; false when pi no longer held it. */
+  dequeue(text: string, mode: QueueMode): Promise<Result<boolean>> {
+    return this.#requeue((queue) => dropQueued(queue, text, mode));
   }
 
   async refreshState(): Promise<Result<PiState>> {

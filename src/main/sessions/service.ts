@@ -400,9 +400,10 @@ export class SessionService extends Emitter<EventMap> {
     if (proc) unwrap(await proc.setQueueMode(text, mode));
   }
 
-  async dequeue(sessionId: string, text: string): Promise<void> {
+  /** False when the message was no longer queued: the model got it. */
+  async dequeue(sessionId: string, text: string, mode: QueueMode): Promise<boolean> {
     const proc = this.#used(sessionId);
-    if (proc) unwrap(await proc.dequeue(text));
+    return proc ? unwrap(await proc.dequeue(text, mode)) : false;
   }
 
   async abort(sessionId: string): Promise<void> {

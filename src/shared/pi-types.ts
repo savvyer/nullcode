@@ -130,13 +130,11 @@ export function moveQueued(queue: PiQueue, text: string, mode: QueueMode): PiQue
   return at < 0 ? null : { ...queue, [from]: queue[from].toSpliced(at, 1), [to]: [...queue[to], text] };
 }
 
-/** The queue with a message dropped; null when neither list has it. */
-export function dropQueued(queue: PiQueue, text: string): PiQueue | null {
-  for (const list of ['steering', 'followUp'] as const) {
-    const at = queue[list].indexOf(text);
-    if (at >= 0) return { ...queue, [list]: queue[list].toSpliced(at, 1) };
-  }
-  return null;
+/** The queue with a message dropped from `mode`'s list; null when that list does not have it. */
+export function dropQueued(queue: PiQueue, text: string, mode: QueueMode): PiQueue | null {
+  const list = mode === 'steer' ? 'steering' : 'followUp';
+  const at = queue[list].indexOf(text);
+  return at < 0 ? null : { ...queue, [list]: queue[list].toSpliced(at, 1) };
 }
 
 /** `get_session_stats` data (the context meter reads `contextUsage`). */

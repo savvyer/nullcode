@@ -596,13 +596,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (moved) setQueue(s, moved);
     return ok(null);
   },
-  'turn.dequeue': async ({ sessionId, text }) => {
+  'turn.dequeue': async ({ sessionId, text, mode }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
     await sleep(50);
-    const next = dropQueued(s.queue, text);
+    const next = dropQueued(s.queue, text, mode);
     if (next) setQueue(s, next);
-    return ok(null);
+    return ok({ removed: next !== null });
   },
   'turn.abort': ({ sessionId }) => {
     need(sessionId)?.abort?.();
