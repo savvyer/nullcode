@@ -242,8 +242,6 @@ export const PAGE_BG = { light: '#f8f7f2', dark: '#1a1a17' } as const;
 export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
 export const DEFAULT_IDLE_STOP_MINUTES = 15;
 
-export const CODEMODES = ['on', 'only', 'off'] as const;
-
 export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
 
 export type GitBashStatus =
@@ -401,8 +399,6 @@ export interface AgentSettings {
   shellPath: string;
   /** `enableSkillCommands` */
   skillCommands: boolean;
-  /** `codemode.mode`, plus `off` = codemode not loaded. */
-  codemode: (typeof CODEMODES)[number];
   /** nullcode's own: how deep subagents may nest (`NULLCODE_SUBAGENT_DEPTH`); 0 = no subagents, 1 = subagents cannot start their own. */
   subagentDepth: number;
   /** nullcode's own: the tools `web_search` and `web_fetch` (pi-package/extensions/web.ts, `NULLCODE_WEB`). */
@@ -423,7 +419,6 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   baseDelayMs: 2000,
   shellPath: '',
   skillCommands: true,
-  codemode: 'on',
   subagentDepth: DEFAULT_SUBAGENT_DEPTH,
   webTools: true,
   browserTools: true,

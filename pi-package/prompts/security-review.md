@@ -30,7 +30,7 @@ Do not report: DoS or resource exhaustion, rate limits, missing hardening withou
 
 ## Verify
 
-Start one subagent per candidate in one message, each with `background: false` (find the `subagent` tool with `tool_search` first if it is not declared; if subagents are not available, verify each yourself). Give it the finding, the code locations and the exclusions above. It tries to confirm or refute the attack path, running code or a proof of concept where that settles it, and returns a confidence from 1 to 10 with its reason. Keep findings at 8 or above.
+Start one subagent per candidate together, each with `background: false` (the `subagent` tool is in the `subagents` namespace, called from a codemode script; if subagents are not available, verify each yourself). Give it the finding, the code locations and the exclusions above. It tries to confirm or refute the attack path, running code or a proof of concept where that settles it, and returns a confidence from 1 to 10 with its reason. Keep findings at 8 or above.
 
 ## Report
 

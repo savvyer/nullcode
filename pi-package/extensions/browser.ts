@@ -20,6 +20,7 @@ import { ACTION_DEFS, actionDef, help, usage, type ActionDef } from '../../src/s
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { isRecord } from '../../src/shared/guards.ts';
 import { wrapUntrusted } from '../../src/shared/web.ts';
+import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 
 /** A call waits this long for the main process (wait and navigation have their own shorter limits there). */
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -75,16 +76,35 @@ function request(ctx: ExtensionContext, action: BrowserAction, args: Record<stri
 async function toResult(reply: BrowserReply, def: ActionDef): Promise<AgentToolResult<undefined>> {
   if (!reply.ok) throw new Error(`${reply.message}\nUsage: ${usage(def)}`);
   const text = reply.page ? `${reply.text}\n${wrapUntrusted(reply.page)}` : reply.text;
-  const content: AgentToolResult<undefined>['content'] = [{ type: 'text', text }];
-  if (reply.image) {
-    try {
-      content.push({ type: 'image', mimeType: reply.image.mimeType, data: (await readFile(reply.image.file)).toString('base64') });
-    } finally {
-      await rm(reply.image.file, { force: true });
-    }
+  if (!reply.image) return textResult(text);
+  let data: string;
+  try {
+    data = (await readFile(reply.image.file)).toString('base64');
+  } finally {
+    await rm(reply.image.file, { force: true });
   }
-  return { content, details: undefined };
+  const image = { type: 'image' as const, mimeType: reply.image.mimeType, data };
+  return { content: [{ type: 'text', text }, image], details: undefined, structuredContent: { ...image, note: text } };
 }
+
+function textResult(text: string): AgentToolResult<undefined> {
+  return { content: [{ type: 'text', text }], details: undefined, structuredContent: text };
+}
+
+/**
+ * As pi's `read` (pi 1.10.0): a script gets the text, or for a screenshot an image block it shows
+ * with `image()`. Without it a script would get the text alone and the picture would be lost.
+ */
+const OUTPUT_SCHEMA = {
+  anyOf: [
+    { type: 'string' },
+    {
+      type: 'object',
+      required: ['type', 'data', 'mimeType', 'note'],
+      properties: { type: { const: 'image' }, data: { type: 'string' }, mimeType: { type: 'string' }, note: { type: 'string', description: 'The text of the reply.' } },
+    },
+  ],
+};
 
 export function createBrowser(enabled: boolean) {
   return function browser(pi: ExtensionAPI): void {
@@ -116,6 +136,12 @@ export function createBrowser(enabled: boolean) {
       label: 'Browser',
       description: DESCRIPTION,
       promptSnippet: 'Drive the built-in browser: open pages, read, click, type, debug',
+      exposure: 'deferred',
+      namespace: NAMESPACES.browser,
+      outputSchema: OUTPUT_SCHEMA as never,
+      // Read with the tool's API, as it is called only from scripts. Measured with qwen4: without it the
+      // model returned the block and so read its base64 as text before it found `image()`.
+      promptGuidelines: ['In a codemode script a screenshot resolves to an image block r: show it with image(r), the whole block, not r.data, and return r.note; never return r itself, which prints its base64.'],
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -132,7 +158,7 @@ export function createBrowser(enabled: boolean) {
           const topic = args['action'] ?? undefined;
           // Every action's text is long: a misspelt name is refused, not answered with all of them.
           if (topic !== undefined && !actionDef(topic)) throw new Error(`unknown action ${String(topic)}; use one of ${BROWSER_ACTIONS.join(', ')}\nUsage: help [action:string]`);
-          return { content: [{ type: 'text', text: help(topic) }], details: undefined };
+          return textResult(help(topic));
         }
         const def = actionDef(call['action']);
         if (!def) throw new Error(`unknown action ${String(call['action'])}; use one of ${BROWSER_ACTIONS.join(', ')}`);

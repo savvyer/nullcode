@@ -18,6 +18,7 @@ import { writeFileAtomicSync } from '../../src/main/fs-util.ts';
 import { eventMessage } from '../../src/shared/extension-rpc.ts';
 import { sessionsDirFromEnv } from './env.ts';
 import { taskListFile } from '../../src/main/session-paths.ts';
+import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import {
   addTasks,
   allDone,
@@ -111,6 +112,8 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       label: 'Create tasks',
       description: options.top ? CREATE_TEXT : CHILD_CREATE_TEXT,
       ...(options.top ? { promptSnippet: 'Track multi-step work in a task list the user sees' } : {}),
+      exposure: 'deferred',
+      namespace: NAMESPACES.tasks,
       parameters: CREATE_PARAMS as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const listId = options.listId(ctx);
@@ -125,6 +128,8 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       name: TASK_UPDATE_TOOL,
       label: 'Update task',
       description: UPDATE_TEXT,
+      exposure: 'deferred',
+      namespace: NAMESPACES.tasks,
       parameters: UPDATE_PARAMS as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const update = raw as TaskUpdate;
@@ -141,6 +146,8 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       name: TASK_LIST_TOOL,
       label: 'List tasks',
       description: 'Show the task list. Needed only when subagents may have changed it.',
+      exposure: 'deferred',
+      namespace: NAMESPACES.tasks,
       parameters: { type: 'object', additionalProperties: false, properties: {} } as never,
       async execute(_id, _raw, _signal, _onUpdate, ctx) {
         const { tasks } = loadList(options.listId(ctx));
@@ -161,7 +168,7 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       compacted = false;
       const { tasks } = loadList(options.listId(ctx));
       if (allDone(tasks)) return null;
-      return `Automatic reminder, not from the user; do not mention it. Task list:\n${formatTasks(tasks)}\nUpdate it with ${TASK_UPDATE_TOOL} if it is out of date.`;
+      return `Automatic reminder, not from the user; do not mention it. Task list:\n${formatTasks(tasks)}\nUpdate it with tools.${TASK_UPDATE_TOOL}() in a codemode script if it is out of date.`;
     };
 
     pi.on('session_start', (_event, ctx) => {

@@ -30,19 +30,17 @@ before(async () => {
 /**
  * Characters of JSON a group's tool declarations may take in the first request, a little above
  * what they take now. Every request of every session carries them: raise a budget only for text
- * the model needs before its first call; the rest can be returned on demand, as `browser help` is.
+ * the model needs before its first call. Every other tool is declared nowhere: its namespace is one
+ * line of the system prompt, and a script reads its API on demand (src/shared/tool-namespaces.ts).
  */
 const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
-  builtIn: { tools: /^(read|bash|edit|write|grep|find|ls)$/, max: 3100 },
-  browser: { tools: /^browser$/, max: 2050 },
-  tasks: { tools: /^task_/, max: 1600 },
-  web: { tools: /^web_/, max: 1300 },
-  processes: { tools: /^bash_stop$/, max: 300 },
-  // `tool_search` is pi's: its description is not ours to shorten.
-  loader: { tools: /^tool_search$/, max: 700 },
+  // With codemode active pi adds to read's and bash's descriptions what a script's call resolves to.
+  builtIn: { tools: /^(read|bash|background_stop|edit|write)$/, max: 3700 },
+  // pi's: its description is not ours to shorten. Measured without the path of pi's docs, which differs between machines.
+  codemode: { tools: /^codemode$/, max: 1400 },
 };
-/** nullcode's own prompt (src/shared/prompt.ts) with `more_tools` and pi's `model`; 1,798 when measured. */
-const SYSTEM_PROMPT_MAX = 1900;
+/** nullcode's own prompt (src/shared/prompt.ts) with pi's `model` and `codemode` sections; 2,782 when measured. */
+const SYSTEM_PROMPT_MAX = 2900;
 
 test('the first request of a default project session stays within its size budgets', async () => {
   const project = path.join(tmp, 'project');
@@ -56,9 +54,8 @@ test('the first request of a default project session stays within its size budge
   for (const declaration of request.declarations) {
     const name = declaration.function.name;
     const group = Object.keys(BUDGETS).find((g) => BUDGETS[g]!.tools.test(name));
-    // The subagent tools and codemode have none: they are declared on demand (src/shared/more-tools.ts).
     assert.ok(group, `tool ${name} belongs to no budget group: add it to one`);
-    sizes[group] = sizes[group]! + JSON.stringify(declaration).length;
+    sizes[group] = sizes[group]! + JSON.stringify(declaration).replace(/[^\s"]*codemode\.md/g, '').length;
   }
   // Without the project's path (pi reports realpaths, with forward slashes in the prompt), whose
   // length differs between machines.

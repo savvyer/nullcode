@@ -24,11 +24,6 @@ export interface LaunchSpec {
   sessionDir: string;
   /** Project `.pi/` resources: load (`approve`), ignore (`deny`), or no flag (project has no `.pi/`). */
   trust: 'approve' | 'deny' | 'none';
-  /**
-   * pi's built-in codemode extension: not loaded (MCP tools then go through `tool_search`), loaded
-   * with its tool left for pi to activate when an MCP server connects, or declared from the start.
-   */
-  codemode: 'off' | 'on' | 'only';
   /** Our pi package (src/main/paths.ts), loaded with `-e` after `--no-extensions`. */
   piPackage: string;
   /** The cwd lies in the session's own git worktree (src/main/worktrees.ts): the agent is told so. */
@@ -56,16 +51,13 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   else if (spec.session) args.push('--session-id', spec.session.id);
   // --no-extensions drops discovered extensions and pi's built-ins (mcp, llama.cpp, codemode,
   // tool-search); explicit -e paths still load. llama.cpp offers nothing until llama.ts hands it a
-  // server. tool_search finds the tools registered `deferred`:
-  // the subagent tools and MCP tools while codemode is off. The MCP extension connects the servers
-  // of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
-  args.push('--no-extensions', '-e', 'builtin:llama.cpp', '-e', 'builtin:tool-search', '-e', 'builtin:mcp');
-  if (spec.codemode !== 'off') {
-    // Registered inactive; it adds nothing to other tools' descriptions until pi activates it for an MCP server.
-    args.push('-e', 'builtin:codemode');
-    if (spec.codemode === 'only') args.push('--tools', '+codemode');
-  }
-  args.push('-e', spec.piPackage);
+  // server. codemode is declared from the start: every tool beyond read, bash, background_stop, edit and write is
+  // reached through its scripts (src/shared/tool-namespaces.ts). The MCP extension connects the
+  // servers of Settings → MCP (pi-package/extensions/mcp.ts) and, in a trusted project, its `.pi/mcp.json`.
+  // Extensions' handlers run in this order: our package's before codemode's, which writes its section
+  // after our prompt extension waited for connecting servers, and MCP's last, which lists in its own
+  // section only the servers the codemode section does not.
+  args.push('--no-extensions', '-e', 'builtin:llama.cpp', '-e', spec.piPackage, '-e', 'builtin:codemode', '-e', 'builtin:mcp', '--tools', '+codemode');
   if (spec.trust === 'approve') args.push('--approve');
   if (spec.trust === 'deny') args.push('--no-approve');
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));

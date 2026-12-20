@@ -94,7 +94,6 @@ test('Agent defaults equal pi 1.6.0 settings defaults', async () => {
       baseDelayMs: d['retry'].baseDelayMs,
       shellPath: '',
       skillCommands: d['enableSkillCommands'],
-      codemode: d['codemode'].mode,
       // nullcode's own key, not pi's.
       subagentDepth: DEFAULT_SUBAGENT_DEPTH,
       webTools: true,
@@ -118,12 +117,12 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
   assert.deepEqual(s.trust, { '/a': 'trusted' });
   assert.equal(store.agent().maxRetries, 3);
   assert.equal(store.agent().keepRecentTokens, 5000);
-  assert.equal(store.agent().codemode, 'off');
+  assert.equal('codemode' in store.agent(), false, 'a removed setting is dropped');
   await store.setTrust('/b', false);
   assert.equal(store.trustOf('/b'), 'denied');
   await store.updateAgent({ keepRecentTokens: 20000 });
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(saved.agent, { codemode: 'off' }, 'values equal to defaults are not stored');
+  assert.deepEqual(saved.agent ?? {}, {}, 'values equal to defaults are not stored');
   assert.equal(saved.projects, undefined, 'a save drops the old projects list');
   await store.updateAgent(null);
   assert.deepEqual(store.agent(), AGENT_DEFAULTS);
@@ -145,8 +144,8 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
 
 test('pi settings writer merges managed keys and keeps the rest', async () => {
   const file = path.join(tmp, 'pi-settings.json');
-  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old' }));
-  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false, codemode: 'only' }, null);
+  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old', codemode: { mode: 'only' } }));
+  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false }, null);
   assert.equal(await writePiSettings(file, patch), true);
   const written = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(written.followUpMode, 'all');
@@ -157,7 +156,7 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(written.defaultModel, 'glm-5.3');
   assert.equal(written.defaultThinkingLevel, 'low');
   assert.equal(written.enableAnalytics, false);
-  assert.deepEqual(written.codemode, { mode: 'only' });
+  assert.deepEqual(written.codemode, { mode: 'on' }, 'an older codemode only is undone');
   assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');
   const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code', defaultEffort: 'low' }, AGENT_DEFAULTS, null);
   assert.equal(routed['defaultProvider'], 'openrouter');

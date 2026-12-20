@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { messageText } from '../src/shared/pi-types.ts';
-import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { fakeModelsJson, namespaces, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
@@ -15,7 +15,7 @@ after(async () => {
 });
 
 const tmp = await tempDir('nullcode-web-');
-const requests: Array<{ first: string; tools: string[]; toolResults: string[] }> = [];
+const requests: Array<{ first: string; tools: string[]; toolResults: string[]; system: string }> = [];
 let server: FakeServer;
 let harness: Harness;
 let project = '';
@@ -23,7 +23,7 @@ let project = '';
 async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const first = messageText(req.messages.find((m) => m.role === 'user')?.content ?? '');
   const toolResults = req.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
-  requests.push({ first, tools: req.tools, toolResults });
+  requests.push({ first, tools: req.tools, toolResults, system: req.system });
   if (first.startsWith('WEB_LOCAL') && toolResults.length === 0) out.call('web_fetch', { urls: ['http://localhost:8080/admin'] });
   else if (first.startsWith('WEB_SUB') && toolResults.length === 0) out.call('subagent', { prompt: 'CHILD hi', background: false });
   else out.text('done');
@@ -47,10 +47,11 @@ async function turn(kind: 'project' | 'nofolder', prompt: string): Promise<typeo
 
 test('projects, sessions without a folder and subagents get the web tools', async () => {
   const sub = await turn('project', 'WEB_SUB go');
-  for (const tool of ['web_search', 'web_fetch', 'bash']) assert.ok(sub[0]!.tools.includes(tool), tool);
-  assert.ok(sub.find((r) => r.first === 'CHILD hi')!.tools.includes('web_search'), 'the subagent');
+  const web = (r: (typeof requests)[number]) => namespaces(r.system)?.includes('web') === true;
+  assert.ok(web(sub[0]!) && sub[0]!.tools.includes('bash'), sub[0]!.system);
+  assert.ok(web(sub.find((r) => r.first === 'CHILD hi')!), 'the subagent');
   const noFolder = await turn('nofolder', 'WEB_CHAT hi');
-  for (const tool of ['web_search', 'web_fetch', 'bash']) assert.ok(noFolder[0]!.tools.includes(tool), tool);
+  assert.ok(web(noFolder[0]!) && noFolder[0]!.tools.includes('bash'), noFolder[0]!.system);
 });
 
 test('a local URL is refused inside pi, before any request', async () => {
@@ -60,6 +61,8 @@ test('a local URL is refused inside pi, before any request', async () => {
 
 test('with the setting off no session has them', async () => {
   await harness.settings.updateAgent({ webTools: false });
-  assert.ok(!(await turn('nofolder', 'WEB_OFF nofolder'))[0]!.tools.some((t) => t.startsWith('web_')));
-  assert.ok(!(await turn('project', 'WEB_OFF project'))[0]!.tools.some((t) => t.startsWith('web_')));
+  for (const kind of ['nofolder', 'project'] as const) {
+    const [first] = await turn(kind, `WEB_OFF ${kind}`);
+    assert.ok(!first!.tools.some((t) => t.startsWith('web_')) && !namespaces(first!.system)?.includes('web'), first!.system);
+  }
 });

@@ -1,5 +1,5 @@
 /**
- * The tools `subagent`, `subagent_send` and `subagent_stop`. A subagent is a pi `AgentSession` created in this pi process (pi's SDK
+ * The tools `subagent` and `subagent_send`, and the subagents' part of `background_stop` (background.ts). A subagent is a pi `AgentSession` created in this pi process (pi's SDK
  * `createAgentSession`) with a fresh context: it sees only the prompt it was given, and only its
  * final reply goes back. Protocol with the main process: src/shared/subagents.ts.
  *
@@ -15,7 +15,8 @@
  *   options are stored in it (a `nc-subagent` custom entry), its pi session is freed when a run
  *   ends, and writing to it later, after a restart too, finds the file (`SessionManager.findById`)
  *   and opens it with the same options.
- * - The three tools are declared on demand (src/shared/more-tools.ts), in subagents too.
+ * - The two tools are reached from codemode scripts (src/shared/tool-namespaces.ts), in subagents too;
+ *   `background_stop` is declared wherever `bash` is or subagents can be started.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
  *   (`NULLCODE_SUBAGENT_DEPTH`), so at the limit it has no way to start one.
  * - Keys: pi keeps them in memory only (runtime-env). Each subagent loads runtime-env, which
@@ -29,7 +30,7 @@
  *   caller's last commit on a new `nullcode/` branch; the caller merges that branch. The worktree
  *   belongs to the top-level session and is removed with it.
  */
-import { createAgentSession, createCodemodeExtension, createToolSearchExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -43,8 +44,9 @@ import { subagentsDir } from '../../src/main/session-paths.ts';
 import { requireEnv, sessionsDirFromEnv, worktreesDirFromEnv } from './env.ts';
 import { gitInfo, newWorktreeName, WorktreeStore } from '../../src/main/worktrees.ts';
 import { canWorktree } from '../../src/shared/worktrees.ts';
-import { CODEMODE_TOOL, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
+import { CODEMODE_TOOL, NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import { isMcpTool } from '../../src/shared/mcp.ts';
+import { isStopTool, STOP_TOOL } from '../../src/shared/processes.ts';
 import { messageText, THINKING_LEVELS, type PiEvent, type ThinkingLevel, type Usage } from '../../src/shared/pi-types.ts';
 import {
   depthFromEnv,
@@ -58,7 +60,6 @@ import {
   SUBAGENT_DEPTH_ENV,
   SUBAGENT_ID,
   SUBAGENT_SEND_TOOL,
-  SUBAGENT_STOP_TOOL,
   SUBAGENT_TOOL,
   SUBAGENT_TOOLS,
   type ActionReply,
@@ -67,6 +68,7 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
+import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
 import { createProcesses } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
@@ -286,8 +288,6 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-web', factory: web },
     { name: 'nullcode-prompt', factory: createPrompt(true) },
   ];
-  const nests = config.depth < maxDepth;
-  if (nests) factories.push(createToolSearchExtension());
   if (config.tools.includes(CODEMODE_TOOL)) factories.push(createCodemodeExtension());
   const cwd = config.worktree ?? env.cwd;
   // `projectTrusted` defaults to true: without it a child loads `.pi/` resources of a project the user declined.
@@ -313,7 +313,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     agentDir,
     ...(model ? { model } : {}),
     thinkingLevel: config.thinking,
-    ...toolOptions(config.tools, nests ? SUBAGENT_TOOLS : []),
+    ...toolOptions(config.tools, config.depth),
     resourceLoader: loader,
     settingsManager,
     sessionManager,
@@ -326,17 +326,24 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
 }
 
 /**
- * pi's `tools` and `excludeTools` for a subagent that has exactly `tools` and may load `onDemand`.
- * A plain `tools` list is an allowlist, and pi declares every tool on one whenever its registry
- * changes and does not restore what the transcript declared (pi 1.10.0), so nothing could wait
- * for `tool_search` or stay loaded when the subagent is continued. `+name` entries with every other
- * tool excluded give the same tools without either. The top-level session registers every tool a
- * subagent can have.
+ * pi's `tools` and `excludeTools` for a subagent that declares exactly `given`, and `background_stop`
+ * when it has something to stop: `bash`, or subagents of its own (reached from codemode scripts).
+ * With codemode among them its scripts also reach every `deferred` tool it registers (the subagent
+ * tools only below the depth limit). A plain `tools` list is an allowlist, and pi declares every tool
+ * on one whenever its registry changes (pi 1.10.0), so a deferred tool would be declared too.
+ * `+name` entries with every other tool excluded give the same tools without that. The top-level session registers every tool
+ * a subagent can have.
  */
-function toolOptions(tools: readonly string[], onDemand: readonly string[]): { tools?: string[]; excludeTools: string[] } {
+function toolOptions(given: readonly string[], depth: number): { tools?: string[]; excludeTools: string[] } {
   if (!topPi) throw new Error('a subagent needs its top-level session');
-  const kept = new Set([...tools, ...onDemand, ...(onDemand.length > 0 ? [TOOL_SEARCH] : [])]);
-  const excludeTools = topPi.getAllTools().map((tool) => tool.name).filter((name) => !kept.has(name));
+  const all = topPi.getAllTools();
+  // Files of earlier versions name the stop tools it replaced; it comes with what it stops instead.
+  const named = given.filter((name) => !isStopTool(name));
+  const stops = named.includes('bash') || (named.includes(CODEMODE_TOOL) && depth < maxDepth);
+  const tools = stops ? [...named, STOP_TOOL] : named;
+  const reached = tools.includes(CODEMODE_TOOL) ? all.filter((tool) => tool.exposure === 'deferred').map((tool) => tool.name) : [];
+  const kept = new Set([...tools, ...reached]);
+  const excludeTools = all.map((tool) => tool.name).filter((name) => !kept.has(name));
   // An empty list would be an allowlist of nothing; pi's default tools are excluded by name instead.
   return tools.length > 0 ? { tools: tools.map((name) => `+${name}`), excludeTools } : { excludeTools };
 }
@@ -493,11 +500,10 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
   return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
 }
 
-/** The session file of a subagent, from the caller's `subagent` tool result. */
+/** The session file of a subagent, from the caller's record of it or, in sessions of earlier versions, its `subagent` tool result. */
 function fileOf(id: string, ctx: ExtensionContext): string | undefined {
   for (const e of ctx.sessionManager.getEntries()) {
-    if (e.type !== 'message' || e.message.role !== 'toolResult' || e.message.toolName !== SUBAGENT_TOOL) continue;
-    const details = e.message.details;
+    const details = backgroundRecord(e) ?? (e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === SUBAGENT_TOOL ? e.message.details : undefined);
     if (isRecord(details) && details['id'] === id && typeof details['file'] === 'string') return details['file'];
   }
   return undefined;
@@ -570,7 +576,7 @@ const SPAWN_PARAMS = {
     background: { type: 'boolean', description: 'Default true: returns the subagent id at once, and the final reply arrives later as a message. false: this call waits and returns the final reply; use it only when your very next step needs the result.' },
     model: { type: 'string', description: 'provider/id of the model. Omit to use your model; set it only when the user or a skill asks.' },
     thinking: { type: 'string', enum: THINKING_LEVELS, description: 'Thinking level. Omit to use yours.' },
-    tools: { type: 'array', items: { type: 'string' }, description: 'Names of the tools it may use, for example read-only tools for research. Omit to give it your active tools.' },
+    tools: { type: 'array', items: { type: 'string' }, description: 'Names of the tools it may call directly, for example ["read", "bash"] for research. With "codemode" among them its scripts also reach the tools of the codemode namespaces. Omit to give it your tools.' },
     contextFiles: { type: 'boolean', description: 'Load the project\'s context files (AGENTS.md, CLAUDE.md). Default true.' },
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
     systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
@@ -587,13 +593,6 @@ const SEND_PARAMS = {
     id: { type: 'string', description: 'Subagent id.' },
     message: { type: 'string', minLength: 1, description: 'The new information, correction or follow-up task, written so it makes sense without this conversation.' },
   },
-} as const;
-
-const STOP_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id'],
-  properties: { id: { type: 'string', description: 'Subagent id.' } },
 } as const;
 
 interface SpawnParams {
@@ -642,8 +641,8 @@ export function createSubagents(level: Level): ExtensionFactory {
         description: params.description ?? params.prompt.slice(0, 80),
         model: params.model ?? (ctx.model ? modelRef(ctx.model.provider, ctx.model.id) : null),
         thinking: params.thinking ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
-        // The depth decides about the subagent tools and their search. A subagent has no MCP servers.
-        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && name !== TOOL_SEARCH && !isMcpTool(name)),
+        // The depth decides about the subagent tools. A subagent has no MCP servers.
+        tools: (params.tools ?? active).filter((name) => !SUBAGENT_TOOLS.includes(name) && !isMcpTool(name)),
         contextFiles: params.contextFiles !== false,
         skills: params.skills !== false,
         systemPrompt: params.systemPrompt ?? null,
@@ -669,9 +668,10 @@ export function createSubagents(level: Level): ExtensionFactory {
           'Start a subagent: an agent with a fresh context that works on one task and returns only its final reply.',
           'It has not seen this conversation, so the prompt must be a complete brief.',
           'By default it runs in the background: you get its id at once and its final reply later as a message, while you keep working, start other subagents, or pass it new information with subagent_send.',
-          `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, active tools, context files, skills.`,
+          `At most ${MAX_RUNNING_SUBAGENTS} run at once. Options you leave unset are yours: model, thinking, tools, context files, skills.`,
         ].join(' '),
         exposure: 'deferred',
+        namespace: NAMESPACES.subagents,
         promptGuidelines: SPAWN_GUIDELINES,
         parameters: SPAWN_PARAMS as never,
         async execute(toolCallId, raw, signal, _onUpdate, ctx) {
@@ -685,9 +685,10 @@ export function createSubagents(level: Level): ExtensionFactory {
             starting--;
           }
           const { id } = child.snapshot;
+          recordBackground(pi, { id, file: child.snapshot.file });
           if (child.snapshot.background) {
             void startRun(child, params.prompt);
-            return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply.`, { id, file: child.snapshot.file });
+            return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply. ${STOP_TOOL} with this id stops it.`, { id, file: child.snapshot.file });
           }
           // Progress reaches the card through snapshots, not tool updates.
           const abort = () => void stopChild(child);
@@ -706,27 +707,13 @@ export function createSubagents(level: Level): ExtensionFactory {
         label: 'Message subagent',
         description: 'Pass a message to a subagent you started: new information, a correction, or a follow-up task. A running subagent reads it after its current step. A finished or stopped one continues with its whole history, and its new final reply arrives as a message.',
         exposure: 'deferred',
+        namespace: NAMESPACES.subagents,
         parameters: SEND_PARAMS as never,
         async execute(_toolCallId, raw, _signal, _onUpdate, ctx) {
           const { id, message } = raw as { id: string; message: string };
           const result = await sendTo(id, message, ctx, dirOf(ctx), rootOf(ctx));
           if (!result.ok) throw new Error(result.message);
           return textResult(result.how === 'steered' ? `Delivered to running subagent ${id}.` : `Subagent ${id} continues; its reply will arrive as a message.`, { id });
-        },
-      });
-
-      pi.registerTool({
-        name: SUBAGENT_STOP_TOOL,
-        label: 'Stop subagent',
-        description: 'Stop the current work of a subagent you started, for example when its task is no longer needed. It can be continued later with subagent_send.',
-        exposure: 'deferred',
-        parameters: STOP_PARAMS as never,
-        async execute(_toolCallId, raw) {
-          const { id } = raw as { id: string };
-          const child = children.get(id);
-          if (!child) throw new Error(`subagent ${id} is not running`);
-          await stopChild(child);
-          return textResult(`Stopped subagent ${id}.`, { id });
         },
       });
     }
@@ -752,6 +739,16 @@ export function createSubagents(level: Level): ExtensionFactory {
 
     // The session's own instance: results, snapshots and the card commands of the main process.
     topPi = pi;
+    setBackgroundKind({
+      prefix: 'sa-',
+      async stop(id) {
+        const child = children.get(id);
+        if (child?.snapshot.status !== 'running') return null;
+        await stopChild(child);
+        return { text: `Stopped subagent ${id}. It can be continued later with subagent_send.` };
+      },
+      running: () => [...children.values()].filter((c) => c.snapshot.status === 'running').map((c) => `${c.snapshot.id} (${c.snapshot.description})`),
+    });
     pi.on('session_start', (_event, ctx) => {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
     });

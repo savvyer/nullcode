@@ -26,6 +26,7 @@ import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isRecord } from '../../src/shared/guards.ts';
 import { WEB_ENV, wrapUntrusted } from '../../src/shared/web.ts';
+import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 
 export const EXA_ENDPOINT = 'https://mcp.exa.ai/mcp';
 const TIMEOUT_MS = 30_000;
@@ -245,6 +246,14 @@ function result(text: string): AgentToolResult<undefined> {
   return { content: [{ type: 'text', text: wrapUntrusted(capped) }], details: undefined };
 }
 
+/** Models often write `url`, one page or a list, or pass the address alone (measured with qwen4, December 2026): both are read as `urls`. */
+export function fetchArguments(raw: unknown): unknown {
+  if (typeof raw === 'string') return { urls: [raw] };
+  if (!isRecord(raw) || raw['urls'] !== undefined || raw['url'] === undefined) return raw;
+  const { url, ...rest } = raw;
+  return { ...rest, urls: Array.isArray(url) ? url : [url] };
+}
+
 // Arguments of calls from codemode scripts may not have passed pi's schema check.
 const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
 
@@ -260,6 +269,8 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       label: 'Web search',
       description: searchText(),
       promptSnippet: 'Search the web for current information',
+      exposure: 'deferred',
+      namespace: NAMESPACES.web,
       parameters: SEARCH_PARAMS as never,
       async execute(_id, raw, signal) {
         const { query, numResults } = raw as { query: unknown; numResults?: number };
@@ -274,7 +285,10 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       label: 'Web fetch',
       description: FETCH_TEXT,
       promptSnippet: 'Read web pages by URL',
+      exposure: 'deferred',
+      namespace: NAMESPACES.web,
       parameters: FETCH_PARAMS as never,
+      prepareArguments: fetchArguments as never,
       async execute(_id, raw, signal) {
         const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };
         const list = (Array.isArray(urls) ? urls : [urls]).slice(0, MAX_URLS).map((u) => checkUrl(String(u)));

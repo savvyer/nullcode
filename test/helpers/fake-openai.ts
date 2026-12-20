@@ -8,7 +8,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { messageText as textOf } from '../../src/shared/pi-types.ts';
-import { TOOL_GROUPS, TOOL_SEARCH } from '../../src/shared/more-tools.ts';
+import { CODEMODE_TOOL } from '../../src/shared/tool-namespaces.ts';
+import { dateMessage } from '../../src/shared/prompt.ts';
 
 interface ChatMessage { role: string; content?: unknown; tool_calls?: Array<{ id?: string }>; tool_call_id?: string }
 
@@ -63,7 +64,13 @@ const BROWSER_PAGE = `<!doctype html><html><head><title>e2e page</title><meta na
 <script>fetch('/api/data')</script>
 </body></html>`;
 
-export function browserStep(origin: string, results: string[]): { call: Record<string, unknown> } | { text: string } {
+/** A tool's own text in the result of a `scriptCalling` script, or the whole result of a direct call. */
+function toolText(result: string): string {
+  return TOOL_TEXT.exec(result)?.[1] ?? result;
+}
+
+export function browserStep(origin: string, raw: string[]): { call: Record<string, unknown> } | { text: string } {
+  const results = raw.map(toolText);
   const snap = results[1] ?? '';
   const button = /button "Press me" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
@@ -101,24 +108,50 @@ export function browserStep(origin: string, results: string[]): { call: Record<s
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }
 
-/** Id prefix of the `tool_search` calls `ScriptReply.call` issues itself. */
-const AUTOLOAD = 'autoload_';
+const [DATE_BEFORE, DATE_AFTER] = dateMessage('\0').split('\0') as [string, string];
+
+/** The date a date note (src/shared/prompt.ts `dateMessage`) tells; null for any other text. */
+function dateIn(text: string): string | null {
+  return text.startsWith(DATE_BEFORE) && text.endsWith(DATE_AFTER) ? text.slice(DATE_BEFORE.length, text.length - DATE_AFTER.length) : null;
+}
+
+/** Marks the tool's own text in a script's result, which pi frames in a format of its own. */
+const TOOL_TEXT = /<tool-text>([\s\S]*)<\/tool-text>/;
+
+/**
+ * A script that calls one tool as a model would, showing an image the tool returns. Used for a tool
+ * that is reached only from codemode scripts (src/shared/tool-namespaces.ts).
+ */
+export function scriptCalling(name: string, args: unknown): string {
+  return [
+    'const text = (t) => `<tool-text>${t}</tool-text>`;',
+    'try {',
+    `  const r = await tools.${name}(${JSON.stringify(args)});`,
+    "  if (r && typeof r === 'object' && r.type === 'image') { image(r); return text(r.note); }",
+    "  return text(typeof r === 'string' ? r : JSON.stringify(r));",
+    '} catch (error) {',
+    '  return text(error.message);',
+    '}',
+  ].join('\n');
+}
 
 /** The system prompt of a request as the model reads it. */
 export function systemText(messages: ChatMessage[]): string {
   return messages.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => textOf(m.content)).join('\n');
 }
 
-/** The groups the `more_tools` section of a system prompt names; null without the section. */
-export function moreTools(system: string): string[] | null {
-  const body = /<more_tools>\n([\s\S]*?)\n<\/more_tools>/.exec(system)?.[1];
-  return body === undefined ? null : [...body.matchAll(/^- (\w+):/gm)].map((m) => m[1]!);
+/** The namespaces the `codemode` section of a system prompt names; null without the section. */
+export function namespaces(system: string): string[] | null {
+  const body = /<codemode>\n([\s\S]*?)\n<\/codemode>/.exec(system)?.[1];
+  return body === undefined ? null : [...body.matchAll(/^- ([\w-]+)(?: \(|:|$)/gm)].map((m) => m[1]!);
 }
 
 export interface ScriptRequest {
   model: string;
-  /** Without the `tool_search` calls `ScriptReply.call` issued itself and their results. */
+  /** Without the date notes (src/shared/prompt.ts `DATE_MESSAGE`), so a script's last message is the user's. */
   messages: ChatMessage[];
+  /** The dates the date notes told, in order. */
+  dates: string[];
   system: string;
   /** Names of the tools offered to the model. */
   tools: string[];
@@ -132,11 +165,7 @@ export interface ScriptRequest {
 /** How a script answers: exactly one of `text` or `call`, after an optional `hold`. */
 export interface ScriptReply {
   text(text: string): void;
-  /**
-   * Calls a tool. One that is declared on demand (src/shared/more-tools.ts) and not declared in
-   * this request is searched for instead, where `tool_search` is declared: the script gets the same request
-   * again, with the tool.
-   */
+  /** Calls a tool: directly when it is declared, else from a codemode script where codemode is declared. */
   call(name: string, args: unknown): void;
   /** One chunk as it is, for an answer that comes in pieces; `fields` go next to its `choices`. End with `text` or `finish`. */
   chunk(delta: Record<string, unknown>, fields?: Record<string, unknown>): void;
@@ -178,7 +207,13 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     }
     const raw = await readBody(req);
     const sent = JSON.parse(raw) as { model: string; messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
-    const body = { ...sent, messages: sent.messages.filter((m) => !m.tool_call_id?.startsWith(AUTOLOAD) && !m.tool_calls?.some((c) => c.id?.startsWith(AUTOLOAD))) };
+    const dates: string[] = [];
+    const messages = sent.messages.filter((m) => {
+      const date = m.role === 'user' ? dateIn(textOf(m.content)) : null;
+      if (date !== null) dates.push(date);
+      return date === null;
+    });
+    const body = { ...sent, messages };
     const firstUser = body.messages.find((m) => m.role === 'user');
     requests.push({ model: body.model, messages: body.messages, authorization: req.headers.authorization, templateKwargs: (body as { chat_template_kwargs?: unknown }).chat_template_kwargs, reasoningEffort: (body as { reasoning_effort?: unknown }).reasoning_effort });
     const toolResults = body.messages.filter((m) => m.role === 'tool').length;
@@ -194,17 +229,18 @@ export async function startFakeOpenAI(script?: (req: ScriptRequest, reply: Scrip
     let written = 0;
     const write = res.write.bind(res);
     res.write = ((data: string) => { written += data.length; return write(data); }) as typeof res.write;
-    const toolCall = (callId: string, name: string, args: unknown) =>
-      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+    const declared = (tool: string) => (body.tools ?? []).some((t) => t.function.name === tool);
+    const toolCall = (callId: string, name: string, args: unknown) => {
+      const [called, input] = declared(name) || !declared(CODEMODE_TOOL) ? [name, args] : [CODEMODE_TOOL, { code: scriptCalling(name, args) }];
+      return chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name: called, arguments: JSON.stringify(input) } }] });
+    };
     if (script) {
       await script(
-        { model: body.model, messages: body.messages, system: systemText(body.messages), tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization, progress: (body as { return_progress?: unknown }).return_progress === true },
+        { model: body.model, messages: body.messages, dates, system: systemText(body.messages), tools: (body.tools ?? []).map((t) => t.function.name), declarations: body.tools ?? [], authorization: req.headers.authorization, progress: (body as { return_progress?: unknown }).return_progress === true },
         {
           text: (text) => { res.write(chunk({ role: 'assistant', content: text })); res.write(chunk({}, 'stop')); },
           call: (name, args) => {
-            const declared = (tool: string) => (body.tools ?? []).some((t) => t.function.name === tool);
-            const group = declared(name) || !declared(TOOL_SEARCH) ? undefined : TOOL_GROUPS.find((g) => g.tools.includes(name));
-            res.write(group ? toolCall(`${AUTOLOAD}${sent.messages.length}`, TOOL_SEARCH, { query: group.name }) : toolCall(`call_${name}_${requests.length}`, name, args));
+            res.write(toolCall(`call_${name}_${requests.length}`, name, args));
             res.write(chunk({}, 'tool_calls'));
           },
           chunk: (delta, fields) => { res.write(chunk(delta, null, fields)); },

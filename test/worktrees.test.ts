@@ -28,7 +28,7 @@ test('a worktree needs a repository with a commit, on any branch', () => {
 });
 
 test('the agent of a worktree session is told where it works', () => {
-  const spec = { cwd: '/data/worktrees/x1', model: { provider: 'p', id: 'm', level: 'off' as const }, session: null, sessionDir: '/s', trust: 'none' as const, codemode: 'off' as const, piPackage: '/app/out/pi-package' };
+  const spec = { cwd: '/data/worktrees/x1', model: { provider: 'p', id: 'm', level: 'off' as const }, session: null, sessionDir: '/s', trust: 'none' as const, piPackage: '/app/out/pi-package' };
   assert.equal(buildPiArgs(spec).includes('--append-system-prompt'), false);
   const args = buildPiArgs({ ...spec, worktree: { root: spec.cwd, branch: 'nullcode/x1', project: '/r' } });
   const text = args[args.indexOf('--append-system-prompt') + 1]!;

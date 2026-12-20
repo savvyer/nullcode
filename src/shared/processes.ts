@@ -17,7 +17,11 @@ import { isCount, isRecord } from './guards.ts';
 
 export const PROCESSES_CHANNEL = 'processes';
 export const STOP_COMMAND = 'nc-process-stop';
-export const STOP_TOOL = 'bash_stop';
+/** Stops background commands and subagents alike (pi-package/extensions/background.ts). */
+export const STOP_TOOL = 'background_stop';
+/** What it replaced, in transcripts of earlier versions. */
+export const LEGACY_STOP_TOOLS: readonly string[] = ['bash_stop', 'subagent_stop'];
+export const isStopTool = (name: string): boolean => name === STOP_TOOL || LEGACY_STOP_TOOLS.includes(name);
 /** Custom message type of the note that tells the agent a process ended. */
 export const RESULT_MESSAGE = 'nc-process-result';
 /** The hidden note about processes the session started that ended while the app was closed. */

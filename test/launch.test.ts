@@ -14,33 +14,25 @@ const base: LaunchSpec = {
   session: null,
   sessionDir: '/u/sessions',
   trust: 'none',
-  codemode: 'on',
   piPackage: '/app/out/pi-package',
 };
 
-test('sessions load only tool search, MCP, codemode and our pi package', () => {
+test('sessions load only MCP, codemode, declared from the start, and our pi package', () => {
   assert.deepEqual(buildPiArgs(base), [
     '--model', 'opencode-go/kimi-k3.1-pro:high',
     '--session-dir', '/u/sessions',
     '--no-extensions',
     '-e', 'builtin:llama.cpp',
-    '-e', 'builtin:tool-search',
-    '-e', 'builtin:mcp',
-    '-e', 'builtin:codemode',
     '-e', '/app/out/pi-package',
+    '-e', 'builtin:codemode',
+    '-e', 'builtin:mcp',
+    '--tools', '+codemode',
   ]);
 });
 
-test('codemode is declared from the start only in the mode that hides the other tools', () => {
-  const tools = (spec: LaunchSpec) => { const args = buildPiArgs(spec); return args.includes('--tools') ? args[args.indexOf('--tools') + 1] : null; };
-  assert.equal(tools(base), null);
-  assert.equal(tools({ ...base, codemode: 'only' }), '+codemode');
-});
-
-test('resume, fixed id, trust and codemode off', () => {
-  const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve', codemode: 'off' });
+test('resume, fixed id and trust', () => {
+  const resumed = buildPiArgs({ ...base, session: { file: '/s/a.jsonl' }, trust: 'approve' });
   assert.deepEqual(resumed.slice(0, 6), ['--model', 'opencode-go/kimi-k3.1-pro:high', '--session-dir', '/u/sessions', '--session', '/s/a.jsonl']);
-  assert.ok(!resumed.includes('builtin:codemode') && resumed.includes('builtin:mcp'));
   assert.equal(resumed.at(-1), '--approve');
   const fixed = buildPiArgs({ ...base, session: { id: '01a220c8-44c3-77b4-bf2f-af9327bb033c' }, trust: 'deny' });
   assert.deepEqual(fixed.slice(4, 6), ['--session-id', '01a220c8-44c3-77b4-bf2f-af9327bb033c']);

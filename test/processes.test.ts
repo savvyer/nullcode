@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,7 +15,8 @@ import { messageText } from '../src/shared/pi-types.ts';
 import { MAX_OUTPUT_READ, type ProcessSnapshot } from '../src/shared/processes.ts';
 import { logTail } from '../pi-package/extensions/processes.ts';
 import { messagesOf } from './helpers/entries.ts';
-import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { CODEMODE_TOOL } from '../src/shared/tool-namespaces.ts';
+import { fakeModelsJson, scriptCalling, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
@@ -34,7 +35,7 @@ let processes: ProcessService;
 let project = '';
 const POSIX = process.platform !== 'win32';
 
-/** `stop:<id>` in a user message asks for bash_stop of that id. */
+/** `stop:<id>` in a user message asks for background_stop of that id. */
 async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const users = req.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content));
   const results = req.messages.filter((m) => m.role === 'tool').map((m) => messageText(m.content));
@@ -42,14 +43,18 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   requests.push({ first, users, tools: req.tools, results });
   const last = req.messages.at(-1);
   const lastText = messageText(last?.content);
-  const stopId = /^stop:(bg-[a-z0-9]+)$/.exec(lastText)?.[1];
-  if (stopId) return out.call('bash_stop', { id: stopId });
+  const stopId = /^stop:((?:bg|sa)-[a-z0-9]+)$/.exec(lastText)?.[1];
+  if (stopId) return out.call('background_stop', { id: stopId });
+  // A script's call keeps pi's timeout: the script needs the call's final result.
+  if (last?.role === 'user' && lastText === 'PR_SCRIPT') return out.call(CODEMODE_TOOL, { code: scriptCalling('bash', { command: 'echo inscript; sleep 5', timeout: 1 }) });
   if (last?.role !== 'user' || !users.at(-1)?.startsWith('PR_')) return out.text(lastText.includes('<background_result') ? `GOT ${lastText}` : 'ok');
   const command: Record<string, unknown> = {
     PR_BG: { command: 'echo start; sleep 2; echo done; exit 3', background: true },
     PR_FAST: { command: 'echo quick; exit 2', background: true },
     PR_SERVER: { command: 'echo listening; sleep 60', background: true },
     PR_LEFT: { command: 'sleep 60 >/dev/null 2>&1 &' },
+    PR_SLOW: { command: 'echo begin; sleep 3; echo end; exit 4', timeout: 1 },
+    PR_INTIME: { command: 'echo in time', timeout: 30 },
   };
   const key = Object.keys(command).find((k) => users.at(-1)!.startsWith(k));
   out.call('bash', command[key!]);
@@ -139,7 +144,7 @@ test('a running process keeps its pi from the idle stop; the user stops it and t
   assert.match(messageText((notes.at(-1) as { content: unknown }).content), /`echo listening; sleep 60` was stopped by the user/);
 });
 
-test('bash_stop ends a process the agent started, and an unknown id lists the running ones', async () => {
+test('background_stop ends a process the agent started, and an unknown id lists the running ones', async () => {
   const running = reported(sessionId, (p) => p.status === 'running');
   await turn(sessionId, 'PR_SERVER again');
   const { id } = await running;
@@ -148,7 +153,37 @@ test('bash_stop ends a process the agent started, and an unknown id lists the ru
   assert.equal((await stopped).stoppedBy, 'agent');
   assert.equal((await toolTexts(sessionId)).at(-1), `Stopped ${id}.`);
   await turn(sessionId, 'stop:bg-nothere');
-  assert.equal((await toolTexts(sessionId)).at(-1), 'No background command bg-nothere is running. None is running.');
+  assert.equal((await toolTexts(sessionId)).at(-1), 'No background command or subagent bg-nothere is running. None is running.');
+  await turn(sessionId, 'stop:sa-nothere');
+  assert.equal((await toolTexts(sessionId)).at(-1), 'No background command or subagent sa-nothere is running. None is running.');
+});
+
+test('a foreground command still running at its timeout goes on in the background and reports its end', async () => {
+  const moved = reported(sessionId, (p) => p.status === 'running' && p.command.includes('echo begin'));
+  const ended = reported(sessionId, (p) => p.status === 'exited' && p.command.includes('echo begin'));
+  const from = requests.length;
+  await harness.service.prompt(sessionId, 'PR_SLOW', []);
+  const snap = await moved;
+  await until(() => requests.length > from + 1, 'the tool result');
+  assert.equal(requests[from + 1]!.results.length, requests[from]!.results.length + 1);
+  assert.match(requests[from + 1]!.results.at(-1)!, new RegExp(`^begin\n\nStill running at its 1 s timeout, so it goes on in the background as ${snap.id}(?: \\(process group \\d+\\))?; its output goes to .*A message with its last output arrives when it ends`));
+  assert.equal((await ended).exitCode, 4);
+  await until(() => requests.some((r) => r.users.at(-1)?.includes(`<background_result id="${snap.id}"`) === true), 'the woken turn');
+  assert.match(requests.findLast((r) => r.users.at(-1)?.includes(snap.id))!.users.at(-1)!, /exited with code 4\.\nLast output:\nbegin\nend\n/);
+  await idle(sessionId);
+});
+
+test('a command that ends within its timeout is an ordinary one, and a script\'s call stops at its timeout', async () => {
+  const before = (await processes.list(sessionId)).length;
+  await turn(sessionId, 'PR_INTIME');
+  assert.equal((await toolTexts(sessionId)).at(-1), 'in time\n');
+  await turn(sessionId, 'PR_SCRIPT');
+  assert.match((await toolTexts(sessionId)).at(-1)!, /inscript[\s\S]*Command timed out after 1 seconds/);
+  const listed = await processes.list(sessionId);
+  assert.equal(listed.length, before, 'neither is listed');
+  assert.ok(!listed.some((p) => p.command.includes('inscript')));
+  const logs = await readdir(path.dirname(processLogFile(harness.paths.sessionsDir, sessionId, 'bg-0000')));
+  assert.equal(logs.length, listed.filter((p) => p.kind === 'bash').length, 'no log is kept of either');
 });
 
 test('a process a command left running is listed, stopped with its group, and ends with its pi', { skip: !POSIX && 'process groups are POSIX' }, async () => {
