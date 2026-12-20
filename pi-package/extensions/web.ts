@@ -246,6 +246,14 @@ function result(text: string): AgentToolResult<undefined> {
   return { content: [{ type: 'text', text: wrapUntrusted(capped) }], details: undefined };
 }
 
+/** Models often write `url`, one page or a list, or pass the address alone (measured with qwen4, December 2026): both are read as `urls`. */
+export function fetchArguments(raw: unknown): unknown {
+  if (typeof raw === 'string') return { urls: [raw] };
+  if (!isRecord(raw) || raw['urls'] !== undefined || raw['url'] === undefined) return raw;
+  const { url, ...rest } = raw;
+  return { ...rest, urls: Array.isArray(url) ? url : [url] };
+}
+
 // Arguments of calls from codemode scripts may not have passed pi's schema check.
 const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
 
@@ -280,6 +288,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       exposure: 'deferred',
       namespace: NAMESPACES.web,
       parameters: FETCH_PARAMS as never,
+      prepareArguments: fetchArguments as never,
       async execute(_id, raw, signal) {
         const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };
         const list = (Array.isArray(urls) ? urls : [urls]).slice(0, MAX_URLS).map((u) => checkUrl(String(u)));

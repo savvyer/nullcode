@@ -139,6 +139,9 @@ export function createBrowser(enabled: boolean) {
       exposure: 'deferred',
       namespace: NAMESPACES.browser,
       outputSchema: OUTPUT_SCHEMA as never,
+      // Read with the tool's API, as it is called only from scripts. Measured with qwen4: without it the
+      // model returned the block and so read its base64 as text before it found `image()`.
+      promptGuidelines: ['In a codemode script a screenshot resolves to an image block r: show it with image(r), the whole block, not r.data, and return r.note; never return r itself, which prints its base64.'],
       parameters: {
         type: 'object',
         additionalProperties: false,
