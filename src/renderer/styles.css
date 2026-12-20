@@ -615,8 +615,11 @@ span.proc-title { font-size: 13.5px; }
 .proc-more { align-self: flex-start; padding: 4px 12px; font-size: 12.5px; color: var(--muted); border-radius: 6px; }
 .proc-more:hover { color: var(--fg); background: var(--hover); }
 .proc-chip-row { max-width: 780px; margin: 0 auto 6px; }
-.proc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; }
+.proc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap; }
 .proc-chip:hover { color: var(--fg); background: var(--hover); }
 .proc-chip code { color: var(--faint); }
 .proc-res-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.proc-res-h > .sub-res-h { flex: 1; min-width: 0; white-space: nowrap; }
+.proc-res-h > .sub-res-h > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proc-res-h > .quiet { flex: none; }
 .proc-res-b { margin: 6px 0 0 20px; border-radius: 8px; max-height: 240px; white-space: pre-wrap; }
