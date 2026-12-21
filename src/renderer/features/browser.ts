@@ -7,7 +7,7 @@ import { isLive } from '../types.ts';
 import { agentLabel, BrowserPanel, BrowserSettings, closePage, openPage, selectPage, tabTitle } from '../ui/browser.ts';
 import { attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/kit/index.ts';
-import { announceTab, isUnseen, showPanel } from '../ui/panels.ts';
+import { announceTab, showPanel } from '../ui/panels.ts';
 import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
@@ -47,7 +47,7 @@ export function browser(ctx: Context): void {
           tip: `${tabTitle(t)}\n${t.url}`,
           current: t.id === st.activeTabId,
           loading: t.loading,
-          ...(agent ? { agent: { label: agentLabel(st), busy: st.agentBusy }, dot: isUnseen(s, 'browser') } : {}),
+          ...(agent ? { agent: { label: agentLabel(st), busy: st.agentBusy } } : {}),
         };
       });
     },

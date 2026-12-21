@@ -205,20 +205,22 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .tool-imgs { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; background: var(--raised); border-radius: 0 0 10px 10px; }
 .tool-imgs img { display: block; max-width: 100%; max-height: 360px; border: 1px solid var(--line); border-radius: 6px; }
 /* Subagent card, result line and panel (src/renderer/ui/subagents.ts). */
+/* The stop button is a sibling of the open button, so the card lays them out as a row. */
+.tool.sub { display: flex; align-items: center; gap: 6px; padding-right: 8px; }
+.sub-open { flex: 1; min-width: 0; text-align: left; }
+.tool.sub.openable .sub-open:hover .tool-t { color: var(--fg); }
 .sub-h { padding: 8px 12px 2px; min-width: 0; }
 .tool.sub.idle .tool-st { color: var(--ok); }
 .tool.sub.error .tool-st, .tool.sub.stopped .tool-st { color: var(--err); }
 .sub-b { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px 36px; min-width: 0; }
 .sub-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 0; }
-.sub-act { color: var(--muted); }
 .sub-res-h { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .sub-res-h:hover { color: var(--fg); }
 .sub-res-b { margin: 6px 0 0 20px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 13.5px; }
 .sub-panel { display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
 .sub-p-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
 .sub-p-items { display: flex; flex-direction: column; gap: 10px; flex: 1; }
-.sub-p-in { position: sticky; bottom: -18px; display: flex; gap: 8px; align-items: flex-end; padding: 10px 0 18px; background: var(--surface); }
-.sub-p-in textarea { flex: 1; resize: vertical; min-height: 56px; font: inherit; }
+.sub-p-in { position: sticky; bottom: -18px; padding: 10px 0 18px; background: var(--surface); }
 .dl { display: block; padding: 0 6px; margin: 0 -6px; }
 .dl.add { background: var(--add); } .dl.del { background: var(--del); }
 
@@ -274,7 +276,6 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 
 .panel { position: relative; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .p-head { display: flex; align-items: center; gap: 4px; padding: 10px 16px 10px 12px; border-bottom: 1px solid var(--line); min-height: 56px; }
-.panel-toggle { position: relative; }
 .panel-toggle .ic { width: 18px; height: 18px; }
 /* Tabs of the right sidebar (ui/panels.ts). */
 .ptabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -589,7 +590,6 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-frame { position: absolute; border: 1px solid var(--line-strong); border-radius: 3px; pointer-events: none; }
 .br-size { position: absolute; left: 0; right: 0; text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .br-covered { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
-.tab-dot { position: absolute; top: 5px; right: 5px; }
 
 /* Background tasks: the tab, the line above the composer, the note in the chat. */
 .p-head-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); flex: none; }
@@ -615,8 +615,11 @@ span.proc-title { font-size: 13.5px; }
 .proc-more { align-self: flex-start; padding: 4px 12px; font-size: 12.5px; color: var(--muted); border-radius: 6px; }
 .proc-more:hover { color: var(--fg); background: var(--hover); }
 .proc-chip-row { max-width: 780px; margin: 0 auto 6px; }
-.proc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; }
+.proc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap; }
 .proc-chip:hover { color: var(--fg); background: var(--hover); }
 .proc-chip code { color: var(--faint); }
 .proc-res-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.proc-res-h > .sub-res-h { flex: 1; min-width: 0; white-space: nowrap; }
+.proc-res-h > .sub-res-h > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.proc-res-h > .quiet { flex: none; }
 .proc-res-b { margin: 6px 0 0 20px; border-radius: 8px; max-height: 240px; white-space: pre-wrap; }

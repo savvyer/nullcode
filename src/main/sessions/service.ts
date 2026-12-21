@@ -27,7 +27,7 @@ import { sessionDataDir } from '../session-paths.ts';
 import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
 import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
-import { AppFailure, errorMessage, type Result } from '../../shared/errors.ts';
+import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
@@ -398,6 +398,12 @@ export class SessionService extends Emitter<EventMap> {
   async setQueueMode(sessionId: string, text: string, mode: QueueMode): Promise<void> {
     const proc = this.#used(sessionId);
     if (proc) unwrap(await proc.setQueueMode(text, mode));
+  }
+
+  /** `removed` is false when the message was no longer queued: the model got it. */
+  async dequeue(sessionId: string, text: string, mode: QueueMode): Promise<{ removed: boolean; error: AppError | null }> {
+    const proc = this.#used(sessionId);
+    return proc ? unwrap(await proc.dequeue(text, mode)) : { removed: false, error: null };
   }
 
   async abort(sessionId: string): Promise<void> {

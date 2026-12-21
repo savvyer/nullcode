@@ -128,6 +128,8 @@ export interface FavoritesService {
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   setQueueMode(view: LiveView, item: QueuedItem, mode: QueueMode): Promise<void>;
+  /** Takes a queued message out into the composer, which also cancels it; its attachments are dropped. False when it failed (shown as a toast) or the model already got it. */
+  dequeue(view: LiveView, item: QueuedItem): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
   setModel(view: SessionView, ref: string): Promise<void>;
   setEffort(view: SessionView, level: ThinkingLevel): Promise<void>;
@@ -200,8 +202,6 @@ export interface PanelTab {
   loading?: boolean;
   /** The agent works in this tab. */
   agent?: { label: string; busy: boolean };
-  /** Something new happened here while another tab was shown. */
-  dot?: boolean;
 }
 /** A tool of the right sidebar (`ui.panels`). Its component shows the panel's current tab and is mounted only while there is one. */
 export interface PanelDef {

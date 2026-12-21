@@ -9,11 +9,11 @@ import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { fromEntries, toolItem, type CustomItem, type ToolItem } from '../logic/transcript.ts';
-import { isLive, type ItemProps, type SessionView, type ViewProps } from '../types.ts';
+import { isLive, type ItemProps, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Elapsed, Working } from './activity.ts';
-import { Button, I, IC, Status } from './kit/index.ts';
+import { I, IC, IconButton, Status, useAutoGrow } from './kit/index.ts';
 import { Markdown } from './md.ts';
-import { doing, str, toolView } from './items.ts';
+import { doing, str } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { showPanel } from './panels.ts';
 
@@ -77,11 +77,9 @@ function liveCall({ activity: a }: SubagentSnapshot): ToolItem | null {
   return { ...toolItem('', a.tool ?? '', a.args ?? {}), id: 'live', status: a.kind === 'calling' ? 'pending' : 'running', startedAt: a.kind === 'running' ? a.since : null };
 }
 
-/** What a subagent does now, with what the call is about. */
-function liveText(s: SubagentSnapshot): string {
-  const call = liveCall(s);
-  const target = call && toolView(call).target.split('\n')[0];
-  return doing(s.activity) + (target ? ` · ${target}` : '');
+function StopSub({ s, id, title }: { s: LiveView; id: string; title: string }): VNode {
+  const stop = L('Остановить', 'Stop');
+  return html`<${IconButton} small icon=${IC.stop} label=${`${stop}: ${title}`} tip=${stop} onClick=${() => void svc('subagents').stop(s, id)} />`;
 }
 
 function StatusIcon({ status }: { status: CardData['status'] }): VNode {
@@ -94,26 +92,29 @@ export function SubagentCard({ it, s }: ItemProps): VNode {
   const detailsId = str((t.details as { id?: unknown } | undefined)?.id);
   const snap = useSnapshot(s, `${detailsId}:${t.toolCallId}`, (m) => m.get(detailsId) ?? [...m.values()].find((x) => x.toolCallId === t.toolCallId));
   const d = cardData(t, snap);
+  // The whole card opens the subagent's tab.
+  const openable = !!(d.file || d.id);
   const open = () => showSubagent(s, { id: d.id, file: d.file, title: d.title });
-  return html`<div class=${'tool sub ' + d.status}>
-    <div class="sub-h">
-      <span class="tool-st"><${StatusIcon} status=${d.status} /></span>
-      <span class="tool-n">${L('Субагент', 'Subagent')}</span>
-      <span class="tool-t" data-tip=${d.title}>${d.title}</span>
-      <span class="tool-d">${STATUS_LABEL[d.status]()}</span>
-    </div>
-    <div class="sub-b">
-      <span class="sub-meta">
-        ${snap?.status === 'running' && snap.activity && html`<span class="sub-act">${liveText(snap)} <${Elapsed} key=${snap.activity.since} since=${snap.activity.since} /></span>`}
-        ${snap && html`<span>${usageText(snap)}</span>`}
-        ${snap?.partial && html`<span class="warn-t">${L('остановлен по лимиту ходов', 'stopped at the turn limit')}</span>`}
-        ${snap?.error && html`<span class="warn-t">${snap.error}</span>`}
-        ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
+  return html`<div class=${`tool sub ${d.status}${openable ? ' openable' : ''}`}>
+    <${openable ? 'button' : 'div'} class="sub-open" onClick=${openable ? open : undefined}>
+      <span class="sub-h">
+        <span class="tool-st"><${StatusIcon} status=${d.status} /></span>
+        <span class="tool-n">${L('Субагент', 'Subagent')}</span>
+        <span class="tool-t" data-tip=${d.title}>${d.title}</span>
+        <span class="tool-d">${d.status === 'running'
+          ? html`${L('выполняется', 'running')}${snap && html` <${Elapsed} key=${snap.runStartedAt} since=${snap.runStartedAt} />`}`
+          : STATUS_LABEL[d.status]()}</span>
       </span>
-      <span class="grow"></span>
-      ${d.status === 'running' && d.id && isLive(s) && html`<${Button} small onClick=${() => void subs.stop(s, d.id!)}>${L('Остановить', 'Stop')}<//>`}
-      ${(d.file || d.id) && html`<${Button} small onClick=${open}>${L('Открыть', 'Open')}<${I} d=${IC.chev} /><//>`}
-    </div>
+      <span class="sub-b">
+        <span class="sub-meta">
+          ${snap && html`<span>${usageText(snap)}</span>`}
+          ${snap?.partial && html`<span class="warn-t">${L('остановлен по лимиту ходов', 'stopped at the turn limit')}</span>`}
+          ${snap?.error && html`<span class="warn-t">${snap.error}</span>`}
+          ${!snap && t.status !== 'pending' && html`<span>${(t.args as { background?: unknown }).background === false ? L('ждал ответа', 'waited for the reply') : L('в фоне', 'in the background')}</span>`}
+        </span>
+      </span>
+    <//>
+    ${d.status === 'running' && d.id && isLive(s) && html`<${StopSub} s=${s} id=${d.id} title=${d.title} />`}
   </div>`;
 }
 
@@ -178,6 +179,8 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
   const items = useMemo(() => (current ? fromEntries(current.entries, current.entries.at(-1)?.id ?? null, undefined, running).items : []), [current?.entries, running]);
   // The same rows while only the snapshot changes, which is several times a second.
   const rows = useMemo(() => items.map((it) => html`<${ItemBody} key=${it.id} it=${it} s=${s} />`), [items, s]);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(ta, [text]);
   if (!o) return null;
   const live = running ? liveCall(snap) : null;
   const showLive = live && (live.status === 'pending' || !items.some((i) => i.kind === 'tool' && i.status === 'running'));
@@ -192,17 +195,19 @@ export function SubagentPanel({ s }: ViewProps): VNode | null {
     <div class="sub-p-h">
       <b>${snap?.description ?? o.title}</b>
       ${snap && html`<span class="p-note">${STATUS_LABEL[snap.status]()} · ${usageText(snap)}</span>`}
-      ${running && o.id && isLive(s) && html`<${Button} small onClick=${() => void subs.stop(s, o.id!)}>${L('Остановить', 'Stop')}<//>`}
+      ${running && o.id && isLive(s) && html`<${StopSub} s=${s} id=${o.id} title=${snap?.description ?? o.title} />`}
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
     <div class="sub-p-items">${rows}${showLive && html`<${ItemBody} key="live" it=${live} s=${s} />`}
       ${running && html`<${Working} text=${doing(snap.activity)} since=${snap.activity?.since} />`}</div>
-    ${canWrite && html`<div class="sub-p-in">
-      <textarea class="txt" rows="3" value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
-        onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
-        onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
-      <${Button} disabled=${!text.trim()} onClick=${() => void send()}>${L('Отправить', 'Send')}<//>
-    </div>`}
+    ${canWrite && html`<div class="sub-p-in"><div class="composer">
+      <div class="c-line">
+        <textarea rows="1" ref=${ta} aria-label=${L('Сообщение субагенту', 'Message to the subagent')} value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
+          onInput=${(e: Event) => setText((e.target as HTMLTextAreaElement).value)}
+          onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
+        <button class="send" disabled=${!text.trim()} onClick=${() => void send()} aria-label=${L('Отправить', 'Send')} data-tip=${L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>
+      </div>
+    </div></div>`}
   </div>`;
 }

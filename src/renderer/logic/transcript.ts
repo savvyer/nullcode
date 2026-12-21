@@ -162,6 +162,9 @@ function userItem(id: string, entryId: string | null, message: UserMessage, at: 
   return { kind: 'user', id, entryId, at, text: parsed.text, chips: parsed.chips };
 }
 
+/** Queued texts going back to the composer, above what the user already typed. */
+export const withQueued = (texts: string[], draft: string): string => [...texts, draft].filter((text) => text.trim()).join('\n\n');
+
 export function queuedItems({ steering, followUp }: PiQueue): QueuedItem[] {
   const items = (texts: readonly string[], mode: QueueMode) => texts.map((raw, i): QueuedItem => ({ ...userItem(`q:${mode}:${i}`, null, { role: 'user', content: raw }, null), mode, raw }));
   return [...items(steering, 'steer'), ...items(followUp, 'followUp')];

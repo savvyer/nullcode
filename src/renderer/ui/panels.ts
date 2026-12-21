@@ -16,8 +16,6 @@ interface OpenTab { key: string; id: string; p: PanelDef; t: PanelTab }
 const order = viewState(() => ({ keys: [] as string[] }));
 /** The panel last shown in the session; null until one is. */
 const lastShown = viewState(() => signal<string | null>(null));
-/** Panels that opened a tab while another panel's was shown. */
-const unseen = viewState(() => signal<ReadonlySet<string>>(new Set()));
 
 /** Every open tab of the session, in strip order. */
 function openTabs(s: SessionView): OpenTab[] {
@@ -47,16 +45,11 @@ export function noteTabs(s: SessionView): void {
   const shown = panelOpen.value ? shownTab(s, tabs)?.id : undefined;
   if (!shown) return;
   lastShown(s).value = shown;
-  const fresh = unseen(s);
-  if (fresh.value.has(shown)) fresh.value = new Set([...fresh.value].filter((id) => id !== shown));
 }
 
-export const isUnseen = (s: SessionView, id: string): boolean => unseen(s).value.has(id);
-
-/** Panel `id` has a new tab the user did not ask for: it is shown unless another panel's tab is, which then stays. */
+/** Panel `id` has a new tab the user did not ask for: the panel opens on it, if it was closed. */
 export function announceTab(s: SessionView, id: string): void {
   if (!panelOpen.value) showPanel(s, id);
-  else if (shownTab(s, openTabs(s))?.id !== id) unseen(s).value = new Set([...unseen(s).value, id]);
 }
 
 function choices(s: SessionView): MenuItem[] {
@@ -72,16 +65,13 @@ function choices(s: SessionView): MenuItem[] {
 export function PanelToggle({ s }: ViewProps): VNode {
   const on = panelOpen.value;
   const label = on ? L('Закрыть панель', 'Close panel') : L('Открыть панель', 'Open panel');
-  const fresh = openTabs(s).some(({ t }) => t.dot) && !on;
   const toggle = () => {
     if (on) closePanel();
     else openPanel();
     requestAnimationFrame(() => document.getElementById('panel-toggle')?.focus());
   };
-  return html`<${IconButton} id="panel-toggle" cls="panel-toggle" icon=${IC.panel} label=${label} aria-expanded=${on} onClick=${toggle}>${fresh && html`<${NewDot} />`}<//>`;
+  return html`<${IconButton} id="panel-toggle" cls="panel-toggle" icon=${IC.panel} label=${label} aria-expanded=${on} onClick=${toggle} />`;
 }
-
-const NewDot = (): VNode => html`<span class="dot unread tab-dot" role="img" aria-label=${L('есть новое', 'new activity')}></span>`;
 
 function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: SessionView; on: boolean }): VNode {
   const ref = useRef<HTMLDivElement>(null);
@@ -93,7 +83,6 @@ function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: Ses
       <${I} d=${p.icon} />
       ${t.agent && html`<span class=${'dot agent' + (t.agent.busy ? ' busy' : '')} role="img" data-tip=${t.agent.label} aria-label=${t.agent.label}></span>`}
       <span class="ptab-t">${title}</span>
-      ${t.dot && html`<${NewDot} />`}
     </button>
     <${IconButton} mini cls="ptab-x" icon=${IC.x} tip=${close} label=${`${close}: ${title}`} onClick=${() => p.close(s, t.id)} />
   </div>`;

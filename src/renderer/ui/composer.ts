@@ -12,7 +12,7 @@ import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/m
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useFitRow } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
 import { toast } from './state.ts';
 
 let attSeq = 0;
@@ -59,27 +59,7 @@ export function Composer({ s }: ViewProps): VNode {
     popRef.current?.querySelector('.opt.on')?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
 
-  const fit = () => {
-    const el = ta.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  };
-  useLayoutEffect(fit, [val, locale.value]);
-  useEffect(() => {
-    const el = ta.current;
-    if (!el) return;
-    let w = 0;
-    const ro = new ResizeObserver(([e]) => {
-      const nw = Math.round(e?.contentRect.width ?? 0);
-      if (nw !== w) {
-        w = nw;
-        fit();
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  useAutoGrow(ta, [val, locale.value]);
   useEffect(() => {
     ta.current?.focus();
   }, [s]);

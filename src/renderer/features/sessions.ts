@@ -12,7 +12,7 @@ import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
+import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, withQueued, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { sidebarOpen, toast } from '../ui/state.ts';
 
@@ -321,7 +321,7 @@ export function sessionLog(ctx: Context): void {
   const returnQueued = (v: LiveView) => {
     const { queued } = v.t.value;
     if (queued.length === 0) return;
-    v.draft.value = [...queued.map((i) => i.text), v.draft.value].filter((text) => text.trim()).join('\n\n');
+    v.draft.value = withQueued(queued.map((i) => i.text), v.draft.value);
     v.t.value = { ...v.t.value, queued: [] };
   };
   const flush = () => {

@@ -1,7 +1,7 @@
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
-import { answerUi } from '../logic/transcript.ts';
+import { answerUi, withQueued } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
@@ -66,6 +66,19 @@ export function agentLoop(ctx: Context): void {
     async setQueueMode(v, item, mode) {
       const r = await call('turn.setQueueMode', { sessionId: v.id, text: item.raw, mode });
       if (!r.ok) toast(r.error);
+    },
+    async dequeue(v, item) {
+      const r = await call('turn.dequeue', { sessionId: v.id, text: item.raw, mode: item.mode });
+      if (!r.ok) {
+        toast(r.error);
+        return false;
+      }
+      if (r.value.error) toast(r.value.error);
+      // The model already got it: in the composer too it would be sent twice.
+      if (!r.value.removed) return false;
+      // pi announces the new queue; the text goes to the composer at once so it can be edited.
+      v.draft.value = withQueued([item.text], v.draft.value);
+      return true;
     },
     async abort(v) {
       const r = await call('turn.abort', { sessionId: v.id });

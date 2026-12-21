@@ -14,7 +14,7 @@ import { WorktreeStore } from '../src/main/worktrees.ts';
 import { toResult } from '../src/main/api.ts';
 import { sessionDataDir } from '../src/main/session-paths.ts';
 import type { EventMap } from '../src/shared/api.ts';
-import type { PiEvent } from '../src/shared/pi-types.ts';
+import { messageText, type PiEvent } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { startHarness, type Harness } from './helpers/harness.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
@@ -383,6 +383,37 @@ test('a queued message moves between steer and follow-up with its picture', asyn
     const users = messagesOf(entries).filter((m) => m.role === 'user');
     assert.equal(users.length, 3);
     assert.deepEqual((users[2]!.content as Array<{ type: string }>).map((c) => c.type), ['text', 'image']);
+  } finally {
+    off();
+  }
+  await service.delete([sessionId]);
+});
+
+test('a queued message taken out for editing never reaches the model, the others stay', async () => {
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  const queue = async () => (await service.open(sessionId)).queued;
+  const updates: unknown[] = [];
+  const off = service.on('pi.event', (p) => { if (p.sessionId === sessionId && p.event.type === 'queue_update') updates.push([p.event.steering.length, p.event.followUp.length]); });
+  try {
+    const settled = waitForEvent(sessionId, 'agent_settled');
+    await service.prompt(sessionId, 'SCENARIO_HOLD a long turn', []);
+    await held();
+    await service.prompt(sessionId, 'edit me', []);
+    await service.prompt(sessionId, 'keep me', []);
+    assert.deepEqual(await queue(), { steering: ['edit me', 'keep me'], followUp: [] });
+    updates.length = 0;
+    assert.deepEqual(await service.dequeue(sessionId, 'edit me', 'followUp'), { removed: false, error: null }, 'only the list the message is in');
+    assert.deepEqual(await service.dequeue(sessionId, 'edit me', 'steer'), { removed: true, error: null });
+    assert.deepEqual(await queue(), { steering: ['keep me'], followUp: [] });
+    assert.deepEqual(updates, [[1, 0]], 'the window sees only the result');
+    assert.deepEqual(await service.dequeue(sessionId, 'never queued', 'steer'), { removed: false, error: null });
+    assert.deepEqual(await queue(), { steering: ['keep me'], followUp: [] }, 'a message pi does not hold is left alone');
+    server.release();
+    await held();
+    server.release();
+    await settled;
+    const users = messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user');
+    assert.deepEqual(users.map((m) => messageText(m.content)), ['SCENARIO_HOLD a long turn', 'keep me'], 'the message taken out never arrives');
   } finally {
     off();
   }
