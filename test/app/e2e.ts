@@ -544,7 +544,10 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       press(prompt(), 'Escape');
       await until(() => /Уйдёт со следующим сообщением/.test(text($('.col .queued .queued-m'))), 'the marker after Stop');
       click(byText('.col .queued .queued-m button', /Изменить/), 'the edit button');
-      await until(() => prompt().value === 'queued while it works' && !$('.col .queued'), 'the text back in the composer');
+      await until(() => {
+        window.dispatchEvent(new Event('focus'));
+        return prompt().value === 'queued while it works' && !$('.col .queued');
+      }, () => 'the text back in the composer; composer: ' + JSON.stringify(prompt().value) + ', queued: ' + text($('.col .queued')) + ', toasts: ' + $$('.toast').map(text).join(' | '));
       return true;`);
     await page('connecting llama.cpp lists the models with their thinking levels, as pi reports them', `
       const r = await window.nullcode.call('llama.save', { baseUrl: ${JSON.stringify(process.env['E2E_LLAMA_URL'])} });
