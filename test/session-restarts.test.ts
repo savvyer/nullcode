@@ -1,6 +1,6 @@
 /** Restarts, moves and compactions of sessions against the real pi, at the moments they could lose something. */
 import assert from 'node:assert/strict';
-import { mkdir, realpath, rm } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { FileService } from '../src/main/files.ts';
@@ -115,6 +115,7 @@ test('a session that cannot start is announced as stopped', async () => {
   const statuses: string[] = [];
   const off = service.on('session.status', (p: EventMap['session.status']) => { if (p.sessionId === sessionId) statuses.push(p.status); });
   await assert.rejects(service.open(sessionId), /no longer exists/);
+  assert.ok((await service.saved(sessionId)).entries.length > 0, 'its chat can still be read');
   off();
   assert.deepEqual(statuses, ['starting', 'stopped']);
 });
@@ -223,4 +224,18 @@ test('uploads are given up only once pi has the prompt', async (t) => {
   refused.mock.restore();
   await turn(sessionId, 'read it');
   assert.equal(taken, 1);
+});
+
+test('a branch that was restarted before its first save keeps its parent, also in the next run of the app', async () => {
+  const { sessionId: parent } = await harness.service.create(project);
+  await turn(parent, 'first');
+  const entry = (await userEntries(parent))[0]!;
+  const { sessionId: child } = await harness.service.fork(parent, entry.id);
+  await turn(child, 'moved', { worktree: true });
+  assert.equal(row(child)?.parentId, parent);
+  const saved = async () => JSON.parse(await readFile(harness.paths.branchesFile, 'utf8')) as Record<string, string>;
+  await until(async () => (await saved().catch(() => null))?.[child] === parent, 'the branches file');
+  await harness.service.delete([parent]);
+  await until(async () => !(child in (await saved())), 'the deleted parent to be forgotten');
+  assert.equal(row(child)?.parentId, null);
 });

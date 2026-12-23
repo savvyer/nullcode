@@ -197,11 +197,11 @@ test('abort cancels running tools; provider errors, retries and compaction becom
   assert.deepEqual(shape(t.items), ['tool:bash:cancelled', 'notice']);
 
   t = applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: '401: {"message":"Invalid API key"}' } }, 0);
-  assert.ok(t.items[0]?.kind === 'error' && t.items[0].error.code === 'pi-error' && t.items[0].error.message.startsWith('401'));
+  assert.ok(t.items[0]?.kind === 'error' && t.items[0].error.code === 'provider-auth' && t.items[0].error.message.startsWith('401'));
 
   t = applyEvent(emptyTranscript(), { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: '500' }, 0);
   t = applyEvent(t, { type: 'auto_retry_end', success: false, attempt: 3, finalError: 'gave up' }, 0);
-  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['retry', 'retry-failed']);
+  assert.deepEqual(t.items, [], 'the live line tells of retries');
 
   t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'threshold' }, 0);
   assert.equal(t.items.length, 0, 'the line under the chat tells of it');
@@ -658,4 +658,26 @@ test('process output reads as a terminal shows it; counts take the Russian plura
   assert.equal(terminalText('\u001b[32m✓ ok\u001b[0m\r\nbuild 10%\rbuild 100%\n\u001b]0;title\u0007done\u0008\n'), '✓ ok\nbuild 100%\ndone\n');
   assert.equal(terminalText('a\r\r\nb'), 'a\nb');
   assert.deepEqual([1, 2, 5, 11, 21, 22, 112].map((n) => ruCount(n, 'задача', 'задачи', 'задач')), ['1 задача', '2 задачи', '5 задач', '11 задач', '21 задача', '22 задачи', '112 задач']);
+});
+
+test('failed tries: only the last one stays, live and rebuilt; a refused key and an empty reply have words of their own', () => {
+  const start = (n: number): PiEvent => ({ type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending', timestamp: n } as unknown as AssistantMessage });
+  const failed = (n: number, errorMessage = 'socket closed') => ({ role: 'assistant', content: [{ type: 'text', text: `half ${n}` }], stopReason: 'error', errorMessage, timestamp: n }) as unknown as AssistantMessage;
+  const end = (n: number, message = failed(n)): PiEvent => ({ type: 'message_end', message });
+  const retry = { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 1, errorMessage: 'x' } as PiEvent;
+  const notice = { type: 'extension_ui_request', id: 'n', method: 'notify', message: 'MCP servers need attention', notifyType: 'warning' } as unknown as PiEvent;
+  const user: PiEvent = { type: 'message_start', message: { role: 'user', content: 'go', timestamp: 1 } };
+  const live = replay([user, start(1), end(1), notice, retry, start(2), end(2)]);
+  const shown = (t: Transcript) => t.items.map((i) => (i.kind === 'text' ? i.text : i.kind === 'notice' ? i.code : i.kind));
+  assert.deepEqual(shown(live), ['user', 'ext-notify', 'half 2', 'error']);
+
+  const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: '2026-01-01T00:00:00Z', message }) as unknown as SessionEntry;
+  const saved = [entry('a', null, { role: 'user', content: 'go' }), entry('b', 'a', failed(1)), entry('c', 'b', failed(2))];
+  assert.deepEqual(shown(fromEntries(saved, 'c', live)), ['user', 'ext-notify', 'half 2', 'error'], 'what only the live chat had stays');
+  assert.deepEqual(shown(fromEntries([...saved, entry('d', 'c', { role: 'user', content: 'again' }), entry('e', 'd', failed(3))], 'e')), ['user', 'half 2', 'error', 'user', 'half 3', 'error'], 'a try the user made stays');
+
+  const code = (message: AssistantMessage) => { const last = replay([start(9), { type: 'message_end', message }]).items.at(-1)!; return last.kind === 'error' ? last.error.code : last.kind === 'notice' ? last.code : last.kind; };
+  assert.equal(code(failed(1, '401: {"message":"bad key"}')), 'provider-auth');
+  assert.equal(code(failed(1)), 'provider-error');
+  assert.equal(code({ role: 'assistant', content: [], stopReason: 'stop', timestamp: 9 } as unknown as AssistantMessage), 'empty');
 });

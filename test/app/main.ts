@@ -1,6 +1,6 @@
 /**
  * Entry of a test build (scripts/build.mjs `test`): the release app plus these modes.
- * - `NULLCODE_SMOKE=1`: open the window minimized, wait for the renderer ready signal, check the
+ * - `NULLCODE_SMOKE=1`: keep the window off the screen, wait for the renderer ready signal, check the
  *   security posture and a few real bridge calls from inside the page, print one line and exit
  *   (0 ok, 1 failure). The startup model list fetch is skipped, so smoke runs stay offline.
  * - `NULLCODE_E2E=<keyless|turn|real>` with `NULLCODE_E2E_PROJECT=<folder>`: drive the window
@@ -27,7 +27,7 @@ function appFacts(): AppFacts {
 
 function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
   const base = defaultMode(env);
-  const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, quitWithLastWindow: true, fetchCatalogAtStart: false };
+  const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, background: true, quitWithLastWindow: true, fetchCatalogAtStart: false };
   if (env['NULLCODE_E2E']) {
     const scenario = E2E_SCENARIOS.find((s) => s === env['NULLCODE_E2E']);
     const project = env['NULLCODE_E2E_PROJECT'] ?? '';

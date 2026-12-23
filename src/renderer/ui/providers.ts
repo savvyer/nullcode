@@ -430,8 +430,8 @@ function template(modelId: string): string {
  * (by line) fill a column of their own on the right that scrolls with the lines, so they never
  * reach the value. `onLine` gets the line under the pointer, else the caret's.
  */
-export function JsonArea({ value, onInput, label, placeholder, hints, active, onLine }: {
-  value: string; onInput: (v: string) => void; label: string; placeholder?: string;
+export function JsonArea({ value, saved = '', onInput, label, placeholder, hints, active, onLine }: {
+  value: string; /** What closing Settings would leave. */ saved?: string; onInput: (v: string) => void; label: string; placeholder?: string;
   hints?: ReadonlyArray<string | null>; active?: number | null; onLine?: (line: number | null) => void;
 }): VNode {
   const pre = useRef<HTMLPreElement>(null);
@@ -477,7 +477,7 @@ export function JsonArea({ value, onInput, label, placeholder, hints, active, on
   };
   return html`<div class=${hints ? 'json-ed hinted' : 'json-ed'} onMouseMove=${pointerLine} onMouseLeave=${() => onLine?.(caret.current)}>
     <pre ref=${pre} aria-hidden="true">${tokens.map((t) => (t.kind === 'space' ? t.text : html`<span class=${'j-' + t.kind}>${t.text}</span>`))}${'\n'}</pre>
-    <textarea ref=${area} aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
+    <textarea ref=${area} aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" data-unsaved=${value.trim() !== saved.trim()} placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
       onInput=${(e: Event) => { onInput((e.target as HTMLTextAreaElement).value); caretLine(e); }} onScroll=${sync} onKeyDown=${onKeyDown}
       onKeyUp=${caretLine} onClick=${caretLine} onFocus=${caretLine}></textarea>
     ${hints && html`<div class="json-hints" ref=${side} aria-hidden="true">${Array.from({ length: lineCount }, (_, i) => html`<div class=${i === active ? 'on' : ''}>${hints[i] ?? ''}</div>`)}<div class="pad"></div></div>`}
@@ -518,7 +518,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
       <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
         data-tip=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
     </div>`}
-    <${JsonArea} value=${text} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
+    <${JsonArea} value=${text} saved=${initial} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
       hints=${lineHints.map((x) => (x ? tx(x.short) : null))} active=${line} onLine=${setLine} />
     ${problem ? html`<div class="p-note err">${L(`Строка ${problem.line}, символ ${problem.column}: `, `Line ${problem.line}, column ${problem.column}: `)}${problem.message}</div>`
       : html`<div class="json-help p-note">${activeHint && activePath

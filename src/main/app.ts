@@ -38,6 +38,8 @@ export interface RunMode {
   /** Keep safeStorage off the login keychain (macOS), which would prompt the user. */
   mockKeychain: boolean;
   singleInstance: boolean;
+  /** Work without a window on the screen, so whoever runs it is not disturbed: tests, and `NULLCODE_BACKGROUND=1`. */
+  background: boolean;
   /** Quit when the last window closes even on macOS. */
   quitWithLastWindow: boolean;
   fetchCatalogAtStart: boolean;
@@ -52,6 +54,7 @@ export interface RunMode {
 
 /**
  * - `NULLCODE_DEV=1`: set by scripts/dev.mjs; a `reload` line on stdin reloads the window.
+ * - `NULLCODE_BACKGROUND=1`: no window on the screen, for driving the app over a debugging port.
  * - `NULLCODE_USER_DATA=<dir>`: development and test override of `app.getPath('userData')`.
  */
 export function defaultMode(env: NodeJS.ProcessEnv): RunMode {
@@ -59,6 +62,7 @@ export function defaultMode(env: NodeJS.ProcessEnv): RunMode {
     userData: env['NULLCODE_USER_DATA'] ? { dir: path.resolve(env['NULLCODE_USER_DATA']), wipe: false } : null,
     mockKeychain: false,
     singleInstance: true,
+    background: env['NULLCODE_BACKGROUND'] === '1',
     quitWithLastWindow: process.platform !== 'darwin',
     fetchCatalogAtStart: true,
     allowLoopbackHttp: false,
@@ -202,8 +206,8 @@ function createWindow(): void {
       preload: PRELOAD_FILE,
       // The built-in browser's tabs keep theirs: inspecting a page is one of its features.
       devTools: !app.isPackaged,
-      // Check runs keep the window minimized; unthrottled, it still renders and runs timers.
-      backgroundThrottling: !MODE.check,
+      // Unthrottled, a window that is not on the screen still renders and runs timers.
+      backgroundThrottling: !MODE.background,
     },
   });
   mainWindow = win;
@@ -211,8 +215,11 @@ function createWindow(): void {
   nativeTheme.on('updated', onTheme);
   win.once('closed', () => nativeTheme.off('updated', onTheme));
   win.once('ready-to-show', () => {
-    // Smoke and e2e runs open minimized so they never take focus from whoever runs them.
-    if (MODE.check) return win.minimize();
+    if (MODE.background) {
+      // macOS shows a window on its way into the Dock; there it simply stays hidden.
+      if (process.platform !== 'darwin') win.minimize();
+      return;
+    }
     if (!restored || restored.maximized) win.maximize();
     win.show();
     // A macOS app started from a terminal (pnpm start, pnpm dev) is not activated by show().
@@ -276,6 +283,8 @@ export function startApp(mode: RunMode): void {
   // safeStorage would ask the user to allow access to "nullcode Safe Storage" (always for a
   // re-signed package) and block the run.
   if (MODE.mockKeychain) app.commandLine.appendSwitch('use-mock-keychain');
+  // Without a Dock icon, and never the active app.
+  if (MODE.background && process.platform === 'darwin') app.setActivationPolicy('accessory');
   app.enableSandbox();
   protocol.registerSchemesAsPrivileged([
     { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },

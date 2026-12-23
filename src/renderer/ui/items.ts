@@ -5,6 +5,8 @@ import { useMemo, useState } from 'preact/hooks';
 import { GIT_FOR_WINDOWS_URL, keyHolder } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
+import { failedMcpServers } from '../../shared/mcp.ts';
+import { terminalText } from '../../shared/terminal.ts';
 import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
@@ -145,7 +147,7 @@ export function toolView(t: ToolItem): { label: string; target: string; kind: 'c
     case 'edit':
       return { label: L('Правка', 'Edit'), target: path, kind: failed ? 'code' : 'diff', text: t.output, lines: failed ? null : editDiff(t) };
     case 'bash':
-      return { label: a['background'] === true ? L('Фоновая команда', 'Background command') : L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + t.output.replace(/\n$/, '') : ''}`, lines: null };
+      return { label: a['background'] === true ? L('Фоновая команда', 'Background command') : L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + terminalText(t.output).replace(/\n$/, '') : ''}`, lines: null };
     case 'grep':
     case 'find':
     case 'ls':
@@ -235,20 +237,24 @@ function noticeText(n: NoticeItem): string {
       return L('Остановлено.', 'Stopped.');
     case 'length':
       return L('Ответ оборван: модель достигла лимита длины.', 'The reply was cut off: the model hit its length limit.');
-    case 'retry':
-      return L(`Ошибка провайдера, повтор ${d['attempt']} из ${d['maxAttempts']} через ${secs(Number(d['delayMs']) || 0)}`, `Provider error, retry ${d['attempt']} of ${d['maxAttempts']} in ${secs(Number(d['delayMs']) || 0)}`);
-    case 'retry-failed':
-      return L(`Повторы не помогли${d['message'] ? `: ${d['message']}` : '.'}`, `Retries failed${d['message'] ? `: ${d['message']}` : '.'}`);
-    case 'compaction-failed':
-      return L(`Сжатие не удалось${d['message'] ? `: ${d['message']}` : '.'}`, `Compaction failed${d['message'] ? `: ${d['message']}` : '.'}`);
+    case 'empty':
+      return L('Модель закончила без ответа. Напишите ей ещё раз.', 'The model ended without a reply. Write to it again.');
+    case 'compaction-failed': {
+      const why = String(d['message'] ?? '').replace(/^Compaction failed: /, '');
+      if (why.startsWith('Nothing to compact')) return L('Сжимать пока нечего: чат короткий.', 'Nothing to compact yet: the chat is short.');
+      return L(`Сжатие не удалось${why ? `: ${why}` : '.'}`, `Compaction failed${why ? `: ${why}` : '.'}`);
+    }
     case 'model-change':
       return L(`Модель: ${d['model']}`, `Model: ${d['model']}`);
     case 'effort-change': {
       const label = tx(EFFORT_LABEL[String(d['level']) as ThinkingLevel]) || String(d['level']);
       return L(`Уровень усилий: ${label.toLowerCase()}`, `Effort: ${label.toLowerCase()}`);
     }
-    case 'ext-notify':
-      return String(d['message'] ?? '');
+    case 'ext-notify': {
+      const text = String(d['message'] ?? '');
+      const servers = failedMcpServers(text);
+      return servers.length > 0 ? L(`Не работают MCP-серверы: ${servers.join(', ')}. Причины — в Настройках → MCP.`, `MCP servers that do not work: ${servers.join(', ')}. Settings → MCP tells why.`) : text;
+    }
     case 'ext-error':
       return L(`Ошибка расширения: ${d['message']}`, `Extension error: ${d['message']}`);
     case 'cache-lost':
@@ -258,8 +264,7 @@ function noticeText(n: NoticeItem): string {
 
 export function NoticeItemView({ it }: ItemProps): VNode {
   const n = it as NoticeItem;
-  const extra = n.code === 'retry' && n.data['message'] ? String(n.data['message']) : '';
-  return html`<div class=${'note ' + n.tone}>${noticeText(n)}${extra && html`<code class="note-x">${extra.slice(0, 300)}</code>`}</div>`;
+  return html`<div class=${'note ' + n.tone}><span>${noticeText(n)}</span></div>`;
 }
 
 function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {

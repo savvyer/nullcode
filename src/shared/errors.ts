@@ -11,10 +11,16 @@ export type AppErrorCode =
   | 'model-not-found'
   /** The session is streaming and the command needs an idle agent. */
   | 'busy'
+  /** The folder a session works in is not there. */
+  | 'folder-missing'
   | 'pi-exited'
   | 'pi-start-failed'
   /** A pi command failed with an error message that has no dedicated code. */
   | 'pi-error'
+  /** A model request failed. */
+  | 'provider-error'
+  /** The provider refused the key. */
+  | 'provider-auth'
   | 'timeout'
   | 'git-bash-missing'
   | 'worktree-failed'

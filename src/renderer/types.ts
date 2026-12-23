@@ -11,7 +11,7 @@ import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
 import type { Tx } from './i18n.ts';
 import type { ErrorAction } from './logic/errors.ts';
-import type { EntryLog, Item, QueuedItem, Transcript } from './logic/transcript.ts';
+import type { UserItem, EntryLog, Item, QueuedItem, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
 export type ComposerAttachment =
@@ -39,6 +39,8 @@ export interface SessionView {
   tracker: ActivityTracker;
   /** A message is on its way to pi (which may have to start first). */
   sending: Signal<boolean>;
+  /** A message the user sent, shown until pi has it. */
+  outgoing: Signal<UserItem | null>;
   /** pi runs a turn or a compaction, or the transcript still folds a turn; notifies only when it flips. */
   busy: ReadonlySignal<boolean>;
   /** Text of the first user message, whitespace collapsed (the title until the session file is indexed). */

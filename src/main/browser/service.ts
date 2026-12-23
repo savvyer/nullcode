@@ -60,6 +60,9 @@ export function isBrowserContents(contents: WebContents): boolean {
   return contents.session === electronSession.fromPartition(BROWSER_PARTITION);
 }
 
+/** Chromium's `net::ERR_ABORTED`. */
+const ERR_ABORTED = -3;
+
 interface Tab extends ToolTab {
   /** Names the tab in its dialog requests (`DIALOG_SCHEME`). */
   dialogToken: string;
@@ -69,6 +72,8 @@ interface Tab extends ToolTab {
   host: BrowserWindow | null;
   /** The last emulation applied, as a key, so a resize does not resend it. */
   applied: string;
+  /** As `BrowserTabState.failed`. */
+  failed: string | null;
   ready: Promise<void>;
 }
 
@@ -177,7 +182,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const id = `tab${++this.#tabSeq}`;
     const page = new PageDriver({ send: (method, params) => wc.debugger.sendCommand(method, params) as Promise<never> }, IMAGES);
     const tab: Tab = {
-      id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', emulation: { ...DEFAULT_EMULATION },
+      id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', failed: null, emulation: { ...DEFAULT_EMULATION },
       url: () => (wc.isDestroyed() ? '' : wc.getURL()),
       title: () => (wc.isDestroyed() ? '' : wc.getTitle()),
       ready: Promise.resolve(),
@@ -212,7 +217,17 @@ export class BrowserService extends Emitter<BrowserEvents> {
         void this.pick(sid, false).catch(() => {});
       }
     });
-    for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page', 'render-process-gone'] as const) {
+    const fail = (why: string | null) => {
+      tab.failed = why;
+      emit();
+    };
+    wc.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => { if (isMainFrame && !isSameDocument && tab.failed) fail(null); });
+    wc.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      // A load that was stopped or went on elsewhere is no failure.
+      if (isMainFrame && code !== ERR_ABORTED) fail(description || String(code));
+    });
+    wc.on('render-process-gone', (_event, { reason }) => { if (reason !== 'clean-exit') fail(`the page's process ended: ${reason}`); });
+    for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page'] as const) {
       wc.on(name as 'did-start-loading', emit);
     }
     s.tabs.push(tab);
@@ -380,6 +395,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
         loading: !t.wc.isDestroyed() && t.wc.isLoading(),
         canGoBack: !t.wc.isDestroyed() && t.wc.navigationHistory.canGoBack(),
         canGoForward: !t.wc.isDestroyed() && t.wc.navigationHistory.canGoForward(),
+        failed: t.failed,
       })),
       activeTabId: s.active,
       agentTabId: s.agent,

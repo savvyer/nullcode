@@ -8,7 +8,7 @@ import { isLive, type Completer, type SessionView } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
 import { IC, Menu, openDialogs, Tooltips } from '../ui/kit/index.ts';
-import { ConfirmModal, SettingsModal, Toasts } from '../ui/modals.ts';
+import { ConfirmModal, goInSettings, SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings } from '../ui/settings.ts';
 import { panelMax, searchOpen, settingsFocus, settingsOpen, toast } from '../ui/state.ts';
 
@@ -66,7 +66,7 @@ export function settings(ctx: Context): void {
     combo: 'mod+,',
     run: (e) => {
       e.preventDefault();
-      settingsOpen.value = settingsOpen.value === null ? '' : null;
+      goInSettings(settingsOpen.value === null ? '' : null);
       return true;
     },
   });

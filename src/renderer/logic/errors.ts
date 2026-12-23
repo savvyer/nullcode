@@ -20,9 +20,12 @@ export const ERROR_TEXT: Record<AppErrorCode, ErrorText> = {
     action: 'open-keys',
   },
   busy: { title: T('Агент занят', 'The agent is busy'), hint: T('Дождитесь конца хода и работы субагентов или остановите их (субагентов — кнопкой на их карточке).', 'Wait for the turn and the subagents to finish, or stop them (a subagent with the button on its card).'), action: null },
+  'folder-missing': { title: T('Папки этой сессии больше нет', 'The folder of this session is gone'), hint: T('Чат можно читать. Чтобы продолжить его, верните папку на место; или начните новую сессию.', 'You can read the chat. To go on with it, put the folder back; or start a new session.'), action: null },
   'pi-exited': { title: T('Процесс pi завершился', 'The pi process exited'), hint: T('История сессии сохранена. Перезапустите pi, чтобы продолжить.', 'The session history is saved. Restart pi to continue.'), action: 'restart' },
   'pi-start-failed': { title: T('Не удалось запустить pi', 'pi failed to start'), hint: null, action: 'restart' },
   'pi-error': { title: T('Ошибка pi', 'pi error'), hint: null, action: null },
+  'provider-error': { title: T('Модель не ответила', 'The model did not answer'), hint: T('Провайдер вернул ошибку, или связь с ним оборвалась. Отправьте сообщение ещё раз или выберите другую модель.', 'The provider returned an error or the connection broke. Send the message again or pick another model.'), action: null },
+  'provider-auth': { title: T('Провайдер не принял ключ', 'The provider refused the key'), hint: T('Проверьте ключ: возможно, он отозван, введён с ошибкой или не даёт доступа к этой модели.', 'Check the key: it may be revoked, mistyped or without access to this model.'), action: 'open-keys' },
   timeout: { title: T('pi не ответил вовремя', 'pi did not answer in time'), hint: T('Попробуйте ещё раз; если не поможет — перезапустите pi.', 'Try again; if it persists, restart pi.'), action: 'restart' },
   'git-bash-missing': {
     title: T('Нужен Git Bash', 'Git Bash is required'),

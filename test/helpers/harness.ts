@@ -57,6 +57,7 @@ export interface Harness {
   service: SessionService;
   checkpoints: CheckpointService;
   mcp: McpStore;
+  resources: { piEntry: string; piPackage: string };
   close(): Promise<void>;
 }
 
@@ -123,6 +124,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     platform: process.platform,
     ...(options.clock ? { clock: options.clock } : {}),
   });
+  await service.loadBranches();
   const checkpoints = new CheckpointService((id) => service.sessionsDirOf(id), (id) => service.ensure(id));
   return {
     paths,
@@ -133,6 +135,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     service,
     checkpoints,
     mcp,
+    resources: { piEntry, piPackage },
     close: async () => {
       await service.shutdown();
       index.close();

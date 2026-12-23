@@ -8,6 +8,7 @@ import { batch, computed, signal } from '@preact/signals';
 import type { OpenedSession, ProjectInfo, SessionRunStatus, SessionSummary } from '../../shared/api.ts';
 import { ActivityTracker } from '../../shared/activity.ts';
 import type { AppError } from '../../shared/errors.ts';
+import { failedMcpServers } from '../../shared/mcp.ts';
 import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
@@ -25,6 +26,7 @@ export function makeView(id: string | null, project: string | null): SessionView
   const t = signal(emptyTranscript());
   const status = signal<SessionRunStatus>(id ? 'stopped' : 'idle');
   const activity: SessionView['activity'] = signal(null);
+  const outgoing: SessionView['outgoing'] = signal(null);
   return {
     id,
     t,
@@ -36,10 +38,11 @@ export function makeView(id: string | null, project: string | null): SessionView
     activity,
     tracker: new ActivityTracker(),
     sending: signal(false),
+    outgoing,
     busy: computed(() => status.value === 'streaming' || t.value.streaming || activity.value?.kind === 'compacting'),
     firstText: computed(() => {
       const first = t.value.items.find((i) => i.kind === 'user');
-      return first?.kind === 'user' ? oneLine(first.text) : '';
+      return oneLine((first?.kind === 'user' ? first.text : outgoing.value?.text) ?? '');
     }),
     loaded: signal(id === null),
     loadError: signal(null),
@@ -119,6 +122,9 @@ export function sessionLog(ctx: Context): void {
       const r = await call('sessions.open', { sessionId: id });
       if (!r.ok) {
         v.loadError.value = r.error;
+        // Its chat can be read all the same.
+        const saved = await call('sessions.saved', { sessionId: id });
+        if (saved.ok) v.t.value = fromEntries(saved.value.entries, saved.value.leafId);
         return;
       }
       const stale = r.value.state.isStreaming && over.turn;
@@ -318,6 +324,9 @@ export function sessionLog(ctx: Context): void {
     },
     fail(v: SessionView, error: AppError) {
       const before = v.t.value.items;
+      const last = before.at(-1);
+      const same = (e: AppError | null | undefined) => e?.code === error.code && e.message === error.message;
+      if (same(v.loadError.value) || (last?.kind === 'error' && same(last.error))) return;
       v.t.value = addLocal(v.t.value, (id) => ({ kind: 'error', id, error }));
       ctx.emit('items/added', { view: v, before, at: Date.now() });
     },
@@ -356,7 +365,14 @@ export function sessionLog(ctx: Context): void {
     listTimer = setTimeout(() => void refresh(), 150);
   };
 
+  /** The MCP servers last reported as not working: every pi that starts reports them, each opened chat's too. */
+  let toldMcp = '';
   onEvent('pi.event', ({ sessionId, event }) => {
+    if (event.type === 'extension_ui_request' && event.method === 'notify') {
+      const servers = failedMcpServers(event.message ?? '').join();
+      if (servers && servers === toldMcp) return;
+      if (servers) toldMcp = servers;
+    }
     const v = views.get(sessionId);
     if (!v) return;
     const queue = queues.get(v) ?? [];
@@ -421,8 +437,11 @@ export function sessionLog(ctx: Context): void {
     const v = views.get(sessionId);
     if (!v) return;
     flushNow(v);
+    // An idle session loses nothing: its pi starts again with the next message.
+    const idle = !v.busy.value && !v.sending.value && v.t.value.queued.length === 0;
     returnQueued(v);
     v.status.value = 'stopped';
+    if (idle) return;
     // Settle the transcript: unfinished tool calls show as interrupted.
     v.t.value = applyEvent(v.t.value, { type: 'agent_settled', aborted: false }, Date.now());
     v.tracker.reset();

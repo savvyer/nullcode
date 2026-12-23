@@ -1,12 +1,17 @@
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
-import { answerUi, withQueued } from '../logic/transcript.ts';
+import { answerUi, withQueued, type UserItem } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
 import { canMove, worktreePref } from '../ui/worktree.ts';
+
+const asSent = (text: string, attachments: ComposerAttachment[]): UserItem => ({
+  kind: 'user', id: 'outgoing', entryId: null, at: null, text,
+  chips: attachments.map((a) => ({ kind: a.kind === 'upload' ? (a.fileKind === 'image' ? 'image' : 'file') : a.kind, name: a.name, path: '' })),
+});
 
 export function agentLoop(ctx: Context): void {
   const app = ctx.need('app');
@@ -15,14 +20,21 @@ export function agentLoop(ctx: Context): void {
     v.draft.value = withQueued([text], v.draft.value);
     v.attachments.value = [...attachments, ...v.attachments.value];
   };
-  const whileSending = async <R>(v: SessionView, run: () => Promise<R>): Promise<R> => {
+  const whileSending = async <R>(v: SessionView, message: UserItem, run: () => Promise<R>): Promise<R> => {
     v.sending.value = true;
+    v.outgoing.value = message;
     try {
       return await run();
     } finally {
       v.sending.value = false;
+      v.outgoing.value = null;
     }
   };
+  // Together with the message as pi has it, so that it neither blinks nor stands twice.
+  ctx.on('items/added', ({ view, before }) => {
+    const { items, queued } = view.t.value;
+    if (view.outgoing.value && (queued.length > 0 || items.slice(before.length).some((i) => i.kind === 'user'))) view.outgoing.value = null;
+  });
   /** To the view's session, or to a new one for the draft. */
   async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     // Without a key the prompt would only fail in pi: show the key card without starting a session.
@@ -32,12 +44,13 @@ export function agentLoop(ctx: Context): void {
       restore(view, text, attachments);
       return false;
     }
-    const v = isLive(view) ? view : await whileSending(view, () => sessions.startIn(view.project.value));
+    const message = asSent(text, attachments);
+    const v = isLive(view) ? view : await whileSending(view, message, () => sessions.startIn(view.project.value));
     if (!v) {
       restore(view, text, attachments);
       return false;
     }
-    return whileSending(v, () => prompt(v, text, attachments, mentions));
+    return whileSending(v, message, () => prompt(v, text, attachments, mentions));
   }
   async function prompt(v: LiveView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     const list: PromptAttachment[] = [

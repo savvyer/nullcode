@@ -286,6 +286,8 @@ export interface BrowserTabState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Why the page is not there (a network error's name); Chromium shows nothing then. */
+  failed: string | null;
 }
 
 export interface PageDialog {

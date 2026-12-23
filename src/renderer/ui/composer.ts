@@ -1,7 +1,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { LLAMA_CPP, parseModelRef } from '../../shared/api.ts';
+import { LLAMA_CPP, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, parseModelRef, type AttachmentInfo, type RejectedFile } from '../../shared/api.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
 import { call } from '../bridge.ts';
 import { reg, sorted, svc } from '../ctx.ts';
@@ -12,7 +12,7 @@ import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/m
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
+import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
 import { toast } from './state.ts';
 
 let attSeq = 0;
@@ -93,6 +93,39 @@ export function Composer({ s }: ViewProps): VNode {
     },
     focus: () => ta.current?.focus(),
   }), [s]);
+
+  const [dropping, setDropping] = useState(false);
+  // The whole window takes a drop, unless a dialog covers the chat.
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(openDialogs() === 0);
+    };
+    // `relatedTarget` is null only when the pointer leaves the window.
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false); };
+    const drop = (e: DragEvent) => {
+      setDropping(false);
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (openDialogs() === 0) void takeFiles(api, e.dataTransfer!.files);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, [api]);
+  const onPaste = (e: ClipboardEvent) => {
+    const data = e.clipboardData;
+    // Cells and formatted text come with a picture of themselves: their text is what was meant.
+    if (!data || data.files.length === 0 || data.types.includes('text/plain')) return;
+    e.preventDefault();
+    void takeFiles(api, data.files);
+  };
 
   function choose(e: Completion) {
     if (!pop || e.disabled) return;
@@ -179,7 +212,7 @@ export function Composer({ s }: ViewProps): VNode {
     if (a.kind === 'element') void call('browser.discardElement', { token: a.token });
   };
   const empty = !val.trim() && atts.length === 0;
-  return html`<div class="composer-wrap">${slots('above').map(slot)}<div class="composer">
+  return html`<div class="composer-wrap">${slots('above').map(slot)}<div class=${'composer' + (dropping ? ' dropping' : '')}>
     ${pop && html`<div class="pop" role="listbox" ref=${popRef}>${pop.list.map((x, i) => {
       const head = x.section && x.section !== section ? html`<div class="opt-h">${x.section}</div>` : null;
       section = x.section;
@@ -194,7 +227,7 @@ export function Composer({ s }: ViewProps): VNode {
     <div class="c-line">
       ${slots('inside').map(slot)}
       <textarea id="prompt" ref=${ta} rows="1" aria-label=${L('Сообщение агенту', 'Message to the agent')} placeholder=${L('Опишите задачу', 'Describe the task') + (hints ? '.  ' + hints : '')}
-        value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
+        value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onPaste=${onPaste} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
       ${busy && empty && isLive(s)
         ? html`<button class="send stop" onClick=${() => agent.abort(s)} data-tip=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
         : html`<button class="send" onClick=${() => void submit()} disabled=${empty || s.sending.value} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} data-tip=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
@@ -343,6 +376,40 @@ export function CtxMeter({ s }: ComposerSlotProps): VNode {
     <div class="ctx-bar"><i class=${pct > 0.8 ? 'hot' : ''} style=${{ width: `${(pct * 100).toFixed(1)}%` }}></i></div></div>`;
 }
 
+function attachAll(api: ComposerApi, attachments: AttachmentInfo[], rejected: RejectedFile[]): void {
+  for (const a of attachments) api.attach({ id: attachmentId(), kind: 'upload', token: a.token, name: a.name, size: a.size, fileKind: a.kind });
+  if (rejected.length === 0) return;
+  const why = {
+    'too-large': L('слишком большой', 'too large'),
+    'unsupported-file': L('не текст и не PNG, JPEG, GIF или WebP', 'not text, PNG, JPEG, GIF or WebP'),
+    unreadable: L('не читается', 'cannot be read'),
+  };
+  toast(L('Не приложены: ', 'Not attached: ') + rejected.map((f) => `${f.name} (${why[f.reason]})`).join(', '));
+}
+
+/** Attaches files pasted or dropped into the window. */
+async function takeFiles(api: ComposerApi, list: FileList): Promise<void> {
+  const files: Array<{ name: string; data: Uint8Array }> = [];
+  const rejected: RejectedFile[] = [];
+  for (const file of [...list].slice(0, MAX_ATTACHMENTS)) {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      rejected.push({ name: file.name, reason: 'too-large' });
+      continue;
+    }
+    try {
+      files.push({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+    } catch {
+      // A folder, or a file that is gone.
+      rejected.push({ name: file.name, reason: 'unreadable' });
+    }
+  }
+  const r = await call('files.addAttachments', { files });
+  if (!r.ok) return toast(r.error);
+  attachAll(api, r.value.attachments, [...rejected, ...r.value.rejected]);
+}
+
+const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+
 export function AttachButton({ api }: ComposerSlotProps): VNode {
   async function pick() {
     const r = await call('files.pickAttachments');
@@ -350,15 +417,7 @@ export function AttachButton({ api }: ComposerSlotProps): VNode {
       toast(r.error);
       return;
     }
-    const { attachments, rejected } = r.value;
-    for (const a of attachments) api.attach({ id: attachmentId(), kind: 'upload', token: a.token, name: a.name, size: a.size, fileKind: a.kind });
-    if (rejected.length === 0) return;
-    const why = {
-      'too-large': L('слишком большой', 'too large'),
-      'unsupported-file': L('не текст и не PNG, JPEG, GIF или WebP', 'not text, PNG, JPEG, GIF or WebP'),
-      unreadable: L('не читается', 'cannot be read'),
-    };
-    toast(L('Не приложены: ', 'Not attached: ') + rejected.map((f) => `${f.name} (${why[f.reason]})`).join(', '));
+    attachAll(api, r.value.attachments, r.value.rejected);
   }
   return html`<${IconButton} icon=${IC.plus} label=${L('Добавить файлы', 'Add files')} onClick=${() => void pick()} />`;
 }

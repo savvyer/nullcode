@@ -54,6 +54,31 @@ export interface McpLaunchServer {
   config: Record<string, unknown>;
 }
 
+export type McpStatus = { state: 'connected'; tools: number } | { state: 'needs-auth' } | { state: 'failed'; error: string };
+
+/** One server's state in what pi's `/mcp` prints (pi 1.10.0 `formatStatus`); null when the text is about something else. */
+export function parseMcpStatus(name: string, text: string): McpStatus | null {
+  const lines = text.split('\n');
+  const at = lines.findIndex((line) => line.startsWith(`${name}: `));
+  if (at < 0) {
+    const config = lines.find((line) => line.startsWith('config error: '));
+    return config ? { state: 'failed', error: config.slice('config error: '.length) } : null;
+  }
+  const state = lines[at]!.slice(name.length + 2);
+  const tools = /^connected, (\d+) tools/.exec(state);
+  if (tools) return { state: 'connected', tools: Number(tools[1]) };
+  if (state.startsWith('needs sign-in')) return { state: 'needs-auth' };
+  const error: string[] = [];
+  for (let i = at + 1; lines[i]?.startsWith('    '); i++) error.push(lines[i]!.slice(4));
+  return { state: 'failed', error: error.join('\n').trim() || state };
+}
+
+/** The servers in pi's one notice about those that did not connect at startup (pi 1.10.0 `reportProblems`); none when the text is another notice. */
+export function failedMcpServers(text: string): string[] {
+  const [head, ...lines] = text.split('\n');
+  return head === 'MCP servers need attention:' ? lines.flatMap((line) => /^ {2}([\w-]+): (?:failed|needs sign-in)/.exec(line)?.[1] ?? []) : [];
+}
+
 /** The value of `MCP_ENV` as the extension reads it; entries of another shape are dropped. */
 export function parseLaunchServers(text: string | undefined): McpLaunchServer[] {
   if (!text) return [];

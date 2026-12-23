@@ -1,4 +1,4 @@
-import type { McpImportResult, McpServerInfo } from './mcp.ts';
+import type { McpImportResult, McpServerInfo, McpStatus } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
@@ -443,7 +443,12 @@ export interface RejectedFile {
   reason: 'too-large' | 'unsupported-file' | 'unreadable';
 }
 
-/** A file picked with the "+" dialog; content stays in the main process until the prompt. */
+/** Largest picture taken as an attachment; larger files are refused before they are read. */
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+/** Files taken in one paste or drop. */
+export const MAX_ATTACHMENTS = 50;
+
+/** A file picked with the "+" dialog, pasted or dropped; content stays in the main process until the prompt. */
 export interface AttachmentInfo {
   /** Opaque handle for `turn.prompt`. */
   token: string;
@@ -520,6 +525,8 @@ export interface CallMap {
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
+  /** The saved entries of a session that cannot start, read from its file. */
+  'sessions.saved': { arg: { sessionId: string }; result: { entries: SessionEntry[]; leafId: string | null } };
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
   /**
@@ -567,6 +574,8 @@ export interface CallMap {
   /** Adds the servers of a pasted `mcpServers` configuration (src/main/mcp.ts). */
   'mcp.import': { arg: { json: string }; result: McpImportResult };
   'mcp.setEnabled': { arg: { name: string; enabled: boolean }; result: McpServerInfo[] };
+  /** Connects an enabled server once, as a session would, and tells how it went. */
+  'mcp.check': { arg: { name: string }; result: McpStatus };
   'mcp.remove': { arg: { name: string }; result: McpServerInfo[] };
 
   'settings.get': { arg: undefined; result: AppSettings };
@@ -594,6 +603,8 @@ export interface CallMap {
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
   /** "+" system file dialog; [] when cancelled. */
   'files.pickAttachments': { arg: undefined; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
+  /** Files pasted or dropped into the composer: their content, never a path. */
+  'files.addAttachments': { arg: { files: Array<{ name: string; data: Uint8Array }> }; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
   'files.discardAttachment': { arg: { token: string }; result: null };
 
   'checkpoints.list': { arg: { sessionId: string }; result: CheckpointInfo[] };

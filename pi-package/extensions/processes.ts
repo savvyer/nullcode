@@ -358,10 +358,19 @@ export function createProcesses(options: Options): ExtensionFactory {
           const s = await adoptLeft();
           return s ? { ...appendText(result, leftNote(s), false), details: withProcess(result.details, s) } : result;
         };
+        /** pi's tool throws for a command that failed; what it left running is told all the same. */
+        const orLeft = async (run: Promise<BashResult>): Promise<BashResult> => {
+          try {
+            return await run;
+          } catch (error) {
+            const s = signal?.aborted ? null : await adoptLeft();
+            throw s ? new Error(`${errorMessage(error)}\n\n${leftNote(s)}`, { cause: error }) : error;
+          }
+        };
 
         if (!background && moveAt === null) {
           const operations: BashOperations = { exec: (c, cwd, o) => st.spawns.run(slot, () => local.exec(c, cwd, o)) };
-          return withLeft(await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, signal, onUpdate, ctx) as BashResult);
+          return withLeft(await orLeft(createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, signal, onUpdate, ctx) as Promise<BashResult>));
         }
 
         if (background && running().length >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} background commands are already running; stop one with ${STOP_TOOL} first.`);
@@ -459,7 +468,7 @@ export function createProcesses(options: Options): ExtensionFactory {
             return { exitCode: 0 };
           },
         };
-        const result = await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, undefined, onUpdate, ctx) as BashResult;
+        const result = await orLeft(createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, undefined, onUpdate, ctx) as Promise<BashResult>);
         const p = started as Proc | null;
         if (!p) return withLeft(result);
         const s = p.snapshot;

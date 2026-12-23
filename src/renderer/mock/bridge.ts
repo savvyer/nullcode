@@ -465,7 +465,7 @@ function browserOf(sessionId: string): BrowserState {
 }
 function mockTab(url: string): BrowserTabState {
   const host = url === 'about:blank' ? '' : new URL(url).host;
-  return { id: `tab${++mockTabSeq}`, url, title: host ? `${host} — demo` : '', loading: false, canGoBack: false, canGoForward: false };
+  return { id: `tab${++mockTabSeq}`, url, title: host ? `${host} — demo` : '', loading: false, canGoBack: false, canGoForward: false, failed: null };
 }
 function browserUpdate(sessionId: string, change: (b: BrowserState) => void): Result<BrowserState> {
   const b = browserOf(sessionId);
@@ -570,6 +570,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (since === undefined) return ok({ entries: s.entries, leafId: s.leafId });
     const at = s.entries.findIndex((e) => e.id === since);
     return at < 0 ? fail('pi-error', `get_entries: Entry not found: ${since}`) : ok({ entries: s.entries.slice(at + 1), leafId: s.leafId });
+  },
+  'sessions.saved': ({ sessionId }) => {
+    const s = need(sessionId);
+    return ok({ entries: s?.entries ?? [], leafId: s?.leafId ?? null });
   },
   'turn.prompt': ({ sessionId, text, attachments, worktree, sandbox }) => {
     const s = need(sessionId);
@@ -717,6 +721,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     mcpServers = mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s));
     return ok(mcpServers);
   },
+  'mcp.check': async ({ name }) => {
+    await sleep(900);
+    return ok(name === 'filesystem' ? { state: 'connected', tools: 11 } : { state: 'failed', error: 'spawn npx ENOENT' });
+  },
   'mcp.remove': ({ name }) => {
     mcpServers = mcpServers.filter((s) => s.name !== name);
     return ok(mcpServers);
@@ -763,6 +771,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     attachments: [{ token: '0b6e1c3a-6d1f-4c6e-9a51-2f0d7c9e1a11', name: 'screenshot.png', size: 48213, kind: 'image' as const, mimeType: 'image/png' }],
     rejected: params.has('reject') ? [{ name: 'archive.zip', reason: 'unsupported-file' as const }] : [],
   }),
+  'files.addAttachments': ({ files }) => ok({ attachments: files.map((f) => ({ token: crypto.randomUUID(), name: f.name, size: f.data.byteLength, kind: /\.(png|jpe?g|gif|webp)$/i.test(f.name) ? 'image' as const : 'text' as const, mimeType: '' })), rejected: [] }),
   'files.discardAttachment': () => ok(null),
   'checkpoints.list': ({ sessionId }) => ok(need(sessionId)?.checkpoints ?? []),
   'checkpoints.revert': ({ sessionId, path, force }) => {

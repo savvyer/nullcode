@@ -8,7 +8,7 @@
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { typedText } from '../../shared/attachment-blocks.ts';
-import { isThinkingLevel, messageText, type ThinkingLevel } from '../../shared/pi-types.ts';
+import { isThinkingLevel, messageText, type SessionEntry, type ThinkingLevel } from '../../shared/pi-types.ts';
 
 export interface ParsedSession {
   id: string;
@@ -33,6 +33,8 @@ export interface SessionParseState {
   invalid: boolean;
   /** Time of the latest user or assistant message. */
   latestMessage: string | null;
+  /** `firstMessage` is a branch's own, not one copied from its parent. */
+  own: boolean;
   /** Byte offset after the last complete line. */
   offset: number;
   /** The header line, to detect an in-place rewrite. */
@@ -105,6 +107,16 @@ export async function readLines(file: string, start: number, onLine: (line: stri
   return { offset, tail: Buffer.concat(pending).toString('utf8') };
 }
 
+/** The entries from byte `from` on, in file order; a line pi is still writing is left out. `next` is where to go on. */
+export async function readEntries(file: string, from: number): Promise<{ entries: SessionEntry[]; next: number }> {
+  const entries: SessionEntry[] = [];
+  const { offset: next } = await readLines(file, from, (line) => {
+    const r = record(line);
+    if (r && typeof r['type'] === 'string' && r['type'] !== 'session' && typeof r['id'] === 'string') entries.push(r as unknown as SessionEntry);
+  });
+  return { entries, next };
+}
+
 /** Applies one line to a parser state; returns false once the file is known not to be a session. */
 function applyLine(state: SessionParseState, file: string, line: string, mtime: Date | undefined): boolean {
   const r = record(line);
@@ -147,9 +159,14 @@ function applyLine(state: SessionParseState, file: string, line: string, mtime: 
       if (!message) break;
       session.messageCount++;
       state.latestMessage = toIso(message.timestamp) ?? toIso(r['timestamp']) ?? state.latestMessage;
-      if (message.role === 'user' && session.firstMessage === null) {
+      // A branch begins with copies of its parent's messages, and is told from it by the first of its own.
+      const own = session.parentFile !== null && (toIso(message.timestamp) ?? '') >= session.createdAt;
+      if (message.role === 'user' && (session.firstMessage === null || (own && !state.own))) {
         const title = titleFromMessage(messageText(message.content));
-        if (title) session.firstMessage = title;
+        if (title) {
+          session.firstMessage = title;
+          state.own = own;
+        }
       }
       break;
     }
@@ -186,7 +203,7 @@ async function sameHeader(file: string, state: SessionParseState): Promise<boole
 export async function parseSessionFile(file: string, options: { mtime?: Date; from?: SessionParseState; size?: number } = {}): Promise<{ session: ParsedSession; state: SessionParseState } | null> {
   const { from } = options;
   const resume = from && !from.invalid && from.session && (options.size ?? Infinity) >= from.offset && (await sameHeader(file, from));
-  const state: SessionParseState = resume ? copyState(from) : { session: null, invalid: false, latestMessage: null, offset: 0, header: null };
+  const state: SessionParseState = resume ? copyState(from) : { session: null, invalid: false, latestMessage: null, own: false, offset: 0, header: null };
   const { offset, tail } = await readLines(file, state.offset, (line) => applyLine(state, file, line, options.mtime));
   state.offset = offset;
   if (state.invalid) return null;

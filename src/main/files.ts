@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { AttachmentInfo, FileEntry, PromptAttachment, RejectedFile } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, type AttachmentInfo, type FileEntry, type PromptAttachment, type RejectedFile } from '../shared/api.ts';
 import { chatBlock, fileBlock } from '../shared/attachment-blocks.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { fuzzyMatch, lastSegment, rankEntries, splitQuery, type RankedCandidate } from '../shared/fuzzy.ts';
@@ -30,12 +30,14 @@ export const FILE_LIMITS = {
   /** Largest fd output read (bytes). */
   listOutputBytes: 64 * 1024 * 1024,
   textBytes: 1024 * 1024,
-  imageBytes: 20 * 1024 * 1024,
+  imageBytes: MAX_ATTACHMENT_BYTES,
   /** Total inlined text per prompt. */
   promptTextBytes: 4 * 1024 * 1024,
   chatChars: 64 * 1024,
   folderEntries: 200,
   pendingAttachments: 100,
+  /** Pasted and dropped files wait in memory. */
+  pendingBytes: 200 * 1024 * 1024,
 };
 
 /** By content only: a picture saved under another format's extension is still a picture. */
@@ -73,16 +75,24 @@ async function head(file: string, bytes: number): Promise<Buffer> {
 export async function classifyFile(file: string): Promise<{ kind: 'image' | 'text'; mimeType: string; size: number }> {
   const info = await stat(file);
   if (!info.isFile()) throw new AppFailure('unsupported-file', `${path.basename(file)} is not a file`);
-  const start = await head(file, 8192);
+  return classify(path.basename(file), info.size, await head(file, HEAD_BYTES));
+}
+
+const HEAD_BYTES = 8192;
+
+/** @param start The content's first `HEAD_BYTES`. */
+function classify(name: string, size: number, start: Buffer): { kind: 'image' | 'text'; mimeType: string; size: number } {
   const image = IMAGE_TYPES.find((type) => type.magic(start));
   if (image) {
-    if (info.size > FILE_LIMITS.imageBytes) throw new AppFailure('too-large', `${path.basename(file)} is larger than ${FILE_LIMITS.imageBytes} bytes`);
-    return { kind: 'image', mimeType: image.mime, size: info.size };
+    if (size > FILE_LIMITS.imageBytes) throw new AppFailure('too-large', `${name} is larger than ${FILE_LIMITS.imageBytes} bytes`);
+    return { kind: 'image', mimeType: image.mime, size };
   }
-  if (start.includes(0)) throw new AppFailure('unsupported-file', `${path.basename(file)} is a binary file`);
-  if (info.size > FILE_LIMITS.textBytes) throw new AppFailure('too-large', `${path.basename(file)} is larger than ${FILE_LIMITS.textBytes} bytes`);
-  return { kind: 'text', mimeType: 'text/plain', size: info.size };
+  if (start.includes(0)) throw new AppFailure('unsupported-file', `${name} is a binary file`);
+  if (size > FILE_LIMITS.textBytes) throw new AppFailure('too-large', `${name} is larger than ${FILE_LIMITS.textBytes} bytes`);
+  return { kind: 'text', mimeType: 'text/plain', size };
 }
+
+const rejection = (name: string, error: unknown): RejectedFile => ({ name, reason: error instanceof AppFailure ? (error.error.code === 'too-large' ? 'too-large' : 'unsupported-file') : 'unreadable' });
 
 export interface PromptContext {
   cwd: string;
@@ -98,7 +108,7 @@ export class FileService {
   readonly #fdPath: string | null;
   /** fd results by project and folder: the filter they were run for, the candidates with known mtimes. */
   #listings = new Map<string, { at: number; rest: string; entries: RankedCandidate[]; truncated: boolean }>();
-  #attachments = new Map<string, { file: string; info: AttachmentInfo }>();
+  #attachments = new Map<string, { info: AttachmentInfo } & ({ file: string } | { data: Buffer })>();
 
   /** @param fdPath Bundled fd binary, or null when missing (listing then fails with `tool-missing`). */
   constructor(fdPath: string | null) {
@@ -212,11 +222,39 @@ export class FileService {
         this.#attachments.set(info.token, { file, info });
         attachments.push(info);
       } catch (error) {
-        rejected.push({ name: path.basename(file), reason: error instanceof AppFailure ? (error.error.code === 'too-large' ? 'too-large' : 'unsupported-file') : 'unreadable' });
+        rejected.push(rejection(path.basename(file), error));
       }
     }
-    while (this.#attachments.size > FILE_LIMITS.pendingAttachments) this.#attachments.delete(this.#attachments.keys().next().value!);
+    this.#dropOldest();
     return { attachments, rejected };
+  }
+
+  /** Takes files the user pasted or dropped. Their names are the page's word: only the last segment counts, and nothing is read or written by it. */
+  add(files: ReadonlyArray<{ name: string; data: Uint8Array }>): { attachments: AttachmentInfo[]; rejected: RejectedFile[] } {
+    const attachments: AttachmentInfo[] = [];
+    const rejected: RejectedFile[] = [];
+    let held = 0;
+    for (const a of this.#attachments.values()) if ('data' in a) held += a.data.length;
+    for (const file of files) {
+      const name = lastSegment(file.name.replaceAll('\\', '/')).replace(/\p{Cc}/gu, '').slice(0, 255) || 'file';
+      const data = Buffer.from(file.data);
+      try {
+        const { kind, mimeType, size } = classify(name, data.length, data.subarray(0, HEAD_BYTES));
+        held += size;
+        if (held > FILE_LIMITS.pendingBytes) throw new AppFailure('too-large', 'too many files wait to be sent');
+        const info: AttachmentInfo = { token: randomUUID(), name, size, kind, mimeType };
+        this.#attachments.set(info.token, { data, info });
+        attachments.push(info);
+      } catch (error) {
+        rejected.push(rejection(name, error));
+      }
+    }
+    this.#dropOldest();
+    return { attachments, rejected };
+  }
+
+  #dropOldest(): void {
+    while (this.#attachments.size > FILE_LIMITS.pendingAttachments) this.#attachments.delete(this.#attachments.keys().next().value!);
   }
 
   discard(token: string): void {
@@ -236,15 +274,14 @@ export class FileService {
       if (Buffer.byteLength(blocks) + Buffer.byteLength(block) > FILE_LIMITS.promptTextBytes) throw new AppFailure('too-large', 'attachments exceed the prompt size limit');
       blocks += block;
     };
-    /** Inlines a file: text as a block, an image as `ImageContent` plus an empty block. */
+    /** Text goes in as a block, an image as `ImageContent` plus an empty block. */
+    const put = (name: string, kind: 'image' | 'text', mimeType: string, data: Buffer) => {
+      if (kind === 'image') images.push({ type: 'image', mimeType, data: data.toString('base64') });
+      addText(fileBlock(name, kind === 'image' ? null : decodeText(data)));
+    };
     const inline = async (file: string) => {
       const { kind, mimeType } = await classifyFile(file);
-      if (kind === 'image') {
-        images.push({ type: 'image', mimeType, data: (await readFile(file)).toString('base64') });
-        addText(fileBlock(shown(file), null));
-      } else {
-        addText(fileBlock(shown(file), decodeText(await readFile(file))));
-      }
+      put(shown(file), kind, mimeType, await readFile(file));
     };
     for (const a of attachments) {
       switch (a.kind) {
@@ -252,7 +289,8 @@ export class FileService {
           const held = this.#attachments.get(a.token);
           if (!held) throw new AppFailure('not-found', 'attachment expired; attach the file again');
           used.push(() => this.discard(a.token));
-          await inline(held.file);
+          if ('file' in held) await inline(held.file);
+          else put(held.info.name, held.info.kind, held.info.mimeType, held.data);
           break;
         }
         case 'file': {

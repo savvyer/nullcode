@@ -53,6 +53,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     PR_FAST: { command: 'echo quick; exit 2', background: true },
     PR_SERVER: { command: 'echo listening; sleep 60', background: true },
     PR_LEFT: { command: 'sleep 60 >/dev/null 2>&1 &' },
+    PR_FAILLEFT: { command: 'sleep 60 >/dev/null 2>&1 & echo oops; exit 3' },
     PR_SLOW: { command: 'echo begin; sleep 3; echo end; exit 4', timeout: 1 },
     PR_STUBBORN: { command: 'echo up; (trap "" TERM; exec sleep 60) >/dev/null 2>&1; echo after', background: true },
     PR_ANDEARLY: { command: 'sleep 60 >/dev/null 2>&1 & echo started', background: true },
@@ -212,6 +213,16 @@ test('a process a command left running is listed, stopped with its group, and en
   await harness.service.close(sessionId);
   // Gone once the system reaped them: the shell was pi's child.
   await until(() => !groupAlive(second.pid!) && !groupAlive(bash.pid!), 'pi to end them when it quit');
+});
+
+test('a command that fails also names what it left running', { skip: !POSIX && 'process groups are POSIX' }, async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const left = reported(id, (p) => p.kind === 'left' && p.status === 'running');
+  await turn(id, 'PR_FAILLEFT');
+  const snap = await left;
+  assert.match((await toolTexts(id)).at(-1)!, new RegExp(`^oops[\\s\\S]*code 3[\\s\\S]*running in the background as ${snap.id} `));
+  await processes.stop(id, snap.id);
+  await harness.service.close(id);
 });
 
 test('a stop ends children that outlive the shell, and the process counts as running until then', { skip: !POSIX && 'process groups are POSIX' }, async () => {

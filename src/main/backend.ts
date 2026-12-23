@@ -17,6 +17,7 @@ import { keepAwake } from './keep-awake.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
 import { llamaLister } from './catalog/llama.ts';
 import { commandLister } from './pi/commands.ts';
+import { mcpChecker } from './pi/mcp-check.ts';
 import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
 import { ProcessService } from './processes.ts';
@@ -189,6 +190,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Not for a user without sandboxes: it runs the docker command.
   if (places.all().length > 1) void sandbox.sweep().catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
   // Chosen now, before bridge calls run; removed in the background.
+  await sessions.loadBranches();
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
   const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
   const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));
@@ -218,6 +220,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     settings,
     secrets,
     mcp,
+    checkMcp: mcpChecker(lister),
     catalog,
     files,
     checkpoints,

@@ -4,11 +4,12 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseMcpImport } from '../src/main/mcp-import.ts';
 import { McpStore } from '../src/main/mcp.ts';
-import { parseLaunchServers, plainJson } from '../src/shared/mcp.ts';
+import { mcpChecker } from '../src/main/pi/mcp-check.ts';
+import { failedMcpServers, parseLaunchServers, parseMcpStatus, plainJson } from '../src/shared/mcp.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { nodeLauncher, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -151,4 +152,28 @@ test('an import that would not fit pi\'s environment is refused, and a blank des
   await assert.rejects(store.import(big(2)), /at most 16384/);
   assert.deepEqual(store.list().map((s) => s.name), ['s1']);
   assert.equal(parseMcpImport('{"a":{"command":"x","description":"  "}}').servers[0]!.description, undefined);
+});
+
+test('a server\'s state is read from what pi\'s /mcp prints', () => {
+  const text = 'ok: connected, 1 tools (codemode)\nweb: needs sign-in, run /mcp login web (codemode)\nbad: failed (codemode)\n    spawn /no/such ENOENT\n    more\nlast: starting (codemode)';
+  assert.deepEqual(parseMcpStatus('ok', text), { state: 'connected', tools: 1 });
+  assert.deepEqual(parseMcpStatus('web', text), { state: 'needs-auth' });
+  assert.deepEqual(parseMcpStatus('bad', text), { state: 'failed', error: 'spawn /no/such ENOENT\nmore' });
+  assert.equal(parseMcpStatus('other', text), null);
+  assert.deepEqual(failedMcpServers('MCP servers need attention:\n  a-b: failed: x\n  c: needs sign-in\n  config: bad\nRun /mcp to fix.'), ['a-b', 'c']);
+  assert.deepEqual(failedMcpServers('hello\n  a: failed'), []);
+  assert.deepEqual(parseMcpStatus('x', 'config error: bad entry'), { state: 'failed', error: 'bad entry' });
+});
+
+test('pi tells whether a server works', async () => {
+  const root = tmp;
+  const { piEntry, piPackage } = harness.resources;
+  const check = mcpChecker({ launch: nodeLauncher(process.execPath), piEntry, piPackage, env: { base: { PATH: process.env['PATH'] ?? '', HOME: root, USERPROFILE: root }, agentDir: harness.paths.agentDir, sessionsDir: harness.paths.sessionsDir, worktreesDir: harness.paths.worktreesDir, platform: process.platform } });
+  const config = (...args: string[]) => ({ exposure: 'codemode', command: process.execPath, args });
+  const [good, crashed] = await Promise.all([
+    check({ name: 'good', config: config(path.join(import.meta.dirname, 'fixtures', 'mcp-server.ts')) }),
+    check({ name: 'crashed', config: config('-e', 'console.error("no token"); process.exit(3)') }),
+  ]);
+  assert.equal(good.state, 'connected');
+  assert.equal(crashed.state, 'failed');
 });

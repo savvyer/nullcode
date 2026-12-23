@@ -11,7 +11,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, normalizeAddress, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
@@ -206,16 +206,20 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const [address, setAddress] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
 
-  // The native view follows the page area; it is hidden while covered and when the panel goes away.
+  const failed = tab.loading ? null : tab.failed;
+  // The native view follows the page area; it is hidden while covered, while it has no page, and when the panel goes away.
+  const shown = rect && !covered && !failed ? rect : null;
   useEffect(() => {
-    void call('browser.setView', { sessionId: rect && !covered ? view.id : null, area: rect && !covered ? rect : null });
-  }, [rect?.x, rect?.y, rect?.width, rect?.height, covered, view.id]);
+    void call('browser.setView', { sessionId: shown && view.id, area: shown });
+  }, [shown?.x, shown?.y, shown?.width, shown?.height, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
   useEffect(() => setAddress(null), [tab.id, tab.url]);
 
   const em = st.emulation;
   const go = async (target: string) => {
     if (!target.trim()) return;
+    // What was typed stays, to be corrected.
+    if (!normalizeAddress(target)) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
     apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
     setAddress(null);
   };
@@ -250,7 +254,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
-      ${covered && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
+      ${failed && html`<div class="br-covered"><div class="br-failed" role="alert"><b>${L('Страница не открылась', 'The page did not open')}</b><span>${failed === 'ERR_CONNECTION_REFUSED' ? L('По этому адресу никто не отвечает. Сервер запущен?', 'Nothing answers at this address. Is the server running?') : failed}</span><${Button} small icon=${IC.refresh} onClick=${() => nav('reload')}>${L('Попробовать ещё раз', 'Try again')}<//></div></div>`}
+      ${covered && !failed && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
       ${frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
         <div class="br-size" style=${{ top: `${frame.y - rect.y + frame.height + 6}px` }}>${vp!.width} × ${vp!.height}${frame.scale < 1 ? ` · ${Math.round(frame.scale * 100)}%` : ''}</div>`}
     </div>

@@ -76,6 +76,11 @@ export function buildCommandArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackag
   return ['--session-dir', spec.sessionDir, '--no-session', '--no-context-files', '--no-extensions', '--prompt-template', path.join(spec.piPackage, 'prompts'), ...trustArgs(spec.trust)];
 }
 
+/** The arguments of a pi without a session, which only connects MCP servers (src/main/pi/mcp-check.ts). */
+export function buildMcpCheckArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackage'>): string[] {
+  return ['--session-dir', spec.sessionDir, '--no-session', '--no-approve', '--no-skills', '--no-context-files', '--no-extensions', '-e', path.join(spec.piPackage, 'extensions', 'mcp.js'), '-e', 'builtin:mcp'];
+}
+
 /** PATH's spelling in `env`: Windows names are case-insensitive, and its own is `Path`. */
 export const pathVariable = (env: NodeJS.ProcessEnv): string => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 

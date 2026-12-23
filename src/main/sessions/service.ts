@@ -24,7 +24,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
-import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
+import { type DataPaths, inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
 import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
@@ -32,7 +32,7 @@ import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
-import { isPathInside, pathKey, samePath } from '../fs-util.ts';
+import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
 import type { CommandLister } from '../pi/commands.ts';
 import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
@@ -47,6 +47,7 @@ import { canWorktree } from '../../shared/worktrees.ts';
 import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef } from '../worktrees.ts';
 import type { McpLaunchServer } from '../../shared/mcp.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
+import { readEntries } from './parse.ts';
 import type { SessionIndex } from './session-index.ts';
 
 export interface SessionServiceDeps {
@@ -65,7 +66,7 @@ export interface SessionServiceDeps {
   /** Commands of a folder without a session (src/main/pi/commands.ts). */
   listCommands: CommandLister;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: NoFolderPaths;
+  paths: NoFolderPaths & Pick<DataPaths, 'branchesFile'>;
   places: Places;
   /** Containers of sandboxed sessions, and the token their `gh` and git get when the user allows it. */
   sandbox: Pick<SandboxService, 'prepare' | 'reset' | 'githubToken'>;
@@ -149,6 +150,8 @@ export class SessionService extends Emitter<EventMap> {
    * Kept when the file does not name it: pi takes a parent only with `new_session`, not at a restart.
    */
   #forkParents = new Map<string, string>();
+  /** What the branches file holds. */
+  #savedBranches = '{}';
   #sweeping: Promise<void> | null = null;
   /** Restarts after a settings, key or model list change; session calls wait for it. */
   #reconfiguring: Promise<void> = Promise.resolve();
@@ -176,6 +179,7 @@ export class SessionService extends Emitter<EventMap> {
     deps.host.on('drained', ({ process }) => this.#restartIfPending(process));
     deps.index.on('changed', () => {
       for (const id of this.#forkParents.keys()) if (deps.index.get(id)?.parentFile) this.#forkParents.delete(id);
+      void this.#saveBranches().catch((error: unknown) => console.error(`nullcode: branches not saved: ${errorMessage(error)}`));
       this.emit('sessions.changed', {});
     });
     deps.settings.on('changed', ({ parts }) => {
@@ -492,6 +496,14 @@ export class SessionService extends Emitter<EventMap> {
     return this.#offered(commands, this.#record(proc).spec.cwd);
   }
 
+  /** For reading a session that cannot start. */
+  async saved(sessionId: string): Promise<{ entries: SessionEntry[]; leafId: string | null }> {
+    const session = this.#d.index.get(sessionId);
+    if (!session) throw new AppFailure('not-found', `session ${sessionId} not found`);
+    const { entries } = await readEntries(session.file, 0);
+    return { entries, leafId: entries.at(-1)?.id ?? null };
+  }
+
   /** What `commands` will give for a new session in the folder, or without one. */
   async commandsIn(projectPath: string | null): Promise<PiSlashCommand[]> {
     // Before pi starts: its settings.json decides whether skills are commands.
@@ -572,6 +584,22 @@ export class SessionService extends Emitter<EventMap> {
     this.#cancelIdleTimer = null;
     const wait = nextIdleCheck(this.#candidates(), this.#clock.now(), idleTimeoutMs(this.#d.settings.get().idleStopMinutes));
     if (wait !== null) this.#cancelIdleTimer = this.#clock.setTimeout(() => void this.sweepIdle(), wait);
+  }
+
+  /** Reads the parents pi's files do not name: pi takes none when it starts again a branch that was never saved. */
+  async loadBranches(): Promise<void> {
+    const saved = await readJson(this.#d.paths.branchesFile);
+    if (!isRecord(saved)) return;
+    for (const [id, parent] of Object.entries(saved)) if (typeof parent === 'string') this.#forkParents.set(id, parent);
+    this.#savedBranches = JSON.stringify(saved);
+  }
+
+  /** Only branches with a file: the others end with the app. */
+  async #saveBranches(): Promise<void> {
+    const text = JSON.stringify(Object.fromEntries([...this.#forkParents].filter(([id]) => this.#d.index.get(id))));
+    if (text === this.#savedBranches) return;
+    this.#savedBranches = text;
+    await writeFileAtomic(this.#d.paths.branchesFile, `${text}\n`);
   }
 
   async ensure(sessionId: string): Promise<PiProcess> {
@@ -847,7 +875,7 @@ export class SessionService extends Emitter<EventMap> {
       const saved = this.#d.index.get(sessionId) ?? (parked ? undefined : (await this.#d.index.refresh(), this.#d.index.get(sessionId)));
       if (!saved && !parked) throw new AppFailure('not-found', `session ${sessionId} not found`);
       const cwd = parked?.cwd ?? saved!.cwd;
-      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppFailure('not-found', `the folder of this session no longer exists: ${cwd}`, { cwd });
+      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppFailure('folder-missing', `the folder of this session no longer exists: ${cwd}`, { cwd });
       if (parked) {
         // Launch flags (trust, extensions) follow the current settings, as on any restart.
         const session: LaunchSpec['session'] = saved ? { file: saved.file } : parked.session;

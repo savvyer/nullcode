@@ -11,7 +11,7 @@ import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } f
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
-import { ErrorCard, FallbackItemView, Queued } from './items.ts';
+import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
 import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
@@ -117,9 +117,10 @@ function Transcript({ s }: ViewProps): VNode {
   if (newAt >= 0) rows.splice(newAt, 0, html`<${NewLine} key="new" />`);
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
   return html`<div class="scroll" ref=${ref}><div class="col" ref=${col}>
-    ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
     ${loading && html`<${Working} text=${L('Открываю сессию', 'Opening the session')} />`}
-    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : rows}
+    ${t.items.length === 0 && !loading && !s.loadError.value && !s.outgoing.value ? html`<${Empty} s=${s} />` : rows}
+    ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
+    ${s.outgoing.value && html`<div class="outgoing"><${UserItemView} it=${s.outgoing.value} s=${s} /></div>`}
     <${Progress} s=${s} steps=${atSteps} />
     <${Queued} s=${s} />
   </div></div>`;

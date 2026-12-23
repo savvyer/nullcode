@@ -1,5 +1,6 @@
 import { html } from 'htm/preact';
 import type { ComponentChildren, Ref, VNode } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
 import type { AppError } from '../../../shared/errors.ts';
 import { tx } from '../../i18n.ts';
 import { errorText } from '../../logic/errors.ts';
@@ -21,8 +22,10 @@ export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: str
 
 /** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
 export function InlineError({ error, title }: { error: AppError | null; title?: string }): VNode | null {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'nearest' }); }, [error]);
   if (!error) return null;
-  return html`<div class="p-note err">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
+  return html`<div class="p-note err" ref=${ref} role="alert">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
 }
 
 export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {

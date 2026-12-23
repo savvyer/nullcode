@@ -4,7 +4,7 @@ import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
-import { classifyFile, FileService, fuzzyPattern } from '../src/main/files.ts';
+import { classifyFile, FILE_LIMITS, FileService, fuzzyPattern } from '../src/main/files.ts';
 import { rankEntries } from '../src/shared/fuzzy.ts';
 import { isBusyRename, isPathInside, samePath } from '../src/main/fs-util.ts';
 import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
@@ -205,6 +205,7 @@ test('handlers validate before touching services and only accept known projects'
     settings: { trustOf: () => undefined } as never,
     secrets: stub as never,
     mcp: stub as never,
+    checkMcp: async () => ({ state: 'connected', tools: 0 }),
     catalog: stub as never,
     files: stub as never,
     checkpoints: stub as never,
@@ -273,4 +274,23 @@ test('a rename blocked by a reader is tried again on Windows only, a few times',
   assert.equal(isBusyRename(error('ENOENT'), 0, 'win32'), false);
   assert.equal(isBusyRename(error('EPERM'), 0, 'linux'), false, 'elsewhere it is a real permission error');
   assert.equal(isBusyRename(error('EPERM'), 6, 'win32'), false, 'the reader never let go');
+});
+
+test('pasted files: told by content, named by their last segment, kept until the prompt went out', async () => {
+  const service = new FileService(null);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const { attachments, rejected } = service.add([
+    { name: 'image.png', data: new Uint8Array(png) },
+    { name: '..\\up/../notes "a".txt', data: new TextEncoder().encode('привет') },
+    { name: 'app.bin', data: new Uint8Array([1, 0, 2]) },
+    { name: 'big.txt', data: new Uint8Array(FILE_LIMITS.textBytes + 1).fill(65) },
+  ]);
+  assert.deepEqual(attachments.map((a) => [a.name, a.kind]), [['image.png', 'image'], ['notes "a".txt', 'text']]);
+  assert.deepEqual(rejected, [{ name: 'app.bin', reason: 'unsupported-file' }, { name: 'big.txt', reason: 'too-large' }]);
+  const prompt = () => service.buildPrompt('look', attachments.map((a) => ({ kind: 'upload', token: a.token })), { cwd: '/', transcript: async () => null });
+  const { message, images, taken } = await prompt();
+  assert.equal(message, '<file name="image.png"></file>\n<file name="notes &quot;a&quot;.txt">\nпривет\n</file>\nlook');
+  assert.deepEqual(images, [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }]);
+  taken();
+  await assert.rejects(prompt(), /expired/);
 });

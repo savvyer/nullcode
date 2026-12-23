@@ -67,6 +67,13 @@ export function jsonObject(maxBytes: number): Check<Record<string, unknown>> {
   };
 }
 
+export function bytes(max: number): Check<Uint8Array> {
+  return (value, name) => {
+    if (!(value instanceof Uint8Array) || value.byteLength > max) bad(name, `at most ${max} bytes`);
+    return value;
+  };
+}
+
 export function nullable<T>(check: Check<T>): Check<T | null> {
   return (value, name) => (value === null ? null : check(value, name));
 }

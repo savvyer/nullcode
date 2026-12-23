@@ -11,20 +11,33 @@ import { baseOf, fmtWhen } from '../logic/format.ts';
 import { Button, I, IC, IconButton, Modal, OptionRow, SearchField } from './kit/index.ts';
 import { searchOpen, settingsOpen, toast, toasts } from './state.ts';
 
+/** JSON in Settings that only its own Save or Import keeps. */
+const unsavedJson = () => !!document.querySelector('.modal.settings [data-unsaved="true"]');
+
+/** Opens a section of Settings, or closes it (null); asks first when that would drop JSON the user typed. */
+export function goInSettings(section: string | null): void {
+  const go = () => { settingsOpen.value = section; };
+  if (!unsavedJson()) return go();
+  confirmAsk.value = {
+    title: L('Отбросить несохранённый JSON?', 'Discard the unsaved JSON?'),
+    text: L('То, что вы ввели, не сохранено.', 'What you typed is not saved.'),
+    ok: L('Отбросить', 'Discard'),
+    run: async () => go(),
+  };
+}
+
 export function SettingsModal(): VNode | null {
   const open = settingsOpen.value !== null;
-  const close = () => { settingsOpen.value = null; };
+  const close = () => goInSettings(null);
   if (!open) return null;
-  // Its text areas hold JSON that only their own Save or Import keeps.
-  const editing = () => [...document.querySelectorAll<HTMLTextAreaElement>('.modal.settings textarea')].some((t) => t.value.trim());
   const secs = sorted(reg('ui.settings'));
   const cur = secs.find(([k]) => k === settingsOpen.value) ?? secs[0];
-  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} sticky=${editing} onClose=${close}>
+  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} sticky=${unsavedJson} onClose=${close}>
     <div class="set-head"><b>${L('Настройки', 'Settings')}</b><span class="grow"></span>
       <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} tip=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
     <div class="set-body">
       <nav class="set-nav" aria-label=${L('Разделы настроек', 'Settings sections')}>
-        ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { settingsOpen.value = k; }} />`)}
+        ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { if (k !== cur?.[0]) goInSettings(k); }} />`)}
       </nav>
       <div class="set-main">${cur && html`<h3>${tx(cur[1].label)}</h3><${cur[1].component} key=${cur[0]} />`}</div>
     </div>

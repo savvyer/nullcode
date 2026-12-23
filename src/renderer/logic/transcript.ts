@@ -56,7 +56,7 @@ export function browserCall(name: string, args: Record<string, unknown>): { acti
 
 export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string }
 /** Service lines; the UI maps `code` to localized text. */
-export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'cache-lost';
+export type NoticeCode = 'aborted' | 'length' | 'empty' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'cache-lost';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
 /** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
@@ -78,6 +78,8 @@ export interface Transcript {
    * stream costs time linear in its length: fold only the latest transcript while it streams.
    */
   argStreams: Record<string, StreamingJsonParser> | null;
+  /** Number of items before the latest reply, to take out one that failed and is tried again. */
+  replyAt: number;
   /** Timestamp of the streaming assistant message (keys thinking durations, dates its text). */
   messageTs: number | null;
   streaming: boolean;
@@ -101,7 +103,7 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
+  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
 }
 
 /** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
@@ -255,9 +257,13 @@ const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice
 const cacheNotices = new WeakMap<AssistantMessage, NoticeItem>();
 
 function endItems(message: AssistantMessage, id: string): Item[] {
-  if (message.stopReason === 'error') return [{ kind: 'error', id, error: { code: 'pi-error', message: message.errorMessage ?? 'provider error' } }];
+  if (message.stopReason === 'error') {
+    const text = message.errorMessage ?? 'provider error';
+    return [{ kind: 'error', id, error: /^40[13]\b/.test(text) ? { code: 'provider-auth', message: text, detail: { provider: message.provider ?? null } } : { code: 'provider-error', message: text } }];
+  }
   if (message.stopReason === 'aborted') return [{ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }];
   if (message.stopReason === 'length') return [{ kind: 'notice', id, code: 'length', tone: 'warning', data: {} }];
+  if (message.stopReason === 'stop' && !message.content.some((b) => b.type === 'toolCall' || (b.type === 'text' && b.text.trim()))) return [{ kind: 'notice', id, code: 'empty', tone: 'warning', data: {} }];
   return [];
 }
 
@@ -318,6 +324,8 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
   let compacted = false;
+  /** Where the items of a failed reply begin, while only another try may follow it. */
+  let failedAt: number | null = null;
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
     if (message?.role === 'toolResult') {
@@ -334,6 +342,10 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       continue;
     }
     if (message?.role === 'assistant') {
+      if (failedAt !== null) {
+        for (const item of items.splice(failedAt)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+      }
+      failedAt = message.stopReason === 'error' ? items.length : null;
       const tokens = contextOf(message);
       if (tokens !== null) {
         ctx = tokens;
@@ -348,7 +360,10 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
       items.push(item);
     }
-    if (message?.role === 'user') sawUser = true;
+    if (message?.role === 'user') {
+      sawUser = true;
+      failedAt = null;
+    }
     if (message?.role !== 'assistant') continue;
     lastAssistant = message;
     const next = nextRequest(request, message);
@@ -368,11 +383,13 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     if (!shown) openTools[status].set(item, (shown = { ...item, status }));
     items[at] = shown;
   }
+  if (prev) keepLocal(items, prev.items);
   const compactedTo = prev?.compactedTo ?? null;
   return {
     items,
     blocks: null,
     argStreams: null,
+    replyAt: items.length,
     messageTs: null,
     streaming: working,
     live: null,
@@ -383,6 +400,19 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     queued: prev?.queued ?? [],
     seq: prev?.seq ?? 0,
   };
+}
+
+/** Items the session's entries do not have, which would be gone with the rebuild after the turn. */
+const isLocal = (i: Item): boolean => (i.kind === 'notice' && (i.code === 'ext-notify' || i.code === 'ext-error' || i.code === 'compaction-failed')) || i.kind === 'ext-ui';
+
+/** Puts the local items of the previous transcript back where they stood among the others. */
+function keepLocal(items: Item[], prev: readonly Item[]): void {
+  let before = 0;
+  let kept = 0;
+  for (const i of prev) {
+    if (isLocal(i)) items.splice(Math.min(before + kept++, items.length), 0, i);
+    else before++;
+  }
 }
 
 /** Session entries the renderer holds for incremental rebuilds (`sessions.entries` with `since`). */
@@ -419,6 +449,12 @@ class Fold {
   set<K extends Exclude<keyof Transcript, 'items'>>(key: K, value: Transcript[K]): void {
     if (this.t[key] === value) return;
     this.t[key] = value;
+    this.changed = true;
+  }
+  /** Takes out the items from `at` on, except those that are not of the reply. */
+  cut(at: number): void {
+    const kept = this.items.splice(at).filter(isLocal);
+    this.items.push(...kept);
     this.changed = true;
   }
   nextId(): string {
@@ -580,6 +616,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         f.add((id) => userItem(id, null, message, message.timestamp ?? now));
       } else if (message.role === 'assistant') {
         f.set('blocks', {});
+        f.set('replyAt', f.items.length);
         f.set('messageTs', message.timestamp ?? null);
         f.set('streaming', true);
         f.set('live', null);
@@ -692,10 +729,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     case 'auto_retry_start':
-      f.add((id) => ({ kind: 'notice', id, code: 'retry', tone: 'warning', data: { attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs, message: event.errorMessage } }));
-      return;
-    case 'auto_retry_end':
-      if (!event.success) f.add((id) => ({ kind: 'notice', id, code: 'retry-failed', tone: 'error', data: { attempt: event.attempt, message: event.finalError ?? null } }));
+      // The live line tells of the retry; what the failed try left is written again by the next one.
+      f.cut(f.t.replyAt);
       return;
     case 'extension_error':
       f.add((id) => ({ kind: 'notice', id, code: 'ext-error', tone: 'error', data: { message: event.error, extension: event.extensionPath } }));
