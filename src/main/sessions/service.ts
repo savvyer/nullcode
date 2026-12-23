@@ -24,7 +24,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
-import { inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
+import { type DataPaths, inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
 import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
@@ -32,8 +32,9 @@ import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
-import { isPathInside, pathKey, samePath } from '../fs-util.ts';
+import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
+import type { CommandLister } from '../pi/commands.ts';
 import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import { projectFiles } from '../project-files.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
@@ -46,6 +47,7 @@ import { canWorktree } from '../../shared/worktrees.ts';
 import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef } from '../worktrees.ts';
 import type { McpLaunchServer } from '../../shared/mcp.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
+import { readEntries } from './parse.ts';
 import type { SessionIndex } from './session-index.ts';
 
 export interface SessionServiceDeps {
@@ -61,14 +63,16 @@ export interface SessionServiceDeps {
   /** Model lookup for validation; `modelsJsonChanged` restarts pi processes. */
   catalog: Pick<ModelCatalog, 'find' | 'on'>;
   gitBash: () => GitBashStatus;
+  /** Commands of a folder without a session (src/main/pi/commands.ts). */
+  listCommands: CommandLister;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: NoFolderPaths;
+  paths: NoFolderPaths & Pick<DataPaths, 'branchesFile'>;
   places: Places;
   /** Containers of sandboxed sessions, and the token their `gh` and git get when the user allows it. */
   sandbox: Pick<SandboxService, 'prepare' | 'reset' | 'githubToken'>;
   resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
-  elements?: { takeElement(token: string): { block: string; image: ImageContent | null } };
+  elements?: { takeElement(token: string): { block: string; image: ImageContent | null; taken?: () => void } };
   baseEnv: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   /** Time source and timer of the idle policy (tests pass a fake clock). */
@@ -96,6 +100,9 @@ const INTERNAL_COMMAND = /^nc-/;
 /** Model and effort of a new session; unset fields come from the settings. */
 interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
+/** A session without a file has its name only in its process, so a new one is told it. */
+interface SessionSpec extends LaunchSpec { name?: string | undefined }
+
 interface ProcRecord {
   /** How the process was launched (the base of its restart). */
   spec: LaunchSpec;
@@ -105,6 +112,8 @@ interface ProcRecord {
   restartPending: boolean;
   /** Being moved into a sandbox or worktree, which may take minutes (an image is built): it must be there at the end. */
   moving?: boolean;
+  /** Prompts being built and sent: the process must stay until pi has them. */
+  prompting: number;
 }
 
 /** The spec with the paths pi gets. */
@@ -119,11 +128,12 @@ function named(spec: LaunchSpec, toPi: (file: string) => string): LaunchSpec {
 }
 
 /**
- * Throws `busy` while a turn runs or a subagent works: commands that replace the session (which
- * ends its subagents) or touch its files need an idle agent.
+ * Throws `busy` while a turn or a compaction runs or a subagent works: commands that replace the
+ * session (which ends its subagents) or touch its files need an idle agent.
  */
 export function requireIdle(proc: PiProcess, what: string): void {
   if (proc.busy) throw new AppFailure('busy', `stop the agent${proc.streaming ? '' : '\'s subagents'} before ${what}`);
+  if (proc.compacting) throw new AppFailure('busy', `wait for the compaction to end before ${what}`);
 }
 
 export class SessionService extends Emitter<EventMap> {
@@ -133,13 +143,20 @@ export class SessionService extends Emitter<EventMap> {
   /** Session starts in progress, so concurrent opens share one process. */
   #starting = new Map<string, Promise<PiProcess>>();
   /** How to start sessions whose process was stopped while idle or crashed, by session id. */
-  #parked = new Map<string, LaunchSpec>();
+  #parked = new Map<string, SessionSpec>();
   #cancelIdleTimer: (() => void) | null = null;
-  /** Parent of branches that have no file yet (a fork at the first user message), for the sidebar tree. */
+  /**
+   * Parent of branches that have no file yet (a fork at the first user message), for the sidebar tree.
+   * Kept when the file does not name it: pi takes a parent only with `new_session`, not at a restart.
+   */
   #forkParents = new Map<string, string>();
+  /** What the branches file holds. */
+  #savedBranches = '{}';
   #sweeping: Promise<void> | null = null;
   /** Restarts after a settings, key or model list change; session calls wait for it. */
   #reconfiguring: Promise<void> = Promise.resolve();
+  /** Counts those changes: a process that was starting meanwhile may have read the old values. */
+  #configuration = 0;
 
   constructor(deps: SessionServiceDeps) {
     super();
@@ -154,13 +171,15 @@ export class SessionService extends Emitter<EventMap> {
     deps.host.on('state', ({ process }) => {
       if (process.state) this.emit('session.state', { sessionId: process.state.sessionId, state: process.state });
     });
-    deps.host.on('crashed', ({ process, code, signal, stderr }) => {
+    deps.host.on('crashed', ({ process, code, signal, stderr, working }) => {
       const sessionId = process.sessionId;
       this.#retire(process, true);
-      if (sessionId) this.emit('pi.crashed', { sessionId, code, signal, stderr: stderr.slice(-4000) });
+      if (sessionId) this.emit('pi.crashed', { sessionId, code, signal, stderr: stderr.slice(-4000), working });
     });
+    deps.host.on('drained', ({ process }) => this.#restartIfPending(process));
     deps.index.on('changed', () => {
-      for (const id of this.#forkParents.keys()) if (deps.index.get(id)) this.#forkParents.delete(id);
+      for (const id of this.#forkParents.keys()) if (deps.index.get(id)?.parentFile) this.#forkParents.delete(id);
+      void this.#saveBranches().catch((error: unknown) => console.error(`nullcode: branches not saved: ${errorMessage(error)}`));
       this.emit('sessions.changed', {});
     });
     deps.settings.on('changed', ({ parts }) => {
@@ -210,7 +229,7 @@ export class SessionService extends Emitter<EventMap> {
       worktree: s.worktree,
       sandbox: s.sandbox,
       kind: s.kind,
-      parentId: s.parentId,
+      parentId: s.parentId ?? this.#forkParents.get(s.id) ?? null,
       createdAt: s.createdAt,
       modifiedAt: s.modifiedAt,
       messageCount: s.messageCount,
@@ -231,7 +250,7 @@ export class SessionService extends Emitter<EventMap> {
       unsaved(state.sessionId, state.sessionName ?? null, rec.spec, state.model ? { provider: state.model.provider, id: state.model.id } : null, state.thinkingLevel);
     }
     for (const [id, spec] of this.#parked) {
-      if (!listed.has(id)) unsaved(id, null, spec, { provider: spec.model.provider, id: spec.model.id }, spec.model.level);
+      if (!listed.has(id)) unsaved(id, spec.name ?? null, spec, { provider: spec.model.provider, id: spec.model.id }, spec.model.level);
     }
     return out;
   }
@@ -317,6 +336,7 @@ export class SessionService extends Emitter<EventMap> {
     const sessionsDir = this.sessionsDirOf(sessionId);
     this.#parked.delete(sessionId);
     this.#forkParents.delete(sessionId);
+    for (const [child, parent] of this.#forkParents) if (parent === sessionId) this.#forkParents.delete(child);
     if (proc) {
       this.#procs.delete(proc);
       await this.#d.host.stop(proc);
@@ -377,22 +397,31 @@ export class SessionService extends Emitter<EventMap> {
    */
   async prompt(sessionId: string, text: string, attachments: PromptAttachment[], move: { worktree?: boolean; sandbox?: boolean } = {}): Promise<{ disposition: 'started' | 'queued' | 'handled' }> {
     const proc = await this.#maybeMove(await this.#ensure(sessionId), text, move);
-    const { spec } = this.#record(proc);
+    const rec = this.#record(proc);
     if (this.#d.platform === 'win32' && !proc.options.container && !this.#d.settings.agent().shellPath) {
       const bash = this.#d.gitBash();
       if (bash.status === 'missing') throw new AppFailure('git-bash-missing', 'Git Bash is required on Windows', { installUrl: bash.installUrl });
     }
-    const { message, images } = await this.#d.files.buildPrompt(text, attachments, {
-      cwd: spec.cwd,
-      shownPath: (file) => proc.toPi(file),
-      transcript: async (id) => {
-        const s = this.#d.index.get(id);
-        const body = await this.#d.index.transcript(id, FILE_LIMITS.chatChars);
-        return s && body !== null ? { title: s.name ?? s.firstMessage ?? '', text: body } : null;
-      },
-      ...(this.#d.elements ? { element: (token: string) => this.#d.elements!.takeElement(token) } : {}),
-    });
-    return unwrap(await proc.prompt(message, images));
+    rec.prompting++;
+    try {
+      const { message, images, taken } = await this.#d.files.buildPrompt(text, attachments, {
+        cwd: rec.spec.cwd,
+        shownPath: (file) => proc.toPi(file),
+        transcript: async (id) => {
+          const s = this.#d.index.get(id);
+          const body = await this.#d.index.transcript(id, FILE_LIMITS.chatChars);
+          return s && body !== null ? { title: s.name ?? s.firstMessage ?? '', text: body } : null;
+        },
+        ...(this.#d.elements ? { element: (token: string) => this.#d.elements!.takeElement(token) } : {}),
+      });
+      const sent = unwrap(await proc.prompt(message, images));
+      // Only now: a prompt that failed is sent again with the same attachments.
+      taken();
+      return sent;
+    } finally {
+      rec.prompting--;
+      this.#restartIfPending(proc);
+    }
   }
 
   async setQueueMode(sessionId: string, text: string, mode: QueueMode): Promise<void> {
@@ -414,10 +443,15 @@ export class SessionService extends Emitter<EventMap> {
 
   async compact(sessionId: string, instructions?: string): Promise<void> {
     const proc = await this.#ensure(sessionId);
-    const result = await proc.request('compact', instructions ? { customInstructions: instructions } : {});
-    // Not on `compaction_end`: the restart would fail this request.
-    this.#restartIfPending(proc);
-    unwrap(result);
+    // The result of background work would start a turn on the history that is being replaced. Not when a turn
+    // runs: a result already in pi's queue would be sent twice.
+    const hold = !proc.streaming;
+    if (hold) await proc.backgroundResults('hold');
+    try {
+      unwrap(await proc.request('compact', instructions ? { customInstructions: instructions } : {}));
+    } finally {
+      if (hold) await proc.backgroundResults('wake');
+    }
   }
 
   /**
@@ -459,8 +493,28 @@ export class SessionService extends Emitter<EventMap> {
   async commands(sessionId: string): Promise<PiSlashCommand[]> {
     const proc = await this.#ensure(sessionId);
     const { commands } = unwrap(await proc.request('get_commands', {}));
+    return this.#offered(commands, this.#record(proc).spec.cwd);
+  }
+
+  /** For reading a session that cannot start. */
+  async saved(sessionId: string): Promise<{ entries: SessionEntry[]; leafId: string | null }> {
+    const session = this.#d.index.get(sessionId);
+    if (!session) throw new AppFailure('not-found', `session ${sessionId} not found`);
+    const { entries } = await readEntries(session.file, 0);
+    return { entries, leafId: entries.at(-1)?.id ?? null };
+  }
+
+  /** What `commands` will give for a new session in the folder, or without one. */
+  async commandsIn(projectPath: string | null): Promise<PiSlashCommand[]> {
+    // Before pi starts: its settings.json decides whether skills are commands.
+    await this.syncPiSettings();
+    const cwd = projectPath === null ? this.#d.places.host.agentDir : await this.#projectDir(projectPath);
+    return this.#offered(await this.#d.listCommands(cwd, projectPath === null ? 'none' : this.#trust(cwd)), cwd);
+  }
+
+  #offered(commands: PiSlashCommand[], cwd: string): PiSlashCommand[] {
     // pi's `/llama` works only in its terminal UI; a prompt of the user's by that name stays.
-    const files = projectFiles(this.#record(proc).spec.cwd, this.#d.places.host.agentDir);
+    const files = projectFiles(cwd, this.#d.places.host.agentDir);
     return commands.filter((c) => !INTERNAL_COMMAND.test(c.name) && !(c.name === 'llama' && c.source === 'extension')
       && !(c.source === 'skill' && c.sourceInfo?.path && !files.skill(hostPath(c.sourceInfo.path))));
   }
@@ -488,9 +542,8 @@ export class SessionService extends Emitter<EventMap> {
     await this.syncPiSettings();
     await Promise.all(
       [...this.#procs].map(async ([proc, rec]) => {
-        if (proc.phase !== 'ready') return;
-        // Running subagents and background processes live in the process: a restart would end them, and a compaction's work.
-        if (proc.held || proc.compacting || rec.moving) rec.restartPending = true;
+        if (proc.phase !== 'ready' || proc.stopping) return;
+        if (this.#inUse(proc, rec)) rec.restartPending = true;
         else await this.#restartLogged(proc, true);
       }),
     );
@@ -533,6 +586,22 @@ export class SessionService extends Emitter<EventMap> {
     if (wait !== null) this.#cancelIdleTimer = this.#clock.setTimeout(() => void this.sweepIdle(), wait);
   }
 
+  /** Reads the parents pi's files do not name: pi takes none when it starts again a branch that was never saved. */
+  async loadBranches(): Promise<void> {
+    const saved = await readJson(this.#d.paths.branchesFile);
+    if (!isRecord(saved)) return;
+    for (const [id, parent] of Object.entries(saved)) if (typeof parent === 'string') this.#forkParents.set(id, parent);
+    this.#savedBranches = JSON.stringify(saved);
+  }
+
+  /** Only branches with a file: the others end with the app. */
+  async #saveBranches(): Promise<void> {
+    const text = JSON.stringify(Object.fromEntries([...this.#forkParents].filter(([id]) => this.#d.index.get(id))));
+    if (text === this.#savedBranches) return;
+    await writeFileAtomic(this.#d.paths.branchesFile, `${text}\n`);
+    this.#savedBranches = text;
+  }
+
   async ensure(sessionId: string): Promise<PiProcess> {
     return this.#ensure(sessionId);
   }
@@ -558,7 +627,7 @@ export class SessionService extends Emitter<EventMap> {
     // (after a move that is a no-op).
     const pending = this.#starting.get(state.sessionId);
     if (pending) return pending.then((next) => this.#maybeMove(next, text, requested));
-    if ((!toWorktree && !toSandbox) || state.messageCount > 0 || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
+    if ((!toWorktree && !toSandbox) || this.#d.index.get(state.sessionId) || (state.sessionFile && existsSync(state.sessionFile))) return Promise.resolve(proc);
     rec.moving = true;
     return this.#hold(state.sessionId, (async () => {
       // A host worktree (its first prompt failed) is not in the container: the session gets another one there.
@@ -624,10 +693,16 @@ export class SessionService extends Emitter<EventMap> {
   /** Holds a start of a session in `#starting` until it settles; calls on the session wait for it. */
   async #hold(sessionId: string, start: Promise<PiProcess>): Promise<PiProcess> {
     this.#starting.set(sessionId, start);
+    const release = () => { if (this.#starting.get(sessionId) === start) this.#starting.delete(sessionId); };
     try {
-      return await start;
-    } finally {
-      if (this.#starting.get(sessionId) === start) this.#starting.delete(sessionId);
+      const proc = await start;
+      release();
+      return proc;
+    } catch (error) {
+      release();
+      // No process announces the end of a start that failed.
+      this.emit('session.status', { sessionId, status: this.status(sessionId) });
+      throw error;
     }
   }
 
@@ -656,13 +731,16 @@ export class SessionService extends Emitter<EventMap> {
     return resolved;
   }
 
-  #spec(cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session'], place: Place): LaunchSpec {
+  #trust(cwd: string, project = cwd): LaunchSpec['trust'] {
+    if (!existsSync(path.join(cwd, '.pi'))) return 'none';
+    return this.#d.settings.trustOf(project) === 'trusted' ? 'approve' : 'deny';
+  }
+
+  #spec(cwd: string, model: LaunchSpec['model'], session: LaunchSpec['session'], place: Place, name?: string): SessionSpec {
     const worktree = place.worktrees.of(cwd);
-    let trust: LaunchSpec['trust'] = 'none';
-    // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
-    if (existsSync(path.join(cwd, '.pi'))) trust = this.#d.settings.trustOf(worktree?.project ?? cwd) === 'trusted' ? 'approve' : 'deny';
     return {
-      cwd, model, session, sessionDir: place.sessionsDir, trust, piPackage: this.#d.resources.piPackage,
+      // A worktree's `.pi/` is the project's own, so the project's trust decision covers it.
+      cwd, model, session, name, sessionDir: place.sessionsDir, trust: this.#trust(cwd, worktree?.project), piPackage: this.#d.resources.piPackage,
       ...(worktree ? { worktree: { root: worktree.root, branch: worktree.branch, project: worktree.project } } : {}),
     };
   }
@@ -672,7 +750,8 @@ export class SessionService extends Emitter<EventMap> {
    * @param synced pi's settings.json on the host was just written (by `restartAll`).
    * @param launch The container, when it was just prepared.
    */
-  async #spawn(spec: LaunchSpec, synced = false, launch?: SandboxLaunch): Promise<PiProcess> {
+  async #spawn(spec: SessionSpec, synced = false, launch?: SandboxLaunch): Promise<PiProcess> {
+    const configuration = this.#configuration;
     const place = this.#d.places.of(spec.sessionDir);
     const agent = this.#d.settings.agent();
     const [apiKeys, mcp, box, token] = await Promise.all([
@@ -705,8 +784,18 @@ export class SessionService extends Emitter<EventMap> {
       env,
       ...(box ? { container: box.container } : {}),
     }));
+    if (spec.name && spec.session && 'id' in spec.session) {
+      const renamed = await proc.request('set_session_name', { name: spec.name });
+      if (!renamed.ok) {
+        await this.#d.host.stop(proc);
+        unwrap(renamed);
+      }
+    }
     if (proc.sessionId) this.#parked.delete(proc.sessionId);
-    this.#procs.set(proc, { spec, lastActive: this.#clock.now(), restartPending: false });
+    const outdated = configuration !== this.#configuration;
+    this.#procs.set(proc, { spec, lastActive: this.#clock.now(), restartPending: outdated, prompting: 0 });
+    // Later: the caller's own requests go first.
+    if (outdated) setImmediate(() => this.#restartIfPending(proc));
     this.armIdle();
     this.#onStatus(proc);
     return proc;
@@ -724,11 +813,16 @@ export class SessionService extends Emitter<EventMap> {
     if (rec) rec.lastActive = this.#clock.now();
   }
 
+  /** Stopping the process now would end work: its own, or that of a request it has not answered. */
+  #inUse(proc: PiProcess, rec: ProcRecord): boolean {
+    return proc.held || proc.compacting || proc.client.busy || rec.moving === true || rec.prompting > 0;
+  }
+
   #candidates(): Array<{ proc: PiProcess; lastActive: number; busy: boolean }> {
     const out: Array<{ proc: PiProcess; lastActive: number; busy: boolean }> = [];
     for (const [proc, rec] of this.#procs) {
       if (proc.phase !== 'ready' || proc.stopping) continue;
-      out.push({ proc, lastActive: rec.lastActive, busy: proc.held || proc.state?.isCompacting === true || proc.client.pending > 0 || rec.restartPending || rec.moving === true });
+      out.push({ proc, lastActive: rec.lastActive, busy: this.#inUse(proc, rec) || proc.state?.isCompacting === true || rec.restartPending });
     }
     return out;
   }
@@ -746,21 +840,21 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
-  #resumeSpec(proc: PiProcess, rec: ProcRecord): LaunchSpec {
+  #resumeSpec(proc: PiProcess, rec: ProcRecord): SessionSpec {
     const state = proc.state;
     // pi clamps the level of a model without thinking to off, which nobody chose: a restart that
     // brings the model its levels (llama.cpp's appear once it is loaded) must not switch them off.
     const level = state?.model && !state.model.reasoning ? this.#d.settings.get().defaultEffort : state?.thinkingLevel ?? rec.spec.model.level;
     const model = this.#runnable(state?.model ?? rec.spec.model, level);
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
-    return { ...rec.spec, model, session };
+    return { ...rec.spec, model, session, name: state?.sessionName };
   }
 
   /**
    * Forgets a process that stops or stopped; with `park`, its session restarts on the next call.
    * @returns The process's resume spec, or null when the service did not start it.
    */
-  #retire(proc: PiProcess, park: boolean): LaunchSpec | null {
+  #retire(proc: PiProcess, park: boolean): SessionSpec | null {
     const rec = this.#procs.get(proc);
     if (!rec) return null;
     this.#procs.delete(proc);
@@ -781,11 +875,11 @@ export class SessionService extends Emitter<EventMap> {
       const saved = this.#d.index.get(sessionId) ?? (parked ? undefined : (await this.#d.index.refresh(), this.#d.index.get(sessionId)));
       if (!saved && !parked) throw new AppFailure('not-found', `session ${sessionId} not found`);
       const cwd = parked?.cwd ?? saved!.cwd;
-      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppFailure('not-found', `the folder of this session no longer exists: ${cwd}`, { cwd });
+      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AppFailure('folder-missing', `the folder of this session no longer exists: ${cwd}`, { cwd });
       if (parked) {
         // Launch flags (trust, extensions) follow the current settings, as on any restart.
         const session: LaunchSpec['session'] = saved ? { file: saved.file } : parked.session;
-        return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session, this.#d.places.of(parked.sessionDir)));
+        return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session, this.#d.places.of(parked.sessionDir), parked.name));
       }
       const settings = this.#d.settings.get();
       const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
@@ -806,7 +900,7 @@ export class SessionService extends Emitter<EventMap> {
    */
   #restartIfPending(proc: PiProcess): boolean {
     const rec = this.#procs.get(proc);
-    if (proc.held || proc.compacting || !rec?.restartPending || rec.moving) return false;
+    if (!rec?.restartPending || proc.stopping || this.#inUse(proc, rec)) return false;
     void this.#restartLogged(proc);
     return true;
   }
@@ -824,7 +918,7 @@ export class SessionService extends Emitter<EventMap> {
       // Parked first: if the new process fails to start, the next call on the session starts it again.
       const resume = this.#retire(proc, true);
       if (!resume) throw new AppFailure('pi-exited', 'the pi process of this session has stopped');
-      const spec = this.#spec(change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session, change.place ?? this.#d.places.of(resume.sessionDir));
+      const spec = this.#spec(change.cwd ?? resume.cwd, change.model ?? resume.model, resume.session, change.place ?? this.#d.places.of(resume.sessionDir), resume.name);
       if ((change.cwd || change.place) && previousId) this.#parked.set(previousId, spec);
       await this.#d.host.stop(proc);
       return this.#spawn(spec, synced, change.launch);
@@ -836,6 +930,7 @@ export class SessionService extends Emitter<EventMap> {
 
   /** Queues `restartAll` after a change that pi reads only at startup (keys, Agent settings, trust, models.json). */
   #reconfigure(): void {
+    this.#configuration++;
     this.#reconfiguring = this.#reconfiguring.then(() => this.restartAll()).catch((error: unknown) => console.error(`nullcode: restart after a settings change failed: ${errorMessage(error)}`));
   }
 

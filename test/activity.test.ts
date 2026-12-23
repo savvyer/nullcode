@@ -19,12 +19,14 @@ test('the recorded turn goes through every state and ends with none', () => {
   assert.equal(seen.at(-1), '-');
 });
 
-test('tools that run at once are counted; a script\'s own calls are not', () => {
+test('tools that run at once are counted; a script that waits for a call of its own is not', () => {
   const t = new ActivityTracker();
   t.apply(tool('start', 'a'), 1);
   t.apply(tool('start', 'b'), 2);
   assert.deepEqual(t.value, { kind: 'running', tool: 'b', since: 2, count: 2 });
-  assert.equal(t.apply(tool('start', 'c', { parentToolCallId: 'a' }), 3), false);
+  t.apply(tool('start', 'c', { parentToolCallId: 'a' }), 3);
+  assert.deepEqual(t.value, { kind: 'running', tool: 'c', since: 3, count: 2 });
+  t.apply(tool('end', 'c', { parentToolCallId: 'a' }), 3);
   t.apply(tool('end', 'b'), 4);
   assert.deepEqual(t.value, { kind: 'running', tool: 'a', since: 1, count: 1 });
   t.apply(tool('end', 'a'), 5);

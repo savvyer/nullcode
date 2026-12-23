@@ -53,7 +53,11 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     PR_FAST: { command: 'echo quick; exit 2', background: true },
     PR_SERVER: { command: 'echo listening; sleep 60', background: true },
     PR_LEFT: { command: 'sleep 60 >/dev/null 2>&1 &' },
+    PR_FAILLEFT: { command: 'sleep 60 >/dev/null 2>&1 & echo oops; exit 3' },
     PR_SLOW: { command: 'echo begin; sleep 3; echo end; exit 4', timeout: 1 },
+    PR_STUBBORN: { command: 'echo up; (trap "" TERM; exec sleep 60) >/dev/null 2>&1; echo after', background: true },
+    PR_ANDEARLY: { command: 'sleep 60 >/dev/null 2>&1 & echo started', background: true },
+    PR_ANDLATE: { command: 'sleep 60 >/dev/null 2>&1 & sleep 2; echo bye', background: true },
     PR_INTIME: { command: 'echo in time', timeout: 30 },
   };
   const key = Object.keys(command).find((k) => users.at(-1)!.startsWith(k));
@@ -84,6 +88,8 @@ async function turn(sessionId: string, text: string): Promise<void> {
 }
 
 const toolTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content));
+
+const groupAlive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
 
 let sessionId = '';
 
@@ -192,10 +198,9 @@ test('a process a command left running is listed, stopped with its group, and en
   const snap = await left;
   assert.match((await toolTexts(sessionId)).at(-1)!, /\[It left processes running in the background as bg-[a-z0-9]+ \(process group \d+\)/);
   assert.equal(snap.log, null);
-  const alive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
-  assert.ok(alive(snap.pid!));
+  assert.ok(groupAlive(snap.pid!));
   assert.equal((await processes.stop(sessionId, snap.id)).status, 'stopped');
-  assert.ok(!alive(snap.pid!), 'its group is gone');
+  assert.ok(!groupAlive(snap.pid!), 'its group is gone');
 
   // One more, left for the end of pi.
   const again = reported(sessionId, (p) => p.kind === 'left' && p.status === 'running' && p.id !== snap.id);
@@ -207,7 +212,50 @@ test('a process a command left running is listed, stopped with its group, and en
   const bash = await server2;
   await harness.service.close(sessionId);
   // Gone once the system reaped them: the shell was pi's child.
-  await until(() => !alive(second.pid!) && !alive(bash.pid!), 'pi to end them when it quit');
+  await until(() => !groupAlive(second.pid!) && !groupAlive(bash.pid!), 'pi to end them when it quit');
+});
+
+test('a command that fails also names what it left running', { skip: !POSIX && 'process groups are POSIX' }, async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const left = reported(id, (p) => p.kind === 'left' && p.status === 'running');
+  await turn(id, 'PR_FAILLEFT');
+  const snap = await left;
+  assert.match((await toolTexts(id)).at(-1)!, new RegExp(`^oops[\\s\\S]*code 3[\\s\\S]*running in the background as ${snap.id} `));
+  await processes.stop(id, snap.id);
+  await harness.service.close(id);
+});
+
+test('a stop ends children that outlive the shell, and the process counts as running until then', { skip: !POSIX && 'process groups are POSIX' }, async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const running = reported(id, (p) => p.status === 'running' && p.pid !== null);
+  await turn(id, 'PR_STUBBORN');
+  const { id: bg, pid } = await running;
+  const asked = Date.now();
+  const stopped = await processes.stop(id, bg);
+  assert.equal(stopped.status, 'stopped');
+  assert.ok(stopped.endedAt! - asked > 900, 'the child got its time to end');
+  // The killed child may be there until the system reaps it.
+  await until(() => !groupAlive(pid!), 'the group to end');
+  await harness.service.close(id);
+});
+
+test('what a background command leaves running with & is listed, whether it ends early or late', { skip: !POSIX && 'process groups are POSIX' }, async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const early = reported(id, (p) => p.kind === 'left' && p.status === 'running');
+  await turn(id, 'PR_ANDEARLY');
+  const first = await early;
+  assert.match((await toolTexts(id)).at(-1)!, new RegExp(`^started\\n\\n\\[It left processes running in the background as ${first.id} \\(process group ${first.pid}\\)`));
+
+  const late = reported(id, (p) => p.kind === 'left' && p.status === 'running' && p.id !== first.id);
+  await turn(id, 'PR_ANDLATE');
+  const second = await late;
+  await until(() => requests.some((r) => r.users.at(-1)?.includes('<background_result') === true && r.users.at(-1)!.includes(`as ${second.id} (process group ${second.pid})`)), 'the result to name what was left');
+  await idle(id);
+  for (const left of [first, second]) {
+    await processes.stop(id, left.id);
+    assert.ok(!groupAlive(left.pid!), left.id);
+  }
+  await harness.service.close(id);
 });
 
 test('after a restart the agent is told which of its processes are gone', { skip: !POSIX && 'needs the scenario above' }, async () => {
@@ -234,5 +282,9 @@ test('logs are read in whole characters, and only their end when they are long',
   assert.deepEqual(await readLog(path.join(tmp, 'missing.log'), 5), { text: '', from: 0, next: 0 });
   await writeFile(file, '\u001b[32mgreen\u001b[0m\n10%\r50%\r100%\n');
   assert.equal(logTail(file), 'green\n100%');
+  await writeFile(file, `first\n${'€'.repeat(3000)}ERR\n`);
+  assert.match(logTail(file), /^€{1300,}ERR$/, 'the end of a long last line, in whole characters');
+  await writeFile(file, `${'x'.repeat(5000)}\nlast\n`);
+  assert.equal(logTail(file), 'last', 'no partial line before others');
   assert.ok(existsSync(file));
 });

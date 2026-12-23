@@ -117,6 +117,14 @@ export class McpStore extends Emitter<{ changed: Record<string, never> }> {
     });
   }
 
+  /** One enabled server as pi gets it. */
+  async launchServer(name: string): Promise<McpLaunchServer> {
+    this.#find(name);
+    const server = (await this.launchServers()).find((s) => s.name === name);
+    if (!server) throw new AppFailure('invalid-argument', 'the server is off, or its secrets could not be decrypted: import it again');
+    return server;
+  }
+
   #find(name: string): StoredServer {
     const server = this.#servers.find((s) => s.name === name);
     if (!server) throw new AppFailure('not-found', `no MCP server ${name}`);

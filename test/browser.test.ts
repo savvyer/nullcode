@@ -54,6 +54,7 @@ test('keys: names, letters, modifiers, and typed text only without Control, Alt 
   assert.equal(parseKey('Meta+Shift+ArrowLeft').modifiers, 12);
   assert.equal(parseKey('F5').keyCode, 116);
   assert.equal(parseKey('Control++').key, '+');
+  assert.deepEqual([parseKey('+').key, parseKey('+').text, parseKey('+').modifiers], ['+', '+', 0]);
   assert.equal(parseKey('7').code, 'Digit7');
   assert.throws(() => parseKey('Hyper+a'), /unknown modifier/);
   assert.throws(() => parseKey('Return2'), /unknown key/);
@@ -93,6 +94,12 @@ test('snapshots: roles, names, states and refs; structure and repeated text left
     '- text "Forgot your password?"',
   ].join('\n'));
   assert.equal(formatSnapshot([]), '(empty page)');
+  const date: AxNode[] = [
+    { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2'] },
+    { nodeId: '2', parentId: '1', role: { value: 'Date' }, name: { value: 'Due' }, value: { value: '2026-12-24' }, backendDOMNodeId: 10, childIds: ['3'] },
+    { nodeId: '3', parentId: '2', role: { value: 'spinbutton' }, name: { value: 'Year' }, backendDOMNodeId: 14 },
+  ];
+  assert.equal(formatSnapshot(date), '- Date "Due" [ref=e10]: "2026-12-24"', 'its parts cannot be filled');
   assert.equal(parseRef(' e70 '), 70);
   assert.throws(() => parseRef('#submit'), /not a ref/);
   const many: AxNode[] = [{ nodeId: 'r', role: { value: 'RootWebArea' }, childIds: Array.from({ length: 3000 }, (_, i) => `n${i}`) }, ...Array.from({ length: 3000 }, (_, i): AxNode => ({ nodeId: `n${i}`, parentId: 'r', role: { value: 'link' }, name: { value: `link number ${i} `.repeat(3) }, backendDOMNodeId: i + 10 }))];
@@ -134,6 +141,16 @@ test("the user's tabs are the agent's only after a tabs select; without a tab th
     },
     tabs: () => tabs.map((t) => ({ ...t, agent: t.id === agent, shown: t.id === 'tab1' })),
     emulate: async () => {},
+    newTab: async () => {
+      const tab = fakeTab(`tab${tabs.length + 1}`, 'about:blank');
+      tab.page.navigate = async (url: string) => {
+        if (url.includes('down')) throw new Error(`${url}: net::ERR_CONNECTION_REFUSED`);
+        return 'The page is still loading after 30 s.';
+      };
+      tabs.push(tab);
+      agent = tab.id;
+      return tab;
+    },
     selectTab: (id: string) => {
       agent = id;
       return tabs.find((t) => t.id === id)!;
@@ -157,6 +174,9 @@ test("the user's tabs are the agent's only after a tabs select; without a tab th
   assert.doesNotMatch((await run('navigate', { url: 'http://localhost:3000/' })).text, /Opened/);
   agent = null;
   assert.match((await run('emulate', { colorScheme: 'dark' })).text, /^Opened your own tab tab3\. The user's tabs: tab1 \(shown to the user\), tab2 .*Emulating/);
+  assert.match((await run('tabs', { action: 'new', url: 'http://localhost:1/' })).text, /^Opened tab tab4; it is your tab now\. Now at .*still loading/);
+  await assert.rejects(run('tabs', { action: 'new', url: 'http://down.test/' }), /Opened tab tab5; it is your tab now\. The page did not open: .*REFUSED/);
+  assert.equal((await run('tabs', { action: 'new' })).text, 'Opened tab tab6; it is your tab now.');
 });
 
 test('requests and replies are checked on both sides', () => {
@@ -305,10 +325,12 @@ test('a picked element becomes a prompt block, a picture and a transcript chip',
     transcript: async () => null,
     element: (token) => {
       taken.push(token);
-      return { block, image: { type: 'image', mimeType: 'image/png', data: 'AQID' } };
+      return { block, image: { type: 'image', mimeType: 'image/png', data: 'AQID' }, taken: () => { taken.push('forgotten'); } };
     },
   });
   assert.deepEqual(taken, ['t1']);
+  built.taken();
+  assert.deepEqual(taken, ['t1', 'forgotten'], 'kept until pi took the prompt');
   assert.equal(built.message, `${block}fix it`);
   assert.equal(built.images.length, 1);
   assert.equal(built.message.replace(INLINE_BLOCKS, ''), 'fix it', 'session titles drop the block');
@@ -374,6 +396,75 @@ test('only a full-page picture uses a clip: viewport, element and picked-element
   assert.match(picked.facts, /magenta frame at 100,100, 200×40 px/);
   await page.screenshot({ fullPage: true });
   assert.deepEqual(shots[3], { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 800, height: 3000, scale: 0.5 } });
+});
+
+test('fields whose value is picked are set through the native setter; others are typed into', async () => {
+  class Input {
+    tagName = 'INPUT';
+    readOnly = false;
+    events: string[] = [];
+    type: string;
+    #value: string;
+    constructor(type: string, value: string) {
+      this.type = type;
+      this.#value = value;
+    }
+    get value() { return this.#value; }
+    // As Chromium sanitizes: a bad date empties the field, a bad color is black, a range stays in 0..10.
+    set value(v: string) {
+      if (this.type === 'date') this.#value = /^\d{4}-\d\d-\d\d$/.test(v) ? v : '';
+      else if (this.type === 'color') this.#value = /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '#000000';
+      else if (this.type === 'range') this.#value = String(Math.min(10, Math.max(0, Number(v))));
+      else this.#value = v;
+    }
+    select() {}
+    dispatchEvent(e: Event) { this.events.push(e.type); }
+  }
+  let field = new Input('date', '');
+  const typed: unknown[] = [];
+  const keys: Array<Record<string, unknown>> = [];
+  const page = new PageDriver({
+    send: async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'Runtime.callFunctionOn') {
+        const fn = new Function('HTMLInputElement', `return (${String(params['functionDeclaration'])});`)(Input) as (...args: unknown[]) => unknown;
+        try {
+          return { result: { value: fn.apply(field, (params['arguments'] as Array<{ value: unknown }>).map((a) => a.value)) } } as never;
+        } catch (error) {
+          return { result: {}, exceptionDetails: { exception: { description: String(error) } } } as never;
+        }
+      }
+      if (method === 'Input.insertText') typed.push(params['text']);
+      if (method === 'Input.dispatchKeyEvent') keys.push(params);
+      return { object: { objectId: 'o1' }, result: { value: 'complete' } } as never;
+    },
+  }, { picture: (png) => png });
+  for (const [type, before, value, after] of [['date', '', '2026-12-23', '2026-12-23'], ['range', '5', '9', '9'], ['color', '#000000', '#FF0000', '#ff0000'], ['date', '2026-12-23', '', '']] as const) {
+    field = new Input(type, before);
+    await page.fill([{ ref: 'e1', value }]);
+    assert.deepEqual([field.value, field.events], [after, ['input', 'change']], type);
+  }
+  for (const [type, before, value] of [['date', '2026-01-02', '23.12.2026'], ['range', '5', '99'], ['color', '#00ff00', 'red']] as const) {
+    field = new Input(type, before);
+    await assert.rejects(page.type('e1', value, true, false), new RegExp(`the ${type} field does not take`));
+    assert.deepEqual([field.value, field.events], [before, []], 'left as it was');
+  }
+  assert.deepEqual(typed, []);
+  field = new Input('text', 'old');
+  await page.fill([{ ref: 'e1', value: 'new' }]);
+  assert.deepEqual([typed, field.events], [['new'], []]);
+  for (const combo of ['Meta+A', 'Control+a', 'Shift+A']) await page.press(combo);
+  assert.deepEqual(keys.filter((k) => k['type'] !== 'keyUp').map((k) => k['commands']), [['selectAll'], ['selectAll'], undefined]);
+});
+
+test('console objects are shown with their content', () => {
+  const page = new PageDriver({ send: async () => ({}) as never }, { picture: (png) => png });
+  const log = (...args: unknown[]) => page.onEvent('Runtime.consoleAPICalled', { type: 'log', args });
+  const list = { type: 'object', subtype: 'array', description: 'Array(2)', overflow: false, properties: [{ name: '0', type: 'number', value: '1' }, { name: '1', type: 'string', value: 'x' }] };
+  log({ type: 'string', value: 'obj' }, { type: 'object', description: 'Object', preview: { type: 'object', description: 'Object', overflow: true, properties: [{ name: 'a', type: 'number', value: '1' }, { name: 'b', type: 'object', subtype: 'array', value: 'Array(2)' }] } });
+  log({ type: 'object', subtype: 'array', description: 'Array(2)', preview: list });
+  log({ type: 'object', subtype: 'map', description: 'Map(1)', preview: { type: 'object', subtype: 'map', description: 'Map(1)', overflow: false, properties: [], entries: [{ key: { type: 'string', description: 'k' }, value: { type: 'object', description: 'Foo', overflow: false, properties: [] } }] } });
+  log({ type: 'object', subtype: 'error', description: 'Error: no\n    at x', preview: { type: 'object', subtype: 'error', description: 'Error: no\n    at x', overflow: false, properties: [{ name: 'stack', type: 'string', value: 'Error' }] } });
+  assert.equal(page.console(true, 'all'), '[log] obj {a: 1, b: Array(2), …}\n[log] [1, "x"]\n[log] Map(1) {"k" => Foo {}}\n[log] Error: no\n    at x');
 });
 
 /** A page whose next capture Chromium answers, never answers (`lose`) or refuses (`refuse`). */

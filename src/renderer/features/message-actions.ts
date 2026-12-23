@@ -4,7 +4,7 @@ import type { VNode } from 'preact';
 import { call } from '../bridge.ts';
 import { L, locale, T } from '../i18n.ts';
 import { fmtAgo, fmtFullTime } from '../logic/format.ts';
-import type { Item } from '../logic/transcript.ts';
+import { withoutLocal, type Item } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type SessionView } from '../types.ts';
 import { CopyButton, IC } from '../ui/kit/index.ts';
 import { toast } from '../ui/state.ts';
@@ -39,7 +39,7 @@ export function messageActions(ctx: Context): void {
       toast(r.error);
       return;
     }
-    const v = sessions.adopt(r.value, { project: s.project.value, prev: s.t.value, prefill: r.value.prefill });
+    const v = sessions.adopt(r.value, { project: s.project.value, prev: withoutLocal(s.t.value), prefill: r.value.prefill });
     await sessions.refresh();
     sessions.select(v.id);
   }

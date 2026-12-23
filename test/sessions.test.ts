@@ -167,3 +167,17 @@ test('fork planning: user → fork there; assistant → next user or clone', () 
   const toolResult = planFork(entries, 'e0000006', 'e0000003');
   assert.equal(toolResult.mode, 'error');
 });
+
+test('a branch is named after its first own message, not the one it was copied with', async () => {
+  const file = path.join(await tempDir('nullcode-branch-'), 'b.jsonl');
+  const user = (id: string, at: string, content: string) => JSON.stringify({ type: 'message', id, parentId: null, timestamp: at, message: { role: 'user', content, timestamp: Date.parse(at) } });
+  const lines = [
+    JSON.stringify({ type: 'session', version: 3, id: 'b', timestamp: '2026-01-02T00:00:00.000Z', cwd: '/p', parentSession: '/s/a.jsonl' }),
+    user('1', '2026-01-01T00:00:00.000Z', 'copied'),
+  ];
+  await writeFile(file, `${lines.join('\n')}\n`);
+  const first = (await parseSessionFile(file))!;
+  assert.equal(first.session.firstMessage, 'copied');
+  await writeFile(file, `${[...lines, user('2', '2026-01-02T00:00:01.000Z', 'its own'), user('3', '2026-01-02T00:00:02.000Z', 'later')].join('\n')}\n`);
+  assert.equal((await parseSessionFile(file, { from: first.state }))!.session.firstMessage, 'its own', 'also when the file is read on');
+});

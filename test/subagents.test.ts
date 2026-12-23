@@ -56,6 +56,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('STOP ')) out.call('background_stop', { id: lastText.slice(5) });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_RO')) out.call('subagent', { prompt: 'CHILD_RO look', tools: ['read', 'grep'], background: false });
+    else if (last?.role === 'user' && lastText.startsWith('SA_BADMODEL')) out.call('subagent', { prompt: 'CHILD_WT never', worktree: true, model: 'nowhere/none' });
     else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
     else if (last?.role === 'user' && lastText.startsWith('SA_QUICK')) out.call('subagent', { prompt: 'CHILD_QUICK' });
@@ -434,6 +435,35 @@ test('worktree: true runs a subagent in its own worktree from the caller\'s last
   await harness.service.delete([session]);
   assert.equal(existsSync(tree.root), false, 'removed with its session');
   assert.equal(gitSync(repo, 'branch', '--list', tree.branch), '');
+});
+
+test('a subagent stopped while it starts, or whose model is unknown, does not run and leaves no worktree', async () => {
+  const repo = await realpath(await makeRepo(path.join(tmp, 'wt-failed')));
+  // Making a worktree takes a second, so the stop below comes while the subagent starts.
+  await writeFile(path.join(repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nsleep 1\n', { mode: 0o755 });
+  const session = (await harness.service.create(repo)).sessionId;
+  const worktreesLeft = () => new WorktreeStore(harness.paths.worktreesDir).all().filter((ref) => ref.owner === session);
+  const before = requests.length;
+  const settled = () => harness.service.waitFor('pi.event', (p) => p.sessionId === session && p.event.type === 'agent_settled', 30_000);
+
+  const failed = settled();
+  await harness.service.prompt(session, 'SA_BADMODEL go', []);
+  await failed;
+  assert.match(await subagentResult(session), /unknown model nowhere\/none/);
+  assert.deepEqual(worktreesLeft(), []);
+
+  const starting = harness.service.waitFor('pi.event', (p) => p.sessionId === session && p.event.type === 'tool_execution_start' && p.event.toolName === 'subagent', 30_000);
+  const stopped = settled();
+  await harness.service.prompt(session, 'SA_WT go', []);
+  await starting;
+  // Its worktree exists: the start is under way.
+  await until(() => worktreesLeft().length === 1, 'the worktree');
+  await harness.service.abort(session);
+  await stopped;
+  await until(() => worktreesLeft().length === 0, 'the worktree to be removed');
+  assert.ok(!requests.slice(before).some((r) => r.who === 'child'), 'no request of the subagent');
+  assert.deepEqual(await subagents.list(session), []);
+  await harness.service.delete([session]);
 });
 
 test('worktree: true outside a git repository fails the call with a hint', async () => {

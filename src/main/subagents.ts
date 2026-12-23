@@ -12,7 +12,7 @@ import type { SessionEntry } from '../shared/pi-types.ts';
 import { LIST_COMMAND, SEND_COMMAND, STOP_COMMAND, type ActionReply, type ListReply, type SubagentErrorReply, type SubagentSnapshot } from '../shared/subagents.ts';
 import { isSubagentFile } from './fs-util.ts';
 import { hostSnapshot, type PiProcess } from './pi/host.ts';
-import { readLines, record } from './sessions/parse.ts';
+import { readEntries } from './sessions/parse.ts';
 import { unwrap } from './sessions/service.ts';
 
 const REPLY_CODES: Record<SubagentErrorReply['code'], AppErrorCode> = {
@@ -82,17 +82,11 @@ export class SubagentService {
    */
   async entries(file: string, from: number): Promise<{ entries: SessionEntry[]; next: number }> {
     const resolved = this.#subagentFile(file);
-    const entries: SessionEntry[] = [];
-    let next: number;
     try {
-      ({ offset: next } = await readLines(resolved, from, (line) => {
-        const r = record(line);
-        if (r && typeof r['type'] === 'string' && r['type'] !== 'session' && typeof r['id'] === 'string') entries.push(r as unknown as SessionEntry);
-      }));
+      return await readEntries(resolved, from);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new AppFailure('not-found', 'the subagent has no session file yet');
       throw error;
     }
-    return { entries, next };
   }
 }

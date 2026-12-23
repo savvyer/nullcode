@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import type { CheckpointService } from './checkpoints.ts';
@@ -22,12 +22,13 @@ import type { Places } from './sandbox/places.ts';
 import type { SandboxService } from './sandbox/service.ts';
 import type { SecretStore } from './secrets.ts';
 import type { McpStore } from './mcp.ts';
+import type { mcpChecker } from './pi/mcp-check.ts';
 import { MAX_MCP_IMPORT, MCP_SERVER_NAME } from '../shared/mcp.ts';
 import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
 import type { ModelCatalog } from './catalog/catalog.ts';
-import { absPath, AGENT_FIELDS, arrayOf, bool, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
+import { absPath, AGENT_FIELDS, arrayOf, bool, bytes, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 export interface ApiDeps {
   sessions: SessionService;
@@ -36,7 +37,8 @@ export interface ApiDeps {
   sandbox: Pick<SandboxService, 'status' | 'githubToken'>;
   settings: AppSettingsStore;
   secrets: SecretStore;
-  mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove'>;
+  mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove' | 'launchServer'>;
+  checkMcp: ReturnType<typeof mcpChecker>;
   catalog: Pick<ModelCatalog, 'refreshLlama' | 'loadLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
@@ -181,6 +183,8 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
+    'sessions.saved': on(session, async (a) => d.sessions.saved(a.sessionId)),
+
     'turn.prompt': on(
       obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)), worktree: optional(bool), sandbox: optional(bool) }),
       async (a) => {
@@ -258,6 +262,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'mcp.list': on(none, async () => d.mcp.list()),
     'mcp.import': on(obj({ json: str({ min: 1, max: MAX_MCP_IMPORT }) }), (a) => d.mcp.import(a.json)),
     'mcp.setEnabled': on(obj({ name: str({ max: 64, pattern: MCP_SERVER_NAME }), enabled: bool }), (a) => d.mcp.setEnabled(a.name, a.enabled)),
+    'mcp.check': on(obj({ name: str({ max: 64, pattern: MCP_SERVER_NAME }) }), async (a) => d.checkMcp(await d.mcp.launchServer(a.name))),
     'mcp.remove': on(obj({ name: str({ max: 64, pattern: MCP_SERVER_NAME }) }), (a) => d.mcp.remove(a.name)),
 
     'settings.get': on(none, async () => d.settings.get()),
@@ -278,6 +283,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       if (!folder) return null;
       return projects.info(await projects.remember(folder));
     }),
+    'projects.commands': on(obj({ path: nullable(knownProject) }), (a) => d.sessions.commandsIn(a.path)),
     'projects.setTrust': on(obj({ path: knownProject, trusted: bool }), async (a) => {
       await d.settings.setTrust(a.path, a.trusted);
       return projects.info(a.path);
@@ -297,14 +303,9 @@ export function createHandlers(d: ApiDeps): Handlers {
     'files.list': on(obj({ projectPath: workFolder, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
     'files.pickAttachments': on(none, async () => {
       const files = await d.pickFiles();
-      if (files.length === 0) return [];
-      const { attachments, rejected } = await d.files.register(files);
-      if (attachments.length === 0 && rejected.length > 0) {
-        const first = rejected[0]!;
-        throw new AppFailure(first.reason === 'too-large' ? 'too-large' : 'unsupported-file', `${first.name}: ${first.reason}`);
-      }
-      return attachments;
+      return d.files.register(files);
     }),
+    'files.addAttachments': on(obj({ files: arrayOf(obj({ name: str({ max: 1024 }), data: bytes(MAX_ATTACHMENT_BYTES) }), MAX_ATTACHMENTS) }), async (a) => d.files.add(a.files)),
     'files.discardAttachment': on(obj({ token: str({ max: 64 }) }), async (a) => {
       d.files.discard(a.token);
       return null;

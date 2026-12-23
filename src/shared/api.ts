@@ -1,4 +1,4 @@
-import type { McpImportResult, McpServerInfo } from './mcp.ts';
+import type { McpImportResult, McpServerInfo, McpStatus } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
 import type { CheckpointInfo } from './checkpoints.ts';
 import type { AppError, Result } from './errors.ts';
@@ -208,14 +208,20 @@ export interface FetchStatus {
 }
 
 export type LlamaProvider = LlamaInput & FetchStatus;
-export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string; settings: CompatibleSettings };
+export type CompatibleProvider = CompatibleInput & FetchStatus & {
+  id: string;
+  settings: CompatibleSettings;
+  /** Models of the last fetched list left out because their ids do not fit `MODEL_REF`. */
+  skipped?: number;
+};
 
 /**
  * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
- * may contain `/` and `:` and start with `~` (OpenRouter `anthropic/claude-x`, `...:free`,
- * `~openai/gpt-latest`); provider ids never contain `/`.
+ * are what a server calls its models (`...:free`, `~openai/gpt-latest`, `/models/My Model.gguf`,
+ * `C:\m\q.gguf`): pi takes any text but trims the reference (core/model-resolver.js, pi 1.10.0), so
+ * only control characters and spaces at the ends are refused. Provider ids never contain `/`.
  */
-export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
+export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/(?!\s)[^\p{Cc}]{1,200}(?<!\s)$/u;
 
 export function modelRef(provider: string, id: string): string {
   return `${provider}/${id}`;
@@ -352,7 +358,13 @@ export interface ProviderKeyStatus {
   id: string;
   name: string;
   configured: boolean;
+  /** `keyTail` of the key; null without one. */
   last4: string | null;
+}
+
+/** What the UI shows of a key: its last 4 characters, or '' for one so short that they would give it away. */
+export function keyTail(key: string): string {
+  return key.length >= 8 ? key.slice(-4) : '';
 }
 
 export interface SecretsStatus {
@@ -425,7 +437,18 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   sandboxGithub: false,
 });
 
-/** A file picked with the "+" dialog; content stays in the main process until the prompt. */
+/** A picked file that cannot be attached. */
+export interface RejectedFile {
+  name: string;
+  reason: 'too-large' | 'unsupported-file' | 'unreadable';
+}
+
+/** Largest picture taken as an attachment; larger files are refused before they are read. */
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+/** Files taken in one paste or drop. */
+export const MAX_ATTACHMENTS = 50;
+
+/** A file picked with the "+" dialog, pasted or dropped; content stays in the main process until the prompt. */
 export interface AttachmentInfo {
   /** Opaque handle for `turn.prompt`. */
   token: string;
@@ -503,6 +526,8 @@ export interface CallMap {
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
+  /** The saved entries of a session that cannot start, read from its file. */
+  'sessions.saved': { arg: { sessionId: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
   /**
    * Sends a prompt; while pi streams it is queued as a steer. `worktree` is the
@@ -549,6 +574,8 @@ export interface CallMap {
   /** Adds the servers of a pasted `mcpServers` configuration (src/main/mcp.ts). */
   'mcp.import': { arg: { json: string }; result: McpImportResult };
   'mcp.setEnabled': { arg: { name: string; enabled: boolean }; result: McpServerInfo[] };
+  /** Connects an enabled server once, as a session would, and tells how it went. */
+  'mcp.check': { arg: { name: string }; result: McpStatus };
   'mcp.remove': { arg: { name: string }; result: McpServerInfo[] };
 
   'settings.get': { arg: undefined; result: AppSettings };
@@ -559,6 +586,8 @@ export interface CallMap {
 
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
+  /** The slash commands a new session in the folder will have (null: one without a folder), as `turn.commands` but without extension commands. */
+  'projects.commands': { arg: { path: string | null }; result: PiSlashCommand[] };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
   /** A project folder or a worktree session's folder, as `projects.openTerminal`. */
   'projects.git': { arg: { path: string }; result: GitInfo };
@@ -573,7 +602,9 @@ export interface CallMap {
   /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
   /** "+" system file dialog; [] when cancelled. */
-  'files.pickAttachments': { arg: undefined; result: AttachmentInfo[] };
+  'files.pickAttachments': { arg: undefined; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
+  /** Files pasted or dropped into the composer: their content, never a path. */
+  'files.addAttachments': { arg: { files: Array<{ name: string; data: Uint8Array }> }; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
   'files.discardAttachment': { arg: { token: string }; result: null };
 
   'checkpoints.list': { arg: { sessionId: string }; result: CheckpointInfo[] };
@@ -634,7 +665,8 @@ export interface EventMap {
   /** The process now runs another session (after fork or clone, or when a restart re-created an unsaved session). */
   'session.replaced': { previousId: string; sessionId: string; reason: 'fork' | 'clone' | 'restart' };
   /** pi exited unexpectedly; the next call on the session starts it again. */
-  'pi.crashed': { sessionId: string; code: number | null; signal: string | null; stderr: string };
+  /** `working`: a turn, a compaction, subagents or background commands ended with it. */
+  'pi.crashed': { sessionId: string; code: number | null; signal: string | null; stderr: string; working: boolean };
   /** Session files changed on disk (new session, turn ended, rename, fork): reload `sessions.list`. */
   'sessions.changed': Record<string, never>;
   'catalog.updated': CatalogState;

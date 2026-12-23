@@ -3,6 +3,7 @@ import type { VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { CheckpointContent } from '../../shared/api.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
+import type { Result } from '../../shared/errors.ts';
 import { svc } from '../ctx.ts';
 import { L, tx } from '../i18n.ts';
 import { diffStats, foldContext, lineDiff, type DiffLine } from '../logic/diff.ts';
@@ -68,7 +69,7 @@ function changesOf(tools: Map<string, ToolItem>, cps: CheckpointInfo[] | null): 
 export function ChangesPanel({ s }: ViewProps): VNode {
   const cps = svc('checkpoints');
   const [selected, setSelected] = useState<string | null>(null);
-  const [old, setOld] = useState<{ id: string; content: CheckpointContent } | null>(null);
+  const [old, setOld] = useState<{ id: string; r: Result<CheckpointContent> } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -80,16 +81,29 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   useEffect(() => {
     setConflict(false);
     if (!cp || !isLive(s) || cp.tool !== 'write' || !cp.existed || old?.id === cp.id) return;
-    void cps.content(s, cp.id).then((r) => { if (r.ok) setOld({ id: cp.id, content: r.value }); });
+    let live = true;
+    void cps.content(s, cp.id).then((r) => { if (live) setOld({ id: cp.id, r }); });
+    return () => { live = false; };
   }, [cp?.id]);
   if (!cur) return html`<div class="p-empty">${L('Правок в этой сессии пока нет.', 'No edits in this session yet.')}</div>`;
 
+  /** The answer about the file's content before the shown change; null until it comes. */
+  const before = cp && old?.id === cp.id ? old.r : null;
   /** Diff lines of a change: its edit, or its write of a new file, or (selected only) its write against the old content. */
   const linesOf = (c: Change): DiffLine[] | null => {
     if (c.tool?.name === 'edit') return c.tool.status === 'error' ? null : editDiff(c.tool);
     if (c.tool?.name !== 'write') return null;
     if (c === cur ? !cp?.existed : c.checkpoint && !c.checkpoint.existed) return created(c.tool);
-    return c === cur && cp && old?.id === cp.id ? rewritten(c.tool, old.content) : null;
+    return c === cur && before?.ok ? rewritten(c.tool, before.value) : null;
+  };
+  const missing = (): string => {
+    const { tool } = cur;
+    if (!tool) return L('Дифф недоступен: правка сделана не инструментом этой сессии (например, из скрипта code mode).', 'No diff: the change was not made by a tool call shown in this session (for example from a code mode script).');
+    if (tool.status === 'pending' || tool.status === 'running' || (tool.name === 'write' && !before)) return L('Загружаю дифф…', 'Loading the diff…');
+    if (before && !before.ok) return `${L('Не удалось загрузить дифф', 'Could not load the diff')}: ${before.error.message}`;
+    if (before?.ok && before.value.binary) return L('Дифф недоступен: прежнее содержимое файла — не текст.', 'No diff: the file\'s old content is not text.');
+    if (before) return L('Дифф недоступен: прежнее содержимое файла не сохранено или слишком большое.', 'No diff: the file\'s old content was not stored or is too large.');
+    return L('Дифф недоступен: правка не удалась или не оставила данных о себе.', 'No diff: the edit failed or left no record of it.');
   };
   const lines = linesOf(cur);
   const canRevert = !!cp && cp.latest && !cp.reverted && !cp.skipped;
@@ -123,7 +137,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     <div class="diff-file"><${I} d=${IC.file} /><code data-tip=${cur.path}>${cur.rel}</code>${lines && html`<span class="add-n">+${stats(lines).add}</span><span class="del-n">−${stats(lines).del}</span>`}</div>
     ${lines
       ? html`<pre class=${'diff' + (cur.reverted ? ' reverted' : '')}><${DiffText} lines=${lines} /></pre>`
-      : html`<div class="p-note">${cur.tool ? L('Загружаю дифф…', 'Loading the diff…') : L('Дифф недоступен: правка сделана не инструментом этой сессии (например, из скрипта code mode).', 'No diff: the change was not made by a tool call shown in this session (for example from a code mode script).')}</div>`}
+      : html`<div class="p-note">${missing()}</div>`}
     ${conflict && html`<div class="err-card"><div class="err-h"><${I} d=${IC.warn} /><b>${tx(errorText({ code: 'conflict', message: '' }).title)}</b></div>
       <div class="err-hint">${L('После правки агента файл изменили. Откат перезапишет эти изменения.', 'The file changed after the agent edited it. Reverting overwrites those changes.')}</div>
       <div class="row"><${Button} small kind="primary" disabled=${busy} onClick=${() => void revert(true)}>${L('Откатить всё равно', 'Revert anyway')}<//><${Button} small onClick=${() => setConflict(false)}>${L('Отмена', 'Cancel')}<//></div></div>`}

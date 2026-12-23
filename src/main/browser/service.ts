@@ -11,7 +11,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage, session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
-import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, PAGE_GONE, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
 import { elementBlock } from '../../shared/attachment-blocks.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -60,6 +60,9 @@ export function isBrowserContents(contents: WebContents): boolean {
   return contents.session === electronSession.fromPartition(BROWSER_PARTITION);
 }
 
+/** Chromium's `net::ERR_ABORTED`. */
+const ERR_ABORTED = -3;
+
 interface Tab extends ToolTab {
   /** Names the tab in its dialog requests (`DIALOG_SCHEME`). */
   dialogToken: string;
@@ -69,6 +72,8 @@ interface Tab extends ToolTab {
   host: BrowserWindow | null;
   /** The last emulation applied, as a key, so a resize does not resend it. */
   applied: string;
+  /** As `BrowserTabState.failed`. */
+  failed: string | null;
   ready: Promise<void>;
 }
 
@@ -177,7 +182,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     const id = `tab${++this.#tabSeq}`;
     const page = new PageDriver({ send: (method, params) => wc.debugger.sendCommand(method, params) as Promise<never> }, IMAGES);
     const tab: Tab = {
-      id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', emulation: { ...DEFAULT_EMULATION },
+      id, dialogToken: randomBytes(16).toString('hex'), view, wc, page, host: null, applied: '', failed: null, emulation: { ...DEFAULT_EMULATION },
       url: () => (wc.isDestroyed() ? '' : wc.getURL()),
       title: () => (wc.isDestroyed() ? '' : wc.getTitle()),
       ready: Promise.resolve(),
@@ -198,6 +203,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
       if (sid && isOpenableUrl(target)) void this.#newTab(sid, target).then((t) => this.#select(sid, t.id, s.agent === id)).catch(() => {});
       return { action: 'deny' };
     });
+    // A page's "leave the site?" question cannot be shown (`disableDialogs`) and would keep the tab on the page for good.
+    wc.on('will-prevent-unload', (event) => event.preventDefault());
     wc.on('before-input-event', (event, input) => {
       const sid = owner();
       if (input.type !== 'keyDown' || !sid) return;
@@ -210,7 +217,17 @@ export class BrowserService extends Emitter<BrowserEvents> {
         void this.pick(sid, false).catch(() => {});
       }
     });
-    for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page', 'render-process-gone'] as const) {
+    const fail = (why: string | null) => {
+      tab.failed = why;
+      emit();
+    };
+    wc.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => { if (isMainFrame && !isSameDocument && tab.failed) fail(null); });
+    wc.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      // A load that was stopped or went on elsewhere is no failure.
+      if (isMainFrame && code !== ERR_ABORTED) fail(description || String(code));
+    });
+    wc.on('render-process-gone', (_event, { reason }) => { if (reason !== 'clean-exit') fail(PAGE_GONE); });
+    for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page'] as const) {
       wc.on(name as 'did-start-loading', emit);
     }
     s.tabs.push(tab);
@@ -378,6 +395,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
         loading: !t.wc.isDestroyed() && t.wc.isLoading(),
         canGoBack: !t.wc.isDestroyed() && t.wc.navigationHistory.canGoBack(),
         canGoForward: !t.wc.isDestroyed() && t.wc.navigationHistory.canGoForward(),
+        failed: t.failed,
       })),
       activeTabId: s.active,
       agentTabId: s.agent,
@@ -438,8 +456,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
         return tab;
       },
       tabs: () => s.tabs.map((t) => ({ ...t, agent: t.id === s.agent, shown: this.#shown?.sessionId === sessionId && t.id === s.active })),
-      newTab: async (url) => {
-        const tab = await this.#newTab(sessionId, url);
+      newTab: async () => {
+        const tab = await this.#newTab(sessionId, null);
         this.#select(sessionId, tab.id, true);
         this.#emit(sessionId, true);
         return tab;
@@ -577,13 +595,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
   }
 
   /**
-   * The prompt block and picture of a picked element (src/shared/attachment-blocks.ts); the
-   * element is forgotten. What the user says about it is the message's own text.
+   * The prompt block and picture of a picked element (src/shared/attachment-blocks.ts); `taken`
+   * forgets it. What the user says about it is the message's own text.
    */
-  takeElement(token: string): { block: string; image: ImageContent | null } {
+  takeElement(token: string): { block: string; image: ImageContent | null; taken: () => void } {
     const p = this.#picked.get(token);
     if (!p) throw new AppFailure('not-found', 'the picked element expired; pick it again');
-    this.#picked.delete(token);
     const i = p.info;
     const page = [
       `selector: ${i.selector}`,
@@ -593,13 +610,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
       `siblings (in order): ${i.siblings.join(', ')}`,
       'html:',
       i.html,
-    ].filter(Boolean).join('\n')
-      // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
-      .replace(/<\/element/gi, '<\\/element');
+    ].filter(Boolean).join('\n');
     const body = `An element the user picked in the built-in browser${p.image ? '; a picture of it is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,
+      taken: () => this.discardElement(token),
     };
   }
 

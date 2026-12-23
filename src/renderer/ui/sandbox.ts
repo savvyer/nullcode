@@ -19,6 +19,9 @@ const PREF_KEY = 'nc.sandbox';
 /** Kept across sessions and launches, as the Worktree toggle is. */
 const sandboxPref = signal<boolean>(store.get(PREF_KEY, false));
 persist(sandboxPref, PREF_KEY);
+/** Sandbox turned Worktree on: turned off, it gives the user's own choice back. */
+const broughtWorktree = signal<boolean>(store.get('nc.sandboxWorktree', false));
+persist(broughtWorktree, 'nc.sandboxWorktree');
 
 /** Docker as last seen; null until the first answer. */
 const status = signal<SandboxStatus | null>(null);
@@ -46,7 +49,13 @@ export const wantsSandbox = (): boolean => sandboxPref.value && unavailable() ==
 function setSandbox(on: boolean): void {
   sandboxPref.value = on;
   // Packages installed in the container are for Linux: in the project folder they would replace the user's own.
-  if (on) worktreePref.value = true;
+  if (on) {
+    broughtWorktree.value = !worktreePref.value;
+    worktreePref.value = true;
+  } else if (broughtWorktree.value) {
+    broughtWorktree.value = false;
+    worktreePref.value = false;
+  }
 }
 
 /** The first session waits for the image, which takes minutes. */

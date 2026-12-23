@@ -6,7 +6,7 @@
  * Items carry codes and data, not localized strings.
  */
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
-import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
+import { blockAttr, splitBlocks } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
@@ -38,6 +38,8 @@ export interface ToolItem {
   details: unknown;
   durationMs: number | null;
   startedAt: number | null;
+  /** The calls a script (codemode) made, in order; in a rebuilt transcript without their output. */
+  nested: ToolItem[];
 }
 /**
  * A call of the built-in browser. Sessions on disk from before the single `browser` tool have a
@@ -54,7 +56,7 @@ export function browserCall(name: string, args: Record<string, unknown>): { acti
 
 export interface CompactionItem { kind: 'compaction'; id: string; reason: string | null; tokensBefore: number | null; tokensAfter: number | null; summary: string }
 /** Service lines; the UI maps `code` to localized text. */
-export type NoticeCode = 'aborted' | 'length' | 'retry' | 'retry-failed' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'cache-lost';
+export type NoticeCode = 'aborted' | 'length' | 'empty' | 'compaction-failed' | 'model-change' | 'effort-change' | 'ext-notify' | 'ext-error' | 'cache-lost';
 export interface NoticeItem { kind: 'notice'; id: string; code: NoticeCode; tone: 'info' | 'warning' | 'error'; data: Record<string, string | number | null> }
 export interface ErrorItem { kind: 'error'; id: string; error: AppError }
 /** A message an extension showed (`custom_message` with `display`); features render it by `customType`. */
@@ -76,6 +78,8 @@ export interface Transcript {
    * stream costs time linear in its length: fold only the latest transcript while it streams.
    */
   argStreams: Record<string, StreamingJsonParser> | null;
+  /** Number of items before the latest reply, to take out one that failed and is tried again. */
+  replyAt: number;
   /** Timestamp of the streaming assistant message (keys thinking durations, dates its text). */
   messageTs: number | null;
   streaming: boolean;
@@ -99,36 +103,23 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
+  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
 }
 
-/** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
+/** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
 export function parseUserText(text: string): { chips: Chip[]; text: string } {
   const chips: Chip[] = [];
-  let rest = text;
-  for (;;) {
-    const m = BLOCK_START.exec(rest);
-    if (!m) break;
-    const tag = m[1]!;
-    const close = `</${tag}>\n`;
-    const afterOpen = rest.slice(m[0].length);
-    let end: number;
-    if (afterOpen.startsWith(close)) end = m[0].length + close.length;
+  const { blocks, rest } = splitBlocks(text);
+  for (const { tag, attrs, body } of blocks) {
+    if (tag === 'command') continue;
+    if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(attrs, 'title') || blockAttr(attrs, 'session'), path: blockAttr(attrs, 'session') });
+    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(attrs, 'name'), path: blockAttr(attrs, 'url'), picture: blockAttr(attrs, 'picture') === '1' });
     else {
-      const at = afterOpen.indexOf(`\n${close}`);
-      if (at < 0) break;
-      end = m[0].length + at + 1 + close.length;
-    }
-    const body = afterOpen.slice(0, Math.max(0, end - m[0].length - close.length));
-    if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(m[2]!, 'title') || blockAttr(m[2]!, 'session'), path: blockAttr(m[2]!, 'session') });
-    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(m[2]!, 'name'), path: blockAttr(m[2]!, 'url'), picture: blockAttr(m[2]!, 'picture') === '1' });
-    else {
-      const full = blockAttr(m[2]!, 'name');
+      const full = blockAttr(attrs, 'name');
       const folder = /[/\\]$/.test(full);
       const name = baseOf(full);
       chips.push({ kind: folder ? 'folder' : body === '' ? 'image' : 'file', name: folder && !name.endsWith('/') ? `${name}/` : name, path: full });
     }
-    rest = rest.slice(end);
   }
   return { chips, text: rest };
 }
@@ -182,10 +173,16 @@ export const toolItem = (toolCallId: string, name: string, args: Record<string, 
   details: undefined,
   durationMs: null,
   startedAt: null,
+  nested: [],
 });
 
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
-  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+  const nested = result.nestedCalls?.calls.map((c): ToolItem => {
+    const seen = item.nested.find((n) => n.toolCallId === c.id);
+    const status = c.status === 'ok' ? 'done' : c.status === 'error' ? 'error' : 'cancelled';
+    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '' }), status, durationMs: c.durationMs ?? null };
+  });
+  return { ...item, ...(nested ? { nested } : {}), status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
 
 const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';
@@ -260,9 +257,13 @@ const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice
 const cacheNotices = new WeakMap<AssistantMessage, NoticeItem>();
 
 function endItems(message: AssistantMessage, id: string): Item[] {
-  if (message.stopReason === 'error') return [{ kind: 'error', id, error: { code: 'pi-error', message: message.errorMessage ?? 'provider error' } }];
+  if (message.stopReason === 'error') {
+    const text = message.errorMessage ?? 'provider error';
+    return [{ kind: 'error', id, error: /^40[13]\b/.test(text) ? { code: 'provider-auth', message: text, detail: { provider: message.provider ?? null } } : { code: 'provider-error', message: text } }];
+  }
   if (message.stopReason === 'aborted') return [{ kind: 'notice', id, code: 'aborted', tone: 'info', data: {} }];
   if (message.stopReason === 'length') return [{ kind: 'notice', id, code: 'length', tone: 'warning', data: {} }];
+  if (message.stopReason === 'stop' && !message.content.some((b) => b.type === 'toolCall' || (b.type === 'text' && b.text.trim()))) return [{ kind: 'notice', id, code: 'empty', tone: 'warning', data: {} }];
   return [];
 }
 
@@ -323,6 +324,8 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
   let compacted = false;
+  /** The items of a failed reply, while only another try may follow it. */
+  let failed: { from: number; to: number } | null = null;
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
     if (message?.role === 'toolResult') {
@@ -330,11 +333,18 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (at === undefined) continue;
       const call = items[at] as ToolItem;
       let join = joinedTools.get(message);
-      if (!join || join.call !== call) joinedTools.set(message, (join = { call, joined: withResult(call, message) }));
+      if (!join || join.call !== call) {
+        // What the script's calls returned is not in the entries, but was seen live.
+        const live = message.nestedCalls ? prev?.items.findLast((i): i is ToolItem => i.kind === 'tool' && i.toolCallId === message.toolCallId) : undefined;
+        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message) }));
+      }
       items[at] = join.joined;
       continue;
     }
     if (message?.role === 'assistant') {
+      // What came after it, a compaction for one, stays.
+      if (failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+      failed = message.stopReason === 'error' ? { from: items.length, to: items.length } : null;
       const tokens = contextOf(message);
       if (tokens !== null) {
         ctx = tokens;
@@ -348,8 +358,13 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     for (const item of entryItems(entry, sawUser, thinkDur)) {
       if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
       items.push(item);
+      // The result of a background task begins a turn, as a message of the user's does.
+      if (item.kind === 'custom') failed = null;
     }
-    if (message?.role === 'user') sawUser = true;
+    if (message?.role === 'user') {
+      sawUser = true;
+      failed = null;
+    }
     if (message?.role !== 'assistant') continue;
     lastAssistant = message;
     const next = nextRequest(request, message);
@@ -359,6 +374,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (!notice) cacheNotices.set(message, (notice = cacheNotice(`e:${entry.id}:cache`, next.reread)));
       items.push(notice);
     }
+    if (failed) failed.to = items.length;
   }
   const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
@@ -369,11 +385,13 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     if (!shown) openTools[status].set(item, (shown = { ...item, status }));
     items[at] = shown;
   }
+  if (prev) keepLocal(items, prev.items);
   const compactedTo = prev?.compactedTo ?? null;
   return {
     items,
     blocks: null,
     argStreams: null,
+    replyAt: items.length,
     messageTs: null,
     streaming: working,
     live: null,
@@ -385,6 +403,23 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     seq: prev?.seq ?? 0,
   };
 }
+
+/** Items the session's entries do not have, which would be gone with the rebuild after the turn. */
+const isLocal = (i: Item): boolean => (i.kind === 'notice' && (i.code === 'ext-notify' || i.code === 'ext-error' || i.code === 'compaction-failed')) || i.kind === 'ext-ui';
+
+/** Puts the local items of the previous transcript back where they stood among the others. */
+function keepLocal(items: Item[], prev: readonly Item[]): void {
+  let before = 0;
+  let kept = 0;
+  for (const i of prev) {
+    if (!isLocal(i)) before++;
+    // pi waits no longer for a dialog that is still open when the turn is over.
+    else if (i.kind !== 'ext-ui' || i.answer) items.splice(Math.min(before + kept++, items.length), 0, i);
+  }
+}
+
+/** For a branch, which begins with its parent's transcript but not with what happened to it. */
+export const withoutLocal = (t: Transcript): Transcript => ({ ...t, items: t.items.filter((i) => !isLocal(i)) });
 
 /** Session entries the renderer holds for incremental rebuilds (`sessions.entries` with `since`). */
 export interface EntryLog { entries: SessionEntry[]; leafId: string | null }
@@ -422,6 +457,12 @@ class Fold {
     this.t[key] = value;
     this.changed = true;
   }
+  /** Takes out the items from `at` on, except those that are not of the reply. */
+  cut(at: number): void {
+    const kept = this.items.splice(at).filter((i) => isLocal(i) || i.kind === 'custom');
+    this.items.push(...kept);
+    this.changed = true;
+  }
   nextId(): string {
     this.set('seq', this.t.seq + 1);
     return `l:${this.t.seq}`;
@@ -456,7 +497,8 @@ class Fold {
     return id;
   }
   cancelTools(): void {
-    for (const i of this.items) if (i.kind === 'tool' && unfinished(i)) this.update<ToolItem>(i.id, (t) => ({ ...t, status: 'cancelled' }));
+    const cancel = (t: ToolItem): ToolItem => ({ ...t, ...(unfinished(t) ? { status: 'cancelled' } : {}), nested: t.nested.map((n) => (unfinished(n) ? cancel(n) : n)) });
+    for (const i of this.items) if (i.kind === 'tool' && (unfinished(i) || i.nested.some(unfinished))) this.update<ToolItem>(i.id, cancel);
   }
   /** Gives the tool item of a content block the id of its call, which some providers send only after the first piece. */
   nameCall(index: number, toolCallId: string): void {
@@ -467,8 +509,18 @@ class Fold {
     this.update<ToolItem>(known, (i) => ({ ...i, id, toolCallId }));
     this.set('blocks', { ...this.t.blocks, [index]: id });
   }
-  /** Updates the tool item of a call, creating it first when no event announced it. */
-  tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem): void {
+  /** Updates the tool item of a call, creating it first when no event announced it; a call made by a script (`parent`) is in the script's item. */
+  tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem, parent?: string): void {
+    if (parent !== undefined) {
+      // pi names a nested call after its caller, `<caller>/<n>`: the model's own call is at the root.
+      const root = this.items.findLast((i) => i.kind === 'tool' && (i.toolCallId === parent || parent.startsWith(`${i.toolCallId}/`)));
+      if (!root) return;
+      this.update<ToolItem>(root.id, (i) => {
+        const known = i.nested.some((n) => n.toolCallId === toolCallId);
+        return { ...i, nested: known ? i.nested.map((n) => (n.toolCallId === toolCallId ? fn(n) : n)) : [...i.nested, fn(toolItem(toolCallId, name, {}))] };
+      });
+      return;
+    }
     if (this.indexOf(`t:${toolCallId}`) < 0) this.push(toolItem(toolCallId, name, {}));
     this.update<ToolItem>(`t:${toolCallId}`, fn);
   }
@@ -570,6 +622,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         f.add((id) => userItem(id, null, message, message.timestamp ?? now));
       } else if (message.role === 'assistant') {
         f.set('blocks', {});
+        f.set('replyAt', f.items.length);
         f.set('messageTs', message.timestamp ?? null);
         f.set('streaming', true);
         f.set('live', null);
@@ -628,12 +681,12 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     case 'tool_execution_start':
-      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }));
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }), event.parentToolCallId);
       return;
     case 'tool_execution_update': {
       const output = resultText(event.partialResult);
       const images = resultImages(event.partialResult);
-      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }));
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }), event.parentToolCallId);
       return;
     }
     case 'tool_execution_end':
@@ -644,7 +697,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         images: resultImages(event.result),
         details: event.result?.details,
         durationMs: event.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null),
-      }));
+      }), event.parentToolCallId);
       return;
     case 'agent_settled': {
       const items = f.items;
@@ -682,10 +735,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     case 'auto_retry_start':
-      f.add((id) => ({ kind: 'notice', id, code: 'retry', tone: 'warning', data: { attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs, message: event.errorMessage } }));
-      return;
-    case 'auto_retry_end':
-      if (!event.success) f.add((id) => ({ kind: 'notice', id, code: 'retry-failed', tone: 'error', data: { attempt: event.attempt, message: event.finalError ?? null } }));
+      // The live line tells of the retry; what the failed try left is written again by the next one.
+      f.cut(f.t.replyAt);
       return;
     case 'extension_error':
       f.add((id) => ({ kind: 'notice', id, code: 'ext-error', tone: 'error', data: { message: event.error, extension: event.extensionPath } }));
@@ -737,6 +788,6 @@ export function answerUi(t: Transcript, requestId: string, answer: NonNullable<E
 
 export function toolsById(t: Transcript): Map<string, ToolItem> {
   const out = new Map<string, ToolItem>();
-  for (const i of t.items) if (i.kind === 'tool') out.set(i.toolCallId, i);
+  for (const i of t.items) if (i.kind === 'tool') for (const x of [i, ...i.nested]) out.set(x.toolCallId, x);
   return out;
 }

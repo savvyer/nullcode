@@ -14,7 +14,7 @@ import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/lo
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
-import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
+import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript, withoutLocal } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerHit } from '../src/renderer/logic/models.ts';
@@ -197,11 +197,11 @@ test('abort cancels running tools; provider errors, retries and compaction becom
   assert.deepEqual(shape(t.items), ['tool:bash:cancelled', 'notice']);
 
   t = applyEvent(emptyTranscript(), { type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: '401: {"message":"Invalid API key"}' } }, 0);
-  assert.ok(t.items[0]?.kind === 'error' && t.items[0].error.code === 'pi-error' && t.items[0].error.message.startsWith('401'));
+  assert.ok(t.items[0]?.kind === 'error' && t.items[0].error.code === 'provider-auth' && t.items[0].error.message.startsWith('401'));
 
   t = applyEvent(emptyTranscript(), { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: '500' }, 0);
   t = applyEvent(t, { type: 'auto_retry_end', success: false, attempt: 3, finalError: 'gave up' }, 0);
-  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['retry', 'retry-failed']);
+  assert.deepEqual(t.items, [], 'the live line tells of retries');
 
   t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'threshold' }, 0);
   assert.equal(t.items.length, 0, 'the line under the chat tells of it');
@@ -339,9 +339,9 @@ test('folding a batch of events equals folding them one by one, with one new ite
 test('composer tokens: triggers, "@" folders, mentions and slash commands', () => {
   assert.deepEqual(tokenAt('fix @src/ma', 11), { token: '@src/ma', start: 4 });
   assert.equal(tokenAt('fix ', 4), null);
-  const triggers = [{ prefix: '/', atStart: true }, { prefix: '@' }];
+  const triggers = [{ prefix: '/' }, { prefix: '@' }];
   assert.equal(matchTrigger({ token: '/com', start: 0 }, triggers)?.query, 'com');
-  assert.equal(matchTrigger({ token: '/com', start: 3 }, triggers), null);
+  assert.equal(matchTrigger({ token: '/com', start: 3 }, triggers)?.query, 'com');
   assert.equal(matchTrigger({ token: '@', start: 5 }, triggers)?.query, '');
   assert.equal(parentOf('src/a/b.ts'), 'src/a/');
   assert.equal(parentOf('src/'), '');
@@ -352,6 +352,10 @@ test('composer tokens: triggers, "@" folders, mentions and slash commands', () =
   assert.deepEqual(visibleEntries(entries, 'src/', 10).map((e) => e.path), ['src/main.ts', 'src/lib/']);
   assert.deepEqual(visibleEntries(entries, 'src/l', 10).map((e) => e.path), ['src/lib/']);
   assert.deepEqual(mentionedPaths('see @src/main.ts, and @docs/ plus @nope', new Set(['src/main.ts', 'docs/'])), ['src/main.ts', 'docs/']);
+  assert.deepEqual(mentionedPaths('see @docs/My File.md, (not @docs/My) and mail@docs/My @docs/My File.mdx', new Set(['docs/My', 'docs/My File.md'])), ['docs/My File.md', 'docs/My'], 'paths with spaces, the longest one that fits');
+  assert.deepEqual(mentionedPaths('see @docs/a.ts and @docs/My File.mdx', new Set(['docs/', 'docs/My File.md'])), [], 'only a whole path counts');
+  assert.deepEqual(tokenAt('fix @my dir/ma', 14, ['my dir/']), { token: '@my dir/ma', start: 4 }, 'a picked folder with a space is browsed further');
+  assert.deepEqual(tokenAt('fix @my dir/a.md now', 20, ['my dir/', 'my dir/a.md']), { token: 'now', start: 17 });
   assert.deepEqual(slashCommand('/compact keep tests'), { name: '/compact', args: 'keep tests' });
   assert.equal(slashCommand('/'), null);
   assert.equal(slashCommand('use /tmp'), null);
@@ -361,6 +365,7 @@ test('diffs: unified patches, line diffs and folding', () => {
   const lines = parsePatch('--- a\n+++ a\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n');
   assert.deepEqual(lines.map((l) => l.kind), ['hunk', 'ctx', 'del', 'add']);
   assert.deepEqual(diffStats(lines), { add: 1, del: 1 });
+  assert.deepEqual(parsePatch('--- a.sql\n+++ a.sql\n@@ -1 +1 @@\n--- comment\n+++ x\n').slice(1), [{ kind: 'del', text: '-- comment' }, { kind: 'add', text: '++ x' }], 'headers end at the first hunk');
   const d = lineDiff('a\nb\nc\n', 'a\nB\nc\nd\n');
   assert.deepEqual(d.map((l) => `${l.kind}:${l.text}`), ['ctx:a', 'del:b', 'add:B', 'ctx:c', 'add:d']);
   assert.deepEqual(lineDiff(null, 'x\ny').map((l) => l.kind), ['add', 'add']);
@@ -550,16 +555,16 @@ test('a request that lost the prompt cache is noted, live and from entries; a co
 });
 
 test('every activity has Russian and English text', () => {
-  const all: Array<Activity | null> = [null, ...(['waiting', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const).map((kind) => ({ kind, since: 0, tool: 'bash', attempt: 1, maxAttempts: 3 })), { kind: 'prefill', since: 0 }, { kind: 'prefill', since: 0, progress: { total: 120_000 } }, { kind: 'prefill', since: 0, progress: { total: 120_000, cache: 0, processed: 45_000 }, reread: true }];
+  const all: Array<Activity | null> = [null, ...(['waiting', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const).map((kind) => ({ kind, since: 0, tool: kind === 'calling' ? 'edit' : 'bash', attempt: 1, maxAttempts: 3 })), { kind: 'prefill', since: 0 }, { kind: 'prefill', since: 0, progress: { total: 120_000 } }, { kind: 'prefill', since: 0, progress: { total: 120_000, cache: 0, processed: 45_000 }, reread: true }];
   const was = locale.value;
   try {
     for (const [lang, letters] of [['ru', /^[А-Я]/], ['en', /^[A-Z][a-z]/]] as const) {
       locale.value = lang;
-      const texts = all.map((a) => activityText(a, (name) => name));
+      const texts = all.map((a) => activityText(a));
       for (const text of texts) assert.match(text, letters);
       assert.equal(new Set(texts).size, all.length);
     }
-    assert.equal(activityText(all.at(-1)!, String), 'The cache was lost, the model rereads the whole chat: 45k of 120k tokens');
+    assert.equal(activityText(all.at(-1)!), 'The cache was lost, the model rereads the whole chat: 45k of 120k tokens');
   } finally {
     locale.value = was;
   }
@@ -653,4 +658,45 @@ test('process output reads as a terminal shows it; counts take the Russian plura
   assert.equal(terminalText('\u001b[32m✓ ok\u001b[0m\r\nbuild 10%\rbuild 100%\n\u001b]0;title\u0007done\u0008\n'), '✓ ok\nbuild 100%\ndone\n');
   assert.equal(terminalText('a\r\r\nb'), 'a\nb');
   assert.deepEqual([1, 2, 5, 11, 21, 22, 112].map((n) => ruCount(n, 'задача', 'задачи', 'задач')), ['1 задача', '2 задачи', '5 задач', '11 задач', '21 задача', '22 задачи', '112 задач']);
+});
+
+test('failed tries: only the last one stays, live and rebuilt; a refused key and an empty reply have words of their own', () => {
+  const start = (n: number): PiEvent => ({ type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending', timestamp: n } as unknown as AssistantMessage });
+  const failed = (n: number, errorMessage = 'socket closed') => ({ role: 'assistant', content: [{ type: 'text', text: `half ${n}` }], stopReason: 'error', errorMessage, timestamp: n }) as unknown as AssistantMessage;
+  const end = (n: number, message = failed(n)): PiEvent => ({ type: 'message_end', message });
+  const retry = { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 1, errorMessage: 'x' } as PiEvent;
+  const notice = { type: 'extension_ui_request', id: 'n', method: 'notify', message: 'MCP servers need attention', notifyType: 'warning' } as unknown as PiEvent;
+  const user: PiEvent = { type: 'message_start', message: { role: 'user', content: 'go', timestamp: 1 } };
+  const live = replay([user, start(1), end(1), notice, retry, start(2), end(2)]);
+  const shown = (t: Transcript) => t.items.map((i) => (i.kind === 'text' ? i.text : i.kind === 'notice' ? i.code : i.kind));
+  assert.deepEqual(shown(live), ['user', 'ext-notify', 'half 2', 'error']);
+
+  const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: '2026-01-01T00:00:00Z', message }) as unknown as SessionEntry;
+  const saved = [entry('a', null, { role: 'user', content: 'go' }), entry('b', 'a', failed(1)), entry('c', 'b', failed(2))];
+  assert.deepEqual(shown(fromEntries(saved, 'c', live)), ['user', 'ext-notify', 'half 2', 'error'], 'what only the live chat had stays');
+  assert.deepEqual(shown(fromEntries([...saved, entry('d', 'c', { role: 'user', content: 'again' }), entry('e', 'd', failed(3))], 'e')), ['user', 'half 2', 'error', 'user', 'half 3', 'error'], 'a try the user made stays');
+
+  const code = (message: AssistantMessage) => { const last = replay([start(9), { type: 'message_end', message }]).items.at(-1)!; return last.kind === 'error' ? last.error.code : last.kind === 'notice' ? last.code : last.kind; };
+  assert.equal(code(failed(1, '401: {"message":"bad key"}')), 'provider-auth');
+  assert.equal(code(failed(1)), 'provider-error');
+  assert.equal(code({ role: 'assistant', content: [], stopReason: 'stop', timestamp: 9 } as unknown as AssistantMessage), 'empty');
+});
+
+test('a failed try takes only its own items with it; a branch starts without what happened to its parent', () => {
+  const entry = (id: string, parentId: string | null, rest: object) => ({ id, parentId, timestamp: '2026-01-01T00:00:00Z', ...rest }) as unknown as SessionEntry;
+  const user = entry('a', null, { type: 'message', message: { role: 'user', content: 'go' } });
+  const failed = entry('b', 'a', { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'half' }], stopReason: 'error', errorMessage: 'x', timestamp: 1 } });
+  const answer = (parent: string) => entry('z', parent, { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop', timestamp: 2 } });
+  const kinds = (t: Transcript) => t.items.map((i) => (i.kind === 'text' ? i.text : i.kind));
+  const compaction = entry('c', 'b', { type: 'compaction', summary: 'S', tokensBefore: 1, firstKeptEntryId: 'a' });
+  assert.deepEqual(kinds(fromEntries([user, failed, compaction, answer('c')], 'z')), ['user', 'compaction', 'done']);
+  const result = entry('c', 'b', { type: 'custom_message', customType: 'nc-result', content: 'r', display: true });
+  assert.deepEqual(kinds(fromEntries([user, failed, result, answer('c')], 'z')), ['user', 'half', 'error', 'custom', 'done'], 'a turn of its own follows');
+
+  const ask = (id: string): PiEvent => ({ type: 'extension_ui_request', id, method: 'confirm', title: id }) as unknown as PiEvent;
+  let live = replay([{ type: 'message_start', message: { role: 'user', content: 'go', timestamp: 1 } }, ask('answered'), ask('open')]);
+  live = answerUi(live, 'answered', { confirmed: true });
+  const rebuilt = fromEntries([user, answer('a')], 'z', live);
+  assert.deepEqual(rebuilt.items.map((i) => (i.kind === 'ext-ui' ? i.request.id : i.kind)), ['user', 'answered', 'text']);
+  assert.deepEqual(kinds(fromEntries([user], 'a', withoutLocal(rebuilt))), ['user']);
 });

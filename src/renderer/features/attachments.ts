@@ -16,9 +16,12 @@ export function attachments(ctx: Context): void {
   /** Paths inserted through the "@" list (sent as file attachments when mentioned). */
   const picked = viewState(() => new Set<string>());
   ctx.provide('attachments', {
+    picked,
     mentions: (v, text) => mentionedPaths(text, picked(v)),
     clear: (v) => picked(v).clear(),
   });
+  // The text moves from the empty chat to the session started from it.
+  ctx.on('session/started', ({ view }) => { for (const p of picked(sessions.draft)) picked(view).add(p); });
   const completer: Completer = {
     prefix: '@',
     order: 20,

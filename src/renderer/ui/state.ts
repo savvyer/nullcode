@@ -25,6 +25,8 @@ export const sidebarOpen = signal(false);
 export const sideW = signal<number>(store.get('nc.sideW', SIDE_W.def));
 export const panelW = signal<number>(store.get('nc.panelW', PANEL_W.def));
 /** Open settings section ('' = first), or null when closed. */
+/** The MCP servers the user was last told do not work: every pi that starts reports them again. */
+export const toldMcp = signal('');
 export const settingsOpen = signal<string | null>(null);
 /** What the open section shows first (Providers: a provider id); cleared when Settings closes. */
 export const settingsFocus = signal<string | null>(null);
@@ -55,7 +57,9 @@ export function closePanel(): void {
 let toastSeq = 0;
 export function toast(text: string | AppError): void {
   const id = ++toastSeq;
-  toasts.value = [...toasts.value.slice(-3), { id, text }];
+  // The same words again take the place of the first ones.
+  const said = JSON.stringify(text);
+  toasts.value = [...toasts.value.filter((t) => JSON.stringify(t.text) !== said).slice(-3), { id, text }];
   setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, 6000);
 }
 

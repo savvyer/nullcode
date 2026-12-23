@@ -253,8 +253,8 @@ const PUNCTUATION: Record<string, { code: string; keyCode: number }> = {
 /** Parses a key or combination: `Enter`, `a`, `Shift+Tab`, `Control+A`, `Meta+ArrowLeft`, `F5`. */
 export function parseKey(combo: string): KeyPress {
   const parts = combo.split('+');
-  // `Control++` presses "+".
-  if (combo.endsWith('++')) parts.splice(parts.length - 2, 2, '+');
+  // `+` and `Control++` press "+".
+  if (combo === '+' || combo.endsWith('++')) parts.splice(parts.length - 2, 2, '+');
   let modifiers = 0;
   for (const part of parts.slice(0, -1)) {
     const bit = MODIFIERS[part.trim().toLowerCase()];
@@ -279,6 +279,9 @@ export function parseKey(combo: string): KeyPress {
   return { key: name, code: p?.code ?? '', keyCode: p?.keyCode ?? 0, text: plain ? name : '', modifiers };
 }
 
+/** The page's process crashed. */
+export const PAGE_GONE = 'PAGE_GONE';
+
 export interface BrowserTabState {
   id: string;
   url: string;
@@ -286,6 +289,8 @@ export interface BrowserTabState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Why the page is not there: a network error's name or `PAGE_GONE`; Chromium shows nothing then. */
+  failed: string | null;
 }
 
 export interface PageDialog {

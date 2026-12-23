@@ -42,8 +42,9 @@ const REATTACH = 24;
 
 /**
  * A ref that keeps a scrolling element at the bottom while its content grows, until the user
- * scrolls up, however little; scrolling back down to the end resumes it. Only while `follow`
- * holds: an element that stopped growing opens at its top. A change in `reset` attaches anew, at the bottom.
+ * scrolls up, however little, or opens a card too tall to show from its top; scrolling back
+ * down to the end resumes it. Only while `follow` holds: an element that stopped growing opens at its top. A change in `reset`
+ * attaches anew, at the bottom.
  */
 export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTMLElement | null) => void {
   const following = useRef(follow);
@@ -55,6 +56,8 @@ export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTM
     if (!el) return;
     let stick = true;
     let last = 0;
+    /** What the user just clicked to open. */
+    let opened: Element | null = null;
     const track = () => {
       const top = el.scrollTop;
       const gap = el.scrollHeight - top - el.clientHeight;
@@ -71,19 +74,38 @@ export function useStickToBottom(follow: boolean, ...reset: unknown[]): (el: HTM
       el.scrollTop = el.scrollHeight;
       last = el.scrollTop;
     };
-    const mo = new MutationObserver(() => {
+    const grown = () => {
       // The user may have scrolled since the last scroll event, which comes only once per frame.
       track();
-      if (stick && following.current) toEnd();
-    });
+      const card = opened;
+      opened = null;
+      if (!stick || !following.current) return;
+      if (!card) return toEnd();
+      // The user opens a card to read it from its top: what it adds must not scroll that away.
+      const room = Math.max(0, card.getBoundingClientRect().top - el.getBoundingClientRect().top);
+      stick = el.scrollHeight - el.scrollTop - el.clientHeight <= room;
+      if (stick) return toEnd();
+      el.scrollTop += room;
+      last = el.scrollTop;
+    };
+    const onClick = (e: MouseEvent) => {
+      opened = (e.target as Element).closest('[aria-expanded="false"]:not([aria-haspopup])');
+    };
+    const mo = new MutationObserver(grown);
+    // Also what adds no nodes: a taller composer takes height from the element, an image loads in it.
+    const ro = new ResizeObserver(grown);
+    for (const box of [el, ...el.children]) ro.observe(box);
     el.addEventListener('scroll', track);
     el.addEventListener(SHOWN, shown);
+    el.addEventListener('click', onClick, true);
     mo.observe(el, { childList: true, subtree: true, characterData: true });
     if (following.current) toEnd();
     detach.current = () => {
       mo.disconnect();
+      ro.disconnect();
       el.removeEventListener('scroll', track);
       el.removeEventListener(SHOWN, shown);
+      el.removeEventListener('click', onClick, true);
     };
   }, reset);
 }

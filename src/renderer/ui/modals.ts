@@ -11,18 +11,33 @@ import { baseOf, fmtWhen } from '../logic/format.ts';
 import { Button, I, IC, IconButton, Modal, OptionRow, SearchField } from './kit/index.ts';
 import { searchOpen, settingsOpen, toast, toasts } from './state.ts';
 
+/** JSON in Settings that only its own Save or Import keeps. */
+const unsavedJson = () => !!document.querySelector('.modal.settings [data-unsaved="true"]');
+
+/** Opens a section of Settings, or closes it (null); asks first when that would drop JSON the user typed. */
+export function goInSettings(section: string | null): void {
+  const go = () => { settingsOpen.value = section; };
+  if (!unsavedJson()) return go();
+  confirmAsk.value = {
+    title: L('Отбросить несохранённый JSON?', 'Discard the unsaved JSON?'),
+    text: L('То, что вы ввели, не сохранено.', 'What you typed is not saved.'),
+    ok: L('Отбросить', 'Discard'),
+    run: async () => go(),
+  };
+}
+
 export function SettingsModal(): VNode | null {
   const open = settingsOpen.value !== null;
-  const close = () => { settingsOpen.value = null; };
+  const close = () => goInSettings(null);
   if (!open) return null;
   const secs = sorted(reg('ui.settings'));
   const cur = secs.find(([k]) => k === settingsOpen.value) ?? secs[0];
-  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} onClose=${close}>
+  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} sticky=${unsavedJson} onClose=${close}>
     <div class="set-head"><b>${L('Настройки', 'Settings')}</b><span class="grow"></span>
       <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} tip=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
     <div class="set-body">
       <nav class="set-nav" aria-label=${L('Разделы настроек', 'Settings sections')}>
-        ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { settingsOpen.value = k; }} />`)}
+        ${secs.map(([k, sec]) => html`<${OptionRow} key=${k} on=${cur?.[0] === k} aria-current=${cur?.[0] === k ? 'page' : null} label=${tx(sec.label)} onClick=${() => { if (k !== cur?.[0]) goInSettings(k); }} />`)}
       </nav>
       <div class="set-main">${cur && html`<h3>${tx(cur[1].label)}</h3><${cur[1].component} key=${cur[0]} />`}</div>
     </div>
@@ -47,7 +62,7 @@ export function SearchModal(): VNode | null {
   const sessions = svc('sessions');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [hits, setHits] = useState<{ query: string; list: SearchHit[] } | null>(null);
   const inp = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const open = searchOpen.value;
@@ -65,8 +80,9 @@ export function SearchModal(): VNode | null {
       return;
     }
     let live = true;
+    const query = q.trim();
     const timer = setTimeout(() => {
-      void call('sessions.search', { query: q.trim(), limit: 50 }).then((r) => { if (live) setHits(r.ok ? r.value : []); });
+      void call('sessions.search', { query, limit: 50 }).then((r) => { if (live) setHits({ query, list: r.ok ? r.value : [] }); });
     }, 120);
     return () => {
       live = false;
@@ -78,18 +94,21 @@ export function SearchModal(): VNode | null {
   const all = sessions.list.value;
   const byId = sessions.byId.value;
   const results: Array<{ id: string; snippet: string | null }> = q.trim()
-    ? (hits ?? []).filter((h) => byId.has(h.sessionId)).map((h) => ({ id: h.sessionId, snippet: h.field === 'text' ? h.snippet : null }))
+    ? (hits?.list ?? []).filter((h) => byId.has(h.sessionId)).map((h) => ({ id: h.sessionId, snippet: h.field === 'text' ? h.snippet : null }))
     : all.filter((x) => x.persisted).slice().sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 30).map((x) => ({ id: x.id, snippet: null }));
   const go = (id: string) => {
     sessions.select(id);
     close();
   };
   function onKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (results.length) setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length);
     } else if (e.key === 'Enter' && results[sel]) {
       e.preventDefault();
+      // The list still shows the previous query's hits.
+      if (q.trim() && hits?.query !== q.trim()) return;
       go(results[sel]!.id);
     }
   }

@@ -28,7 +28,9 @@ const STRUCTURAL = new Set(['generic', 'none', 'presentation', 'GenericContainer
 /** The document itself: its title comes with the tool's reply. */
 const ROOTS = new Set(['RootWebArea', 'WebArea']);
 const STATES = ['focused', 'disabled', 'checked', 'pressed', 'selected', 'expanded', 'required', 'invalid', 'readonly', 'modal', 'level'];
-const VALUED = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'progressbar', 'meter', 'scrollbar', 'TextField']);
+/** Inputs Chromium builds from parts of its own (year, month, day): only the input itself can be filled. */
+const PICKED = new Set(['Date', 'DateTime', 'InputTime', 'ColorWell']);
+const VALUED = new Set([...PICKED, 'textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'progressbar', 'meter', 'scrollbar', 'TextField']);
 
 export const refOf = (backendNodeId: number): string => `e${backendNodeId}`;
 
@@ -93,6 +95,7 @@ export function formatSnapshot(nodes: readonly AxNode[]): string {
     if (node.backendDOMNodeId !== undefined) line += ` [ref=${refOf(node.backendDOMNodeId)}]`;
     if (value) line += `: ${quote(value)}`;
     push(line);
+    if (PICKED.has(role)) return;
     for (const child of children) visit(child, depth + 1, name, seen);
   };
   visit(root, 0, '', new Set());

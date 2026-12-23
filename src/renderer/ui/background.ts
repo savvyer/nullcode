@@ -109,7 +109,7 @@ function Row({ t, s }: { t: Task; s: SessionView }): VNode {
   // Opened from the composer or a note, the card may be below the fold.
   useEffect(() => { if (open) ref.current?.scrollIntoView({ block: 'nearest' }); }, [open]);
   const go = t.kind === 'subagent' ? () => showSubagent(s, { id: t.id, file: t.x.file, title: t.title }) : () => { opened.value = open ? null : t.id; };
-  return html`<div class=${'tool proc-card' + (open ? ' open' : '')} ref=${ref}>
+  return html`<div class=${'proc-card' + (open ? ' open' : '')} ref=${ref}>
     <div class="proc-card-h">
       <button class="proc-toggle" aria-expanded=${t.kind === 'process' ? open : undefined} data-tip=${t.tip} onClick=${go}>
         <${Title} t=${t} cls="proc-title" />
@@ -155,8 +155,10 @@ export function BackgroundActions({ s }: ViewProps): VNode {
   const any = tasksOf(s).value.some((t) => !t.running);
   const label = L('Убрать завершённые', 'Clear completed');
   const clear = () => {
-    const ended = tasksOf(s).value.filter((t) => !t.running).map(clearKey);
-    cleared(s).value = new Set([...cleared(s).value, ...ended]);
+    const ended = tasksOf(s).value.filter((t) => !t.running);
+    cleared(s).value = new Set([...cleared(s).value, ...ended.map(clearKey)]);
+    // An open card is shown even when cleared.
+    if (ended.some((t) => t.id === openProcess(s).value)) openProcess(s).value = null;
   };
   return html`<${IconButton} icon=${IC.trash} label=${label} disabled=${!any} onClick=${clear} />`;
 }
@@ -164,12 +166,13 @@ export function BackgroundActions({ s }: ViewProps): VNode {
 /** Above the composer while tasks run; opens the tab. */
 export function BackgroundChip({ s }: ComposerSlotProps): VNode | null {
   // Not a `useComputed`: the composer keeps this component when the user switches sessions.
-  const running = tasksOf(s).value.filter((t) => t.running);
+  // A subagent the agent waits for is its current step, which the chat shows.
+  const running = tasksOf(s).value.filter((t) => t.running && (t.kind === 'process' || t.x.background));
   if (running.length === 0) return null;
   const n = running.length;
   const one = n === 1 ? running[0]! : null;
   const text = locale.value === 'en' ? `${n} background task${n === 1 ? '' : 's'}` : ruCount(n, 'фоновая задача', 'фоновые задачи', 'фоновых задач');
   return html`<div class="proc-chip-row"><button class="proc-chip" data-tip=${running.map((t) => t.title).join('\n')} onClick=${() => svc('background').show(s, one?.kind === 'process' ? one.id : undefined)}>
-    <span class="spin"></span>${text}${one && html`<${Title} t=${one} cls="proc-chip-t" />`}
+    <${I} d=${IC.pulse} />${text}${one && html`<${Title} t=${one} cls="proc-chip-t" />`}
   </button></div>`;
 }

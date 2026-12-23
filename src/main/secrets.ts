@@ -4,7 +4,7 @@
  * decrypted keys are kept in memory until a key changes, so starting pi processes asks the OS
  * secret store once.
  */
-import { storedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
+import { storedKeyEnv, isAddedProvider, KEY_OWNERS, keyEnv, keyName, keyOwner, keyTail, providerById, type ProviderKeyStatus, type SecretBackend, type SecretsStatus } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord, readJson, writeFileAtomic } from './fs-util.ts';
@@ -25,7 +25,9 @@ interface StoredKey {
 }
 
 /** A key: printable ASCII without spaces (it becomes an environment variable). */
-const KEY_PATTERN = /^[\x21-\x7e]{8,512}$/;
+const KEY_PATTERN = /^[\x21-\x7e]{1,512}$/;
+/** A shorter key of a hosted provider is a paste gone wrong; the user's own servers take any (`ollama`, `EMPTY`). */
+const MIN_HOSTED_KEY = 8;
 
 export function backendName(platform: NodeJS.Platform, linuxBackend?: string): SecretBackend {
   if (platform === 'darwin') return 'keychain';
@@ -84,7 +86,7 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
         id: p.id,
         name: keyName(p.id),
         configured: stored !== undefined || !!fixed,
-        last4: stored?.last4 ?? fixed?.slice(-4) ?? null,
+        last4: stored?.last4 ?? (fixed ? keyTail(fixed) : null),
       };
     });
     const added = Object.fromEntries([...this.#keys].filter(([id]) => isAddedProvider(id)).map(([id, k]) => [id, { last4: k.last4, savedAt: k.savedAt }]));
@@ -93,9 +95,10 @@ export class SecretStore extends Emitter<{ changed: Record<string, never> }> {
 
   async set(provider: string, key: string): Promise<void> {
     if (!keyEnv(provider)) throw new AppFailure('not-found', `unknown provider ${provider}`);
-    if (!KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', 'the key must be 8-512 printable characters without spaces');
+    const min = isAddedProvider(provider) ? 1 : MIN_HOSTED_KEY;
+    if (key.length < min || !KEY_PATTERN.test(key)) throw new AppFailure('invalid-argument', `the key must be ${min}-512 printable characters without spaces`);
     const [blob] = await sealSecrets(this.#crypto, [key]);
-    this.#keys.set(provider, { blob: blob!, last4: key.slice(-4), savedAt: new Date().toISOString() });
+    this.#keys.set(provider, { blob: blob!, last4: keyTail(key), savedAt: new Date().toISOString() });
     await this.#changed();
   }
 

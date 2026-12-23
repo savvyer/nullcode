@@ -11,11 +11,11 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, normalizeAddress, PAGE_GONE, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { L, T } from '../i18n.ts';
+import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
@@ -112,7 +112,7 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
     ...(em.device !== 'responsive' ? [{ section: T('Размер', 'Size'), label: em.landscape ? T('Портретная ориентация', 'Portrait') : T('Альбомная ориентация', 'Landscape'), icon: IC.rotate, run: () => set({ landscape: !em.landscape }) }] : []),
     ...COLOR_SCHEMES.map((c): MenuItem => ({ section: T('Тема страницы', 'Page theme'), label: SCHEME_LABEL[c], icon: IC.gear, checked: em.colorScheme === c, run: () => set({ colorScheme: c }) })),
     ...NETWORKS.map((n): MenuItem => ({ section: T('Сеть', 'Network'), label: NETWORK_LABEL[n], icon: IC.globe, checked: em.network === n, run: () => set({ network: n }) })),
-    ...CPU_RATES.map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${c} раза`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
+    ...CPU_RATES.map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${ruCount(c, 'раз', 'раза', 'раз')}`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
   ];
   openMenu(e, L('Устройство', 'Device'), items);
 }
@@ -206,16 +206,20 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const [address, setAddress] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
 
-  // The native view follows the page area; it is hidden while covered and when the panel goes away.
+  const failed = tab.loading ? null : tab.failed;
+  // The native view follows the page area; it is hidden while covered, while it has no page, and when the panel goes away.
+  const shown = rect && !covered && !failed ? rect : null;
   useEffect(() => {
-    void call('browser.setView', { sessionId: rect && !covered ? view.id : null, area: rect && !covered ? rect : null });
-  }, [rect?.x, rect?.y, rect?.width, rect?.height, covered, view.id]);
+    void call('browser.setView', { sessionId: shown && view.id, area: shown });
+  }, [shown?.x, shown?.y, shown?.width, shown?.height, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
   useEffect(() => setAddress(null), [tab.id, tab.url]);
 
   const em = st.emulation;
   const go = async (target: string) => {
     if (!target.trim()) return;
+    // What was typed stays, to be corrected.
+    if (!normalizeAddress(target)) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
     apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
     setAddress(null);
   };
@@ -229,7 +233,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const vp = emulatedViewport(em);
   const frame = vp && rect ? fitDevice(rect, vp) : null;
 
-  return html`<div class="br">
+  // The native page view would cover a tooltip below the bar.
+  return html`<div class="br" data-tip-above>
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
     : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
@@ -240,7 +245,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
         : html`<${IconButton} small icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
       <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
         <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
-          onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Escape') { setAddress(null); (e.target as HTMLInputElement).blur(); } }} />
+          onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); setAddress(null); (e.target as HTMLInputElement).blur(); }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
@@ -249,7 +254,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
-      ${covered && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
+      ${failed && html`<div class="br-covered"><div class="br-failed" role="alert"><b>${L('Страница не открылась', 'The page did not open')}</b><span>${failed === 'ERR_CONNECTION_REFUSED' ? L('По этому адресу никто не отвечает. Сервер запущен?', 'Nothing answers at this address. Is the server running?') : failed === PAGE_GONE ? L('Страница аварийно завершилась.', 'The page crashed.') : failed}</span><${Button} small icon=${IC.refresh} onClick=${() => nav('reload')}>${L('Попробовать ещё раз', 'Try again')}<//></div></div>`}
+      ${covered && !failed && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
       ${frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
         <div class="br-size" style=${{ top: `${frame.y - rect.y + frame.height + 6}px` }}>${vp!.width} × ${vp!.height}${frame.scale < 1 ? ` · ${Math.round(frame.scale * 100)}%` : ''}</div>`}
     </div>

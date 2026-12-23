@@ -50,7 +50,7 @@ function sandboxScript(port: number): (req: ScriptRequest, reply: ScriptReply) =
     { tool: 'bash', args: { command: `uname -s; (setsid node -e 'require("http").createServer((q,r)=>r.end("<title>from the container</title>")).listen(${port})' >/dev/null 2>&1 &); sleep 1` }, expect: /^Linux/ },
     { tool: 'write', args: { path: 'made.txt', content: 'made in the container\n' }, expect: /made\.txt/ },
     { tool: 'browser', args: { action: 'navigate', args: { url: `http://localhost:${port}/` } }, expect: /HTTP 200[\s\S]*from the container/ },
-    { tool: 'browser', args: { action: 'screenshot', args: {} }, expect: /^Screenshot of the viewport at http/ },
+    { tool: 'browser', args: { action: 'screenshot', args: {} }, expect: /Screenshot of the viewport at http/ },
   ];
   return (req, reply) => {
     // A screenshot reaches the model as a user message too.

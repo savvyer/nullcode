@@ -6,19 +6,21 @@ import { CTX, reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
+import { segments } from '../logic/steps.ts';
 import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
-import { Working } from './activity.ts';
+import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
-import { doing, ErrorCard, FallbackItemView, Queued } from './items.ts';
+import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
 import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
+import { hiddenTool, Steps } from './steps.ts';
 import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOpen } from './state.ts';
 
-/** The actions under a message; hidden while the agent works (re-renders alone when that flips). */
-function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode | null {
-  if (s.busy.value) return null;
+/** The actions under a message; while the agent works only their place, so the chat does not move when that flips (re-renders alone then). */
+function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode {
+  if (s.busy.value) return html`<div class="msg-acts"></div>`;
   return html`<div class="msg-acts">
     ${acts.map(([k, a]) => (a.component
       ? html`<${a.component} key=${k} it=${it} s=${s} />`
@@ -70,22 +72,24 @@ function Empty({ s }: ViewProps): VNode {
   </div>`;
 }
 
-/** What goes on in the chat, under its last message. */
-function Progress({ s }: ViewProps): VNode | null {
-  const subs = svc('subagents');
+function Now({ s }: ViewProps): VNode {
   const activity = s.activity.value;
+  return html`<${Doing} activity=${activity} since=${s.tracker.startedAt} />`;
+}
+
+/** What goes on in the chat, under its last message; the line of the agent's steps says it itself (`steps`). */
+function Progress({ s, steps }: ViewProps & { steps: boolean }): VNode | null {
   if (s.busy.value) {
+    if (steps) return null;
     // pi does not report a dialog that closed itself (a timeout) or that its extension withdrew: then the chat goes on.
     const asked = s.t.value.items.at(-1);
     const asks = asked?.kind === 'ext-ui' && !asked.answer && asked.request['timeout'] === undefined;
-    return html`<${Working} text=${asks ? L('Жду вашего ответа', 'Waiting for your answer') : doing(activity)} since=${asks ? undefined : activity?.since}> <kbd>Esc</kbd> ${L('— остановить', 'to stop')}<//>`;
+    return asks ? html`<${Working} text=${L('Жду вашего ответа', 'Waiting for your answer')} />` : html`<${Working}><${Now} s=${s} /><//>`;
   }
   if (s.id !== null && !s.loaded.value) return null;
   if (s.status.value === 'starting') return html`<${Working} text=${L('Запускаю pi', 'Starting pi')} />`;
   if (s.sending.value) return html`<${Working} text=${L('Отправляю сообщение', 'Sending the message')} />`;
-  let running = 0;
-  for (const x of subs.of(s).value.values()) if (x.status === 'running') running++;
-  return running > 0 ? html`<${Working} text=${L(`Работают субагенты: ${running}`, `Subagents at work: ${running}`)} />` : null;
+  return null;
 }
 
 const NewLine = (): VNode => html`<div class="new-line" role="separator" aria-label=${L('Новые сообщения', 'New messages')}><span>${L('Новое', 'New')}</span></div>`;
@@ -104,15 +108,20 @@ function Transcript({ s }: ViewProps): VNode {
     const scroller = col.current?.parentElement;
     if (line && scroller && col.current!.getBoundingClientRect().bottom - line.getBoundingClientRect().top > scroller.clientHeight) showInStuck(scroller, line);
   }, [s, s.loaded.value]);
-  const rows = t.items.map((it) => html`<${ItemRow} key=${it.id} it=${it} s=${s} />`);
-  const newAt = news === null ? -1 : t.items.findIndex((it) => it.id === news);
+  const parts = segments(t.items, hiddenTool);
+  const atSteps = s.busy.value && parts.at(-1)?.kind === 'steps';
+  const rows = parts.map((p, i) => (p.kind === 'item'
+    ? html`<${ItemRow} key=${p.key} it=${p.item} s=${s} />`
+    : html`<${Steps} key=${`${s.id}:${p.key}`} items=${p.items} stopped=${p.stopped} s=${s} live=${atSteps && i === parts.length - 1 && html`<${Now} s=${s} />`} />`));
+  const newAt = news === null ? -1 : parts.findIndex((p) => (p.kind === 'item' ? p.item.id === news : p.items.some((it) => it.id === news)));
   if (newAt >= 0) rows.splice(newAt, 0, html`<${NewLine} key="new" />`);
   const loading = s.id !== null && !s.loaded.value && !s.loadError.value;
   return html`<div class="scroll" ref=${ref}><div class="col" ref=${col}>
-    ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
     ${loading && html`<${Working} text=${L('Открываю сессию', 'Opening the session')} />`}
-    ${t.items.length === 0 && !loading && !s.loadError.value ? html`<${Empty} s=${s} />` : rows}
-    <${Progress} s=${s} />
+    ${t.items.length === 0 && !loading && !s.loadError.value && !s.outgoing.value ? html`<${Empty} s=${s} />` : rows}
+    ${s.loadError.value && html`<${ErrorCard} error=${s.loadError.value} s=${s} />`}
+    ${s.outgoing.value && html`<div class="outgoing"><${UserItemView} it=${s.outgoing.value} s=${s} /></div>`}
+    <${Progress} s=${s} steps=${atSteps} />
     <${Queued} s=${s} />
   </div></div>`;
 }
@@ -121,6 +130,7 @@ function Transcript({ s }: ViewProps): VNode {
 function RenameField({ id, title, done }: { id: string; title: string; done: () => void }): VNode {
   const sessions = svc('sessions');
   const ref = useRef<HTMLInputElement>(null);
+  const [value, setValue] = useState(title);
   const finished = useRef(false);
   useEffect(() => {
     ref.current?.focus();
@@ -129,12 +139,14 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
   const finish = (save: boolean) => {
     if (finished.current) return;
     finished.current = true;
+    // From the field: the state may be a render behind the last key.
     const name = ref.current?.value.trim() ?? '';
     done();
     if (save && name && name !== title) void sessions.rename(id, name);
   };
-  return html`<input class="sess-rename" ref=${ref} value=${title} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
+  return html`<input class="sess-rename" ref=${ref} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
     onKeyDown=${(e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Enter') finish(true);
       else if (e.key === 'Escape') finish(false);
       else return;

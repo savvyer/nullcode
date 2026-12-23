@@ -9,7 +9,7 @@ Act as a senior security engineer and find the exploitable vulnerabilities that 
 Arguments: `$ARGUMENTS`
 
 - A PR number or URL: `gh pr diff <n>`. A commit range, a branch (`git diff <default>...<branch>`) or paths: that. `branch`: the whole branch. `wip`: uncommitted and untracked changes only. Any other text is a focus to weigh, not a scope.
-- With no scope given: if an earlier `/security-review` in this conversation ended with `security-review snapshot: <sha>` and `git merge-base --is-ancestor <sha>^ HEAD` succeeds, only what changed since then: `git diff <sha>` plus untracked files it does not have. If nothing changed, say so and stop.
+- With no scope given: if an earlier `/security-review` in this conversation ended with `security-review snapshot: <sha>` and `git merge-base --is-ancestor <sha>^ HEAD` succeeds, only what changed since then, untracked files included: `t=$(mktemp) && GIT_INDEX_FILE=$t git read-tree HEAD && GIT_INDEX_FILE=$t git add -A && git diff <sha> "$(GIT_INDEX_FILE=$t git write-tree)"; rm -f "$t"`. If nothing changed, say so and stop.
 - Otherwise, on a branch ahead of the default branch (`origin/HEAD`, else `main` or `master`): `git diff $(git merge-base HEAD <default>)` (committed and uncommitted) plus untracked files.
 - Otherwise, if the branch is ahead of its upstream (`git rev-list --count @{upstream}..HEAD` is above 0): the unpushed commits with uncommitted changes, `git diff @{upstream}`, plus untracked files.
 - Otherwise: uncommitted and untracked changes; with none, the last commit (`git show HEAD`).
@@ -30,7 +30,7 @@ Do not report: DoS or resource exhaustion, rate limits, missing hardening withou
 
 ## Verify
 
-Start one subagent per candidate together, each with `background: false` (the `subagent` tool is in the `subagents` namespace, called from a codemode script; if subagents are not available, verify each yourself). Give it the finding, the code locations and the exclusions above. It tries to confirm or refute the attack path, running code or a proof of concept where that settles it, and returns a confidence from 1 to 10 with its reason. Keep findings at 8 or above.
+Start one subagent per candidate, each with `background: false` (the `subagent` tool is in the `subagents` namespace, called from a codemode script, at most 10 at once with `Promise.allSettled`; if subagents are not available, verify each yourself). Give it the finding, the code locations and the exclusions above. It tries to confirm or refute the attack path, running code or a proof of concept where that settles it, and returns a confidence from 1 to 10 with its reason. Keep findings at 8 or above.
 
 ## Report
 

@@ -2,22 +2,21 @@ import { computed } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
-import type { Activity } from '../../shared/activity.ts';
 import { GIT_FOR_WINDOWS_URL, keyHolder } from '../../shared/api.ts';
 import { isWebUrl } from '../../shared/browser.ts';
 import type { ThinkingLevel } from '../../shared/pi-types.ts';
-import { SUBAGENT_TOOL } from '../../shared/subagents.ts';
+import { failedMcpServers } from '../../shared/mcp.ts';
+import { terminalText } from '../../shared/terminal.ts';
 import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
-import { activityText } from '../logic/activity.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, toolItem, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps, type SessionView } from '../types.ts';
-import { Button, CopyButton, DiffText, I, IC, Status, useStickToBottom } from './kit/index.ts';
+import { Button, CopyButton, DiffText, I, IC, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
 import { Markdown } from './md.ts';
 import { toast } from './state.ts';
@@ -71,18 +70,21 @@ export function TextItemView({ it }: ItemProps): VNode {
   return html`<${Markdown} text=${(it as TextItem).text} />`;
 }
 
-export function ThinkingItemView({ it }: ItemProps): VNode {
+export function ThinkingItemView({ it, alone = false }: ItemProps & StepProps): VNode {
   const th = it as ThinkingItem;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(alone);
   const took = secs(th.durationMs);
   const label = th.live ? L('Размышляю…', 'Thinking…') : took ? L(`Размышления · ${took}`, `Thought for ${took}`) : L('Размышления', 'Thoughts');
-  return html`<div class="think">
-    <button class="think-h" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-      ${th.live && !open ? html`<span class="spin"></span>` : html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}${label}
+  return html`<div class="step">
+    <button class="step-h" aria-expanded=${open} disabled=${!th.text} onClick=${() => setOpen(!open)}>
+      <span class=${'step-n' + (th.live ? ' shim' : '')}>${label}</span><span class="grow"></span>${th.text && html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}
     </button>
     ${(open || th.live) && th.text && html`<div class=${'think-b' + (th.live && !open ? ' tail' : '')}>${th.text}</div>`}
   </div>`;
 }
+
+/** `alone`: the only step under its line of the chat, so opening that line opens the step. */
+export interface StepProps { alone?: boolean }
 
 const MAX_BODY = 200_000;
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -112,65 +114,67 @@ export function editDiff(t: ToolItem): DiffLine[] | null {
   return lines;
 }
 
+/** Lines a finished edit or write changed; what a written file held before is not known here. */
+export function diffStat(t: ToolItem): { added: number; removed: number } {
+  const lines = t.status === 'done' && t.name === 'edit' ? editDiff(t) : null;
+  return { added: lines?.filter((l) => l.kind === 'add').length ?? 0, removed: lines?.filter((l) => l.kind === 'del').length ?? 0 };
+}
+
+export function DiffStat({ added, removed }: { added: number; removed: number }): VNode | null {
+  return added + removed === 0 ? null : html`<span class="diff-n"><span class="plus">+${added}</span> <span class="minus">−${removed}</span></span>`;
+}
+
 function argsText(args: Record<string, unknown>): string {
   const json = JSON.stringify(args);
   return json === '{}' ? '' : json.slice(0, 160);
 }
 
-export function toolView(t: ToolItem): { label: string; target: string; kind: 'code' | 'term' | 'diff'; text: string; lines: DiffLine[] | null; open: boolean } {
+export function toolView(t: ToolItem): { label: string; target: string; kind: 'code' | 'term' | 'diff'; text: string; lines: DiffLine[] | null } {
   const a = t.args;
   const path = str(a['path']) || str(a['file_path']);
   const failed = t.status === 'error';
   const browser = browserCall(t.name, a);
   if (browser) {
-    return { label: L('Браузер', 'Browser'), target: [browser.action, argsText(browser.args)].filter(Boolean).join(' '), kind: 'code', text: t.output, lines: null, open: failed };
+    return { label: L('Браузер', 'Browser'), target: [browser.action, str(browser.args['url']) || str(browser.args['expression']) || argsText(browser.args)].filter(Boolean).join(' '), kind: 'code', text: t.output, lines: null };
   }
   switch (t.name) {
     case 'read': {
       const range = typeof a['offset'] === 'number' ? `:${a['offset']}${typeof a['limit'] === 'number' ? `+${a['limit']}` : ''}` : '';
-      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: L('Чтение', 'Read'), target: path + range, kind: 'code', text: t.output, lines: null };
     }
     case 'write':
-      return { label: L('Запись', 'Write'), target: path, kind: 'code', text: failed ? t.output : str(a['content']), lines: null, open: failed };
+      return { label: L('Запись', 'Write'), target: path, kind: 'code', text: failed ? t.output : str(a['content']), lines: null };
     case 'edit':
-      return { label: L('Правка', 'Edit'), target: path, kind: failed ? 'code' : 'diff', text: t.output, lines: failed ? null : editDiff(t), open: true };
+      return { label: L('Правка', 'Edit'), target: path, kind: failed ? 'code' : 'diff', text: t.output, lines: failed ? null : editDiff(t) };
     case 'bash':
-      return { label: a['background'] === true ? L('Фоновая команда', 'Background command') : L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + t.output.replace(/\n$/, '') : ''}`, lines: null, open: failed || t.status === 'running' };
+      return { label: a['background'] === true ? L('Фоновая команда', 'Background command') : L('Команда', 'Command'), target: str(a['command']), kind: 'term', text: `$ ${str(a['command'])}${t.output ? '\n' + terminalText(t.output).replace(/\n$/, '') : ''}`, lines: null };
     case 'grep':
     case 'find':
     case 'ls':
-      return { label: t.name === 'ls' ? L('Файлы', 'Files') : L('Поиск', 'Search'), target: [str(a['pattern']), path].filter(Boolean).join('  '), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: t.name === 'ls' ? L('Файлы', 'Files') : L('Поиск', 'Search'), target: [str(a['pattern']), path].filter(Boolean).join('  '), kind: 'code', text: t.output, lines: null };
     case 'web_search':
-      return { label: L('Поиск в вебе', 'Web search'), target: str(a['query']), kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
+      return { label: L('Поиск в вебе', 'Web search'), target: str(a['query']), kind: 'code', text: unwrapWeb(t.output), lines: null };
     case 'web_fetch':
-      return { label: L('Страница', 'Web page'), target: Array.isArray(a['urls']) ? a['urls'].map(str).join('  ') : '', kind: 'code', text: unwrapWeb(t.output), lines: null, open: failed };
+      return { label: L('Страница', 'Web page'), target: Array.isArray(a['urls']) ? a['urls'].map(str).join('  ') : '', kind: 'code', text: unwrapWeb(t.output), lines: null };
     // `load_tool`: sessions of nullcode 0.7 and older.
     case 'load_tool':
-      return { label: L('Подключение инструментов', 'Loading tools'), target: str(a['name']), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: L('Подключение инструментов', 'Loading tools'), target: str(a['name']), kind: 'code', text: t.output, lines: null };
     case 'background_stop':
     // Sessions of nullcode before `background_stop`.
     case 'bash_stop':
     case 'subagent_stop':
-      return { label: L('Остановка фоновой задачи', 'Stop background task'), target: str(a['id']), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: L('Остановка фоновой задачи', 'Stop background task'), target: str(a['id']), kind: 'code', text: t.output, lines: null };
     case 'tool_search':
-      return { label: L('Поиск инструментов', 'Tool search'), target: str(a['query']), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: L('Поиск инструментов', 'Tool search'), target: str(a['query']), kind: 'code', text: t.output, lines: null };
     case 'codemode': {
       const code = str(a['code']) || str(a['script']);
-      return { label: 'Code mode', target: code.split('\n')[0] ?? '', kind: 'code', text: t.output || code, lines: null, open: failed };
+      return { label: L('Скрипт', 'Script'), target: code.split('\n')[0] ?? '', kind: 'code', text: t.output ? `${code}\n\n${t.output}` : code, lines: null };
     }
     default: {
-      return { label: t.name || L('Инструмент', 'Tool'), target: argsText(a), kind: 'code', text: t.output, lines: null, open: failed };
+      return { label: t.name || L('Инструмент', 'Tool'), target: argsText(a), kind: 'code', text: t.output, lines: null };
     }
   }
 }
-
-/** What a tool is called in the app; its own name when the app has none for it. */
-export function toolLabel(name: string): string {
-  if (name === SUBAGENT_TOOL) return L('Субагент', 'Subagent');
-  return toolView(toolItem('', name, {})).label;
-}
-
-export const doing = (a: Activity | null): string => activityText(a, toolLabel);
 
 /** The right end of a tool row: how the call ended, or how far it is. */
 function toolState(t: ToolItem): string | VNode {
@@ -178,7 +182,7 @@ function toolState(t: ToolItem): string | VNode {
     case 'pending':
       return L('готовится', 'preparing');
     case 'running':
-      return html`${L('выполняется', 'running')}${t.startedAt !== null && html` <${Elapsed} since=${t.startedAt} />`}`;
+      return t.startedAt !== null ? html`<${Elapsed} since=${t.startedAt} />` : '';
     case 'cancelled':
       return L('прервано', 'interrupted');
     case 'error':
@@ -188,23 +192,22 @@ function toolState(t: ToolItem): string | VNode {
   }
 }
 
-export function ToolItemView({ it }: ItemProps): VNode {
+export function ToolItemView({ it, alone = false }: ItemProps & StepProps): VNode {
   const t = it as ToolItem;
   const v = toolView(t);
-  const [toggled, setToggled] = useState<boolean | null>(null);
-  // A picture is shown at once, as pi's own terminal UI does.
-  const open = toggled ?? (v.open || t.images.length > 0);
+  const [open, setOpen] = useState(alone);
   const body = v.text.length > MAX_BODY ? v.text.slice(0, MAX_BODY) + '\n…' : v.text;
   const hasBody = !!(v.lines?.length || body);
   // While the model writes the call (pending) or it runs, its body grows at the bottom.
   const pre = useStickToBottom(t.status === 'pending' || t.status === 'running');
-  return html`<div class=${'tool ' + t.status}>
-    <button class="tool-h" aria-expanded=${open} onClick=${() => setToggled(!open)}>
-      <span class="tool-st"><${Status} st=${t.status} /></span>
-      <span class="tool-n">${v.label}</span>
-      <code class="tool-t" data-tip=${v.target}>${v.target}</code>
-      <span class="tool-d">${toolState(t)}</span>
-      <${I} d=${IC.chev} cls=${open ? 'rot' : ''} />
+  const { added, removed } = diffStat(t);
+  return html`<div class=${'step tool ' + t.status}>
+    <button class="step-h" aria-expanded=${open} disabled=${!hasBody && t.images.length === 0} onClick=${() => setOpen(!open)}>
+      <span class=${'step-n' + (t.status === 'running' || t.status === 'pending' ? ' shim' : '')}>${v.label}</span>
+      <code class="step-t" data-tip=${v.target}>${v.target}</code>
+      <${DiffStat} added=${added} removed=${removed} />
+      <span class="step-d">${toolState(t)}</span>
+      ${(hasBody || t.images.length > 0) && html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}
     </button>
     ${open && hasBody && html`<pre ref=${pre} class=${'tool-b ' + v.kind}>${v.lines ? html`<${DiffText} lines=${v.lines} />` : body}</pre>`}
     ${open && t.images.length > 0 && html`<div class="tool-imgs">${t.images.map((src, i) => html`<img key=${i} src=${src} alt="" />`)}</div>`}
@@ -234,20 +237,24 @@ function noticeText(n: NoticeItem): string {
       return L('Остановлено.', 'Stopped.');
     case 'length':
       return L('Ответ оборван: модель достигла лимита длины.', 'The reply was cut off: the model hit its length limit.');
-    case 'retry':
-      return L(`Ошибка провайдера, повтор ${d['attempt']} из ${d['maxAttempts']} через ${secs(Number(d['delayMs']) || 0)}`, `Provider error, retry ${d['attempt']} of ${d['maxAttempts']} in ${secs(Number(d['delayMs']) || 0)}`);
-    case 'retry-failed':
-      return L(`Повторы не помогли${d['message'] ? `: ${d['message']}` : '.'}`, `Retries failed${d['message'] ? `: ${d['message']}` : '.'}`);
-    case 'compaction-failed':
-      return L(`Сжатие не удалось${d['message'] ? `: ${d['message']}` : '.'}`, `Compaction failed${d['message'] ? `: ${d['message']}` : '.'}`);
+    case 'empty':
+      return L('Модель закончила без ответа. Напишите ей ещё раз.', 'The model ended without a reply. Write to it again.');
+    case 'compaction-failed': {
+      const why = String(d['message'] ?? '').replace(/^Compaction failed: /, '');
+      if (why.startsWith('Nothing to compact')) return L('Сжимать пока нечего: чат короткий.', 'Nothing to compact yet: the chat is short.');
+      return L(`Сжатие не удалось${why ? `: ${why}` : '.'}`, `Compaction failed${why ? `: ${why}` : '.'}`);
+    }
     case 'model-change':
       return L(`Модель: ${d['model']}`, `Model: ${d['model']}`);
     case 'effort-change': {
       const label = tx(EFFORT_LABEL[String(d['level']) as ThinkingLevel]) || String(d['level']);
       return L(`Уровень усилий: ${label.toLowerCase()}`, `Effort: ${label.toLowerCase()}`);
     }
-    case 'ext-notify':
-      return String(d['message'] ?? '');
+    case 'ext-notify': {
+      const text = String(d['message'] ?? '');
+      const servers = failedMcpServers(text);
+      return servers.length > 0 ? L(`Не работают MCP-серверы: ${servers.join(', ')}. Причины — в Настройках → MCP.`, `MCP servers that do not work: ${servers.join(', ')}. Settings → MCP tells why.`) : text;
+    }
     case 'ext-error':
       return L(`Ошибка расширения: ${d['message']}`, `Extension error: ${d['message']}`);
     case 'cache-lost':
@@ -257,8 +264,7 @@ function noticeText(n: NoticeItem): string {
 
 export function NoticeItemView({ it }: ItemProps): VNode {
   const n = it as NoticeItem;
-  const extra = n.code === 'retry' && n.data['message'] ? String(n.data['message']) : '';
-  return html`<div class=${'note ' + n.tone}>${noticeText(n)}${extra && html`<code class="note-x">${extra.slice(0, 300)}</code>`}</div>`;
+  return html`<div class=${'note ' + n.tone}><span>${noticeText(n)}</span></div>`;
 }
 
 function useRun(): [boolean, (fn: () => Promise<unknown>) => Promise<void>] {

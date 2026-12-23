@@ -18,7 +18,8 @@ export function useEscape(close: () => void): void {
   const latest = useLatest(close);
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || layers.at(-1) !== latest) return;
+      // Esc also cancels an input method's composition.
+      if (e.key !== 'Escape' || e.isComposing || layers.at(-1) !== latest) return;
       e.preventDefault();
       e.stopPropagation();
       latest();

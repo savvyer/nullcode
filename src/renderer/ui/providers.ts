@@ -17,6 +17,7 @@ import { providerHit, type ProviderHay } from '../logic/models.ts';
 import { jsonProblem, jsonTokens, linePaths, modelIds, withModel, withoutModel } from '../logic/json.ts';
 import { fieldHint } from '../logic/model-hints.ts';
 import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
+import { confirmAsk } from './modals.ts';
 import { settingsFocus } from './state.ts';
 
 function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void {
@@ -25,13 +26,23 @@ function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void
   app.secrets.value = r.secrets;
 }
 
+const askRemove = (title: string, text: string, run: () => Promise<unknown>): void => {
+  confirmAsk.value = { title, text, ok: L('Удалить', 'Remove'), run };
+};
+const askRemoveKey = (name: string, run: () => Promise<unknown>): void =>
+  askRemove(L(`Удалить ключ ${name}?`, `Remove the ${name} key?`), L('Ключ сотрётся из хранилища секретов: посмотреть или вернуть его здесь будет нельзя.', 'The key is erased from the secret store: it cannot be seen or restored here.'), run);
+
+/** Finds a provider's row in the list (`KeysSettings` brings a new one into view). */
+const rowId = (provider: string): string => `prov-${provider}`;
+
 /** The note under a connected provider: its address, models and key, or why its list failed. */
-function Status({ provider, info }: { provider: string; info: FetchStatus & { baseUrl: string } }): VNode {
+function Status({ provider, info }: { provider: string; info: FetchStatus & { baseUrl: string; skipped?: number } }): VNode {
   const app = svc('app');
   const key = app.secrets.value?.added[provider];
   const count = app.catalog.value?.models.filter((m) => m.provider === provider).length ?? 0;
-  return html`<div class="p-note"><code>${info.baseUrl}</code> · ${L(`моделей: ${count}`, `${count} models`)} · ${key ? html`${L('ключ', 'key')} <code class="key-mask">••••${key.last4}</code>` : L('без ключа', 'no key')}${info.fetchedAt ? ` · ${L('список получен ', 'list fetched ')}${new Date(info.fetchedAt).toLocaleString(locale.value)}` : ''}</div>
-    ${info.error && html`<div class="p-note warn">${L('Список моделей не получен', 'Could not get the model list')}: ${info.error.message}</div>`}`;
+  return html`<div class="p-note"><code>${info.baseUrl}</code> · ${modelCount(count)} · ${key ? html`${L('ключ', 'key')} <code class="key-mask">••••${key.last4}</code>` : L('без ключа', 'no key')}${info.fetchedAt ? ` · ${L('список получен ', 'list fetched ')}${new Date(info.fetchedAt).toLocaleString(locale.value)}` : ''}</div>
+    ${info.error && html`<div class="p-note warn">${L('Список моделей не получен', 'Could not get the model list')}: ${info.error.message}</div>`}
+    ${!!info.skipped && html`<div class="p-note warn">${L('Пропущено при чтении списка: ', 'Left out of the list: ')}${modelCount(info.skipped)}${L(' без пригодного id (пустой, длиннее 200 символов или с управляющими символами)', ' without a usable id (empty, longer than 200 characters or with control characters)')}</div>`}`;
 }
 
 /** A form opened from the list takes the typing at once (`autofocus` works only on page load). */
@@ -112,13 +123,13 @@ function LlamaRow({ onClose }: { onClose?: () => void }): VNode {
     setUrl('');
     setError(null);
   }
-  return html`<div class="key-row">
+  return html`<div class="key-row" id=${rowId(LLAMA_CPP)}>
     <div class="key-top">
       <b>${LLAMA_CPP_NAME}</b>
       ${llama ? html`<span class=${llama.error ? 'st off' : 'st on'}>${llama.error ? L('нет связи', 'unreachable') : L('подключён', 'connected')}</span>` : html`<span class="st off">${L('не подключён', 'not connected')}</span>`}
       <span class="grow"></span>
-      ${llama && !editing && html`<${Button} small disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void disconnect()}>${L('Удалить', 'Remove')}<//>`}
-      ${editing && saved && html`<${Button} small disabled=${busy} onClick=${async () => setError(await removeKey(LLAMA_CPP))}>${L('Удалить ключ', 'Remove the key')}<//>`}
+      ${llama && !editing && html`<${Button} small disabled=${busy} onClick=${() => { setUrl(llama.baseUrl); setEditing(true); }}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => askRemove(L('Удалить llama.cpp?', 'Remove llama.cpp?'), L('Адрес сервера и его ключ удалятся.', 'The server\'s address and its key are removed.'), disconnect)}>${L('Удалить', 'Remove')}<//>`}
+      ${editing && saved && html`<${Button} small disabled=${busy} onClick=${() => askRemoveKey(LLAMA_CPP_NAME, async () => setError(await removeKey(LLAMA_CPP)))}>${L('Удалить ключ', 'Remove the key')}<//>`}
       ${editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(false)}>${L('Отмена', 'Cancel')}<//>`}
       ${!llama && onClose && html`<${Button} small disabled=${busy} onClick=${onClose}>${L('Отмена', 'Cancel')}<//>`}
     </div>
@@ -175,7 +186,7 @@ function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
     if (!r.ok) return setError(r.error);
     applyResult(r.value);
   }
-  return html`<div class="key-row">
+  return html`<div class="key-row" id=${rowId(provider.id)}>
     <div class="key-top">
       <b>${provider.name}</b>
       <span class=${provider.error ? 'st off' : 'st on'}>${provider.error ? L('нет списка моделей', 'no model list') : L('подключён', 'connected')}</span>
@@ -183,8 +194,8 @@ function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
       ${mode === 'view' && html`
         <${Button} small onClick=${() => setMode('models')}>${L('Настройки моделей', 'Model settings')}${customized > 0 ? ` · ${customized}` : ''}<//>
         <${Button} small onClick=${() => setMode('edit')}>${L('Изменить', 'Edit')}<//>
-        <${Button} small onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
-      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<${Button} small onClick=${async () => setError(await removeKey(provider.id))}>${L('Удалить ключ', 'Remove the key')}<//>`}
+        <${Button} small onClick=${() => askRemove(L(`Удалить ${provider.name}?`, `Remove ${provider.name}?`), L('Адрес, ключ и настройки моделей этого провайдера удалятся. Это нельзя отменить.', 'This provider\'s address, key and model settings are removed. This cannot be undone.'), remove)}>${L('Удалить', 'Remove')}<//>`}
+      ${mode === 'edit' && app.secrets.value?.added[provider.id] && html`<${Button} small onClick=${() => askRemoveKey(provider.name, async () => setError(await removeKey(provider.id)))}>${L('Удалить ключ', 'Remove the key')}<//>`}
       ${mode === 'edit' && html`<${Button} small onClick=${() => setMode('view')}>${L('Отмена', 'Cancel')}<//>`}
     </div>
     ${mode === 'edit' && html`<${CompatibleForm} provider=${provider} onDone=${() => setMode('view')} />`}
@@ -240,15 +251,16 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
     setBusy(false);
     if (!r.ok) return setError(r.error);
     app.secrets.value = r.value;
+    setError(null);
     setEditing(false);
   }
-  return html`<div class="key-row">
+  return html`<div class="key-row" id=${rowId(p.id)}>
     <div class="key-top">
       <b>${p.name}</b>
       ${saved ? html`<span class="st on">${L('ключ сохранён', 'key saved')}</span><code class="key-mask">••••${p.last4}</code>`
         : html`<span class="st off">${L('ключа нет', 'no key')}</span>`}
       <span class="grow"></span>
-      ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => void remove()}>${L('Удалить', 'Remove')}<//>`}
+      ${saved && !editing && html`<${Button} small disabled=${busy} onClick=${() => setEditing(true)}>${L('Изменить', 'Edit')}<//><${Button} small disabled=${busy} onClick=${() => askRemoveKey(p.name, remove)}>${L('Удалить', 'Remove')}<//>`}
       ${editing && html`<${Button} small disabled=${busy} onClick=${cancel}>${L('Отмена', 'Cancel')}<//>`}
       ${!saved && !editing && html`<${Button} small kind="primary" onClick=${() => setEditing(true)}>${L('Добавить ключ', 'Add key')}<//>`}
     </div>
@@ -320,6 +332,16 @@ export function KeysSettings(): VNode {
     }
     return out;
   }, [catalog]);
+  // A provider that just got connected moves up to Connected, often out of sight.
+  const connectedIds = st && catalog && [...st.providers.filter((p) => p.configured), ...(catalog.llama ? [{ id: LLAMA_CPP }] : []), ...catalog.compatible].map((p) => p.id);
+  const known = useRef<readonly string[] | null>(null);
+  useEffect(() => {
+    if (!connectedIds) return;
+    const fresh = known.current && connectedIds.find((id) => !known.current!.includes(id));
+    known.current = connectedIds;
+    // In the middle: the search line covers the top of the list.
+    if (fresh) document.getElementById(rowId(fresh))?.scrollIntoView({ block: 'center' });
+  }, [connectedIds?.join()]);
   if (!st || !catalog) return html`<div class="p-note">${L('Загружаю…', 'Loading…')}</div>`;
   // Until the user picks one, the provider the dialog was opened for (a missing key) leads the list
   // with its form open; with no key at all (the first-run card), OpenCode Go does.
@@ -408,8 +430,8 @@ function template(modelId: string): string {
  * (by line) fill a column of their own on the right that scrolls with the lines, so they never
  * reach the value. `onLine` gets the line under the pointer, else the caret's.
  */
-export function JsonArea({ value, onInput, label, placeholder, hints, active, onLine }: {
-  value: string; onInput: (v: string) => void; label: string; placeholder?: string;
+export function JsonArea({ value, saved = '', onInput, label, placeholder, hints, active, onLine }: {
+  value: string; /** What closing Settings would leave. */ saved?: string; onInput: (v: string) => void; label: string; placeholder?: string;
   hints?: ReadonlyArray<string | null>; active?: number | null; onLine?: (line: number | null) => void;
 }): VNode {
   const pre = useRef<HTMLPreElement>(null);
@@ -455,7 +477,7 @@ export function JsonArea({ value, onInput, label, placeholder, hints, active, on
   };
   return html`<div class=${hints ? 'json-ed hinted' : 'json-ed'} onMouseMove=${pointerLine} onMouseLeave=${() => onLine?.(caret.current)}>
     <pre ref=${pre} aria-hidden="true">${tokens.map((t) => (t.kind === 'space' ? t.text : html`<span class=${'j-' + t.kind}>${t.text}</span>`))}${'\n'}</pre>
-    <textarea ref=${area} aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
+    <textarea ref=${area} aria-label=${label} spellcheck=${false} autocomplete="off" wrap="off" data-unsaved=${value.trim() !== saved.trim()} placeholder=${placeholder ?? L('{ } — пусто: всё как сообщает сервер', '{ } — empty: everything as the server reports')} value=${value}
       onInput=${(e: Event) => { onInput((e.target as HTMLTextAreaElement).value); caretLine(e); }} onScroll=${sync} onKeyDown=${onKeyDown}
       onKeyUp=${caretLine} onClick=${caretLine} onFocus=${caretLine}></textarea>
     ${hints && html`<div class="json-hints" ref=${side} aria-hidden="true">${Array.from({ length: lineCount }, (_, i) => html`<div class=${i === active ? 'on' : ''}>${hints[i] ?? ''}</div>`)}<div class="pad"></div></div>`}
@@ -496,7 +518,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
       <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
         data-tip=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
     </div>`}
-    <${JsonArea} value=${text} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
+    <${JsonArea} value=${text} saved=${initial} onInput=${setText} label=${L(`Настройки моделей ${provider.name}, JSON`, `${provider.name} model settings, JSON`)}
       hints=${lineHints.map((x) => (x ? tx(x.short) : null))} active=${line} onLine=${setLine} />
     ${problem ? html`<div class="p-note err">${L(`Строка ${problem.line}, символ ${problem.column}: `, `Line ${problem.line}, column ${problem.column}: `)}${problem.message}</div>`
       : html`<div class="json-help p-note">${activeHint && activePath

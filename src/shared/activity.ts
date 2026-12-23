@@ -83,7 +83,9 @@ export class ActivityTracker {
   value: Activity | null = null;
   /** Tokens of the last answered request; 0 when unknown or after a compaction, whose request is new. */
   context = 0;
-  readonly #running = new Map<string, { tool: string; since: number; args?: Record<string, unknown> }>();
+  /** When the agent began to work; null when it does not, or began before its events were seen. */
+  startedAt: number | null = null;
+  readonly #running = new Map<string, { tool: string; since: number; args?: Record<string, unknown>; parent?: string }>();
 
   /** Keeps the start time while the kind and tool stay the same. */
   #set(next: Omit<Activity, 'since'> | null, now: number): void {
@@ -92,8 +94,13 @@ export class ActivityTracker {
   }
 
   #showTools(): void {
-    const last = [...this.#running.values()].at(-1);
-    this.value = last ? { kind: 'running', ...last, count: this.#running.size } : null;
+    // A script that waits for a call of its own does nothing itself: the call is what goes on.
+    const waiting = new Set([...this.#running.values()].map((r) => r.parent));
+    const working = [...this.#running].filter(([id]) => !waiting.has(id)).map(([, r]) => r);
+    const last = working.at(-1);
+    if (!last) return void (this.value = null);
+    const { parent: _, ...shown } = last;
+    this.value = { kind: 'running', ...shown, count: working.length };
   }
 
   /** @returns true when `value` changed. */
@@ -115,6 +122,7 @@ export class ActivityTracker {
   }
 
   reset(): void {
+    this.startedAt = null;
     this.#running.clear();
     this.value = null;
   }
@@ -132,6 +140,7 @@ export class ActivityTracker {
     switch (event.type) {
       case 'agent_start':
       case 'turn_start':
+        this.startedAt ??= now;
         this.#running.clear();
         this.#set({ kind: 'waiting' }, now);
         return;
@@ -159,9 +168,7 @@ export class ActivityTracker {
         this.value = null;
         return;
       case 'tool_execution_start':
-        // A tool that a script of the model's calls (codemode) belongs to the running script.
-        if (event.parentToolCallId) return;
-        this.#running.set(event.toolCallId, { tool: event.toolName, since: now, ...(isRecord(event.args) ? { args: clipArgs(event.args) } : {}) });
+        this.#running.set(event.toolCallId, { tool: event.toolName, since: now, ...(isRecord(event.args) ? { args: clipArgs(event.args) } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
         this.#showTools();
         return;
       case 'tool_execution_end':
