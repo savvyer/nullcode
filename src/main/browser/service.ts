@@ -11,7 +11,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage, session as electronSession, shell, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron';
-import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
+import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, DIALOG_SCHEME, dialogScript, MAX_DIALOG_MESSAGE, emulatedViewport, fitDevice, isOpenableUrl, PAGE_GONE, isWebUrl, MAX_PICKED, normalizeAddress, type BrowserReply, type BrowserRequest, type BrowserState, type Emulation, type PickedElement, type Rect } from '../../shared/browser.ts';
 import { elementBlock } from '../../shared/attachment-blocks.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord } from '../../shared/guards.ts';
@@ -226,7 +226,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
       // A load that was stopped or went on elsewhere is no failure.
       if (isMainFrame && code !== ERR_ABORTED) fail(description || String(code));
     });
-    wc.on('render-process-gone', (_event, { reason }) => { if (reason !== 'clean-exit') fail(`the page's process ended: ${reason}`); });
+    wc.on('render-process-gone', (_event, { reason }) => { if (reason !== 'clean-exit') fail(PAGE_GONE); });
     for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page'] as const) {
       wc.on(name as 'did-start-loading', emit);
     }

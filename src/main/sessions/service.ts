@@ -171,10 +171,10 @@ export class SessionService extends Emitter<EventMap> {
     deps.host.on('state', ({ process }) => {
       if (process.state) this.emit('session.state', { sessionId: process.state.sessionId, state: process.state });
     });
-    deps.host.on('crashed', ({ process, code, signal, stderr }) => {
+    deps.host.on('crashed', ({ process, code, signal, stderr, working }) => {
       const sessionId = process.sessionId;
       this.#retire(process, true);
-      if (sessionId) this.emit('pi.crashed', { sessionId, code, signal, stderr: stderr.slice(-4000) });
+      if (sessionId) this.emit('pi.crashed', { sessionId, code, signal, stderr: stderr.slice(-4000), working });
     });
     deps.host.on('drained', ({ process }) => this.#restartIfPending(process));
     deps.index.on('changed', () => {
@@ -598,8 +598,8 @@ export class SessionService extends Emitter<EventMap> {
   async #saveBranches(): Promise<void> {
     const text = JSON.stringify(Object.fromEntries([...this.#forkParents].filter(([id]) => this.#d.index.get(id))));
     if (text === this.#savedBranches) return;
-    this.#savedBranches = text;
     await writeFileAtomic(this.#d.paths.branchesFile, `${text}\n`);
+    this.#savedBranches = text;
   }
 
   async ensure(sessionId: string): Promise<PiProcess> {

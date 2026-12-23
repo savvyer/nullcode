@@ -525,9 +525,9 @@ export interface CallMap {
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
+  'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
   /** The saved entries of a session that cannot start, read from its file. */
   'sessions.saved': { arg: { sessionId: string }; result: { entries: SessionEntry[]; leafId: string | null } };
-  'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
 
   /**
    * Sends a prompt; while pi streams it is queued as a steer. `worktree` is the
@@ -665,7 +665,8 @@ export interface EventMap {
   /** The process now runs another session (after fork or clone, or when a restart re-created an unsaved session). */
   'session.replaced': { previousId: string; sessionId: string; reason: 'fork' | 'clone' | 'restart' };
   /** pi exited unexpectedly; the next call on the session starts it again. */
-  'pi.crashed': { sessionId: string; code: number | null; signal: string | null; stderr: string };
+  /** `working`: a turn, a compaction, subagents or background commands ended with it. */
+  'pi.crashed': { sessionId: string; code: number | null; signal: string | null; stderr: string; working: boolean };
   /** Session files changed on disk (new session, turn ended, rename, fork): reload `sessions.list`. */
   'sessions.changed': Record<string, never>;
   'catalog.updated': CatalogState;

@@ -189,8 +189,8 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await sessions.syncPiSettings();
   // Not for a user without sandboxes: it runs the docker command.
   if (places.all().length > 1) void sandbox.sweep().catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
-  // Chosen now, before bridge calls run; removed in the background.
   await sessions.loadBranches();
+  // Chosen now, before bridge calls run; removed in the background.
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
   const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
   const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));

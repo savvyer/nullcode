@@ -294,3 +294,11 @@ test('pasted files: told by content, named by their last segment, kept until the
   taken();
   await assert.rejects(prompt(), /expired/);
 });
+
+test('pasted files that wait too long make room for new ones', () => {
+  const service = new FileService(null);
+  const picture = new Uint8Array(19 * 1024 * 1024);
+  picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (let i = 0; i < 12; i++) assert.equal(service.add([{ name: `${i}.png`, data: picture }]).attachments.length, 1);
+  assert.equal(service.add([{ name: 'note.txt', data: new Uint8Array([65]) }]).rejected.length, 0);
+});

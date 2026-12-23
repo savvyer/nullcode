@@ -14,7 +14,7 @@ import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/lo
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
-import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript } from '../src/renderer/logic/transcript.ts';
+import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript, withoutLocal } from '../src/renderer/logic/transcript.ts';
 import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerHit } from '../src/renderer/logic/models.ts';
@@ -680,4 +680,23 @@ test('failed tries: only the last one stays, live and rebuilt; a refused key and
   assert.equal(code(failed(1, '401: {"message":"bad key"}')), 'provider-auth');
   assert.equal(code(failed(1)), 'provider-error');
   assert.equal(code({ role: 'assistant', content: [], stopReason: 'stop', timestamp: 9 } as unknown as AssistantMessage), 'empty');
+});
+
+test('a failed try takes only its own items with it; a branch starts without what happened to its parent', () => {
+  const entry = (id: string, parentId: string | null, rest: object) => ({ id, parentId, timestamp: '2026-01-01T00:00:00Z', ...rest }) as unknown as SessionEntry;
+  const user = entry('a', null, { type: 'message', message: { role: 'user', content: 'go' } });
+  const failed = entry('b', 'a', { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'half' }], stopReason: 'error', errorMessage: 'x', timestamp: 1 } });
+  const answer = (parent: string) => entry('z', parent, { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop', timestamp: 2 } });
+  const kinds = (t: Transcript) => t.items.map((i) => (i.kind === 'text' ? i.text : i.kind));
+  const compaction = entry('c', 'b', { type: 'compaction', summary: 'S', tokensBefore: 1, firstKeptEntryId: 'a' });
+  assert.deepEqual(kinds(fromEntries([user, failed, compaction, answer('c')], 'z')), ['user', 'compaction', 'done']);
+  const result = entry('c', 'b', { type: 'custom_message', customType: 'nc-result', content: 'r', display: true });
+  assert.deepEqual(kinds(fromEntries([user, failed, result, answer('c')], 'z')), ['user', 'half', 'error', 'custom', 'done'], 'a turn of its own follows');
+
+  const ask = (id: string): PiEvent => ({ type: 'extension_ui_request', id, method: 'confirm', title: id }) as unknown as PiEvent;
+  let live = replay([{ type: 'message_start', message: { role: 'user', content: 'go', timestamp: 1 } }, ask('answered'), ask('open')]);
+  live = answerUi(live, 'answered', { confirmed: true });
+  const rebuilt = fromEntries([user, answer('a')], 'z', live);
+  assert.deepEqual(rebuilt.items.map((i) => (i.kind === 'ext-ui' ? i.request.id : i.kind)), ['user', 'answered', 'text']);
+  assert.deepEqual(kinds(fromEntries([user], 'a', withoutLocal(rebuilt))), ['user']);
 });

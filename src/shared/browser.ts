@@ -279,6 +279,9 @@ export function parseKey(combo: string): KeyPress {
   return { key: name, code: p?.code ?? '', keyCode: p?.keyCode ?? 0, text: plain ? name : '', modifiers };
 }
 
+/** The page's process crashed. */
+export const PAGE_GONE = 'PAGE_GONE';
+
 export interface BrowserTabState {
   id: string;
   url: string;
@@ -286,7 +289,7 @@ export interface BrowserTabState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** Why the page is not there (a network error's name); Chromium shows nothing then. */
+  /** Why the page is not there: a network error's name or `PAGE_GONE`; Chromium shows nothing then. */
   failed: string | null;
 }
 

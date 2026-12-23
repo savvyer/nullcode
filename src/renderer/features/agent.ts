@@ -33,7 +33,7 @@ export function agentLoop(ctx: Context): void {
   // Together with the message as pi has it, so that it neither blinks nor stands twice.
   ctx.on('items/added', ({ view, before }) => {
     const { items, queued } = view.t.value;
-    if (view.outgoing.value && (queued.length > 0 || items.slice(before.length).some((i) => i.kind === 'user'))) view.outgoing.value = null;
+    if (view.outgoing.value && (queued.some((q) => q.text === view.outgoing.value?.text) || items.slice(before.length).some((i) => i.kind === 'user'))) view.outgoing.value = null;
   });
   /** To the view's session, or to a new one for the draft. */
   async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {

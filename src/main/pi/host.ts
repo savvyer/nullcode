@@ -62,8 +62,8 @@ export interface HostEvents {
   drained: { process: PiProcess };
   /** A browser tool call (src/shared/browser.ts); the answer goes back with `callExtension`. */
   browser: { process: PiProcess; request: BrowserRequest };
-  /** The process exited without `stop()`. */
-  crashed: { process: PiProcess; code: number | null; signal: string | null; stderr: string };
+  /** The process exited without `stop()`; `working`: something ended with it. */
+  crashed: { process: PiProcess; code: number | null; signal: string | null; stderr: string; working: boolean };
 }
 
 export interface HostOptions {
@@ -415,6 +415,7 @@ export class PiHost extends Emitter<HostEvents> {
     proc.client.onEvent((event) => this.#onEvent(proc, event));
     proc.client.onDrained(() => this.emit('drained', { process: proc }));
     child.onExit((code, signal) => {
+      const working = proc.held || proc.compacting;
       proc.phase = 'exited';
       proc.streaming = false;
       proc.compacting = false;
@@ -427,7 +428,7 @@ export class PiHost extends Emitter<HostEvents> {
       }
       this.#processes.delete(proc);
       this.emit('status', { process: proc });
-      if (!proc.stopping) this.emit('crashed', { process: proc, code, signal, stderr: proc.stderr });
+      if (!proc.stopping) this.emit('crashed', { process: proc, code, signal, stderr: proc.stderr, working });
     });
   }
 

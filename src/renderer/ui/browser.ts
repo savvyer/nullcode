@@ -11,7 +11,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, normalizeAddress, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
+import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORKS, normalizeAddress, PAGE_GONE, MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type BrowserTabState, type DeviceDef, type Emulation, type Rect } from '../../shared/browser.ts';
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
@@ -254,7 +254,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>
-      ${failed && html`<div class="br-covered"><div class="br-failed" role="alert"><b>${L('Страница не открылась', 'The page did not open')}</b><span>${failed === 'ERR_CONNECTION_REFUSED' ? L('По этому адресу никто не отвечает. Сервер запущен?', 'Nothing answers at this address. Is the server running?') : failed}</span><${Button} small icon=${IC.refresh} onClick=${() => nav('reload')}>${L('Попробовать ещё раз', 'Try again')}<//></div></div>`}
+      ${failed && html`<div class="br-covered"><div class="br-failed" role="alert"><b>${L('Страница не открылась', 'The page did not open')}</b><span>${failed === 'ERR_CONNECTION_REFUSED' ? L('По этому адресу никто не отвечает. Сервер запущен?', 'Nothing answers at this address. Is the server running?') : failed === PAGE_GONE ? L('Страница аварийно завершилась.', 'The page crashed.') : failed}</span><${Button} small icon=${IC.refresh} onClick=${() => nav('reload')}>${L('Попробовать ещё раз', 'Try again')}<//></div></div>`}
       ${covered && !failed && html`<div class="br-covered">${L('Страница скрыта, пока открыто меню', 'The page is hidden while a menu is open')}</div>`}
       ${frame && rect && html`<div class="br-frame" style=${{ left: `${frame.x - rect.x - 1}px`, top: `${frame.y - rect.y - 1}px`, width: `${frame.width + 2}px`, height: `${frame.height + 2}px` }}></div>
         <div class="br-size" style=${{ top: `${frame.y - rect.y + frame.height + 6}px` }}>${vp!.width} × ${vp!.height}${frame.scale < 1 ? ` · ${Math.round(frame.scale * 100)}%` : ''}</div>`}

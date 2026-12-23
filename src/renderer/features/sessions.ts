@@ -15,7 +15,7 @@ import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
 import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, withQueued, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
-import { sidebarOpen, toast } from '../ui/state.ts';
+import { sidebarOpen, toast, toldMcp } from '../ui/state.ts';
 
 /** Views besides the active one that keep their entries and transcript in memory. */
 const KEEP_LOADED = 8;
@@ -156,6 +156,7 @@ export function sessionLog(ctx: Context): void {
         if (!v) continue;
         views.delete(id);
         queues.delete(v);
+        for (const a of v.attachments.value) if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
         const at = recent.indexOf(v);
         if (at >= 0) recent.splice(at, 1);
       }
@@ -365,16 +366,14 @@ export function sessionLog(ctx: Context): void {
     listTimer = setTimeout(() => void refresh(), 150);
   };
 
-  /** The MCP servers last reported as not working: every pi that starts reports them, each opened chat's too. */
-  let toldMcp = '';
   onEvent('pi.event', ({ sessionId, event }) => {
-    if (event.type === 'extension_ui_request' && event.method === 'notify') {
-      const servers = failedMcpServers(event.message ?? '').join();
-      if (servers && servers === toldMcp) return;
-      if (servers) toldMcp = servers;
-    }
     const v = views.get(sessionId);
     if (!v) return;
+    if (event.type === 'extension_ui_request' && event.method === 'notify') {
+      const servers = failedMcpServers(event.message ?? '').join();
+      if (servers && servers === toldMcp.value) return;
+      if (servers) toldMcp.value = servers;
+    }
     const queue = queues.get(v) ?? [];
     queue.push([event, Date.now()]);
     queues.set(v, queue);
@@ -433,12 +432,12 @@ export function sessionLog(ctx: Context): void {
     if (activeId.value === previousId) activeId.value = sessionId;
     refreshSoon();
   });
-  onEvent('pi.crashed', ({ sessionId, code, signal: sig }) => {
+  onEvent('pi.crashed', ({ sessionId, code, signal: sig, working }) => {
     const v = views.get(sessionId);
     if (!v) return;
     flushNow(v);
     // An idle session loses nothing: its pi starts again with the next message.
-    const idle = !v.busy.value && !v.sending.value && v.t.value.queued.length === 0;
+    const idle = !working && !v.busy.value && !v.sending.value && v.t.value.queued.length === 0;
     returnQueued(v);
     v.status.value = 'stopped';
     if (idle) return;

@@ -390,7 +390,7 @@ async function replay(s: MockSession, text: string): Promise<void> {
     }
     if (/crash/i.test(text) && ev.type === 'tool_execution_start') {
       setStatus(s, 'stopped');
-      emit('pi.crashed', { sessionId: s.summary.id, code: null, signal: 'SIGKILL', stderr: '' });
+      emit('pi.crashed', { sessionId: s.summary.id, code: null, signal: 'SIGKILL', stderr: '', working: true });
       s.abort = null;
       return;
     }

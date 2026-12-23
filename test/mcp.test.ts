@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseMcpImport } from '../src/main/mcp-import.ts';
 import { McpStore } from '../src/main/mcp.ts';
-import { mcpChecker } from '../src/main/pi/mcp-check.ts';
+import { mcpChecker, withoutSecrets } from '../src/main/pi/mcp-check.ts';
 import { failedMcpServers, parseLaunchServers, parseMcpStatus, plainJson } from '../src/shared/mcp.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
@@ -176,4 +176,9 @@ test('pi tells whether a server works', async () => {
   ]);
   assert.equal(good.state, 'connected');
   assert.equal(crashed.state, 'failed');
+});
+
+test('what a server prints of its secrets does not reach the window', () => {
+  const server = { name: 's', config: { env: { TOKEN: 'abc123', N: '1' }, headers: { Authorization: 'Bearer s3cret' } } };
+  assert.equal(withoutSecrets('closed 1\nbad token abc123, s3cret', server), 'closed 1\nbad token •••, •••');
 });

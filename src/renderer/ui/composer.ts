@@ -121,8 +121,10 @@ export function Composer({ s }: ViewProps): VNode {
   }, [api]);
   const onPaste = (e: ClipboardEvent) => {
     const data = e.clipboardData;
-    // Cells and formatted text come with a picture of themselves: their text is what was meant.
-    if (!data || data.files.length === 0 || data.types.includes('text/plain')) return;
+    if (!data || data.files.length === 0) return;
+    // Cells and formatted text come with a picture of themselves: their text is what was meant. Files copied in Finder come with their names.
+    const text = data.getData('text/plain').trim();
+    if (text && text.split(/[\r\n]+/).join() !== [...data.files].map((f) => f.name).join()) return;
     e.preventDefault();
     void takeFiles(api, data.files);
   };

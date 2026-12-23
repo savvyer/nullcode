@@ -324,8 +324,8 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
   let compacted = false;
-  /** Where the items of a failed reply begin, while only another try may follow it. */
-  let failedAt: number | null = null;
+  /** The items of a failed reply, while only another try may follow it. */
+  let failed: { from: number; to: number } | null = null;
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
     if (message?.role === 'toolResult') {
@@ -342,10 +342,9 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       continue;
     }
     if (message?.role === 'assistant') {
-      if (failedAt !== null) {
-        for (const item of items.splice(failedAt)) if (item.kind === 'tool') tools.delete(item.toolCallId);
-      }
-      failedAt = message.stopReason === 'error' ? items.length : null;
+      // What came after it, a compaction for one, stays.
+      if (failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+      failed = message.stopReason === 'error' ? { from: items.length, to: items.length } : null;
       const tokens = contextOf(message);
       if (tokens !== null) {
         ctx = tokens;
@@ -359,10 +358,12 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     for (const item of entryItems(entry, sawUser, thinkDur)) {
       if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
       items.push(item);
+      // The result of a background task begins a turn, as a message of the user's does.
+      if (item.kind === 'custom') failed = null;
     }
     if (message?.role === 'user') {
       sawUser = true;
-      failedAt = null;
+      failed = null;
     }
     if (message?.role !== 'assistant') continue;
     lastAssistant = message;
@@ -373,6 +374,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (!notice) cacheNotices.set(message, (notice = cacheNotice(`e:${entry.id}:cache`, next.reread)));
       items.push(notice);
     }
+    if (failed) failed.to = items.length;
   }
   const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
@@ -410,10 +412,14 @@ function keepLocal(items: Item[], prev: readonly Item[]): void {
   let before = 0;
   let kept = 0;
   for (const i of prev) {
-    if (isLocal(i)) items.splice(Math.min(before + kept++, items.length), 0, i);
-    else before++;
+    if (!isLocal(i)) before++;
+    // pi waits no longer for a dialog that is still open when the turn is over.
+    else if (i.kind !== 'ext-ui' || i.answer) items.splice(Math.min(before + kept++, items.length), 0, i);
   }
 }
+
+/** For a branch, which begins with its parent's transcript but not with what happened to it. */
+export const withoutLocal = (t: Transcript): Transcript => ({ ...t, items: t.items.filter((i) => !isLocal(i)) });
 
 /** Session entries the renderer holds for incremental rebuilds (`sessions.entries` with `since`). */
 export interface EntryLog { entries: SessionEntry[]; leafId: string | null }
@@ -453,7 +459,7 @@ class Fold {
   }
   /** Takes out the items from `at` on, except those that are not of the reply. */
   cut(at: number): void {
-    const kept = this.items.splice(at).filter(isLocal);
+    const kept = this.items.splice(at).filter((i) => isLocal(i) || i.kind === 'custom');
     this.items.push(...kept);
     this.changed = true;
   }

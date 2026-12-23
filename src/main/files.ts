@@ -233,15 +233,11 @@ export class FileService {
   add(files: ReadonlyArray<{ name: string; data: Uint8Array }>): { attachments: AttachmentInfo[]; rejected: RejectedFile[] } {
     const attachments: AttachmentInfo[] = [];
     const rejected: RejectedFile[] = [];
-    let held = 0;
-    for (const a of this.#attachments.values()) if ('data' in a) held += a.data.length;
     for (const file of files) {
       const name = lastSegment(file.name.replaceAll('\\', '/')).replace(/\p{Cc}/gu, '').slice(0, 255) || 'file';
       const data = Buffer.from(file.data);
       try {
         const { kind, mimeType, size } = classify(name, data.length, data.subarray(0, HEAD_BYTES));
-        held += size;
-        if (held > FILE_LIMITS.pendingBytes) throw new AppFailure('too-large', 'too many files wait to be sent');
         const info: AttachmentInfo = { token: randomUUID(), name, size, kind, mimeType };
         this.#attachments.set(info.token, { data, info });
         attachments.push(info);
@@ -254,7 +250,13 @@ export class FileService {
   }
 
   #dropOldest(): void {
-    while (this.#attachments.size > FILE_LIMITS.pendingAttachments) this.#attachments.delete(this.#attachments.keys().next().value!);
+    let bytes = 0;
+    for (const a of this.#attachments.values()) if ('data' in a) bytes += a.data.length;
+    for (const [token, a] of this.#attachments) {
+      if (this.#attachments.size <= FILE_LIMITS.pendingAttachments && bytes <= FILE_LIMITS.pendingBytes) return;
+      this.#attachments.delete(token);
+      if ('data' in a) bytes -= a.data.length;
+    }
   }
 
   discard(token: string): void {

@@ -439,6 +439,8 @@ test('worktree: true runs a subagent in its own worktree from the caller\'s last
 
 test('a subagent stopped while it starts, or whose model is unknown, does not run and leaves no worktree', async () => {
   const repo = await realpath(await makeRepo(path.join(tmp, 'wt-failed')));
+  // Making a worktree takes a second, so the stop below comes while the subagent starts.
+  await writeFile(path.join(repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nsleep 1\n', { mode: 0o755 });
   const session = (await harness.service.create(repo)).sessionId;
   const worktreesLeft = () => new WorktreeStore(harness.paths.worktreesDir).all().filter((ref) => ref.owner === session);
   const before = requests.length;

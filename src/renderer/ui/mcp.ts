@@ -9,6 +9,7 @@ import { jsonProblem } from '../logic/json.ts';
 import { Button, InlineError, Toggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { JsonArea } from './providers.ts';
+import { toldMcp } from './state.ts';
 
 const EXAMPLE = `{
   "mcpServers": {
@@ -38,6 +39,7 @@ function ServerRow({ server, fresh, onChange }: { server: McpServerInfo; fresh: 
     setBusy(false);
     setError(r.ok ? null : r.error);
     if (r.ok) onChange(r.value);
+    return r.ok;
   }
   const [status, setStatus] = useState<McpStatus | 'checking' | null>(null);
   async function check() {
@@ -68,7 +70,7 @@ function ServerRow({ server, fresh, onChange }: { server: McpServerInfo; fresh: 
       <${Toggle} id=${'mcp-' + server.name} on=${server.enabled} label=${L('Включить ', 'Enable ') + server.name} disabled=${busy}
         onChange=${(enabled: boolean) => {
           setStatus(null);
-          void run(call('mcp.setEnabled', { name: server.name, enabled })).then(() => { if (enabled) void check(); });
+          void run(call('mcp.setEnabled', { name: server.name, enabled })).then((done) => { if (done && enabled) void check(); });
         }} />
       ${server.enabled && html`<${Button} small disabled=${busy || status === 'checking'} onClick=${() => void check()}>${L('Проверить', 'Check')}<//>`}
       <${Button} small disabled=${busy} onClick=${askRemove}>${L('Удалить', 'Remove')}<//>
@@ -113,6 +115,8 @@ export function McpSettings(): VNode {
   const [servers, setServers] = useState<McpServerInfo[] | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [last, setLast] = useState<McpImportResult | null>(null);
+  // Changed servers are new to the user: one that does not work is told of again.
+  useEffect(() => { toldMcp.value = ''; }, [servers]);
   useEffect(() => { void call('mcp.list').then((r) => (r.ok ? setServers(r.value) : setError(r.error))); }, []);
   const imported = (result: McpImportResult) => {
     setServers(result.servers);
