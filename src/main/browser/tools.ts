@@ -3,6 +3,7 @@
  * module has no `electron` import. Arguments come from the model and are checked only here: the
  * `browser` tool's schema leaves `args` open (pi-package/extensions/browser.ts).
  */
+import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
 import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, isHistoryTarget, isOpenableUrl, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserReply, type BrowserAction, type Emulation, type MockRule } from '../../shared/browser.ts';
@@ -23,7 +24,8 @@ export interface ToolHost {
   /** A new tab for the agent, which has none; the panel shows it unless the user looks at another. */
   openAgentTab(): Promise<ToolTab>;
   tabs(): Array<ToolTab & { agent: boolean; shown: boolean }>;
-  newTab(url: string | null): Promise<ToolTab>;
+  /** An empty tab, now the agent's and shown. */
+  newTab(): Promise<ToolTab>;
   selectTab(id: string): ToolTab;
   closeTab(id: string): void;
   /** Applies a changed emulation to a tab (view size and CDP). */
@@ -148,6 +150,12 @@ async function ownOrNewTab(host: ToolHost): Promise<{ tab: ToolTab; note: string
 
 const ok = (text: string, page?: string): BrowserReply => (page ? { ok: true, text, page } : { ok: true, text });
 
+async function goTo(tab: ToolTab, target: string, opened: string): Promise<BrowserReply> {
+  const note = await tab.page.navigate(target);
+  const status = tab.page.documentStatus();
+  return ok([opened, `Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
+}
+
 async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string): Promise<BrowserReply> {
   const text = [note, done].filter(Boolean).join('\n');
   if (!bool(args, 'snapshot')) return ok(text);
@@ -169,8 +177,15 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
       if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
-        const tab = await host.newTab(raw ? agentUrl(raw) : null);
-        return ok(`Opened tab ${tab.id}; it is your tab now.`, `title: ${tab.title()}\nurl: ${tab.url()}`);
+        const url = raw ? agentUrl(raw) : null;
+        const tab = await host.newTab();
+        const opened = `Opened tab ${tab.id}; it is your tab now.`;
+        if (!url) return ok(opened);
+        try {
+          return await goTo(tab, url, opened);
+        } catch (error) {
+          throw new Error(`${opened} The page did not open: ${errorMessage(error)}`);
+        }
       }
       if (op === 'select') {
         const tab = host.selectTab(str(args, 'tab', { required: true, max: 32 })!);
@@ -189,9 +204,7 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       const raw = str(args, 'url', { required: true, max: 4096 })!.trim();
       const target = isHistoryTarget(raw) ? raw : agentUrl(raw);
       const { tab, note: opened } = isHistoryTarget(target) ? { tab: await ownTab(host), note: '' } : await ownOrNewTab(host);
-      const note = await tab.page.navigate(target);
-      const status = tab.page.documentStatus();
-      return ok([opened, `Now at ${tab.url()}${status !== null ? ` (HTTP ${status})` : ''}.`, note].filter(Boolean).join(' '), `title: ${tab.title()}`);
+      return goTo(tab, target, opened);
     }
     case 'snapshot': {
       const tab = await ownTab(host);

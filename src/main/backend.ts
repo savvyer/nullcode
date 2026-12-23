@@ -16,6 +16,7 @@ import { createHandlers, dispatch, type Handler, type Handlers } from './api.ts'
 import { keepAwake } from './keep-awake.ts';
 import { ModelCatalog } from './catalog/catalog.ts';
 import { llamaLister } from './catalog/llama.ts';
+import { commandLister } from './pi/commands.ts';
 import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
 import { ProcessService } from './processes.ts';
@@ -120,6 +121,13 @@ async function startServices(options: BackendOptions): Promise<Services> {
   };
   const secrets = new SecretStore(paths.secretsFile, crypto, options.fixedKeys);
   const mcp = new McpStore(paths.mcpServersFile, crypto);
+  /** For the pi processes without a session, which only list something. */
+  const lister = {
+    launch: utilityLauncher(resources.piBridge),
+    piEntry: resources.piEntry,
+    piPackage: resources.piPackage,
+    env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
+  };
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
     modelsJsonFile: path.join(paths.agentDir, 'models.json'),
@@ -128,12 +136,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
-    listLlama: llamaLister({
-      launch: utilityLauncher(resources.piBridge),
-      piEntry: resources.piEntry,
-      piPackage: resources.piPackage,
-      env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
-    }),
+    listLlama: llamaLister(lister),
   });
   const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
   const index = new SessionIndex(places, paths);
@@ -171,6 +174,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     sandbox,
     settings,
     files,
+    listCommands: commandLister(lister),
     secrets,
     mcp,
     catalog,

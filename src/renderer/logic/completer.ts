@@ -2,19 +2,24 @@ import { fuzzyMatch, lastSegment, splitQuery } from '../../shared/fuzzy.ts';
 
 export interface CaretToken { token: string; start: number }
 
-export function tokenAt(value: string, caret: number): CaretToken | null {
-  const m = /(^|\s)(\S+)$/.exec(value.slice(0, caret));
+/** @param picked Paths taken from the "@" list: a folder among them may have spaces and still be browsed further. */
+export function tokenAt(value: string, caret: number, picked: Iterable<string> = []): CaretToken | null {
+  const head = value.slice(0, caret);
+  for (const folder of picked) {
+    const start = folder.endsWith('/') ? head.lastIndexOf(`@${folder}`) : -1;
+    if (start >= 0 && !/\S$/.test(head.slice(0, start)) && !/\s/.test(head.slice(start + 1 + folder.length))) return { token: head.slice(start), start };
+  }
+  const m = /(^|\s)(\S+)$/.exec(head);
   if (!m) return null;
   const token = m[2]!;
   return { token, start: caret - token.length };
 }
 
-export interface Trigger { prefix: string; atStart?: boolean }
+export interface Trigger { prefix: string }
 
 export function matchTrigger<T extends Trigger>(tok: CaretToken, triggers: T[]): { trigger: T; query: string } | null {
   for (const trigger of triggers) {
     if (!tok.token.startsWith(trigger.prefix)) continue;
-    if (trigger.atStart && tok.start !== 0) continue;
     return { trigger, query: tok.token.slice(trigger.prefix.length) };
   }
   return null;
@@ -46,14 +51,15 @@ export function visibleEntries<E extends { path: string }>(entries: E[], query: 
 
 /** The "@" mentions in a prompt that refer to entries the user picked from the list. */
 export function mentionedPaths(text: string, picked: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/(^|\s)@(\S+)/g)) {
-    const raw = m[2]!;
-    const trimmed = raw.replace(/[.,;:!?)]+$/, '');
-    const hit = picked.has(raw) ? raw : picked.has(trimmed) ? trimmed : null;
-    if (hit && !out.includes(hit)) out.push(hit);
+  const out = new Set<string>();
+  // Looked up as they are, the longest first: a path may have spaces and start with another one.
+  const paths = [...picked].sort((a, b) => b.length - a.length);
+  for (const m of text.matchAll(/(?<!\S)@/g)) {
+    const rest = text.slice(m.index + 1);
+    const hit = paths.find((p) => rest.startsWith(p) && /^[.,;:!?)]*(?!\S)/.test(rest.slice(p.length)));
+    if (hit) out.add(hit);
   }
-  return out;
+  return [...out];
 }
 
 /** `{ name: '/compact', args: 'focus on tests' }`, or null when the text is not a command. */

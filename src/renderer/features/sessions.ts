@@ -157,11 +157,13 @@ export function sessionLog(ctx: Context): void {
     });
   }
 
+  /** The draft, or a session that has no message and none on its way. */
+  const isBlank = (v: SessionView): boolean => !isLive(v)
+    || !(byId.value.get(v.id)?.persisted || v.sending.value || v.busy.value || v.t.value.items.some((i) => i.kind === 'user'));
+
   /** Stops and forgets a session that never got a message (pi writes no file for it). */
   function dropIfEmpty(v: SessionView) {
-    if (!isLive(v)) return;
-    const s = byId.value.get(v.id);
-    if (!s || s.persisted || v.t.value.items.some((i) => i.kind === 'user') || v.t.value.streaming || v.draft.value.trim()) return;
+    if (!isLive(v) || !byId.value.has(v.id) || !isBlank(v) || v.draft.value.trim() || v.attachments.value.length > 0) return;
     void call('sessions.close', { sessionId: v.id });
     forget([v.id]);
   }
@@ -199,6 +201,8 @@ export function sessionLog(ctx: Context): void {
     });
   }
 
+  /** Counts `select`: whether the user went elsewhere during a call. */
+  let selections = 0;
   const svc: SessionsService = {
     list,
     listed,
@@ -215,6 +219,7 @@ export function sessionLog(ctx: Context): void {
       return (id ? views.get(id)?.firstText.value : '') || L('Новая сессия', 'New session');
     },
     select(id) {
+      selections++;
       flush();
       const prev = active.value;
       if (prev.id !== id) dropIfEmpty(prev);
@@ -269,14 +274,27 @@ export function sessionLog(ctx: Context): void {
       else toast(r.error);
     },
     async startIn(project) {
+      const from = active.value;
+      const at = selections;
       const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createNoFolder', {});
       if (!r.ok) {
-        svc.fail(active.value, r.error);
+        svc.fail(from, r.error);
         return null;
       }
       const v = adopt(r.value, { project });
       await refresh();
-      svc.select(v.id);
+      if (selections === at) {
+        batch(() => {
+          // What was typed for the empty chat, also while pi started, belongs to its session.
+          if (isBlank(from)) {
+            v.draft.value = from.draft.value;
+            v.attachments.value = from.attachments.value;
+            from.draft.value = '';
+            from.attachments.value = [];
+          }
+          svc.select(v.id);
+        });
+      }
       ctx.emit('session/started', { view: v });
       return v;
     },

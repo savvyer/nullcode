@@ -31,11 +31,11 @@ export function Composer({ s }: ViewProps): VNode {
   const busy = s.busy.value;
   const atts = s.attachments.value;
   const completers = sorted(reg('ui.completers'));
-  const tok = tokenAt(val, caret);
+  const tok = tokenAt(val, caret, svc('attachments').picked(s));
   const triggerKey = completers.map(([k]) => k).join(',');
 
   useEffect(() => {
-    const t = tokenAt(val, caret);
+    const t = tokenAt(val, caret, svc('attachments').picked(s));
     const m = t ? matchTrigger(t, completers.map(([, c]) => c)) : null;
     if (!t || !m) {
       setFound(null);
@@ -43,7 +43,7 @@ export function Composer({ s }: ViewProps): VNode {
     }
     let live = true;
     const run = async () => {
-      const list = await m.trigger.items(m.query, s);
+      const list = await m.trigger.items(m.query, s, t.start === 0);
       if (live) setFound(list.length ? { token: t.token, start: t.start, list } : null);
     };
     const timer = setTimeout(() => void run(), m.trigger.prefix === '@' ? 80 : 0);
@@ -54,7 +54,9 @@ export function Composer({ s }: ViewProps): VNode {
   }, [tok?.token, tok?.start, s, triggerKey, s.commands.value]);
 
   const pop = found && tok && found.token === tok.token && found.start === tok.start && tok.token !== dismissed ? found : null;
-  useEffect(() => setSel(0), [pop?.token]);
+  /** Nothing left to complete: Enter sends. A picked file is also noted by `after`. */
+  const typed = (x: Completion) => !x.pick && !x.after && x.insert?.trim() === pop?.token;
+  useEffect(() => setSel(Math.max(0, pop?.list.findIndex(typed) ?? 0)), [pop?.token]);
   useEffect(() => {
     popRef.current?.querySelector('.opt.on')?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
@@ -117,11 +119,16 @@ export function Composer({ s }: ViewProps): VNode {
     const cmd = slashCommand(text);
     const def = cmd ? reg('commands').get(cmd.name) : undefined;
     if (cmd && def) {
+      if (def.needsSession && !isLive(s)) {
+        toast(L(`${cmd.name} работает после первого сообщения`, `${cmd.name} works after the first message`));
+        return;
+      }
       setText('');
       setCaret(0);
       await def.run(s, cmd.args);
       return;
     }
+    if (s.sending.value) return;
     const picked = svc('attachments');
     const mentions = picked.mentions(s, text);
     setText('');
@@ -131,15 +138,16 @@ export function Composer({ s }: ViewProps): VNode {
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (pop && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : pop.list.length - 1)) % pop.list.length);
       return;
     }
-    if (pop && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+    const item = pop?.list[Math.min(sel, pop.list.length - 1)];
+    if (item && (e.key === 'Tab' || (e.key === 'Enter' && !typed(item))) && !e.shiftKey) {
       e.preventDefault();
-      const item = pop.list[Math.min(sel, pop.list.length - 1)];
-      if (item) choose(item);
+      choose(item);
       return;
     }
     if (pop && e.key === 'Escape') {
@@ -154,7 +162,7 @@ export function Composer({ s }: ViewProps): VNode {
       void agent.abort(s);
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void submit();
     }
@@ -189,7 +197,7 @@ export function Composer({ s }: ViewProps): VNode {
         value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
       ${busy && empty && isLive(s)
         ? html`<button class="send stop" onClick=${() => agent.abort(s)} data-tip=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
-        : html`<button class="send" onClick=${() => void submit()} disabled=${empty} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} data-tip=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
+        : html`<button class="send" onClick=${() => void submit()} disabled=${empty || s.sending.value} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} data-tip=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}
     </div>
   </div>
   ${below.length > 0 && html`<div class="c-below" ref=${belowRef}>
@@ -279,6 +287,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
     }
   };
   const onKey = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (flat.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : flat.length - 1)) % flat.length);
@@ -341,7 +350,15 @@ export function AttachButton({ api }: ComposerSlotProps): VNode {
       toast(r.error);
       return;
     }
-    for (const a of r.value) api.attach({ id: attachmentId(), kind: 'upload', token: a.token, name: a.name, size: a.size, fileKind: a.kind });
+    const { attachments, rejected } = r.value;
+    for (const a of attachments) api.attach({ id: attachmentId(), kind: 'upload', token: a.token, name: a.name, size: a.size, fileKind: a.kind });
+    if (rejected.length === 0) return;
+    const why = {
+      'too-large': L('слишком большой', 'too large'),
+      'unsupported-file': L('не текст и не PNG, JPEG, GIF или WebP', 'not text, PNG, JPEG, GIF or WebP'),
+      unreadable: L('не читается', 'cannot be read'),
+    };
+    toast(L('Не приложены: ', 'Not attached: ') + rejected.map((f) => `${f.name} (${why[f.reason]})`).join(', '));
   }
   return html`<${IconButton} icon=${IC.plus} label=${L('Добавить файлы', 'Add files')} onClick=${() => void pick()} />`;
 }

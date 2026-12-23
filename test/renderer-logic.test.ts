@@ -339,9 +339,9 @@ test('folding a batch of events equals folding them one by one, with one new ite
 test('composer tokens: triggers, "@" folders, mentions and slash commands', () => {
   assert.deepEqual(tokenAt('fix @src/ma', 11), { token: '@src/ma', start: 4 });
   assert.equal(tokenAt('fix ', 4), null);
-  const triggers = [{ prefix: '/', atStart: true }, { prefix: '@' }];
+  const triggers = [{ prefix: '/' }, { prefix: '@' }];
   assert.equal(matchTrigger({ token: '/com', start: 0 }, triggers)?.query, 'com');
-  assert.equal(matchTrigger({ token: '/com', start: 3 }, triggers), null);
+  assert.equal(matchTrigger({ token: '/com', start: 3 }, triggers)?.query, 'com');
   assert.equal(matchTrigger({ token: '@', start: 5 }, triggers)?.query, '');
   assert.equal(parentOf('src/a/b.ts'), 'src/a/');
   assert.equal(parentOf('src/'), '');
@@ -352,6 +352,10 @@ test('composer tokens: triggers, "@" folders, mentions and slash commands', () =
   assert.deepEqual(visibleEntries(entries, 'src/', 10).map((e) => e.path), ['src/main.ts', 'src/lib/']);
   assert.deepEqual(visibleEntries(entries, 'src/l', 10).map((e) => e.path), ['src/lib/']);
   assert.deepEqual(mentionedPaths('see @src/main.ts, and @docs/ plus @nope', new Set(['src/main.ts', 'docs/'])), ['src/main.ts', 'docs/']);
+  assert.deepEqual(mentionedPaths('see @docs/My File.md, (not @docs/My) and mail@docs/My @docs/My File.mdx', new Set(['docs/My', 'docs/My File.md'])), ['docs/My File.md', 'docs/My'], 'paths with spaces, the longest one that fits');
+  assert.deepEqual(mentionedPaths('see @docs/a.ts and @docs/My File.mdx', new Set(['docs/', 'docs/My File.md'])), [], 'only a whole path counts');
+  assert.deepEqual(tokenAt('fix @my dir/ma', 14, ['my dir/']), { token: '@my dir/ma', start: 4 }, 'a picked folder with a space is browsed further');
+  assert.deepEqual(tokenAt('fix @my dir/a.md now', 20, ['my dir/', 'my dir/a.md']), { token: 'now', start: 17 });
   assert.deepEqual(slashCommand('/compact keep tests'), { name: '/compact', args: 'keep tests' });
   assert.equal(slashCommand('/'), null);
   assert.equal(slashCommand('use /tmp'), null);
@@ -361,6 +365,7 @@ test('diffs: unified patches, line diffs and folding', () => {
   const lines = parsePatch('--- a\n+++ a\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n');
   assert.deepEqual(lines.map((l) => l.kind), ['hunk', 'ctx', 'del', 'add']);
   assert.deepEqual(diffStats(lines), { add: 1, del: 1 });
+  assert.deepEqual(parsePatch('--- a.sql\n+++ a.sql\n@@ -1 +1 @@\n--- comment\n+++ x\n').slice(1), [{ kind: 'del', text: '-- comment' }, { kind: 'add', text: '++ x' }], 'headers end at the first hunk');
   const d = lineDiff('a\nb\nc\n', 'a\nB\nc\nd\n');
   assert.deepEqual(d.map((l) => `${l.kind}:${l.text}`), ['ctx:a', 'del:b', 'add:B', 'ctx:c', 'add:d']);
   assert.deepEqual(lineDiff(null, 'x\ny').map((l) => l.kind), ['add', 'add']);
@@ -550,16 +555,16 @@ test('a request that lost the prompt cache is noted, live and from entries; a co
 });
 
 test('every activity has Russian and English text', () => {
-  const all: Array<Activity | null> = [null, ...(['waiting', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const).map((kind) => ({ kind, since: 0, tool: 'bash', attempt: 1, maxAttempts: 3 })), { kind: 'prefill', since: 0 }, { kind: 'prefill', since: 0, progress: { total: 120_000 } }, { kind: 'prefill', since: 0, progress: { total: 120_000, cache: 0, processed: 45_000 }, reread: true }];
+  const all: Array<Activity | null> = [null, ...(['waiting', 'thinking', 'writing', 'calling', 'running', 'compacting', 'retrying'] as const).map((kind) => ({ kind, since: 0, tool: kind === 'calling' ? 'edit' : 'bash', attempt: 1, maxAttempts: 3 })), { kind: 'prefill', since: 0 }, { kind: 'prefill', since: 0, progress: { total: 120_000 } }, { kind: 'prefill', since: 0, progress: { total: 120_000, cache: 0, processed: 45_000 }, reread: true }];
   const was = locale.value;
   try {
     for (const [lang, letters] of [['ru', /^[А-Я]/], ['en', /^[A-Z][a-z]/]] as const) {
       locale.value = lang;
-      const texts = all.map((a) => activityText(a, (name) => name));
+      const texts = all.map((a) => activityText(a));
       for (const text of texts) assert.match(text, letters);
       assert.equal(new Set(texts).size, all.length);
     }
-    assert.equal(activityText(all.at(-1)!, String), 'The cache was lost, the model rereads the whole chat: 45k of 120k tokens');
+    assert.equal(activityText(all.at(-1)!), 'The cache was lost, the model rereads the whole chat: 45k of 120k tokens');
   } finally {
     locale.value = was;
   }

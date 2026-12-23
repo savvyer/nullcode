@@ -1,14 +1,44 @@
 import type { Activity } from '../../shared/activity.ts';
+import { TASK_TOOLS } from '../../shared/tasks.ts';
 import { L } from '../i18n.ts';
 import { fmtK } from './format.ts';
 
 const attempt = (a: Activity) => (a.attempt ? L(`, повтор ${a.attempt} из ${a.maxAttempts}`, `, retry ${a.attempt} of ${a.maxAttempts}`) : '');
 
-/**
- * @param a null: the agent works, and nothing more is known.
- * @param toolLabel What a tool is called in the app.
- */
-export function activityText(a: Activity | null, toolLabel: (name: string) => string): string {
+/** What the agent does while it calls a tool. */
+function toolDoing(name: string): string {
+  if (name.startsWith('browser')) return L('Работаю в браузере', 'Using the browser');
+  if ((TASK_TOOLS as readonly string[]).includes(name)) return L('Обновляю список задач', 'Updating the task list');
+  switch (name) {
+    case 'bash':
+      return L('Выполняю команду', 'Running a command');
+    case 'read':
+      return L('Читаю файл', 'Reading a file');
+    case 'write':
+      return L('Пишу файл', 'Writing a file');
+    case 'edit':
+      return L('Правлю файл', 'Editing a file');
+    case 'grep':
+    case 'find':
+    case 'ls':
+      return L('Ищу в файлах', 'Searching the files');
+    case 'web_search':
+      return L('Ищу в вебе', 'Searching the web');
+    case 'web_fetch':
+      return L('Читаю веб-страницу', 'Reading a web page');
+    case 'subagent':
+      return L('Работаю с субагентом', 'Running a subagent');
+    case 'background_stop':
+      return L('Останавливаю фоновую задачу', 'Stopping a background task');
+    case 'codemode':
+      return L('Выполняю скрипт', 'Running a script');
+    default:
+      return name ? L(`Вызываю ${name}`, `Calling ${name}`) : L('Работаю', 'Working');
+  }
+}
+
+/** @param a null: the agent works, and nothing more is known. */
+export function activityText(a: Activity | null): string {
   switch (a?.kind) {
     case 'waiting':
       return L('Жду ответа модели', 'Waiting for the model') + (a.progress ? L(` · в чате ~${fmtK(a.progress.total)} токенов`, ` · ~${fmtK(a.progress.total)} tokens in the chat`) : '');
@@ -25,9 +55,10 @@ export function activityText(a: Activity | null, toolLabel: (name: string) => st
     case 'writing':
       return L('Пишу ответ', 'Writing the reply');
     case 'calling':
-      return a.tool ? L(`Пишу вызов: ${toolLabel(a.tool)}`, `Writing a call: ${toolLabel(a.tool)}`) : L('Пишу вызов инструмента', 'Writing a tool call');
+      if (a.tool === 'codemode') return L('Пишу скрипт', 'Writing a script');
+      return a.tool ? toolDoing(a.tool) : L('Пишу вызов инструмента', 'Writing a tool call');
     case 'running':
-      return (a.count ?? 1) > 1 ? L(`Выполняю инструменты: ${a.count}`, `Running ${a.count} tools`) : L(`Выполняю: ${toolLabel(a.tool ?? '')}`, `Running: ${toolLabel(a.tool ?? '')}`);
+      return (a.count ?? 1) > 1 ? L(`Выполняю инструменты: ${a.count}`, `Running ${a.count} tools`) : toolDoing(a.tool ?? '');
     case 'compacting':
       return L('Сжимаю контекст', 'Compacting the context') + attempt(a);
     case 'retrying':

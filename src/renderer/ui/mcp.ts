@@ -2,11 +2,12 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { AppError, Result } from '../../shared/errors.ts';
-import type { McpImportResult, McpServerInfo } from '../../shared/mcp.ts';
+import { plainJson, type McpImportResult, type McpServerInfo } from '../../shared/mcp.ts';
 import { call } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import { jsonProblem } from '../logic/json.ts';
 import { Button, InlineError, Toggle } from './kit/index.ts';
+import { confirmAsk } from './modals.ts';
 import { JsonArea } from './providers.ts';
 
 const EXAMPLE = `{
@@ -25,9 +26,17 @@ function ServerRow({ server, onChange }: { server: McpServerInfo; onChange: (ser
     setBusy(true);
     const r = await pending;
     setBusy(false);
+    setError(r.ok ? null : r.error);
     if (r.ok) onChange(r.value);
-    else setError(r.error);
   }
+  const askRemove = () => {
+    confirmAsk.value = {
+      title: L(`Удалить MCP-сервер ${server.name}?`, `Remove the MCP server ${server.name}?`),
+      text: L('Его настройки и сохранённые значения env и headers удалятся. Это нельзя отменить.', 'Its settings and the saved env and headers values are removed. This cannot be undone.'),
+      ok: L('Удалить', 'Remove'),
+      run: () => run(call('mcp.remove', { name: server.name })),
+    };
+  };
   const target = server.command !== undefined ? [server.command, ...(server.args ?? [])].join(' ') : server.url ?? '';
   const secrets = [...server.env, ...server.headers];
   return html`<div class="key-row">
@@ -37,7 +46,7 @@ function ServerRow({ server, onChange }: { server: McpServerInfo; onChange: (ser
       <span class="grow"></span>
       <${Toggle} id=${'mcp-' + server.name} on=${server.enabled} label=${L('Включить ', 'Enable ') + server.name} disabled=${busy}
         onChange=${(enabled: boolean) => void run(call('mcp.setEnabled', { name: server.name, enabled }))} />
-      <${Button} small disabled=${busy} onClick=${() => void run(call('mcp.remove', { name: server.name }))}>${L('Удалить', 'Remove')}<//>
+      <${Button} small disabled=${busy} onClick=${askRemove}>${L('Удалить', 'Remove')}<//>
     </div>
     ${server.description && html`<div class="p-note">${server.description}</div>`}
     <code class="mcp-target">${target}</code>
@@ -50,7 +59,7 @@ function ImportForm({ onImported }: { onImported: (result: McpImportResult) => v
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
-  const problem = text.trim() ? jsonProblem(text) : null;
+  const problem = text.trim() ? jsonProblem(plainJson(text)) : null;
   async function submit() {
     setBusy(true);
     const r = await call('mcp.import', { json: text });
@@ -91,7 +100,7 @@ export function McpSettings(): VNode {
       ${last && html`<div class="p-note">
         ${last.added.length > 0 && html`<div>${L('Добавлены: ', 'Added: ')}${last.added.join(', ')}</div>`}
         ${last.replaced.length > 0 && html`<div>${L('Заменены: ', 'Replaced: ')}${last.replaced.join(', ')}</div>`}
-        ${last.warnings.length > 0 && html`<div>${L('Пропущено при импорте:', 'Left out of the import:')}</div>`}
+        ${last.warnings.length > 0 && html`<div>${L('Замечания к импорту:', 'Notes on the import:')}</div>`}
         ${last.warnings.map((w) => html`<div class="warn">${w}</div>`)}
       </div>`}
       <${ImportForm} onImported=${imported} />

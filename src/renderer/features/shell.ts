@@ -1,25 +1,28 @@
 import { effect } from '@preact/signals';
 import { L, locale, T, tx } from '../i18n.ts';
+import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
 import { sorted } from '../ctx.ts';
-import type { Completer } from '../types.ts';
+import { matchesCombo } from '../logic/keys.ts';
+import { isLive, type Completer, type SessionView } from '../types.ts';
 import { ProjectPicker } from '../ui/composer.ts';
 import { ErrorItemView, InstallGitBashAction, NoticeItemView, RestartAction, RetryModelsAction, TextItemView, ThinkingItemView, UserItemView } from '../ui/items.ts';
-import { IC, Menu, Tooltips } from '../ui/kit/index.ts';
+import { IC, Menu, openDialogs, Tooltips } from '../ui/kit/index.ts';
 import { ConfirmModal, SettingsModal, Toasts } from '../ui/modals.ts';
 import { GeneralSettings } from '../ui/settings.ts';
-import { panelMax, settingsFocus, settingsOpen, toast } from '../ui/state.ts';
+import { panelMax, searchOpen, settingsFocus, settingsOpen, toast } from '../ui/state.ts';
 
-function matches(combo: string, e: KeyboardEvent): boolean {
-  const mod = combo.startsWith('mod+');
-  return (!mod || e.metaKey || e.ctrlKey) && e.key.toLowerCase() === (mod ? combo.slice(4) : combo);
-}
+/** The dialogs whose shortcut also closes them. */
+const TOGGLED: Record<string, () => boolean> = { settings: () => settingsOpen.value !== null, search: () => searchOpen.value };
+
+/** Under an open dialog a shortcut would act out of sight. */
+const reachable = (key: string): boolean => openDialogs() === 0 || (openDialogs() === 1 && !!TOGGLED[key]?.());
 
 export function uiShell(ctx: Context): void {
   const keys = ctx.registry('ui.keys');
   window.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented) return;
-    for (const [, k] of sorted(keys)) if (matches(k.combo, e) && k.run(e)) return;
+    if (e.defaultPrevented || e.isComposing) return;
+    for (const [id, k] of sorted(keys)) if (matchesCombo(k.combo, e) && reachable(id) && k.run(e)) return;
   });
   ctx.register('ui.keys', 'panel-restore', {
     combo: 'escape',
@@ -74,18 +77,34 @@ export function i18n(ctx: Context): void {
   ctx.register('ui.settings', 'general', { order: 10, label: T('Общие', 'General'), component: GeneralSettings });
 }
 
+const REREAD_MS = 5_000;
+
 export function commands(ctx: Context): void {
   const commands = ctx.registry('commands');
   const sessions = ctx.need('sessions');
   const SOURCE_ORDER: Record<string, number> = { prompt: 0, skill: 1, extension: 2 };
+  /** Commands of the folder the draft is in, read again when the list opens: files change outside the app. */
+  let read: { project: string | null; trust: string | undefined; /** When the answer came; null until then. */ at: number | null } | null = null;
+  const readDraft = async (s: SessionView) => {
+    const project = s.project.value;
+    // pi loads the project's own commands only once it is trusted.
+    const trust = sessions.project(project)?.trust;
+    if (read?.project !== project) s.commands.value = [];
+    else if (read.trust === trust && (read.at === null || Date.now() - read.at < REREAD_MS)) return;
+    const mine: NonNullable<typeof read> = (read = { project, trust, at: null });
+    const r = await call('projects.commands', { path: project });
+    mine.at = Date.now();
+    if (r.ok && read === mine) s.commands.value = r.value;
+  };
   const completer: Completer = {
     prefix: '/',
-    atStart: true,
     order: 10,
-    items(q, s) {
-      const ours = commands.list().filter(([k]) => k.startsWith('/' + q)).sort(([a], [b]) => a.localeCompare(b))
+    items(q, s, atStart) {
+      if (s.id === null) void readDraft(s);
+      // The app and pi's extensions run only a command that is the whole message.
+      const ours = !atStart ? [] : commands.list().filter(([k, v]) => k.startsWith('/' + q) && (isLive(s) || !v.needsSession)).sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => ({ key: k, section: L('Приложение', 'App'), label: k, hint: tx(v.desc), insert: k + ' ' }));
-      const pi = s.commands.value.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()) && !commands.get('/' + c.name))
+      const pi = s.commands.value.filter((c) => (atStart || c.source !== 'extension') && c.name.toLowerCase().includes(q.toLowerCase()) && !commands.get('/' + c.name))
         .sort((a, b) => (SOURCE_ORDER[a.source] ?? 3) - (SOURCE_ORDER[b.source] ?? 3) || a.name.localeCompare(b.name))
         .map((c) => ({
           key: 'pi:' + c.name,
@@ -102,6 +121,7 @@ export function commands(ctx: Context): void {
   ctx.register('commands', '/nofolder', { desc: T('Новая сессия без папки', 'New session without a folder'), run: async () => { await sessions.startIn(null); } });
   ctx.register('commands', '/name', {
     desc: T('Переименовать сессию: /name <название>', 'Rename the session: /name <title>'),
+    needsSession: true,
     async run(s, args) {
       if (!s.id || !args) {
         toast(L('Укажите название: /name <название>', 'Give a title: /name <title>'));

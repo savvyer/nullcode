@@ -74,6 +74,9 @@ export class RpcClient {
   #pending = new Map<string, Pending>();
   #listeners = new Set<EventListener>();
   #closed: AppError | null = null;
+  #onDrained: () => void = () => {};
+  /** pi accepted a prompt, but its `agent_start` comes only after that answer. */
+  #turnDue = false;
   readonly #idPrefix: string;
 
   /** @param idPrefix Prefix of request ids (distinguishes hosts in logs). */
@@ -88,6 +91,16 @@ export class RpcClient {
 
   get pending(): number {
     return this.#pending.size;
+  }
+
+  /** A request waits for its answer, or an accepted prompt for its turn. */
+  get busy(): boolean {
+    return this.#pending.size > 0 || this.#turnDue;
+  }
+
+  /** @param listener Called once no request waits and none follows at once. */
+  onDrained(listener: () => void): void {
+    this.#onDrained = listener;
   }
 
   /** @param listener Called for each event, in stdout order. */
@@ -106,7 +119,7 @@ export class RpcClient {
     const limit = timeoutMs ?? DEFAULT_TIMEOUTS_MS[type] ?? DEFAULT_TIMEOUTS_MS.default;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.#pending.delete(id);
+        this.#forget(id);
         resolve(fail('timeout', `${type} got no response in ${limit} ms`));
       }, limit);
       this.#pending.set(id, { command: type, resolve: resolve as (r: Result<unknown>) => void, timer });
@@ -134,12 +147,14 @@ export class RpcClient {
       if (typeof typed.id !== 'string') return;
       const pending = this.#pending.get(typed.id);
       if (!pending) return;
-      this.#pending.delete(typed.id);
+      this.#forget(typed.id);
       clearTimeout(pending.timer);
+      if (pending.command === 'prompt' && typed.success === true && (typed.data as { disposition?: unknown } | undefined)?.disposition === 'started') this.#turnDue = true;
       pending.resolve(typed.success === true ? ok(typed.data) : { ok: false, error: mapPiError(pending.command, typeof typed.error === 'string' ? typed.error : 'unknown error') });
       return;
     }
     const event: PiEvent = KNOWN_EVENTS.has(typed.type) ? (typed as PiEvent) : { type: 'unknown', record: typed };
+    if (event.type === 'agent_start' || event.type === 'agent_settled') this.#turnDue = false;
     for (const listener of this.#listeners) listener(event);
   }
 
@@ -151,6 +166,12 @@ export class RpcClient {
       pending.resolve(fail(reason.code, `${pending.command}: ${reason.message}`));
       this.#pending.delete(id);
     }
+  }
+
+  #forget(id: string): void {
+    this.#pending.delete(id);
+    // Later, so that a caller can send its next request first.
+    if (this.#pending.size === 0) setImmediate(() => { if (!this.busy && !this.closed) this.#onDrained(); });
   }
 
   #write(record: Record<string, unknown>): void {

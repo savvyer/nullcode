@@ -17,9 +17,10 @@ import { isProgress, PROGRESS_CHANNEL } from '../../shared/activity.ts';
 import { isProcessList, PROCESSES_CHANNEL, type ProcessSnapshot } from '../../shared/processes.ts';
 import { dropQueued, moveQueued, type ImageContent, type PiEvent, type PiQueue, type PiState, type QueueMode } from '../../shared/pi-types.ts';
 import { Emitter } from '../../shared/emitter.ts';
+import { withoutCommands } from '../../shared/attachment-blocks.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import { LineDecoder } from './jsonl.ts';
-import { isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc-client.ts';
+import { DEFAULT_TIMEOUTS_MS, isUiRequest, RpcClient, type PiCommand, type PiCommandMap } from './rpc-client.ts';
 
 export interface StartOptions {
   /** Absolute path of pi's `dist/bundle/rpc-entry.js`. */
@@ -57,6 +58,8 @@ export interface HostEvents {
   status: { process: PiProcess };
   /** `process.state` changed (a `get_state` answer, or an effort or name change pi announced). */
   state: { process: PiProcess };
+  /** The process answered every request, and no turn is to follow. */
+  drained: { process: PiProcess };
   /** A browser tool call (src/shared/browser.ts); the answer goes back with `callExtension`. */
   browser: { process: PiProcess; request: BrowserRequest };
   /** The process exited without `stop()`. */
@@ -95,7 +98,7 @@ export class PiProcess {
   #state: PiState | null = null;
   readonly #onState: (proc: PiProcess) => void;
   #queued: PiQueue = { steering: [], followUp: [] };
-  /** Pictures of the queued messages by text: pi gives back only the text. */
+  /** Pictures of the queued messages by text (`withoutCommands`): pi gives back only the text. */
   readonly #queuedImages = new Map<string, ImageContent[]>();
   /** The queue is being taken out and put back: its states in between are not announced. */
   #requeueing = false;
@@ -142,8 +145,8 @@ export class PiProcess {
   }
 
   #dropImages(): void {
-    const { steering, followUp } = this.#queued;
-    for (const text of this.#queuedImages.keys()) if (!steering.includes(text) && !followUp.includes(text)) this.#queuedImages.delete(text);
+    const queued = new Set([...this.#queued.steering, ...this.#queued.followUp].map(withoutCommands));
+    for (const text of this.#queuedImages.keys()) if (!queued.has(text)) this.#queuedImages.delete(text);
   }
 
   /** Subagents outlive the turn that started them. */
@@ -172,11 +175,11 @@ export class PiProcess {
     return this.client.request(type, fields, timeoutMs);
   }
 
-  /** A user's message: it starts a turn, or steers the running one. */
+  /** A user's message: it starts a turn, or steers the running one. pi may compact before it answers. */
   async prompt(message: string, images: ImageContent[]): Promise<Result<PiCommandMap['prompt']['res']>> {
-    const result = await this.request('prompt', { message, streamingBehavior: 'steer', ...(images.length > 0 ? { images } : {}) });
+    const result = await this.request('prompt', { message, streamingBehavior: 'steer', ...(images.length > 0 ? { images } : {}) }, DEFAULT_TIMEOUTS_MS.compact);
     if (result.ok && result.value.disposition === 'queued' && images.length > 0) {
-      this.#queuedImages.set(message, images);
+      this.#queuedImages.set(withoutCommands(message), images);
       // The model may have got it before pi's answer was read.
       if (!this.#requeueing) this.#dropImages();
     }
@@ -188,7 +191,8 @@ export class PiProcess {
     return this.request('abort', {});
   }
 
-  #backgroundResults(mode: WakeMode): Promise<Result<string>> {
+  /** Holds the results of background work back, or lets them go on (src/shared/wake.ts). */
+  backgroundResults(mode: WakeMode): Promise<Result<string>> {
     return this.callExtension(`/${WAKE_COMMAND}`, [mode]);
   }
 
@@ -206,10 +210,10 @@ export class PiProcess {
     const running = this.streaming;
     try {
       // `clear_queue` also drops the results of subagents and processes, and does not name them.
-      const held = await this.#backgroundResults('hold');
+      const held = await this.backgroundResults('hold');
       if (!held.ok) return held;
       const taken = await this.request('clear_queue', {});
-      const released = await this.#backgroundResults(running && !this.#aborted ? 'wake' : 'note');
+      const released = await this.backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
       // pi may have delivered the message since the window asked.
       const changed = apply(taken.value);
@@ -218,10 +222,10 @@ export class PiProcess {
       // One at a time: pi reads the next command before it has queued the last.
       for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
         for (const message of messages) {
-          const images = this.#queuedImages.get(message);
+          const images = this.#queuedImages.get(withoutCommands(message));
           const fields = { message, ...(images ? { images } : {}) };
           // The turn may have ended while the queue was out: only a prompt makes pi go on with it.
-          if (running && !this.#aborted && (await this.request('prompt', { ...fields, streamingBehavior })).ok) continue;
+          if (running && !this.#aborted && (await this.request('prompt', { ...fields, streamingBehavior }, DEFAULT_TIMEOUTS_MS.compact)).ok) continue;
           const sent = await this.request(type, fields);
           if (!sent.ok) failure = sent.error;
         }
@@ -409,6 +413,7 @@ export class PiHost extends Emitter<HostEvents> {
     // EPIPE on stdin after the child died: the exit handler reports it.
     child.stdin.on('error', () => {});
     proc.client.onEvent((event) => this.#onEvent(proc, event));
+    proc.client.onDrained(() => this.emit('drained', { process: proc }));
     child.onExit((code, signal) => {
       proc.phase = 'exited';
       proc.streaming = false;

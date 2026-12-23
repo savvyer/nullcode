@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ADDED_PROVIDERS_FILE, KEY_ENV_PREFIX, KEY_OWNERS, keyEnv, LLAMA_CPP, storedKeyEnv } from '../src/shared/api.ts';
-import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaModels, parseCompatibleList } from '../src/main/catalog/added.ts';
+import { cleanCompatible, cleanLlama, cleanSettings, compatibleConfig, llamaModels, parseCompatibleList, skippedModels } from '../src/main/catalog/added.ts';
 import { llamaLister } from '../src/main/catalog/llama.ts';
 import { appResources } from '../src/main/paths.ts';
 import { PiHost } from '../src/main/pi/host.ts';
@@ -32,18 +32,23 @@ let harness: Harness;
 const ID = 'custom-0a1b2c3d';
 
 test('OpenAI-compatible list: reads the fields some servers add', () => {
-  const listed = parseCompatibleList({
+  const body = {
     data: [
       { id: 'gemini-4-carbon', context_length: 1000000, model_spec: { availableContextTokens: 1000000, maxCompletionTokens: 65536, capabilities: { supportsReasoning: true, reasoningEffortOptions: ['low', 'medium', 'high'], supportsVision: true } } },
       { id: 'meta-llama/Llama-4-Scout', object: 'model', max_model_len: 32768 },
       { id: 'qwen2.5-coder:7b', object: 'model', owned_by: 'library' },
-      { id: 'has space', object: 'model' },
+      { id: '/models/My Model.gguf', object: 'model' },
+      { id: 'line\nbreak', object: 'model' },
+      { object: 'model' },
     ],
-  });
+  };
+  const listed = parseCompatibleList(body);
+  assert.equal(skippedModels(body), 2);
   assert.deepEqual(listed, [
     { id: 'gemini-4-carbon', contextWindow: 1000000, maxTokens: 65536, reasoning: true, levels: ['low', 'medium', 'high'], image: true },
     { id: 'meta-llama/Llama-4-Scout', contextWindow: 32768 },
     { id: 'qwen2.5-coder:7b' },
+    { id: '/models/My Model.gguf' },
   ]);
   assert.throws(() => parseCompatibleList({ models: [] }), /no data array/);
 });
@@ -87,7 +92,7 @@ test('what the user enters is checked: addresses and settings, with the place of
 
   assert.throws(() => cleanSettings([]), /must be an object/);
   assert.throws(() => cleanSettings({ model: {} }), /"model" is not a setting/);
-  assert.throws(() => cleanSettings({ models: { 'a b': {} } }), /models\["a b"\]: not a model id/);
+  assert.throws(() => cleanSettings({ models: { 'a b ': {} } }), /models\["a b "\]: not a model id/);
   assert.throws(() => cleanSettings({ models: { m: { headers: { authorization: 'x' } } } }), /models\.m\.headers: not a model field/);
   assert.throws(() => cleanSettings({ models: { m: { baseUrl: 'http://x' } } }), /not a model field/);
   assert.throws(() => cleanSettings({ models: { 'qwen:7b': { maxTokens: 0 } } }), /models\["qwen:7b"\]\.maxTokens must be a whole number/);
@@ -131,7 +136,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
     calls.push({ url, auth: (init.headers as Record<string, string>)['authorization'] });
     if (url.startsWith('http://down.test')) throw new TypeError('fetch failed');
     if (url.includes('opencode.ai')) throw new TypeError('offline');
-    const body = { data: [{ id: 'served-model', context_length: 32768 }] };
+    const body = { data: [{ id: 'served-model', context_length: 32768 }, { id: '' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const asked: string[] = [];
@@ -165,6 +170,7 @@ test('catalog: saving fetches the list with the key, writes the file pi reads, a
   assert.equal(catalog.find(`${ID}/served-model`)?.reasoning, true);
   assert.equal(catalog.find(`${ID}/served-model`)?.contextWindow, 32768, 'the listed context stays');
   assert.equal(catalog.find(`${ID}/typed-one`)?.contextWindow, 128_000);
+  assert.equal(catalog.state.compatible[0]?.skipped, 1, 'the settings tell of models left out');
   assert.deepEqual(changes, ['changed', 'changed', 'changed']);
 
   const written = JSON.parse(await readFile(path.join(dir, 'pi', ADDED_PROVIDERS_FILE), 'utf8'));
@@ -234,25 +240,29 @@ test('pi answers with an added provider, with its key or without one', async () 
   let key: string | null = null;
   server = await startFakeOpenAI((_req, out) => out.text('done'));
   harness = await startHarness({ root: path.join(tmp, 'pi'), modelsJson: fakeModelsJson(server.url), apiKey: () => null, moreKeys: () => (key ? { [storedKeyEnv(ID)]: key } : {}) });
+  // Every character an id of a local server may bring, and an ending that reads as an effort level.
+  const oddId = '/models\\My Model@q4.gguf:high';
   const input = cleanCompatible({ name: 'Local', baseUrl: server.url });
-  const settings = cleanSettings({ compat: { supportsStore: false, maxTokensField: 'max_tokens' }, models: { 'local-model': {} } });
+  const settings = cleanSettings({ compat: { supportsStore: false, maxTokensField: 'max_tokens' }, models: { 'local-model': {}, [oddId]: {} } });
   await writeFile(path.join(harness.paths.agentDir, ADDED_PROVIDERS_FILE), JSON.stringify({ [ID]: compatibleConfig({ ...input, settings }, []) }));
   await harness.settings.update({ defaultModel: `${ID}/local-model`, defaultEffort: 'off' });
   const project = path.join(tmp, 'project');
   await mkdir(project);
 
-  const turn = async (): Promise<string | undefined> => {
+  const turn = async (model = 'local-model'): Promise<string | undefined> => {
     const before = server.requests.length;
     const { sessionId } = await harness.service.create(project);
     await harness.service.prompt(sessionId, 'hi', []);
     await until(() => server.requests.length > before && harness.service.status(sessionId) === 'idle', 'the reply');
     const request = server.requests.at(-1)!;
-    assert.equal(request.model, 'local-model');
+    assert.equal(request.model, model);
     return request.authorization;
   };
   assert.equal(await turn(), 'Bearer local', 'a placeholder without a key');
   key = 'sk-local-$secret!';
   assert.equal(await turn(), 'Bearer sk-local-$secret!', 'the key as is, never read as $ENV or !command');
+  await harness.settings.update({ defaultModel: `${ID}/${oddId}` });
+  await turn(oddId);
 });
 
 test('llama.cpp is pi\'s own provider: it lists the models and answers, with the saved key or without one, subagents too', async () => {

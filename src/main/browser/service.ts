@@ -198,6 +198,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
       if (sid && isOpenableUrl(target)) void this.#newTab(sid, target).then((t) => this.#select(sid, t.id, s.agent === id)).catch(() => {});
       return { action: 'deny' };
     });
+    // A page's "leave the site?" question cannot be shown (`disableDialogs`) and would keep the tab on the page for good.
+    wc.on('will-prevent-unload', (event) => event.preventDefault());
     wc.on('before-input-event', (event, input) => {
       const sid = owner();
       if (input.type !== 'keyDown' || !sid) return;
@@ -438,8 +440,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
         return tab;
       },
       tabs: () => s.tabs.map((t) => ({ ...t, agent: t.id === s.agent, shown: this.#shown?.sessionId === sessionId && t.id === s.active })),
-      newTab: async (url) => {
-        const tab = await this.#newTab(sessionId, url);
+      newTab: async () => {
+        const tab = await this.#newTab(sessionId, null);
         this.#select(sessionId, tab.id, true);
         this.#emit(sessionId, true);
         return tab;
@@ -577,13 +579,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
   }
 
   /**
-   * The prompt block and picture of a picked element (src/shared/attachment-blocks.ts); the
-   * element is forgotten. What the user says about it is the message's own text.
+   * The prompt block and picture of a picked element (src/shared/attachment-blocks.ts); `taken`
+   * forgets it. What the user says about it is the message's own text.
    */
-  takeElement(token: string): { block: string; image: ImageContent | null } {
+  takeElement(token: string): { block: string; image: ImageContent | null; taken: () => void } {
     const p = this.#picked.get(token);
     if (!p) throw new AppFailure('not-found', 'the picked element expired; pick it again');
-    this.#picked.delete(token);
     const i = p.info;
     const page = [
       `selector: ${i.selector}`,
@@ -593,13 +594,12 @@ export class BrowserService extends Emitter<BrowserEvents> {
       `siblings (in order): ${i.siblings.join(', ')}`,
       'html:',
       i.html,
-    ].filter(Boolean).join('\n')
-      // The page's text must not end the block (INLINE_BLOCKS takes the first closing tag).
-      .replace(/<\/element/gi, '<\\/element');
+    ].filter(Boolean).join('\n');
     const body = `An element the user picked in the built-in browser${p.image ? '; a picture of it is attached' : ''}.\n${p.facts}\n${wrapUntrusted(page)}`;
     return {
       block: elementBlock(i.label, p.url, body, !!p.image),
       image: p.image ? { type: 'image', mimeType: 'image/png', data: p.image.toString('base64') } : null,
+      taken: () => this.discardElement(token),
     };
   }
 

@@ -145,10 +145,15 @@ export function cleanSettings(raw: unknown): CompatibleSettings {
   return out;
 }
 
-function dataOf(body: unknown): Record<string, unknown>[] {
+function dataOf(body: unknown): unknown[] {
   if (!isRecord(body) || !Array.isArray(body['data'])) throw new Error('unexpected response: no data array');
-  return (body['data'] as unknown[]).filter((e): e is Record<string, unknown> => isRecord(e) && validModelId(e['id']));
+  return body['data'] as unknown[];
 }
+
+const usable = (entry: unknown): entry is Record<string, unknown> => isRecord(entry) && validModelId(entry['id']);
+
+/** Entries `parseCompatibleList` leaves out: those without an id pi can be given. */
+export const skippedModels = (body: unknown): number => dataOf(body).filter((e) => !usable(e)).length;
 
 /** A stored list as nullcode wrote it; entries a hand edit broke are dropped. */
 export function storedList(value: unknown): ListedModel[] {
@@ -166,7 +171,7 @@ function unique(models: ListedModel[]): ListedModel[] {
  */
 export function parseCompatibleList(body: unknown): ListedModel[] {
   const out: ListedModel[] = [];
-  for (const entry of dataOf(body)) {
+  for (const entry of dataOf(body).filter(usable)) {
     const spec = isRecord(entry['model_spec']) ? entry['model_spec'] : {};
     const caps = isRecord(spec['capabilities']) ? spec['capabilities'] : {};
     const model: ListedModel = { id: entry['id'] as string };

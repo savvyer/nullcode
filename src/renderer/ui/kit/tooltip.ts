@@ -14,7 +14,7 @@ const ID = 'app-tip';
  * The window's one tooltip, in place of the native `title`: an element gives its text in `data-tip`
  * (a `\n` breaks the line). It shows under the pointer or on keyboard focus, follows the text while
  * the element changes it, and stays away while the element's popover is open and after a press,
- * until the pointer leaves.
+ * until the pointer leaves. It opens above an element inside `data-tip-above`.
  */
 export function Tooltips(): VNode | null {
   const [tip, setTip] = useState<{ el: HTMLElement; text: string } | null>(null);
@@ -116,7 +116,10 @@ export function Tooltips(): VNode | null {
     const r = tip.el.getBoundingClientRect();
     const w = el.offsetWidth;
     const mid = (r.left + r.right) / 2;
-    setPlacement(el, place({ left: mid - w / 2, right: mid + w / 2, top: r.top, bottom: r.bottom }, { width: w, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }));
+    const anchor = { left: mid - w / 2, right: mid + w / 2, top: r.top, bottom: r.bottom };
+    // No room below: `place` then goes above.
+    if (tip.el.closest('[data-tip-above]')) anchor.bottom = innerHeight;
+    setPlacement(el, place(anchor, { width: w, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }));
   }, [tip]);
   return tip && html`<div class="tip" role="tooltip" id=${ID} ref=${box}>${tip.text}</div>`;
 }

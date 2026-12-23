@@ -6,7 +6,7 @@
  * Items carry codes and data, not localized strings.
  */
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
-import { BLOCK_START, blockAttr } from '../../shared/attachment-blocks.ts';
+import { blockAttr, splitBlocks } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
@@ -38,6 +38,8 @@ export interface ToolItem {
   details: unknown;
   durationMs: number | null;
   startedAt: number | null;
+  /** The calls a script (codemode) made, in order; in a rebuilt transcript without their output. */
+  nested: ToolItem[];
 }
 /**
  * A call of the built-in browser. Sessions on disk from before the single `browser` tool have a
@@ -102,33 +104,20 @@ export function emptyTranscript(): Transcript {
   return { items: [], blocks: null, argStreams: null, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
 }
 
-/** Splits the attachment blocks the main process puts before the typed text (src/shared/attachment-blocks.ts). */
+/** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
 export function parseUserText(text: string): { chips: Chip[]; text: string } {
   const chips: Chip[] = [];
-  let rest = text;
-  for (;;) {
-    const m = BLOCK_START.exec(rest);
-    if (!m) break;
-    const tag = m[1]!;
-    const close = `</${tag}>\n`;
-    const afterOpen = rest.slice(m[0].length);
-    let end: number;
-    if (afterOpen.startsWith(close)) end = m[0].length + close.length;
+  const { blocks, rest } = splitBlocks(text);
+  for (const { tag, attrs, body } of blocks) {
+    if (tag === 'command') continue;
+    if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(attrs, 'title') || blockAttr(attrs, 'session'), path: blockAttr(attrs, 'session') });
+    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(attrs, 'name'), path: blockAttr(attrs, 'url'), picture: blockAttr(attrs, 'picture') === '1' });
     else {
-      const at = afterOpen.indexOf(`\n${close}`);
-      if (at < 0) break;
-      end = m[0].length + at + 1 + close.length;
-    }
-    const body = afterOpen.slice(0, Math.max(0, end - m[0].length - close.length));
-    if (tag === 'chat') chips.push({ kind: 'chat', name: blockAttr(m[2]!, 'title') || blockAttr(m[2]!, 'session'), path: blockAttr(m[2]!, 'session') });
-    else if (tag === 'element') chips.push({ kind: 'element', name: blockAttr(m[2]!, 'name'), path: blockAttr(m[2]!, 'url'), picture: blockAttr(m[2]!, 'picture') === '1' });
-    else {
-      const full = blockAttr(m[2]!, 'name');
+      const full = blockAttr(attrs, 'name');
       const folder = /[/\\]$/.test(full);
       const name = baseOf(full);
       chips.push({ kind: folder ? 'folder' : body === '' ? 'image' : 'file', name: folder && !name.endsWith('/') ? `${name}/` : name, path: full });
     }
-    rest = rest.slice(end);
   }
   return { chips, text: rest };
 }
@@ -182,10 +171,16 @@ export const toolItem = (toolCallId: string, name: string, args: Record<string, 
   details: undefined,
   durationMs: null,
   startedAt: null,
+  nested: [],
 });
 
 function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
-  return { ...item, status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
+  const nested = result.nestedCalls?.calls.map((c): ToolItem => {
+    const seen = item.nested.find((n) => n.toolCallId === c.id);
+    const status = c.status === 'ok' ? 'done' : c.status === 'error' ? 'error' : 'cancelled';
+    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '' }), status, durationMs: c.durationMs ?? null };
+  });
+  return { ...item, ...(nested ? { nested } : {}), status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
 
 const unfinished = (i: ToolItem) => i.status === 'pending' || i.status === 'running';
@@ -330,7 +325,11 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (at === undefined) continue;
       const call = items[at] as ToolItem;
       let join = joinedTools.get(message);
-      if (!join || join.call !== call) joinedTools.set(message, (join = { call, joined: withResult(call, message) }));
+      if (!join || join.call !== call) {
+        // What the script's calls returned is not in the entries, but was seen live.
+        const live = message.nestedCalls ? prev?.items.findLast((i): i is ToolItem => i.kind === 'tool' && i.toolCallId === message.toolCallId) : undefined;
+        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message) }));
+      }
       items[at] = join.joined;
       continue;
     }
@@ -456,7 +455,8 @@ class Fold {
     return id;
   }
   cancelTools(): void {
-    for (const i of this.items) if (i.kind === 'tool' && unfinished(i)) this.update<ToolItem>(i.id, (t) => ({ ...t, status: 'cancelled' }));
+    const cancel = (t: ToolItem): ToolItem => ({ ...t, ...(unfinished(t) ? { status: 'cancelled' } : {}), nested: t.nested.map((n) => (unfinished(n) ? cancel(n) : n)) });
+    for (const i of this.items) if (i.kind === 'tool' && (unfinished(i) || i.nested.some(unfinished))) this.update<ToolItem>(i.id, cancel);
   }
   /** Gives the tool item of a content block the id of its call, which some providers send only after the first piece. */
   nameCall(index: number, toolCallId: string): void {
@@ -467,8 +467,18 @@ class Fold {
     this.update<ToolItem>(known, (i) => ({ ...i, id, toolCallId }));
     this.set('blocks', { ...this.t.blocks, [index]: id });
   }
-  /** Updates the tool item of a call, creating it first when no event announced it. */
-  tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem): void {
+  /** Updates the tool item of a call, creating it first when no event announced it; a call made by a script (`parent`) is in the script's item. */
+  tool(toolCallId: string, name: string, fn: (item: ToolItem) => ToolItem, parent?: string): void {
+    if (parent !== undefined) {
+      // pi names a nested call after its caller, `<caller>/<n>`: the model's own call is at the root.
+      const root = this.items.findLast((i) => i.kind === 'tool' && (i.toolCallId === parent || parent.startsWith(`${i.toolCallId}/`)));
+      if (!root) return;
+      this.update<ToolItem>(root.id, (i) => {
+        const known = i.nested.some((n) => n.toolCallId === toolCallId);
+        return { ...i, nested: known ? i.nested.map((n) => (n.toolCallId === toolCallId ? fn(n) : n)) : [...i.nested, fn(toolItem(toolCallId, name, {}))] };
+      });
+      return;
+    }
     if (this.indexOf(`t:${toolCallId}`) < 0) this.push(toolItem(toolCallId, name, {}));
     this.update<ToolItem>(`t:${toolCallId}`, fn);
   }
@@ -628,12 +638,12 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       return;
     }
     case 'tool_execution_start':
-      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }));
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, name: event.toolName, args: Object.keys(i.args).length ? i.args : event.args ?? {}, status: 'running', startedAt: now }), event.parentToolCallId);
       return;
     case 'tool_execution_update': {
       const output = resultText(event.partialResult);
       const images = resultImages(event.partialResult);
-      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }));
+      f.tool(event.toolCallId, event.toolName, (i) => ({ ...i, status: 'running', ...(output ? { output } : {}), ...(images.length ? { images } : {}) }), event.parentToolCallId);
       return;
     }
     case 'tool_execution_end':
@@ -644,7 +654,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         images: resultImages(event.result),
         details: event.result?.details,
         durationMs: event.durationMs ?? (i.startedAt !== null ? now - i.startedAt : null),
-      }));
+      }), event.parentToolCallId);
       return;
     case 'agent_settled': {
       const items = f.items;
@@ -737,6 +747,6 @@ export function answerUi(t: Transcript, requestId: string, answer: NonNullable<E
 
 export function toolsById(t: Transcript): Map<string, ToolItem> {
   const out = new Map<string, ToolItem>();
-  for (const i of t.items) if (i.kind === 'tool') out.set(i.toolCallId, i);
+  for (const i of t.items) if (i.kind === 'tool') for (const x of [i, ...i.nested]) out.set(x.toolCallId, x);
   return out;
 }

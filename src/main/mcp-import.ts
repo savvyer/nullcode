@@ -5,7 +5,7 @@
 import { isRecord } from '../shared/guards.ts';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isWebUrl } from '../shared/browser.ts';
-import { MAX_MCP_SERVERS, MCP_SERVER_NAME, mcpNameKey, type McpServerInfo } from '../shared/mcp.ts';
+import { MAX_MCP_SERVERS, MCP_SERVER_NAME, mcpNameKey, plainJson, type McpServerInfo } from '../shared/mcp.ts';
 
 export interface McpSecrets {
   env: Record<string, string>;
@@ -22,7 +22,7 @@ const MAX_ENTRIES = 100;
 /** Fields of other clients and of pi that nullcode does not take over: reported, not applied. */
 const KNOWN = new Set(['type', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'description', 'timeout', 'enabled', 'disabled']);
 
-const TYPE_FIELD: Record<string, 'command' | 'url'> = { stdio: 'command', http: 'url', 'streamable-http': 'url' };
+const TYPE_FIELD: Record<string, 'command' | 'url'> = { stdio: 'command', http: 'url', 'streamable-http': 'url', streamableHttp: 'url' };
 
 class Skip extends Error {}
 
@@ -42,7 +42,8 @@ function stringMap(value: unknown, field: string, names: RegExp, header: boolean
     // Numbers and booleans appear in copied configurations; the server reads a string either way.
     const v = typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : raw;
     if (typeof v !== 'string' || v.length > MAX_VALUE || v.includes('\0') || (header && /[\r\n]/.test(v))) throw new Skip(`${field} "${name}" must be a string`);
-    out[name] = v;
+    // VS Code's and Cursor's form of pi's `${NAME}`.
+    out[name] = v.replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}');
   }
   return out;
 }
@@ -87,9 +88,14 @@ function parseServer(name: string, raw: unknown, warnings: string[]): ParsedServ
   if (description) server.description = description;
   if (raw['timeout'] !== undefined) {
     const timeout = raw['timeout'];
-    if (typeof timeout !== 'number' || !(timeout > 0) || timeout > 3600) throw new Skip('timeout must be seconds in 1..3600');
-    server.timeout = timeout;
+    if (typeof timeout === 'number' && timeout > 0 && timeout <= 3600) server.timeout = timeout;
+    else warnings.push(`${name}: ignored timeout ${JSON.stringify(timeout)} (it must be seconds in 1..3600)`);
   }
+  // pi fills in `${NAME}` in env and headers only and passes everything else on as written.
+  const values = [...Object.values(server.env), ...Object.values(server.headers)].flatMap((v) => v.match(/\$\{[^}]*:[^}]*\}/g) ?? []);
+  const rest = [server.command, server.cwd, server.url, ...(server.args ?? [])].flatMap((v) => v?.match(/\$\{[^}]+\}/g) ?? []);
+  const kept = [...new Set([...values, ...rest])];
+  if (kept.length > 0) warnings.push(`${name}: ${kept.join(', ')} is passed on as written; only \${NAME} in env and headers is filled in`);
   return server;
 }
 
@@ -111,7 +117,7 @@ function serverMap(raw: unknown): Record<string, unknown> {
 export function parseMcpImport(input: string): { servers: ParsedServer[]; warnings: string[] } {
   let raw: unknown;
   try {
-    raw = JSON.parse(input);
+    raw = JSON.parse(plainJson(input));
   } catch (error) {
     throw new AppFailure('invalid-argument', `not valid JSON: ${errorMessage(error)}`);
   }

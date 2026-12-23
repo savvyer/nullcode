@@ -70,7 +70,10 @@ export interface ToolResultMessage {
   isError: boolean;
   durationMs?: number;
   timestamp?: number;
+  /** Calls the tool made itself (a codemode script), without their output. */
+  nestedCalls?: { calls: NestedCall[]; complete: boolean };
 }
+export interface NestedCall { id: string; name: string; arguments?: Record<string, unknown>; status: 'ok' | 'error' | 'unfinished'; durationMs?: number; error?: string }
 /** System prompt record; the transcript skips it. */
 export interface SystemMessage { role: 'system'; content: string; sections?: Record<string, string>; toolsAdded?: unknown[] }
 /** Output of a user `bash` RPC command kept in context. */

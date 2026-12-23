@@ -73,6 +73,10 @@ test('secrets: validation, unavailable encryption, e2e keys, backends', async ()
   assert.equal(status.providers[0]?.configured, true);
   assert.deepEqual(await store.envKeys(), { NULLCODE_KEY_OPENCODE_GO: 'env-key' }, 'a key handed in for a provider goes on under its variable');
   assert.equal(store.hasKey('opencode-go'), true);
+  const own = new SecretStore(path.join(tmp, 's3.json'), fakeCrypto());
+  await own.set('llama.cpp', 'EMPTY');
+  assert.equal((await own.status()).added['llama.cpp']?.last4, '', "the user's own server takes a short key, which its last characters would give away");
+  await assert.rejects(own.set('llama.cpp', 'a b'), /1-512/);
   assert.equal(backendName('darwin'), 'keychain');
   assert.equal(backendName('win32'), 'dpapi');
   assert.equal(backendName('linux', 'gnome_libsecret'), 'libsecret');

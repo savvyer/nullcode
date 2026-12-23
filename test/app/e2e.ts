@@ -300,10 +300,13 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await send('SCENARIO_EDIT create and edit hello.txt');
       await until(() => {
         if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
-        return $$('.col .tool.done').length >= 2 && /Edited\\./.test(text($('.col'))) && idle();
+        return /Edited\\./.test(text($('.col'))) && idle();
       }, 'the finished turn', 60000);
-      const names = $$('.col .tool .tool-n').map(text);
-      if (names.join(',') !== 'Запись,Правка') throw new Error('tool cards ' + names);
+      const line = $('.col > .steps');
+      if (!/^Изменил hello\\.txt/.test(text(line))) throw new Error('the line of the steps: ' + text(line));
+      click($('.steps-h', line), 'the line of the steps');
+      const names = (await until(() => $$('.col .step.done .step-n').length >= 2 && $$('.col .step.done .step-n'), 'the steps')).map(text);
+      if (names.join(',') !== 'Запись,Правка') throw new Error('steps ' + names);
       if ($('.col .err-card')) throw new Error('an error card: ' + text($('.col .err-card')));
       return true;`);
     check('the edit is on disk', (await readFile(file, 'utf8')) === 'hello pi\n', 'hello.txt is not "hello pi"');
@@ -313,7 +316,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       window.dispatchEvent(new Event('focus'));
       await until(() => !$('.sess-list .dot.unread'), 'the dot to go');
       const next = $('.col > .new-line')?.nextElementSibling;
-      if (!next?.matches('.tool')) throw new Error('New is above ' + (next ? next.className : 'nothing'));
+      if (!next?.matches('.steps')) throw new Error('New is above ' + (next ? next.className : 'nothing'));
       const own = $('.sess.on');
       click(byText('.side-acts .side-act', /Новая сессия/), 'the new-session button');
       await until(() => $('.col .empty'), 'the empty session');
@@ -323,7 +326,8 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       return true;`);
     await page('history items are rebuilt with entry ids (branch actions) and known durations', `
       await until(() => byText('.col .msg-acts button', /Ветка отсюда/), 'branch actions');
-      const durations = $$('.col .tool .tool-d').map(text);
+      click($('.col > .steps > .steps-h[aria-expanded="false"]'), 'the line of the steps');
+      const durations = (await until(() => $$('.col .step .step-d').length && $$('.col .step .step-d'), 'the steps')).map(text);
       if (durations.some((d) => /^0,0/.test(d))) throw new Error('durations ' + durations);
       return true;`);
     await page('the context meter shows the size of the last request', `

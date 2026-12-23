@@ -278,6 +278,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       if (!folder) return null;
       return projects.info(await projects.remember(folder));
     }),
+    'projects.commands': on(obj({ path: nullable(knownProject) }), (a) => d.sessions.commandsIn(a.path)),
     'projects.setTrust': on(obj({ path: knownProject, trusted: bool }), async (a) => {
       await d.settings.setTrust(a.path, a.trusted);
       return projects.info(a.path);
@@ -297,13 +298,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'files.list': on(obj({ projectPath: workFolder, query: optional(str({ max: 500 })), limit: optional(int(1, 500)) }), async (a) => d.files.list(a.projectPath, a.query ?? '', a.limit ?? 50)),
     'files.pickAttachments': on(none, async () => {
       const files = await d.pickFiles();
-      if (files.length === 0) return [];
-      const { attachments, rejected } = await d.files.register(files);
-      if (attachments.length === 0 && rejected.length > 0) {
-        const first = rejected[0]!;
-        throw new AppFailure(first.reason === 'too-large' ? 'too-large' : 'unsupported-file', `${first.name}: ${first.reason}`);
-      }
-      return attachments;
+      return d.files.register(files);
     }),
     'files.discardAttachment': on(obj({ token: str({ max: 64 }) }), async (a) => {
       d.files.discard(a.token);

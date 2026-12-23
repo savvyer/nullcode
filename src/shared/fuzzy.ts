@@ -5,6 +5,9 @@ export function splitQuery(query: string): { dir: string; rest: string } {
   return i < 0 ? { dir: '', rest: query } : { dir: query.slice(0, i + 1), rest: query.slice(i + 1) };
 }
 
+/** For comparing: file names on macOS often hold decomposed characters (NFD), typed text composed ones. */
+const fold = (text: string): string => text.normalize('NFC').toLowerCase();
+
 /** Whether lowercase `q` is a subsequence of lowercase `text`. */
 function subsequence(text: string, q: string): boolean {
   let i = 0;
@@ -13,7 +16,7 @@ function subsequence(text: string, q: string): boolean {
 }
 
 export function fuzzyMatch(text: string, query: string): boolean {
-  return subsequence(text.toLowerCase(), query.toLowerCase());
+  return subsequence(fold(text), fold(query));
 }
 
 export function lastSegment(p: string): string {
@@ -21,7 +24,7 @@ export function lastSegment(p: string): string {
 }
 
 /**
- * Match class of a lowercase path for a lowercase query (lower is better); 2, a basename
+ * Match class of a folded path for a folded query (lower is better); 2, a basename
  * subsequence, is what fd's fuzzy pattern finds.
  */
 function matchClass(p: string, q: string): number | null {
@@ -39,10 +42,10 @@ export interface RankedCandidate extends FileEntry {
 }
 
 export function rankEntries(entries: readonly RankedCandidate[], query: string, limit: number): FileEntry[] {
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
   const scored: Array<{ entry: RankedCandidate; cls: number; depth: number }> = [];
   for (const entry of entries) {
-    const cls = matchClass(entry.path.toLowerCase(), q);
+    const cls = matchClass(fold(entry.path), q);
     if (cls === null) continue;
     scored.push({ entry, cls, depth: entry.path.replace(/\/$/, '').split('/').length });
   }

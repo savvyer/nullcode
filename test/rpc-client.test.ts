@@ -98,3 +98,27 @@ test('non-response records are events; garbage lines are ignored', () => {
   rpc.handleLine(JSON.stringify({ type: 'response', id: 'unknown', success: true }));
   assert.deepEqual(events, [{ type: 'agent_start' }]);
 });
+
+test('the client is busy until an accepted prompt has its turn, and drained once nothing follows', async () => {
+  const { rpc, sent } = client();
+  let drained = 0;
+  rpc.onDrained(() => drained++);
+  const answer = (data: unknown) => rpc.handleLine(JSON.stringify({ id: sent.at(-1)!['id'], type: 'response', success: true, data }));
+  const chain = rpc.request('get_state', {}).then(() => rpc.request('prompt', { message: 'hi' }));
+  await tick();
+  answer({ sessionId: 's' });
+  await tick();
+  assert.equal(drained, 0, 'the next request followed at once');
+  answer({ disposition: 'started' });
+  await chain;
+  await tick();
+  assert.deepEqual([rpc.pending, rpc.busy, drained], [0, true, 0]);
+  rpc.handleLine(JSON.stringify({ type: 'agent_start' }));
+  assert.equal(rpc.busy, false);
+  const command = rpc.request('prompt', { message: '/nc-x' });
+  await tick();
+  answer({ disposition: 'handled' });
+  await command;
+  await tick();
+  assert.deepEqual([rpc.busy, drained], [false, 1]);
+});

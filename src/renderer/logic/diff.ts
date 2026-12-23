@@ -3,9 +3,14 @@ export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk'; text: string }
 
 export function parsePatch(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
+  let inHunk = false;
   for (const line of patch.replace(/\n$/, '').split('\n')) {
-    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('\\ ')) continue;
-    if (line.startsWith('@@')) out.push({ kind: 'hunk', text: line });
+    // Inside a hunk `--- x` is the deleted line `-- x`.
+    if ((!inHunk && /^(---|\+\+\+) /.test(line)) || line.startsWith('\\ ')) continue;
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      out.push({ kind: 'hunk', text: line });
+    }
     else if (line.startsWith('+')) out.push({ kind: 'add', text: line.slice(1) });
     else if (line.startsWith('-')) out.push({ kind: 'del', text: line.slice(1) });
     else out.push({ kind: 'ctx', text: line.startsWith(' ') ? line.slice(1) : line });

@@ -43,22 +43,27 @@ interface Pending {
   binary: boolean;
   store: string;
   skipped?: CheckpointRecord['skipped'];
+  /** For a skipped one, `stampOf` before the call. */
+  stamp?: string | null;
 }
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
+/** pi's `normalizeWindowsShellPath` (pi 1.10.0, utils/paths.js, not exported): drive paths of Git Bash, Cygwin and WSL. */
+export function windowsShellPath(value: string): string {
+  const match = value.includes('\\') ? null : /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(value);
+  return match ? `${match[1]!.toUpperCase()}:\\${(match[2] ?? '').replaceAll('/', '\\')}` : value;
+}
+
 /**
  * Resolves a tool path argument the way pi's tools do (`resolveToCwd` in pi 1.10.0
  * core/tools/path-utils.js): Unicode spaces become spaces, a leading `@` is dropped, `~` expands,
- * `file://` URLs convert, and on Windows `/c/...` shell paths become `C:\...`.
+ * `file://` URLs convert, and on Windows shell paths become drive paths.
  */
 export function resolveToolPath(input: string, cwd: string): string {
   let value = input.replace(UNICODE_SPACES, ' ');
   if (value.startsWith('@')) value = value.slice(1);
-  if (process.platform === 'win32') {
-    const drive = /^\/([a-zA-Z])(\/|$)/.exec(value);
-    if (drive?.[1]) value = `${drive[1].toUpperCase()}:\\${value.slice(3).replace(/\//g, '\\')}`;
-  }
+  if (process.platform === 'win32') value = windowsShellPath(value);
   if (value === '~') value = os.homedir();
   else if (value.startsWith('~/') || (process.platform === 'win32' && value.startsWith('~\\'))) value = path.join(os.homedir(), value.slice(2));
   else if (/^file:\/\//.test(value)) value = fileURLToPath(value);
@@ -84,6 +89,16 @@ async function readState(file: string): Promise<{ kind: 'missing' } | { kind: 'f
   } catch {
     // Permission or race with deletion: record the change without content.
     return { kind: 'skipped', reason: 'unreadable', size: info.size };
+  }
+}
+
+/** Tells whether a file whose content was not read has changed; null when there is none to look at. */
+async function stampOf(file: string): Promise<string | null> {
+  try {
+    const info = await stat(file, { bigint: true });
+    return `${info.size}:${info.mtimeNs}`;
+  } catch {
+    return null;
   }
 }
 
@@ -217,6 +232,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
       snapshot.size = state.size;
       snapshot.skipped = state.reason;
     }
+    if (snapshot.skipped) snapshot.stamp = await stampOf(file);
     const list = pending.get(event.toolCallId) ?? [];
     list.push(snapshot);
     pending.set(event.toolCallId, list);
@@ -229,7 +245,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'skipped'>> = [];
     for (const [index, snap] of list.entries()) {
       const after = await currentHash(snap.path);
-      const unchanged = snap.existed ? after === snap.before && snap.before !== null : after === null;
+      const unchanged = snap.skipped ? await stampOf(snap.path) === snap.stamp : after === snap.before;
       if (unchanged) continue;
       const record: CheckpointRecord = {
         v: 1,

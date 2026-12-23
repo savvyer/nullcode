@@ -19,7 +19,7 @@ import { AppFailure, errorMessage, type AppError } from '../../shared/errors.ts'
 import { Emitter } from '../../shared/emitter.ts';
 import { isRecord, readJson, writeFileAtomic } from '../fs-util.ts';
 import { fetchJson, type FetchLike } from '../http.ts';
-import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, type ListedModel, llamaModels, modelInfos, parseCompatibleList, storedList } from './added.ts';
+import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, type ListedModel, llamaModels, modelInfos, parseCompatibleList, skippedModels, storedList } from './added.ts';
 import { buildCatalog, parseBuiltins, toModelInfo, type ModelsJson, type OpenCodeModel, type PiModelEntry } from './map.ts';
 
 /** Public model list endpoint (no key, no credentials). */
@@ -52,7 +52,7 @@ export interface CatalogOptions {
 }
 
 interface StoredLlama extends LlamaInput, FetchStatus { listed: PiModelEntry[] }
-interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; settings: CompatibleSettings; listed: ListedModel[] }
+interface StoredCompatible extends CompatibleInput, FetchStatus { id: string; settings: CompatibleSettings; listed: ListedModel[]; skipped?: number }
 interface AddedFile { version: 1; llama: StoredLlama | null; compatible: StoredCompatible[] }
 
 
@@ -267,6 +267,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
         const headers: Record<string, string> = key ? { authorization: `Bearer ${key}` } : {};
         const body = await fetchJson(this.#options.fetch, source, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, timeoutMs: this.#options.timeoutMs ?? 10_000, headers });
         p.listed = parseCompatibleList(body);
+        p.skipped = skippedModels(body);
       } else {
         if (!this.#options.listLlama) throw new Error('pi is not available');
         p.listed = llamaModels(await this.#options.listLlama(p.baseUrl, key, load));
@@ -345,7 +346,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
       } catch (error) {
         console.error(`nullcode: dropping the model settings of ${v['id']}: ${errorMessage(error)}`);
       }
-      this.#compatible.push({ id: v['id'], ...input, settings, ...status(v), listed: storedList(v['listed']) });
+      this.#compatible.push({ id: v['id'], ...input, settings, ...status(v), listed: storedList(v['listed']), ...(typeof v['skipped'] === 'number' ? { skipped: v['skipped'] } : {}) });
     }
   }
 

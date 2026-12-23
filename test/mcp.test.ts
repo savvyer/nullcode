@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseMcpImport } from '../src/main/mcp-import.ts';
 import { McpStore } from '../src/main/mcp.ts';
-import { parseLaunchServers } from '../src/shared/mcp.ts';
+import { parseLaunchServers, plainJson } from '../src/shared/mcp.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
@@ -45,6 +45,22 @@ test('a pasted configuration of another client is read; unusable entries are ski
   }
   assert.deepEqual(parseMcpImport('{"servers":{"a":{"command":"x"}}}').servers.map((s) => s.name), ['a'], 'VS Code');
   assert.deepEqual(parseMcpImport('{"a":{"url":"http://localhost:3000/mcp"}}').servers.map((s) => s.name), ['a'], 'the map alone');
+  const vscode = parseMcpImport(`{
+    // comment with a "quote"
+    "servers": {
+      "gh": { "type": "streamableHttp", "url": "https://x.y/mcp", /* why */ "headers": { "Authorization": "Bearer \${env:TOKEN}", "X": "\${input:tok}", "Y": ",}//" }, },
+      "ms": { "command": "npx", "args": ["\${workspaceFolder}"], "timeout": 60000 },
+    },
+  }`);
+  assert.deepEqual(vscode.servers, [
+    { name: 'gh', enabled: true, url: 'https://x.y/mcp', env: {}, headers: { Authorization: 'Bearer ${TOKEN}', X: '${input:tok}', Y: ',}//' } },
+    { name: 'ms', enabled: true, command: 'npx', args: ['${workspaceFolder}'], env: {}, headers: {} },
+  ]);
+  assert.equal(vscode.warnings.length, 3);
+  assert.match(vscode.warnings[0]!, /^gh: \$\{input:tok\} is passed on as written/);
+  assert.match(vscode.warnings[1]!, /^ms: ignored timeout 60000/);
+  assert.match(vscode.warnings[2]!, /^ms: \$\{workspaceFolder\} is passed on as written/);
+  assert.equal(plainJson('{\n// c\n"a": 1,}').length, '{\n// c\n"a": 1,}'.length, 'positions stay');
   assert.throws(() => parseMcpImport('{'), /not valid JSON/);
   assert.throws(() => parseMcpImport('{"mcpServers":{"x":{"type":"sse","url":"https://e"}}}'), /SSE/);
   assert.throws(() => parseMcpImport('[]'), /mcpServers/);

@@ -208,14 +208,20 @@ export interface FetchStatus {
 }
 
 export type LlamaProvider = LlamaInput & FetchStatus;
-export type CompatibleProvider = CompatibleInput & FetchStatus & { id: string; settings: CompatibleSettings };
+export type CompatibleProvider = CompatibleInput & FetchStatus & {
+  id: string;
+  settings: CompatibleSettings;
+  /** Models of the last fetched list left out because their ids do not fit `MODEL_REF`. */
+  skipped?: number;
+};
 
 /**
  * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
- * may contain `/` and `:` and start with `~` (OpenRouter `anthropic/claude-x`, `...:free`,
- * `~openai/gpt-latest`); provider ids never contain `/`.
+ * are what a server calls its models (`...:free`, `~openai/gpt-latest`, `/models/My Model.gguf`,
+ * `C:\m\q.gguf`): pi takes any text but trims the reference (core/model-resolver.js, pi 1.10.0), so
+ * only control characters and spaces at the ends are refused. Provider ids never contain `/`.
  */
-export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/~?[A-Za-z0-9][A-Za-z0-9._:/~-]{0,199}$/;
+export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/(?!\s)[^\p{Cc}]{1,200}(?<!\s)$/u;
 
 export function modelRef(provider: string, id: string): string {
   return `${provider}/${id}`;
@@ -352,7 +358,13 @@ export interface ProviderKeyStatus {
   id: string;
   name: string;
   configured: boolean;
+  /** `keyTail` of the key; null without one. */
   last4: string | null;
+}
+
+/** What the UI shows of a key: its last 4 characters, or '' for one so short that they would give it away. */
+export function keyTail(key: string): string {
+  return key.length >= 8 ? key.slice(-4) : '';
 }
 
 export interface SecretsStatus {
@@ -424,6 +436,12 @@ export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   browserTools: true,
   sandboxGithub: false,
 });
+
+/** A picked file that cannot be attached. */
+export interface RejectedFile {
+  name: string;
+  reason: 'too-large' | 'unsupported-file' | 'unreadable';
+}
 
 /** A file picked with the "+" dialog; content stays in the main process until the prompt. */
 export interface AttachmentInfo {
@@ -559,6 +577,8 @@ export interface CallMap {
 
   /** System folder picker; null when cancelled. */
   'projects.pick': { arg: undefined; result: ProjectInfo | null };
+  /** The slash commands a new session in the folder will have (null: one without a folder), as `turn.commands` but without extension commands. */
+  'projects.commands': { arg: { path: string | null }; result: PiSlashCommand[] };
   'projects.setTrust': { arg: { path: string; trusted: boolean }; result: ProjectInfo };
   /** A project folder or a worktree session's folder, as `projects.openTerminal`. */
   'projects.git': { arg: { path: string }; result: GitInfo };
@@ -573,7 +593,7 @@ export interface CallMap {
   /** "@" list: files and folders of a project (or of a worktree session's folder), honoring .gitignore. */
   'files.list': { arg: { projectPath: string; query?: string; limit?: number }; result: { entries: FileEntry[]; truncated: boolean } };
   /** "+" system file dialog; [] when cancelled. */
-  'files.pickAttachments': { arg: undefined; result: AttachmentInfo[] };
+  'files.pickAttachments': { arg: undefined; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
   'files.discardAttachment': { arg: { token: string }; result: null };
 
   'checkpoints.list': { arg: { sessionId: string }; result: CheckpointInfo[] };

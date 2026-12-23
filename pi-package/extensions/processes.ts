@@ -115,7 +115,7 @@ function end(p: Proc, status: Exclude<ProcessSnapshot['status'], 'running'>): vo
   p.snapshot.status = status;
   p.snapshot.endedAt = Date.now();
   const { procs } = state();
-  const ended = [...procs.values()].filter((q) => q.snapshot.status !== 'running');
+  const ended = [...procs.values()].filter((q) => q.snapshot.status !== 'running').sort((a, b) => a.snapshot.endedAt! - b.snapshot.endedAt!);
   for (const q of ended.slice(0, Math.max(0, ended.length - MAX_ENDED))) procs.delete(q.snapshot.id);
   publish();
 }
@@ -138,6 +138,12 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/** Waits for a group that got SIGTERM to end, and kills it after `STOP_GRACE_MS`. */
+async function endGroup(pid: number): Promise<void> {
+  for (let waited = 0; waited < STOP_GRACE_MS && groupAlive(pid); waited += 50) await delay(50);
+  if (groupAlive(pid)) signalGroup(pid, 'SIGKILL');
+}
+
 /** The end of a log as the agent reads it: plain text, at most `TAIL_LINES` lines. */
 export function logTail(file: string): string {
   let fd: number | null = null;
@@ -146,10 +152,13 @@ export function logTail(file: string): string {
     const size = fstatSync(fd).size;
     const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
     readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    const lines = terminalText(buffer.toString('utf8')).split('\n');
+    // The read may start inside a character.
+    let start = 0;
+    while (start < 3 && (buffer[start]! & 0xc0) === 0x80) start++;
+    const lines = terminalText(buffer.toString('utf8', start)).split('\n');
     if (lines.at(-1) === '') lines.pop();
-    // A partial first line, unless the whole log is here.
-    if (size > buffer.length) lines.shift();
+    // A partial first line, unless the whole log is here or nothing else is.
+    if (size > buffer.length && lines.slice(1).some(Boolean)) lines.shift();
     return lines.slice(-TAIL_LINES).join('\n');
   } catch {
     return '';
@@ -158,8 +167,10 @@ export function logTail(file: string): string {
   }
 }
 
+const leftNote = (s: ProcessSnapshot) => `[It left processes running in the background as ${s.id} (process group ${s.pid}). You are not told when they end; ${STOP_TOOL} with this id stops them.]`;
+
 /** What the agent reads when a process ended. */
-function resultText(p: Proc): string {
+function resultText(p: Proc, left: ProcessSnapshot | null): string {
   const s = p.snapshot;
   const how = s.status === 'exited' ? (s.exitCode === null ? 'failed to run' : `exited with code ${s.exitCode}`)
     : s.stoppedBy === 'timeout' ? 'was stopped at its timeout'
@@ -171,11 +182,13 @@ function resultText(p: Proc): string {
     `The background command \`${firstLine(s.command)}\` ${how}.`,
     ...(tail ? ['Last output:', tail] : ['It printed nothing.']),
     ...(s.log ? [`Full output: ${s.log}`] : []),
+    ...(left ? [leftNote(left)] : []),
     '</background_result>',
   ].join('\n');
 }
 
-function settle(p: Proc, outcome: { exitCode: number | null } | { error: unknown }): void {
+/** @param left What the command left running, now listed on its own. */
+function settle(p: Proc, outcome: { exitCode: number | null } | { error: unknown }, left: ProcessSnapshot | null): void {
   const s = p.snapshot;
   if ('error' in outcome && !s.stoppedBy) {
     const text = errorMessage(outcome.error);
@@ -186,7 +199,7 @@ function settle(p: Proc, outcome: { exitCode: number | null } | { error: unknown
   p.fd = null;
   end(p, s.stoppedBy ? 'stopped' : 'exited');
   if (!p.tell || s.stoppedBy === 'agent' || s.stoppedBy === 'quit') return;
-  p.tell({ customType: RESULT_MESSAGE, content: resultText(p), display: true, details: { id: s.id, status: s.status, exitCode: s.exitCode, stoppedBy: s.stoppedBy, command: firstLine(s.command) } }, s.stoppedBy !== 'user');
+  p.tell({ customType: RESULT_MESSAGE, content: resultText(p, left), display: true, details: { id: s.id, status: s.status, exitCode: s.exitCode, stoppedBy: s.stoppedBy, command: firstLine(s.command) } }, s.stoppedBy !== 'user');
 }
 
 function write(p: Proc, data: Buffer): void {
@@ -204,8 +217,7 @@ async function stop(p: Proc, by: StoppedBy): Promise<void> {
   if (s.kind === 'left') {
     if (s.pid !== null) {
       signalGroup(s.pid, 'SIGTERM');
-      for (let waited = 0; waited < STOP_GRACE_MS && groupAlive(s.pid); waited += 50) await delay(50);
-      if (groupAlive(s.pid)) signalGroup(s.pid, 'SIGKILL');
+      await endGroup(s.pid);
     }
     end(p, 'stopped');
     return;
@@ -330,14 +342,21 @@ export function createProcesses(options: Options): ExtensionFactory {
         /** A foreground command's timeout, at which it moves to the background. */
         const moveAt = background || inScript ? null : timeoutMs(timeout);
 
-        /** Records what a foreground command left running in its process group. */
-        const withLeft = async (result: BashResult): Promise<BashResult> => {
+        /** Lists what the command left running in its process group. */
+        const adoptLeft = async (): Promise<ProcessSnapshot | null> => {
           const pid = await leftRunning(slot.child);
-          if (pid === null) return result;
+          if (pid === null) return null;
           const s = adopt(command, pid, toolCallId, options.subagent);
-          recordBackground(pi, { id: s.id, command: firstLine(command) });
-          const note = `[It left processes running in the background as ${s.id} (process group ${pid}). You are not told when they end; ${STOP_TOOL} with this id stops them.]`;
-          return { ...appendText(result, note, false), details: withProcess(result.details, s) };
+          try {
+            recordBackground(pi, { id: s.id, command: firstLine(command) });
+          } catch {
+            // A background command can end after its session was replaced or its subagent's run ended; the list still has it.
+          }
+          return s;
+        };
+        const withLeft = async (result: BashResult): Promise<BashResult> => {
+          const s = await adoptLeft();
+          return s ? { ...appendText(result, leftNote(s), false), details: withProcess(result.details, s) } : result;
         };
 
         if (!background && moveAt === null) {
@@ -389,13 +408,16 @@ export function createProcesses(options: Options): ExtensionFactory {
               ...(o.env ? { env: o.env } : {}),
             }));
             const outcome = run.then((r) => ({ exitCode: r.exitCode }), (error: unknown) => ({ error }));
-            void outcome.then((r) => {
+            void outcome.then(async (r) => {
               endedEarly = early;
               // A foreground command that ended before its timeout is an ordinary one: nothing to settle.
               if (!early || background) {
-                // Before the call's own wait sees it: the call then returns the result itself.
+                // Before the call's own wait sees it: the call then returns the result itself, and what was left running.
                 if (early) p.tell = null;
-                settle(p, r);
+                const pid = POSIX ? slot.child?.pid : undefined;
+                // The shell may end before its children do: a stopped command is over once its whole group is.
+                if (p.snapshot.stoppedBy && pid !== undefined) await endGroup(pid);
+                settle(p, r, endedEarly || p.snapshot.stoppedBy ? null : await adoptLeft());
               }
               done();
             });
@@ -439,7 +461,7 @@ export function createProcesses(options: Options): ExtensionFactory {
         };
         const result = await createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, undefined, onUpdate, ctx) as BashResult;
         const p = started as Proc | null;
-        if (!p) return background ? result : withLeft(result);
+        if (!p) return withLeft(result);
         const s = p.snapshot;
         recordBackground(pi, { id: s.id, command: firstLine(command) });
         const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;

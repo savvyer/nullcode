@@ -8,7 +8,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -656,7 +656,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(400);
     const clean = checked(() => cleanLlama(input));
     if (!clean.ok) return clean;
-    if (key) keys.set(LLAMA_CPP, { last4: key.slice(-4), savedAt: new Date().toISOString() });
+    if (key) keys.set(LLAMA_CPP, { last4: keyTail(key), savedAt: new Date().toISOString() });
     catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
     emit('catalog.updated', catalog);
     return ok({ catalog, secrets: secretsStatus() });
@@ -671,7 +671,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const clean = checked(() => cleanCompatible(input));
     if (!clean.ok) return clean;
     const pid = id ?? `custom-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
-    if (key) keys.set(pid, { last4: key.slice(-4), savedAt: new Date().toISOString() });
+    if (key) keys.set(pid, { last4: keyTail(key), savedAt: new Date().toISOString() });
     // The mock server answers only an address with "fail" in it with an error.
     const failed = input.baseUrl.includes('fail');
     if (!failed) listed.set(pid, COMPATIBLE_LIST);
@@ -695,7 +695,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'secrets.status': () => ok(secretsStatus()),
   'secrets.set': async ({ provider, key: value }) => {
     await sleep(200);
-    keys.set(provider, { last4: value.slice(-4), savedAt: new Date().toISOString() });
+    keys.set(provider, { last4: keyTail(value), savedAt: new Date().toISOString() });
     return ok(secretsStatus());
   },
   'secrets.remove': ({ provider }) => {
@@ -741,6 +741,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (!picked.includes(p)) picked = [p, ...picked];
     return ok(projectInfo(p));
   },
+  'projects.commands': () => ok(COMMANDS),
   'projects.setTrust': ({ path, trusted }) => {
     settings = { ...settings, trust: { ...settings.trust, [path]: trusted ? 'trusted' : 'denied' } };
     return ok(projectInfo(path));
@@ -758,7 +759,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const candidates = FILES.filter((p) => (dir ? parentOf(p) === dir : rest ? true : parentOf(p) === '') && fuzzyMatch(lastSegment(p), rest)).map((p) => ({ path: p, dir: p.endsWith('/') }));
     return ok({ entries: rankEntries(candidates, rest, limit ?? 50), truncated: false });
   },
-  'files.pickAttachments': () => ok([{ token: '0b6e1c3a-6d1f-4c6e-9a51-2f0d7c9e1a11', name: 'screenshot.png', size: 48213, kind: 'image' as const, mimeType: 'image/png' }]),
+  'files.pickAttachments': () => ok({
+    attachments: [{ token: '0b6e1c3a-6d1f-4c6e-9a51-2f0d7c9e1a11', name: 'screenshot.png', size: 48213, kind: 'image' as const, mimeType: 'image/png' }],
+    rejected: params.has('reject') ? [{ name: 'archive.zip', reason: 'unsupported-file' as const }] : [],
+  }),
   'files.discardAttachment': () => ok(null),
   'checkpoints.list': ({ sessionId }) => ok(need(sessionId)?.checkpoints ?? []),
   'checkpoints.revert': ({ sessionId, path, force }) => {

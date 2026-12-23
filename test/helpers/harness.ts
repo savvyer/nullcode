@@ -10,6 +10,7 @@ import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
 import { CheckpointService } from '../../src/main/checkpoints.ts';
 import { FileService } from '../../src/main/files.ts';
 import { appResources, dataPaths, type DataPaths } from '../../src/main/paths.ts';
+import { commandLister } from '../../src/main/pi/commands.ts';
 import { PiHost, type PiLauncher } from '../../src/main/pi/host.ts';
 import { SessionIndex } from '../../src/main/sessions/session-index.ts';
 import { SessionService, type Clock, type SessionServiceDeps } from '../../src/main/sessions/service.ts';
@@ -108,6 +109,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
     mcp,
     catalog,
     gitBash: () => ({ status: 'not-needed' }),
+    listCommands: commandLister({ launch: options.launch ?? nodeLauncher(process.execPath), piEntry, piPackage, env: { base: { PATH: process.env['PATH'] ?? '', HOME: options.root, USERPROFILE: options.root }, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform } }),
     paths,
     resources: { piEntry, piPackage, binDir: options.binDir ?? null },
     // The home folder is temporary (USERPROFILE on Windows): pi looks for skills in it.

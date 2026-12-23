@@ -631,7 +631,7 @@ export function createSubagents(level: Level): ExtensionFactory {
     // Not derived from `dir`: a subagent continued in a fork keeps its file in the parent's folder.
     const rootOf = (ctx: ExtensionContext) => level.rootId ?? ctx.sessionManager.getSessionId();
 
-    async function spawn(params: SpawnParams, toolCallId: string, ctx: ExtensionContext): Promise<Child> {
+    async function spawn(params: SpawnParams, toolCallId: string, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<Child> {
       const id = `sa-${randomBytes(5).toString('hex')}`;
       const active = pi.getActiveTools();
       const config: ChildConfig = {
@@ -651,7 +651,18 @@ export function createSubagents(level: Level): ExtensionFactory {
       };
       const env = envOf(ctx, rootOf(ctx));
       // The session id is the subagent's id, so `SessionManager.findById` finds its file later.
-      const session = await openSession(id, config, env, SessionManager.create(config.worktree ?? ctx.cwd, dirOf(ctx), { id }));
+      let session: ChildSession;
+      try {
+        session = await openSession(id, config, env, SessionManager.create(config.worktree ?? ctx.cwd, dirOf(ctx), { id }));
+        if (signal?.aborted) {
+          session.dispose();
+          throw new Error('stopped before the subagent started');
+        }
+      } catch (error) {
+        const tree = config.worktree ? worktrees().of(config.worktree) : null;
+        if (tree) await worktrees().remove(tree).catch(() => {});
+        throw error;
+      }
       // Not part of the model's context; read back when the subagent is continued from its file.
       session.sessionManager.appendCustomEntry(CONFIG_ENTRY, config);
       const child = newChild(id, config, env, { file: session.sessionFile ?? null, status: 'running', background: params.background !== false, startedAt: Date.now() });
@@ -680,7 +691,7 @@ export function createSubagents(level: Level): ExtensionFactory {
           starting++;
           let child: Child;
           try {
-            child = await spawn(params, toolCallId, ctx);
+            child = await spawn(params, toolCallId, signal, ctx);
           } finally {
             starting--;
           }

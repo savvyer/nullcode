@@ -12,10 +12,10 @@ export function agentLoop(ctx: Context): void {
   const app = ctx.need('app');
   const sessions = ctx.need('sessions');
   const restore = (v: SessionView, text: string, attachments: ComposerAttachment[]) => {
-    if (!v.draft.value.trim()) v.draft.value = text;
-    if (v.attachments.value.length === 0) v.attachments.value = attachments;
+    v.draft.value = withQueued([text], v.draft.value);
+    v.attachments.value = [...attachments, ...v.attachments.value];
   };
-  const whileSending = async (v: SessionView, run: () => Promise<boolean>): Promise<boolean> => {
+  const whileSending = async <R>(v: SessionView, run: () => Promise<R>): Promise<R> => {
     v.sending.value = true;
     try {
       return await run();
@@ -32,7 +32,7 @@ export function agentLoop(ctx: Context): void {
       restore(view, text, attachments);
       return false;
     }
-    const v = isLive(view) ? view : await sessions.startIn(view.project.value);
+    const v = isLive(view) ? view : await whileSending(view, () => sessions.startIn(view.project.value));
     if (!v) {
       restore(view, text, attachments);
       return false;
@@ -62,7 +62,7 @@ export function agentLoop(ctx: Context): void {
       const m = v.state.value?.model;
       return m ? modelRef(m.provider, m.id) : app.settings.value?.defaultModel ?? '';
     },
-    send: (view, text, attachments, mentions) => whileSending(view, () => deliver(view, text, attachments, mentions)),
+    send: deliver,
     async setQueueMode(v, item, mode) {
       const r = await call('turn.setQueueMode', { sessionId: v.id, text: item.raw, mode });
       if (!r.ok) toast(r.error);

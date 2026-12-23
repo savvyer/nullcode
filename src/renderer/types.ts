@@ -106,7 +106,10 @@ export interface SessionsService {
   rename(id: string, name: string): Promise<void>;
   /** Deletes sessions and their files for good (the caller asks first); failures show as a toast. */
   remove(ids: readonly string[]): Promise<void>;
-  /** Starts a session in a project, or without a folder for null; it becomes active. */
+  /**
+   * Starts a session in a project, or without a folder for null. It becomes active and takes the text
+   * and attachments of the empty chat it was started from, unless the user went elsewhere meanwhile.
+   */
   startIn(project: string | null): Promise<LiveView | null>;
   /** Fills the view of an opened session (open, start, fork): entries, state, status, commands and stats. */
   adopt(opened: OpenedSession, options: AdoptOptions): LiveView;
@@ -177,6 +180,8 @@ export interface BrowserViewService {
 
 /** Files picked from the "@" list (service `attachments`). */
 export interface AttachmentsService {
+  /** Paths picked in the view; one may have spaces, which otherwise end a mention. */
+  picked(v: SessionView): ReadonlySet<string>;
   /** Picked paths mentioned in a prompt, sent as file attachments. */
   mentions(view: SessionView, text: string): string[];
   /** Forgets the picked paths after a sent prompt. */
@@ -246,8 +251,8 @@ export interface Completion {
   /** Called after `insert`. */
   after?: () => void;
 }
-/** A completer (`ui.completers`) for tokens starting with `prefix`. */
-export interface Completer { prefix: string; atStart?: boolean; order?: number; items(query: string, s: SessionView): Completion[] | Promise<Completion[]> }
+/** A completer (`ui.completers`) for tokens starting with `prefix`; `atStart`: the token starts the message. */
+export interface Completer { prefix: string; order?: number; items(query: string, s: SessionView, atStart: boolean): Completion[] | Promise<Completion[]> }
 /** An action under user and assistant messages (`ui.messageActions`); shown while the agent is idle. */
 export interface MessageAction {
   order?: number;
@@ -270,7 +275,12 @@ export interface ErrorActionDef { component: ComponentType<ErrorActionProps> }
  */
 export interface KeyBinding { combo: string; order?: number; run(e: KeyboardEvent): boolean }
 /** A slash command run by the app (`commands`); others go to pi. */
-export interface CommandDef { desc: Tx; run(s: SessionView, args: string): void | Promise<void> }
+export interface CommandDef {
+  desc: Tx;
+  /** Not offered in the draft, which has nothing to run it on. */
+  needsSession?: boolean;
+  run(s: SessionView, args: string): void | Promise<void>;
+}
 
 declare module './kernel.ts' {
   interface ServiceMap {

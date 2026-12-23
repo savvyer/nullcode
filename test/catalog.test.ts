@@ -184,7 +184,11 @@ test('model refs split at the first slash; ids may contain slashes and colons', 
   assert.deepEqual(parseModelRef('openrouter/moonshotai/kimi-k2.7-code:free'), { provider: 'openrouter', id: 'moonshotai/kimi-k2.7-code:free' });
   assert.deepEqual(parseModelRef('glm-5.3'), { provider: '', id: 'glm-5.3' });
   assert.ok(MODEL_REF.test('huggingface/moonshotai/Kimi-K2.7-Code'));
-  assert.ok(!MODEL_REF.test('opencode-go/../x'));
+  for (const id of ['/models/llama-3', 'C:\\m\\q.gguf', 'qwen3@q4_k_m', '@cf/meta/llama', 'My Model.gguf', '../models/q.gguf', '~openai/gpt-latest', 'x']) {
+    assert.ok(MODEL_REF.test(`custom-0a1b2c3d/${id}`), id);
+    assert.deepEqual(parseModelRef(`custom-0a1b2c3d/${id}`), { provider: 'custom-0a1b2c3d', id });
+  }
+  for (const id of ['', ' x', 'x ', 'a\nb', 'a\0b', 'x'.repeat(201)]) assert.ok(!MODEL_REF.test(`x/${id}`), JSON.stringify(id));
   assert.ok(!MODEL_REF.test('Bad/x'));
 });
 

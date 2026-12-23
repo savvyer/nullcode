@@ -15,7 +15,7 @@ import { COLOR_SCHEMES, CPU_RATES, DEVICES, emulatedViewport, fitDevice, NETWORK
 import type { Result } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { L, T } from '../i18n.ts';
+import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
@@ -112,7 +112,7 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
     ...(em.device !== 'responsive' ? [{ section: T('Размер', 'Size'), label: em.landscape ? T('Портретная ориентация', 'Portrait') : T('Альбомная ориентация', 'Landscape'), icon: IC.rotate, run: () => set({ landscape: !em.landscape }) }] : []),
     ...COLOR_SCHEMES.map((c): MenuItem => ({ section: T('Тема страницы', 'Page theme'), label: SCHEME_LABEL[c], icon: IC.gear, checked: em.colorScheme === c, run: () => set({ colorScheme: c }) })),
     ...NETWORKS.map((n): MenuItem => ({ section: T('Сеть', 'Network'), label: NETWORK_LABEL[n], icon: IC.globe, checked: em.network === n, run: () => set({ network: n }) })),
-    ...CPU_RATES.map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${c} раза`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
+    ...CPU_RATES.map((c): MenuItem => ({ section: T('Процессор', 'CPU'), label: c === 1 ? T('Без замедления', 'No throttling') : L(`Медленнее в ${ruCount(c, 'раз', 'раза', 'раз')}`, `${c}× slowdown`), icon: IC.gear, checked: em.cpu === c, run: () => set({ cpu: c }) })),
   ];
   openMenu(e, L('Устройство', 'Device'), items);
 }
@@ -229,7 +229,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const vp = emulatedViewport(em);
   const frame = vp && rect ? fitDevice(rect, vp) : null;
 
-  return html`<div class="br">
+  // The native page view would cover a tooltip below the bar.
+  return html`<div class="br" data-tip-above>
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
     : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
     : html`<div class="br-bar">
@@ -240,7 +241,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
         : html`<${IconButton} small icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
       <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
         <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
-          onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key === 'Escape') { setAddress(null); (e.target as HTMLInputElement).blur(); } }} />
+          onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); setAddress(null); (e.target as HTMLInputElement).blur(); }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}

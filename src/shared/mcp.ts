@@ -67,6 +67,17 @@ export function parseLaunchServers(text: string | undefined): McpLaunchServer[] 
   return raw.filter((entry): entry is McpLaunchServer => isRecord(entry) && typeof entry['name'] === 'string' && MCP_SERVER_NAME.test(entry['name']) && isRecord(entry['config']));
 }
 
+/**
+ * JSON with comments and trailing commas (VS Code's and Cursor's files) as plain JSON. They become
+ * spaces, so an error's position is the same in both.
+ */
+export function plainJson(text: string): string {
+  const blank = (part: string) => part.replace(/[^\n]/g, ' ');
+  return text
+    .replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith('"') ? m : blank(m)))
+    .replace(/"(?:[^"\\\n]|\\.)*"|,(?=\s*[}\]])/g, (m) => (m === ',' ? ' ' : m));
+}
+
 /** pi treats names that differ only in `-` and `_` as one server. */
 export function mcpNameKey(name: string): string {
   return name.replace(/-/g, '_');

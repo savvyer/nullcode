@@ -15,9 +15,11 @@ export function SettingsModal(): VNode | null {
   const open = settingsOpen.value !== null;
   const close = () => { settingsOpen.value = null; };
   if (!open) return null;
+  // Its text areas hold JSON that only their own Save or Import keeps.
+  const editing = () => [...document.querySelectorAll<HTMLTextAreaElement>('.modal.settings textarea')].some((t) => t.value.trim());
   const secs = sorted(reg('ui.settings'));
   const cur = secs.find(([k]) => k === settingsOpen.value) ?? secs[0];
-  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} onClose=${close}>
+  return html`<${Modal} cls="settings" label=${L('Настройки', 'Settings')} sticky=${editing} onClose=${close}>
     <div class="set-head"><b>${L('Настройки', 'Settings')}</b><span class="grow"></span>
       <${IconButton} icon=${IC.x} label=${L('Закрыть', 'Close')} tip=${L('Закрыть (Esc)', 'Close (Esc)')} onClick=${close} /></div>
     <div class="set-body">
@@ -47,7 +49,7 @@ export function SearchModal(): VNode | null {
   const sessions = svc('sessions');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [hits, setHits] = useState<{ query: string; list: SearchHit[] } | null>(null);
   const inp = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const open = searchOpen.value;
@@ -65,8 +67,9 @@ export function SearchModal(): VNode | null {
       return;
     }
     let live = true;
+    const query = q.trim();
     const timer = setTimeout(() => {
-      void call('sessions.search', { query: q.trim(), limit: 50 }).then((r) => { if (live) setHits(r.ok ? r.value : []); });
+      void call('sessions.search', { query, limit: 50 }).then((r) => { if (live) setHits({ query, list: r.ok ? r.value : [] }); });
     }, 120);
     return () => {
       live = false;
@@ -78,18 +81,21 @@ export function SearchModal(): VNode | null {
   const all = sessions.list.value;
   const byId = sessions.byId.value;
   const results: Array<{ id: string; snippet: string | null }> = q.trim()
-    ? (hits ?? []).filter((h) => byId.has(h.sessionId)).map((h) => ({ id: h.sessionId, snippet: h.field === 'text' ? h.snippet : null }))
+    ? (hits?.list ?? []).filter((h) => byId.has(h.sessionId)).map((h) => ({ id: h.sessionId, snippet: h.field === 'text' ? h.snippet : null }))
     : all.filter((x) => x.persisted).slice().sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 30).map((x) => ({ id: x.id, snippet: null }));
   const go = (id: string) => {
     sessions.select(id);
     close();
   };
   function onKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (results.length) setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length);
     } else if (e.key === 'Enter' && results[sel]) {
       e.preventDefault();
+      // The list still shows the previous query's hits.
+      if (q.trim() && hits?.query !== q.trim()) return;
       go(results[sel]!.id);
     }
   }

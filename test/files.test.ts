@@ -9,6 +9,7 @@ import { rankEntries } from '../src/shared/fuzzy.ts';
 import { isBusyRename, isPathInside, samePath } from '../src/main/fs-util.ts';
 import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
 import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
+import { splitBlocks, typedText } from '../src/shared/attachment-blocks.ts';
 import { AppFailure } from '../src/shared/errors.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -43,6 +44,11 @@ test('rankEntries: match quality, then shallow, then recently changed', () => {
   assert.deepEqual(rankEntries(timed, 'md', 10).map((e) => e.path), ['new.md', 'old.md', 'deep/new.md'], 'substring class, shallow first, newest first');
   assert.deepEqual(rankEntries(entries, 'PARSER', 1)[0], { path: 'parsers/', dir: true }, 'case-insensitive and without mtimeMs');
   assert.equal(fuzzyPattern('a.b(c'), 'a.*\\..*b.*\\(.*c');
+  const decomposed = 'новый файл.txt'.normalize('NFD');
+  for (const form of ['NFC', 'NFD'] as const) {
+    assert.deepEqual(rankEntries([{ path: decomposed, dir: false }], 'новый'.normalize(form), 5), [{ path: decomposed, dir: false }], form);
+    assert.match(decomposed, new RegExp(fuzzyPattern('новый'.normalize(form))), form);
+  }
 });
 
 test('fd listing: top level by default, folder children, fuzzy search narrowed by fd, .gitignore honored', { skip: !existsSync(FD) && 'fd not fetched (node scripts/fetch-tools.mjs)' }, async () => {
@@ -64,6 +70,22 @@ test('fd listing: top level by default, folder children, fuzzy search narrowed b
   assert.deepEqual((await files.list(project, 'lex', 5)).entries.map((e) => e.path), ['src/deep/lexer.ts'], 'a longer filter of a listing is filtered in memory');
   const outside = await toResult(() => files.list(project, '../', 5));
   assert.equal(!outside.ok && outside.error.code, 'outside-project');
+});
+
+test('fd listing: decomposed names, and links that stay in the project', { skip: !existsSync(FD) && 'fd not fetched (node scripts/fetch-tools.mjs)' }, async () => {
+  const dir = path.join(tmp, 'links');
+  await mkdir(path.join(dir, 'real'), { recursive: true });
+  const decomposed = 'новый.txt'.normalize('NFD');
+  await writeFile(path.join(dir, 'real', decomposed), 'x');
+  await writeFile(path.join(dir, 'AGENTS.md'), 'x');
+  await symlink(path.join(dir, 'AGENTS.md'), path.join(dir, 'CLAUDE.md'));
+  await symlink(path.join(dir, 'real'), path.join(dir, 'linked'), 'junction');
+  await symlink(path.join(tmp, 'secret.txt'), path.join(dir, 'outside.txt'));
+  await symlink(path.join(dir, 'gone'), path.join(dir, 'broken'));
+  const files = new FileService(FD);
+  assert.deepEqual((await files.list(dir, 'новый'.normalize('NFC'), 5)).entries, [{ path: `real/${decomposed}`, dir: false }]);
+  assert.deepEqual((await files.list(dir, '', 20)).entries.map((e) => [e.path, e.dir]).sort(), [['AGENTS.md', false], ['CLAUDE.md', false], ['linked/', true], ['real/', true]]);
+  assert.deepEqual((await files.list(dir, 'linked/', 5)).entries.map((e) => e.path), [`linked/${decomposed}`]);
 });
 
 test('fd listing ranks a recently changed top-level file first and searches past the first candidates', { skip: !existsSync(FD) && 'fd not fetched (node scripts/fetch-tools.mjs)' }, async () => {
@@ -107,6 +129,8 @@ test('attachments: images, text, binary rejection, inline format, project contai
   assert.ok(built.message.includes(`<file name="${path.join(project, 'src', 'parser.ts')}">\nexport const parse = 1;\n\n</file>\n`));
   assert.ok(built.message.includes('<chat title="Old &quot;chat&quot;" session="01a220c8-44c3-77b4-bf2f-af9327bb033c">\nwe decided X\n</chat>\n'));
   assert.ok(built.message.endsWith('Review this'));
+  assert.equal((await files.buildPrompt('Review this', [{ kind: 'upload', token: attachments[0]!.token }], { cwd: project, transcript })).images.length, 1, 'a prompt pi did not take can be sent again');
+  built.taken();
   await assert.rejects(files.buildPrompt('x', [{ kind: 'upload', token: attachments[0]!.token }], { cwd: project, transcript }), (e: AppFailure) => e.error.code === 'not-found', 'tokens are single-use');
   for (const bad of ['../secret.txt', '/etc/passwd', 'link.txt']) {
     await assert.rejects(files.buildPrompt('x', [{ kind: 'file', path: bad }], { cwd: project, transcript }), (e: AppFailure) => e.error.code === 'outside-project', bad);
@@ -116,6 +140,27 @@ test('attachments: images, text, binary rejection, inline format, project contai
   if (existsSync(FD)) {
     const folder = await files.buildPrompt('x', [{ kind: 'file', path: 'src/' }], { cwd: project, transcript });
     assert.ok(folder.message.includes('\nsrc/deep/\nsrc/deep/lexer.ts\nsrc/parser.ts\n') || /src\/deep\/lexer\.ts/.test(folder.message), folder.message);
+  }
+});
+
+test('attachments the model could misread: a picture with another extension, other encodings, closing tags, a cut folder', async () => {
+  const dir = path.join(tmp, 'odd');
+  await mkdir(path.join(dir, 'many'), { recursive: true });
+  await writeFile(path.join(dir, 'shot.jpg'), PNG);
+  assert.deepEqual(await classifyFile(path.join(dir, 'shot.jpg')), { kind: 'image', mimeType: 'image/png', size: PNG.length });
+  await writeFile(path.join(dir, 'cp1251.txt'), Buffer.from([0xcf, 0xf0, 0xe8]));
+  await writeFile(path.join(dir, 'a.xlf'), '\ufeff<file id="1">\nhello\n</file>\n<note/>');
+  const files = new FileService(existsSync(FD) ? FD : null);
+  const message = async (file: string) => (await files.buildPrompt('my question', [{ kind: 'file', path: file }], { cwd: dir, transcript: async () => null })).message;
+  assert.match(await message('cp1251.txt'), /\[This file is not valid UTF-8/);
+  const xliff = await message('a.xlf');
+  assert.equal(typedText(xliff), 'my question');
+  assert.deepEqual(splitBlocks(xliff).blocks.map((b) => b.body), ['\n<file id="1">\nhello\n<\\/file>\n<note/>\n']);
+  if (existsSync(FD)) {
+    for (let i = 0; i < 200; i++) await writeFile(path.join(dir, 'many', `f${i}`), '');
+    assert.doesNotMatch(await message('many/'), /has more/);
+    await writeFile(path.join(dir, 'many', 'last'), '');
+    assert.match(await message('many/'), /\n\[the folder has more: only 200 of its entries are listed\]\n<\/file>/);
   }
 });
 

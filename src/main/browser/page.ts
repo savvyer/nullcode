@@ -88,7 +88,16 @@ interface RequestEntry {
   finished: boolean;
 }
 
-interface RemoteObject { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string }
+/** What Chromium sends of an object with a console message. */
+interface ObjectPreview {
+  type?: string;
+  subtype?: string;
+  description?: string;
+  overflow?: boolean;
+  properties?: Array<{ name: string; type?: string; value?: string; valuePreview?: ObjectPreview }>;
+  entries?: Array<{ key?: ObjectPreview; value: ObjectPreview }>;
+}
+interface RemoteObject { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string; preview?: ObjectPreview }
 interface ExceptionDetails { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number }
 
 export interface ElementInfo {
@@ -153,6 +162,29 @@ const ELEMENT_INFO = `function () {
 }`;
 
 /**
+ * Sets an input whose value is picked, not typed (`Input.insertText` leaves it unchanged); runs in
+ * the page with `this` = the element. The native setter, because frameworks replace the element's own.
+ * @returns Whether the element is such an input.
+ */
+const SET_PICKED = `function (text) {
+  const formats = { date: 'YYYY-MM-DD', time: 'HH:MM', month: 'YYYY-MM', week: 'YYYY-Www', 'datetime-local': 'YYYY-MM-DDTHH:MM', range: 'a number within its min, max and step', color: '#rrggbb' };
+  if (this.tagName !== 'INPUT' || !Object.hasOwn(formats, this.type)) return false;
+  if (this.readOnly) throw new Error('the field is read-only');
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  const before = this.value;
+  set.call(this, text);
+  const now = this.value;
+  const took = this.type === 'range' ? text.trim() !== '' && Number(now) === Number(text) : this.type === 'color' ? now.toLowerCase() === text.toLowerCase() : (now === '') === (text === '');
+  if (!took) {
+    set.call(this, before);
+    throw new Error('the ' + this.type + ' field does not take ' + JSON.stringify(text) + '; give ' + formats[this.type]);
+  }
+  this.dispatchEvent(new Event('input', { bubbles: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}`;
+
+/**
  * Page text inside the driver's own messages and errors: the model gets it wrapped as untrusted
  * (the extension wraps only a reply's `page`).
  */
@@ -160,12 +192,26 @@ const fromPage = (text: string): string => `\n${wrapUntrusted(text)}\n`;
 
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}… [${s.length - max} more characters]` : s);
 
+const quoted = (type: string | undefined, text: string): string => (type === 'string' ? JSON.stringify(text) : text);
+
+/** `{a: 1, b: Array(2)}`, `[1, "x"]`, `Map(1) {"k" => 1}`; other kinds (errors, dates, nodes) are their description. */
+function describePreview(p: ObjectPreview): string {
+  const text = quoted(p.type, p.description ?? p.type ?? '');
+  const list = (items: string[]) => [...items, ...(p.overflow ? ['…'] : [])].join(', ');
+  if (p.entries) return `${text} {${list(p.entries.map((e) => (e.key ? `${describePreview(e.key)} => ` : '') + describePreview(e.value)))}}`;
+  if (p.type !== 'object' || (p.subtype && p.subtype !== 'array' && p.subtype !== 'typedarray')) return text;
+  const properties = p.properties ?? [];
+  const value = (v: (typeof properties)[number]) => (v.valuePreview ? describePreview(v.valuePreview) : quoted(v.type, v.value ?? v.type ?? ''));
+  if (p.subtype) return `[${list(properties.map(value))}]`;
+  return `${p.description && p.description !== 'Object' ? `${p.description} ` : ''}{${list(properties.map((v) => `${v.name}: ${value(v)}`))}}`;
+}
+
 function describe(o: RemoteObject | undefined): string {
   if (!o) return '';
   if (o.type === 'string') return String(o.value);
   if (o.unserializableValue) return o.unserializableValue;
   if (o.value !== undefined) return JSON.stringify(o.value);
-  return o.description ?? o.type ?? '';
+  return o.preview ? describePreview(o.preview) : o.description ?? o.type ?? '';
 }
 
 function headers(value: unknown): Record<string, string> {
@@ -634,14 +680,15 @@ export class PageDriver {
     await this.#cdp.send('DOM.focus', { backendNodeId }).catch(() => {
       throw new Error(`element ${ref} cannot take focus`);
     });
-    if (clear) {
+    let result: unknown = await this.#raceDialog(this.#call<boolean>(objectId, SET_PICKED, [text]));
+    if (result === false && clear) {
       await this.#call(objectId, `function () {
         if (typeof this.select === 'function' && 'value' in this) this.select();
         else { const r = document.createRange(); r.selectNodeContents(this); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
       }`);
       if (!text) await this.#key('Delete');
     }
-    let result: unknown = text ? await this.#raceDialog(this.#cdp.send('Input.insertText', { text })) : null;
+    if (result === false && text) result = await this.#raceDialog(this.#cdp.send('Input.insertText', { text }));
     if (result !== 'dialog' && submit) result = await this.#raceDialog(this.#key('Enter'));
     return result;
   }
@@ -696,7 +743,9 @@ export class PageDriver {
   async #key(combo: string): Promise<void> {
     const k = parseKey(combo);
     const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.modifiers };
-    await this.#cdp.send('Input.dispatchKeyEvent', k.text ? { type: 'keyDown', ...base, text: k.text, unmodifiedText: k.text } : { type: 'rawKeyDown', ...base });
+    // macOS turns shortcuts into editing commands before the page's process, which CDP keys do not pass.
+    const commands = k.code === 'KeyA' && (k.modifiers === 2 || k.modifiers === 4) ? { commands: ['selectAll'] } : {};
+    await this.#cdp.send('Input.dispatchKeyEvent', k.text ? { type: 'keyDown', ...base, text: k.text, unmodifiedText: k.text } : { type: 'rawKeyDown', ...base, ...commands });
     await this.#cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 

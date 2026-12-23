@@ -10,6 +10,7 @@ export function transcriptCards(ctx: Context): void {
 
   ctx.register('ui.items', 'compaction', CompactionItemView);
   ctx.register('commands', '/compact', {
+    needsSession: true,
     desc: T('Сжать контекст в сводку: /compact [что сохранить]', 'Compact the context into a summary: /compact [what to keep]'),
     async run(s, args) {
       if (!isLive(s)) return;

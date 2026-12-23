@@ -42,6 +42,8 @@ export function worktreePrompt(worktree: { branch: string; project: string }, cw
   ].join(' ');
 }
 
+const trustArgs = (trust: LaunchSpec['trust']): string[] => (trust === 'approve' ? ['--approve'] : trust === 'deny' ? ['--no-approve'] : []);
+
 export function buildPiArgs(spec: LaunchSpec): string[] {
   // Always --model: OPENCODE_API_KEY also authorizes OpenCode Zen, and pi otherwise picks a Zen
   // model. Always --session-dir: pi reads `sessionDir` from the project's .pi/settings.json before
@@ -58,8 +60,7 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
   // after our prompt extension waited for connecting servers, and MCP's last, which lists in its own
   // section only the servers the codemode section does not.
   args.push('--no-extensions', '-e', 'builtin:llama.cpp', '-e', spec.piPackage, '-e', 'builtin:codemode', '-e', 'builtin:mcp', '--tools', '+codemode');
-  if (spec.trust === 'approve') args.push('--approve');
-  if (spec.trust === 'deny') args.push('--no-approve');
+  args.push(...trustArgs(spec.trust));
   if (spec.worktree) args.push('--append-system-prompt', worktreePrompt(spec.worktree, spec.cwd));
   return args;
 }
@@ -68,6 +69,11 @@ export function buildPiArgs(spec: LaunchSpec): string[] {
 export function buildListerArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackage'>): string[] {
   const extension = (name: string) => path.join(spec.piPackage, 'extensions', name);
   return ['--session-dir', spec.sessionDir, '--no-session', '--no-approve', '--no-skills', '--no-context-files', '--no-extensions', '-e', 'builtin:llama.cpp', '-e', extension('runtime-env.js'), '-e', extension('llama.js')];
+}
+
+/** The arguments of a pi without a session, which only lists a folder's commands (src/main/pi/commands.ts): no extensions, so no MCP servers start. */
+export function buildCommandArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPackage' | 'trust'>): string[] {
+  return ['--session-dir', spec.sessionDir, '--no-session', '--no-context-files', '--no-extensions', '--prompt-template', path.join(spec.piPackage, 'prompts'), ...trustArgs(spec.trust)];
 }
 
 /** PATH's spelling in `env`: Windows names are case-insensitive, and its own is `Path`. */
