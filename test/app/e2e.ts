@@ -295,7 +295,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (!tools[2].disabled) throw new Error('the browser is offered before the session starts');
       click($('aside.panel .ptab-add'), 'the + button');
       click(await until(() => byText('.menu button', /Изменения/), 'Changes in the + menu'), 'Changes');
-      await until(() => $('aside.panel') && /Правок в этой сессии пока нет|No edits/.test(text($('aside.panel'))), 'the empty changes panel');
+      await until(() => $('aside.panel') && /Здесь будут изменения/.test(text($('aside.panel'))), 'the empty changes panel');
       click($('aside.panel .ptab.on .ptab-x'), 'the close button of the Changes tab');
       await until(() => $('aside.panel .p-list') && !$('aside.panel .ptab'), 'the list of tools again');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
