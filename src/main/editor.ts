@@ -13,7 +13,8 @@ export function editorCommand(platform: NodeJS.Platform, env: NodeJS.ProcessEnv,
   if (platform === 'darwin') return { file: '/usr/bin/open', args: ['-t', file] };
   // By its full path: Windows would take a `notepad.exe` of the current folder first.
   if (platform === 'win32') return { file: path.win32.join(env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'notepad.exe'), args: [file] };
-  return { file: '/bin/sh', args: ['-c', 'app=$(xdg-mime query default text/plain) && [ -n "$app" ] || { echo "no text editor is set for text/plain" >&2; exit 1; }; exec gtk-launch "$app" "$1"', 'sh', file] };
+  // The editor would inherit stderr and be killed by a write to it after this app closed the pipe.
+  return { file: '/bin/sh', args: ['-c', 'app=$(xdg-mime query default text/plain) && [ -n "$app" ] || { echo "no text editor is set for text/plain" >&2; exit 1; }; exec gtk-launch "$app" "$1" 2>/dev/null', 'sh', file] };
 }
 
 export function openInEditor(file: string): Promise<void> {
