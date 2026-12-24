@@ -100,7 +100,10 @@ export function widened(hunks: readonly Hunk[], extra: ReadonlyMap<number, Extra
   return out;
 }
 
-/** Whether the text is the one the hunks were made from: the file may have changed since. */
+/** The lines of a file's text. Without `\r`: git leaves it out of a diff or not, as `core.autocrlf` has it. */
+export const textLines = (text: string): string[] => text.replace(/\r?\n$/, '').split(/\r?\n/);
+
+/** Whether the text (`textLines`) is the one the hunks were made from: the file may have changed since. */
 export function fits(hunks: readonly Hunk[], text: readonly string[]): boolean {
-  return hunks.every((h) => placeLines(h).every((l) => l.kind === 'del' || text[l.no - 1] === l.text));
+  return hunks.every((h) => placeLines(h).every((l) => l.kind === 'del' || text[l.no - 1] === l.text.replace(/\r$/, '')));
 }

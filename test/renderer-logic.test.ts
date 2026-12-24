@@ -12,7 +12,7 @@ import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
 import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
-import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, widened } from '../src/renderer/logic/review.ts';
+import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
@@ -423,6 +423,8 @@ test('more lines around a hunk come from the new text, up to the next hunk', () 
   const hunks = toHunks(lineDiff(old.join('\n'), now.join('\n')));
   assert.equal(fits(hunks, now), true);
   assert.equal(fits(hunks, old), false, 'another version of the file');
+  assert.equal(fits(hunks, textLines(now.join('\r\n') + '\r\n')), true, 'git may leave out the \\r of a file on disk');
+  assert.equal(fits(toHunks(lineDiff('a\r\n', 'b\r\n')), textLines('b\r\n')), true, 'or not');
   const [a, b] = widened(hunks, new Map([[0, { above: 50, below: 50 }], [1, { above: 5, below: 5 }]]), now);
   assert.deepEqual([a!.newStart, a!.oldStart, a!.lines.length], [1, 1, 23]);
   assert.deepEqual([b!.newStart, b!.lines[0]!.text, numberLines(b!).at(-1)!.no], [23, '23', 34], 'the lines between are shown once');

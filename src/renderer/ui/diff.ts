@@ -8,7 +8,7 @@ import { endOf, numberLines, type NumberedLine } from '../../shared/diff.ts';
 import { viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { languageOf, pieces, tokenize, type Language, type Open, type Token } from '../logic/highlight.ts';
-import { fits, widened, type Extra } from '../logic/review.ts';
+import { fits, textLines, widened, type Extra } from '../logic/review.ts';
 import type { SessionView } from '../types.ts';
 import { I, IC } from './kit/index.ts';
 
@@ -76,7 +76,8 @@ export function FileDiff({ s, f, drawn, below, noted, onComment, loadText, onSta
   const expand = async (button: HTMLElement, i: number, dir: keyof Extra) => {
     const hunk = button.closest('.df-h');
     const before = more(s).value.get(f.id);
-    const text = before?.f === f ? before.text : (await loadText())?.replace(/\n$/, '').split('\n');
+    const loaded = before?.f === f ? null : await loadText();
+    const text = before?.f === f ? before.text : loaded === null ? null : textLines(loaded);
     if (!text || !fits(f.hunks, text)) return onStale();
     const now = more(s).value.get(f.id);
     const extra = new Map(now?.f === f ? now.extra : []);

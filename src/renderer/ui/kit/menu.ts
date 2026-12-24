@@ -88,6 +88,8 @@ export function Menu(): VNode | null {
     const focused = document.activeElement as HTMLElement | null;
     const beside = focused?.closest('.popover.beside');
     if (beside) {
+      // The focus stays in an open menu.
+      if (e.key === 'Tab') e.preventDefault();
       // The list has keys of its own; back to the menu only where the arrow would not move a caret.
       if (e.key !== 'ArrowLeft' || (focused instanceof HTMLInputElement && focused.value)) return;
       side?.item.focus();

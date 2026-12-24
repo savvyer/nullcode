@@ -275,7 +275,8 @@ export function ChangesPanel({ s }: ViewProps): VNode {
         const section = lines.section(file);
         return ((lines.row(file, line) ?? section)?.getBoundingClientRect().top ?? 0) >= view(section).top;
       });
-      return dir === 1 ? i : (i < 0 ? stops.length : i) - 1;
+      // Past the last one it is still the last one.
+      return dir === 1 && i >= 0 ? i : (i < 0 ? stops.length : i) - 1;
     };
     const stayed = at.current.i >= 0 && Math.abs(scroller.scrollTop - at.current.top) < 2;
     const i = Math.min(Math.max(stayed ? at.current.i + dir : nearest(), 0), stops.length - 1);
