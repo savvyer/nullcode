@@ -810,7 +810,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(200);
     return ok(mockRefs());
   },
-  'changes.text': ({ id }) => ok(mockText(id)),
+  'changes.text': ({ sessionId, scope, id }) => {
+    const cp = scope === 'session' ? need(sessionId)?.checkpoints.find((c) => c.path === id) : undefined;
+    return ok(cp ? written(cp, REC.contents[recordedId(cp.id)]?.text ?? null) : mockText(id));
+  },
   'changes.reveal': ({ file }) => {
     console.log(`[mock] reveal ${file}`);
     return ok(null);

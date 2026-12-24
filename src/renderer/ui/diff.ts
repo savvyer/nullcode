@@ -54,21 +54,27 @@ function onGutterKey(e: KeyboardEvent): void {
  * @param below What is under a line (comments), or null.
  * @param noted Changes when `below` would answer otherwise.
  * @param loadText The file's whole new text, for the lines around the changes.
+ * @param onStale That text is not the one of this diff.
  */
-export function FileDiff({ f, below, noted, onComment, loadText }: {
-  f: FileChange; below: (line: NumberedLine) => ComponentChildren; noted: string; onComment: (line: NumberedLine) => void; loadText: () => Promise<string | null>;
+export function FileDiff({ f, below, noted, onComment, loadText, onStale }: {
+  f: FileChange; below: (line: NumberedLine) => ComponentChildren; noted: string; onComment: (line: NumberedLine) => void; loadText: () => Promise<string | null>; onStale: () => void;
 }): VNode {
   const [more, setMore] = useState<{ f: FileChange; text: string[]; extra: ReadonlyMap<number, Extra> } | null>(null);
   // Asked for around the hunks of another version of the file.
   const wide = more?.f === f ? more : null;
-  const expand = async (i: number, dir: keyof Extra) => {
+  const expand = async (button: HTMLElement, i: number, dir: keyof Extra) => {
+    const hunk = button.closest('.df-h');
     const text = wide?.text ?? (await loadText())?.replace(/\n$/, '').split('\n');
-    // The file changed since: the next refresh brings its new diff.
-    if (!text || !fits(f.hunks, text)) return;
+    if (!text || !fits(f.hunks, text)) return onStale();
     setMore((now) => {
       const extra = now?.f === f ? now.extra : new Map<number, Extra>();
       const old = extra.get(i) ?? { above: 0, below: 0 };
       return { f, text, extra: new Map(extra).set(i, { ...old, [dir]: old[dir] + MORE_LINES }) };
+    });
+    // The pressed arrow is gone with the line it was at.
+    requestAnimationFrame(() => {
+      const line = dir === 'above' ? hunk?.firstElementChild : hunk?.lastElementChild;
+      (line?.querySelector<HTMLElement>('.df-more') ?? line?.querySelector<HTMLElement>('.df-n'))?.focus({ preventScroll: true });
     });
   };
   // Preact skips an element it was given before: typing, folding or commenting elsewhere must not draw thousands of lines.
@@ -77,7 +83,7 @@ export function FileDiff({ f, below, noted, onComment, loadText }: {
     const hunks = wide ? widened(f.hunks, wide.extra, wide.text) : f.hunks;
     const arrow = (i: number, dir: keyof Extra) => {
       const label = dir === 'above' ? L('Показать строки выше', 'Show lines above') : L('Показать строки ниже', 'Show lines below');
-      return html`<button class="df-more" data-tip=${label} aria-label=${label} onClick=${() => void expand(i, dir)}><${I} d=${dir === 'above' ? IC.linesUp : IC.linesDown} /></button>`;
+      return html`<button class="df-more" data-tip=${label} aria-label=${label} onClick=${(e: MouseEvent) => void expand(e.currentTarget as HTMLElement, i, dir)}><${I} d=${dir === 'above' ? IC.linesUp : IC.linesDown} /></button>`;
     };
     return html`<div class="df" onKeyDown=${onGutterKey}>${hunks.map((h, i) => {
       const rows = rowsOf(numberLines(h), language);
@@ -93,9 +99,9 @@ export function FileDiff({ f, below, noted, onComment, loadText }: {
       return html`<div key=${i} class=${`df-h${cut ? ' cut' : ''}`}>${rows.map((r, at) => {
         const { line } = r;
         const notes = below(line);
-        return html`<div key=${at} class=${`df-l ${line.kind}${r.side ? ` ${r.side}` : ''}${r.side && !rows[at - 1]?.side ? ' df-first' : ''}`}>
+        return html`<div key=${at} data-line=${`${line.kind === 'del' ? '-' : ''}${line.no}`} class=${`df-l ${line.kind}${r.side ? ` ${r.side}` : ''}${r.side && !rows[at - 1]?.side ? ' df-first' : ''}`}>
           <span class="df-e">${at === 0 && above ? arrow(i, 'above') : at === rows.length - 1 && under && arrow(i, 'below')}</span>
-          <button class="df-n" tabindex=${i === 0 && at === 0 ? 0 : -1} aria-label=${L(`Комментарий к строке ${line.no}`, `Comment on line ${line.no}`)} onClick=${() => onComment(line)}><span>${line.kind === 'del' ? '' : line.no}</span><${I} d=${IC.plus} /></button>
+          <button class="df-n" tabindex=${i === 0 && at === 0 ? 0 : -1} aria-label=${line.kind === 'del' ? L(`Комментарий к удалённой строке ${line.no}`, `Comment on deleted line ${line.no}`) : L(`Комментарий к строке ${line.no}`, `Comment on line ${line.no}`)} onClick=${() => onComment(line)}><span>${line.kind === 'del' ? '' : line.no}</span><${I} d=${IC.plus} /></button>
           <${LineText} ...${r} />
           ${notes && html`<div class="df-u">${notes}</div>`}
         </div>`;

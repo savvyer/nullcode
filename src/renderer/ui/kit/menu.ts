@@ -40,7 +40,9 @@ export function openMenu(e: MouseEvent, label: string, items: MenuItem[]): void 
   else menu.value = menu.value?.opener === opener ? null : { label, items, opener };
 }
 
-function Side({ item, children }: { item: HTMLElement; children?: ComponentChildren }): VNode {
+const SIDE_DELAY_MS = 200;
+
+function Side({ item, onEnter, children }: { item: HTMLElement; onEnter: () => void; children?: ComponentChildren }): VNode {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current!;
@@ -55,13 +57,31 @@ function Side({ item, children }: { item: HTMLElement; children?: ComponentChild
     fit();
     return () => ro.disconnect();
   }, [item]);
-  return html`<div class="popover beside" ref=${box}>${children}</div>`;
+  return html`<div class="popover beside" ref=${box} onMouseEnter=${onEnter}>${children}</div>`;
 }
 
 export function Menu(): VNode | null {
   const m = menu.value;
   const [side, setSide] = useState<{ at: number; item: HTMLElement } | null>(null);
   useEffect(() => setSide(null), [m]);
+  const wait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The item the pointer moved on last. A menu that opens under a still pointer keeps its first item: Enter must not choose another. */
+  const over = useRef(-1);
+  /** The pointer crosses other items on its way into an open list: only one it stays on counts. */
+  const hover = (it: MenuItem, at: number, item: HTMLElement) => {
+    if (over.current === at) return;
+    over.current = at;
+    clearTimeout(wait.current);
+    if (side?.at === at) return;
+    wait.current = setTimeout(() => {
+      if (!it.side) item.focus();
+      setSide(it.side ? { at, item } : null);
+    }, side ? SIDE_DELAY_MS : 0);
+  };
+  useEffect(() => {
+    over.current = -1;
+    return () => clearTimeout(wait.current);
+  }, [m]);
   const list = useRef<HTMLDivElement>(null);
   const buttons = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
   const onKey = (e: KeyboardEvent) => {
@@ -111,11 +131,14 @@ export function Menu(): VNode | null {
         const head = it.section && (i === 0 || tx(m.items[i - 1]!.section ?? '') !== tx(it.section)) ? html`<div class="opt-h" role="presentation">${tx(it.section)}</div>` : null;
         return html`${it.divider && html`<div class="opt-line" role="separator"></div>`}${head}<${OptionRow} key=${i} role=${it.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${it.checked} cls=${it.danger ? 'danger' : ''} disabled=${it.disabled}
           icon=${it.checked ? IC.check : it.icon} iconCls=${it.checked === false ? 'off' : ''} label=${tx(it.label)} hint=${it.hint} more=${!!it.side} data-side=${it.side && ''} aria-haspopup=${it.side && 'dialog'} aria-expanded=${it.side && side?.at === i} on=${side?.at === i}
-          onMouseEnter=${(e: MouseEvent) => setSide(it.side ? { at: i, item: e.currentTarget as HTMLElement } : null)}
+          onMouseMove=${(e: MouseEvent) => hover(it, i, e.currentTarget as HTMLElement)}
           onClick=${(e: MouseEvent) => (it.side ? setSide({ at: i, item: e.currentTarget as HTMLElement }) : choose(it))} />`;
       })}
     </div>
-    ${side && m.items[side.at]?.side && html`<${Side} key=${side.at} item=${side.item}>${m.items[side.at]!.side!(() => {
+    ${side && m.items[side.at]?.side && html`<${Side} key=${side.at} item=${side.item} onEnter=${() => {
+      clearTimeout(wait.current);
+      over.current = -1;
+    }}>${m.items[side.at]!.side!(() => {
       close();
       m.opener.focus();
     })}<//>`}

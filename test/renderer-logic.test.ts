@@ -10,6 +10,7 @@ import { locale, ruCount, tx } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
+import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
 import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
@@ -442,6 +443,20 @@ test('code in a diff is colored by its language, over line ends too', () => {
   assert.deepEqual(show('a.sh', ['x=a#b # "c"']), ['x=a#b com<# "c">']);
   assert.equal(languageOf('LICENSE'), null);
   assert.deepEqual(pieces([{ text: 'abc', kind: 'kw' }, { text: 'def', kind: null }], [[1, 4]]).map((p) => `${p.text}${p.marked ? '!' : ''}`), ['a', 'bc!', 'd!', 'ef']);
+});
+
+test('the search goes through the lines of the diffs', () => {
+  const file = (path: string, before: string, after: string) => ({ path, hunks: toHunks(lineDiff(before, after)) }) as never;
+  const files = [file('a.ts', 'index.ts Index\n', 'reindex a.b\n'), file('b.ts', '', 'индекс index_1 a+b\n')];
+  const q = { text: '', matchCase: false, wholeWord: false, regex: false };
+  const found = (query: Partial<typeof q>) => findIn(files, pattern({ ...q, ...query })!).map((m) => `${m.file.path}:${m.line.kind}:${m.line.no}:${m.line.text.slice(m.from, m.to)}`);
+  assert.deepEqual(found({ text: 'index' }), ['a.ts:del:1:index', 'a.ts:del:1:Index', 'a.ts:add:1:index', 'b.ts:add:1:index']);
+  assert.deepEqual(found({ text: 'index', matchCase: true, wholeWord: true }), ['a.ts:del:1:index']);
+  assert.deepEqual(found({ text: 'ИНДЕКС', wholeWord: true }), ['b.ts:add:1:индекс']);
+  assert.deepEqual(found({ text: 'a.b' }), ['a.ts:add:1:a.b'], 'a dot is a dot');
+  assert.deepEqual(found({ text: 'a.b', regex: true }), ['a.ts:add:1:a.b', 'b.ts:add:1:a+b']);
+  assert.deepEqual(found({ text: 'x*', regex: true }), ['a.ts:del:1:x', 'a.ts:del:1:x', 'a.ts:add:1:x', 'b.ts:add:1:x'], 'empty matches are none');
+  assert.deepEqual([pattern(q), pattern({ ...q, text: '(', regex: true })], [null, null]);
 });
 
 test('long diffs stay closed at first', () => {

@@ -5,8 +5,8 @@ import { viewState } from '../ctx.ts';
 import { T } from '../i18n.ts';
 import { reconcile, refOf, type ChangeTarget, type ShownChanges } from '../logic/review.ts';
 import { store } from '../store.ts';
-import type { ChangesService, LiveView, SessionView } from '../types.ts';
-import { ChangesPanel } from '../ui/changes.ts';
+import { isLive, type ChangesService, type LiveView, type SessionView } from '../types.ts';
+import { ChangesPanel, openFind } from '../ui/changes.ts';
 import { IC } from '../ui/kit/index.ts';
 import { isShown, showPanel } from '../ui/panels.ts';
 import { closePanel, comboLabel, persist } from '../ui/state.ts';
@@ -98,6 +98,16 @@ export function changes(ctx: Context): void {
     open,
     close: () => { tab.value = false; },
     component: ChangesPanel,
+  });
+  ctx.register('ui.keys', 'changes-find', {
+    combo: 'mod+f',
+    run: (e) => {
+      const s = sessions.active.value;
+      if (!isShown(s, PANEL) || !isLive(s)) return false;
+      e.preventDefault();
+      openFind(s);
+      return true;
+    },
   });
   ctx.register('ui.keys', 'changes', {
     combo: SHORTCUT,
