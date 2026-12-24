@@ -785,9 +785,3 @@ export function answerUi(t: Transcript, requestId: string, answer: NonNullable<E
   f.update<ExtUiItem>(item.id, (i) => ({ ...i, answer }));
   return f.t;
 }
-
-export function toolsById(t: Transcript): Map<string, ToolItem> {
-  const out = new Map<string, ToolItem>();
-  for (const i of t.items) if (i.kind === 'tool') for (const x of [i, ...i.nested]) out.set(x.toolCallId, x);
-  return out;
-}

@@ -10,7 +10,8 @@ import { locale, ruCount, tx } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
-import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
+import { isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage } from '../src/renderer/logic/review.ts';
+import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
@@ -371,6 +372,50 @@ test('diffs: unified patches, line diffs and folding', () => {
   assert.deepEqual(lineDiff(null, 'x\ny').map((l) => l.kind), ['add', 'add']);
   const long = lineDiff(Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n'), Array.from({ length: 20 }, (_, i) => (i === 10 ? 'X' : `l${i}`)).join('\n'));
   assert.deepEqual(foldContext(long, 1).map((l) => l.kind), ['hunk', 'ctx', 'del', 'add', 'ctx', 'hunk']);
+});
+
+test('hunks carry line numbers and mark what changed in a line', () => {
+  const old = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+  const now = [...old];
+  now[4] = 'line five';
+  now.splice(20, 0, 'new');
+  const hunks = toHunks(lineDiff(old.join('\n'), now.join('\n')));
+  assert.deepEqual(hunks.map((h) => [h.oldStart, h.newStart, h.lines.length]), [[2, 2, 8], [18, 18, 7]]);
+  const [first, second] = hunks.map(numberLines);
+  assert.deepEqual(first!.filter((l) => l.kind !== 'ctx').map((l) => [l.kind, l.no, l.text.slice(...l.mark!)]), [['del', 5, '5'], ['add', 5, 'five']]);
+  assert.deepEqual(second!.map((l) => [l.kind, l.no]).slice(2, 5), [['ctx', 20], ['add', 21], ['ctx', 22]]);
+  assert.deepEqual(toHunks(lineDiff('a\n', 'a\n')), []);
+  assert.equal(numberLines(toHunks(lineDiff('completely', 'other words'))[0]!)[0]!.mark, null, 'different lines are not an edit of one');
+});
+
+test('review comments become one message, in file and line order', () => {
+  const line = (kind: 'add' | 'del', no: number, text: string) => ({ kind, no, text });
+  const comments = [
+    { id: 1, path: 'b.ts', line: line('add', 7, 'x = 1'), text: 'why?' },
+    { id: 2, path: 'a.ts', line: line('del', 12, 'gone()'), text: 'keep' },
+    { id: 3, path: 'a.ts', line: null, text: 'split this file' },
+  ];
+  assert.equal(reviewMessage('Notes:', comments), 'Notes:\n\na.ts\nsplit this file\n\na.ts:12 (deleted line)\n> gone()\nkeep\n\nb.ts:7\n> x = 1\nwhy?');
+  assert.equal(isSameLine(comments[0]!.line, line('add', 7, 'x = 1')), true);
+  assert.equal(isSameLine(comments[0]!.line, line('del', 7, 'x = 1')), false);
+});
+
+test('a refresh keeps the objects of files that did not change', () => {
+  const set = (texts: string[]) => ({ scope: 'session' as const, result: { ok: true as const, value: { available: true, base: null, omitted: 0, files: texts.map((t, i) => ({ id: `${i}`, path: `${i}`, add: 1, del: 0, hunks: toHunks(lineDiff(null, t)) }) as never) } } });
+  const files = (s: ReturnType<typeof reconcile>) => (s.result.ok ? s.result.value.files : []);
+  const first = set(['a', 'b']);
+  assert.equal(reconcile(first, set(['a', 'b'])), first, 'nothing to draw');
+  const second = reconcile(first, set(['a', 'c']));
+  assert.deepEqual(files(second).map((f, i) => f === files(first)[i]), [true, false]);
+  assert.equal(files(reconcile(first, set(['a']))).length, 1);
+  assert.notEqual(reconcile(first, { ...set(['a', 'b']), scope: 'turn' }), first);
+  assert.deepEqual([{ no: 1, text: 'c' }, { no: 2, text: 'c' }].map((l) => isInDiff(files(second), { path: '1', line: { kind: 'add', ...l } })), [true, false]);
+  assert.equal(isInDiff(files(second), { path: 'gone', line: null }), false);
+});
+
+test('long diffs stay closed at first', () => {
+  const file = (id: string, n: number) => ({ id, hunks: toHunks(lineDiff(null, 'x\n'.repeat(n))) }) as never;
+  assert.deepEqual([...openAtFirst([file('a', 401), file('b', 10), ...Array.from({ length: 6 }, (_, i) => file(`c${i}`, 390))])], ['b', 'c0', 'c1', 'c2', 'c3', 'c4']);
 });
 
 test('formatting of tokens, sizes, durations and sidebar times', () => {

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
-import { errorMessage, fail } from '../shared/errors.ts';
+import { AppFailure, errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
 import { BROWSER_REPLY_COMMAND, type BrowserReply } from '../shared/browser.ts';
 import { encodeArg } from '../shared/extension-rpc.ts';
@@ -18,6 +18,7 @@ import { ModelCatalog } from './catalog/catalog.ts';
 import { llamaLister } from './catalog/llama.ts';
 import { commandLister } from './pi/commands.ts';
 import { mcpChecker } from './pi/mcp-check.ts';
+import { ChangesService } from './changes.ts';
 import { CheckpointService } from './checkpoints.ts';
 import { SubagentService } from './subagents.ts';
 import { ProcessService } from './processes.ts';
@@ -34,10 +35,10 @@ import { Docker } from './sandbox/docker.ts';
 import { containerLauncher } from './sandbox/launcher.ts';
 import { Places } from './sandbox/places.ts';
 import { SandboxService } from './sandbox/service.ts';
-import { SessionService } from './sessions/service.ts';
+import { requireIdle, SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
-import { renameLegacyRecords } from './worktrees.ts';
+import { gitRaw, READ_ENV, renameLegacyRecords, type GitRunner } from './worktrees.ts';
 
 export interface BackendOptions {
   /** Build output root (out/). */
@@ -193,6 +194,23 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Chosen now, before bridge calls run; removed in the background.
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
   const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
+  const changes = new ChangesService({
+    checkpoints,
+    requireIdle: (id) => {
+      const proc = sessions.processOf(id);
+      if (proc) requireIdle(proc, 'discarding changes');
+    },
+    folderOf: (id) => {
+      const s = sessions.list().find((x) => x.id === id);
+      if (!s) throw new AppFailure('not-found', `session ${id} not found`);
+      const place = places.of(sessions.sessionsDirOf(id));
+      const own = place.sandbox;
+      const git: GitRunner = own
+        ? (cwd, args, input) => sandbox.git(place, cwd, args, input)
+        : (cwd, args, input) => gitRaw(cwd, args, { env: READ_ENV, input });
+      return { cwd: s.cwd, git: s.kind === 'nofolder' ? null : git, confined: own && [...(own.folders ?? [own.project]), place.worktrees.dir] };
+    },
+  });
   const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));
   const processes = new ProcessService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id));
 
@@ -224,6 +242,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     catalog,
     files,
     checkpoints,
+    changes,
     subagents,
     processes,
     systemInfo,
@@ -240,6 +259,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     openExternal: (url) => shell.openExternal(url),
     writeClipboard: (text) => clipboard.writeText(text),
     openTerminal,
+    revealFile: (file) => shell.showItemInFolder(file),
     browser,
   });
 

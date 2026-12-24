@@ -1,6 +1,6 @@
 import type { McpImportResult, McpServerInfo, McpStatus } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
-import type { CheckpointInfo } from './checkpoints.ts';
+import type { ChangeAction, ChangeScope, ChangeSet } from './changes.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiQueue, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from './pi-types.ts';
 import { REPO_URL } from './release.ts';
@@ -489,20 +489,6 @@ export interface OpenedSession {
   queued: PiQueue;
 }
 
-export interface RevertResult {
-  checkpoint: CheckpointInfo;
-  restored: 'written' | 'deleted';
-}
-
-/** Old content of a checkpoint for the diff view. */
-export interface CheckpointContent {
-  /** UTF-8 text, or null for binary or missing content. */
-  text: string | null;
-  binary: boolean;
-  size: number;
-  existed: boolean;
-}
-
 export interface CallMap {
   'system.info': { arg: undefined; result: SystemInfo };
   'system.revealDataFolder': { arg: undefined; result: null };
@@ -607,10 +593,20 @@ export interface CallMap {
   'files.addAttachments': { arg: { files: Array<{ name: string; data: Uint8Array }> }; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
   'files.discardAttachment': { arg: { token: string }; result: null };
 
-  'checkpoints.list': { arg: { sessionId: string }; result: CheckpointInfo[] };
-  /** Reverts the last change of a file. `conflict` when it changed since; retry with `force`. */
-  'checkpoints.revert': { arg: { sessionId: string; path: string; force?: boolean }; result: RevertResult };
-  'checkpoints.content': { arg: { sessionId: string; checkpointId: string }; result: CheckpointContent };
+  /**
+   * Puts files back to what they were before a checkpoint of each. `conflicts`: those left alone, because
+   * they changed since the agent's last change; `force` reverts them too.
+   */
+  'checkpoints.revert': { arg: { sessionId: string; checkpointIds: string[]; force?: boolean }; result: { conflicts: string[] } };
+
+  'changes.list': { arg: { sessionId: string; scope: ChangeScope }; result: ChangeSet };
+  /**
+   * Stages, unstages or discards whole files (`FileChange.id`), or one hunk of one file, of the
+   * `unstaged` or `staged` scope. `conflict` when they are not in the diff as it is now.
+   */
+  'changes.apply': { arg: { sessionId: string; action: ChangeAction; files: string[]; hunk?: string }; result: null };
+  /** Shows a file of the session's folder or repository in the system's file manager. */
+  'changes.reveal': { arg: { sessionId: string; file: string }; result: null };
 
   /** Subagents of the session's running process (src/shared/subagents.ts); [] when it is not running. */
   'subagents.list': { arg: { sessionId: string }; result: SubagentSnapshot[] };

@@ -7,6 +7,9 @@ const rect = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${
 export const IC = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  foldAll: 'M7 4l5 5 5-5M7 20l5-5 5 5',
+  unfoldAll: 'M7 9l5-5 5 5M7 15l5 5 5-5',
   search: circ(11, 11, 6.5) + 'M20 20l-4.2-4.2',
   /** Plus over minus in a rounded square, as Claude Code's diff button. */
   diff: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 7.5v5M9.5 10h5M9.5 15.5h5',

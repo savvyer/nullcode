@@ -8,8 +8,8 @@ import { svc } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
 import { store } from '../store.ts';
 import type { ComposerSlotProps } from '../types.ts';
-import { copyText, IC, openMenu, PickButton, PickToggle } from './kit/index.ts';
-import { persist, toast } from './state.ts';
+import { IC, openMenu, PickButton, PickToggle } from './kit/index.ts';
+import { copyOrToast, persist, toast } from './state.ts';
 
 const PREF_KEY = 'nc.worktree';
 
@@ -70,15 +70,12 @@ export function BranchPicker({ s }: ComposerSlotProps): VNode | null {
   const tree = summary?.worktree;
   const title = (branch ? L(`Ветка ${branch}`, `Branch ${branch}`) : L('HEAD не на ветке', 'HEAD is not on a branch'))
     + (tree ? L(` в своей копии репозитория: ${tree.root}`, ` in its own copy of the repository: ${tree.root}`) : '');
-  const copy = async () => {
-    if (!(await copyText(branch!))) toast(L('Не удалось скопировать', 'Copy failed'));
-  };
   const terminal = async () => {
     const r = await call('projects.openTerminal', { path: folder });
     if (!r.ok) toast(r.error);
   };
   const show = (e: MouseEvent) => openMenu(e, L('Ветка', 'Branch'), [
-    ...(branch ? [{ label: T('Копировать название', 'Copy name'), icon: IC.copy, run: () => void copy() }] : []),
+    ...(branch ? [{ label: T('Копировать название', 'Copy name'), icon: IC.copy, run: () => void copyOrToast(branch) }] : []),
     { label: T('Открыть в терминале', 'Open in terminal'), icon: IC.term, run: () => void terminal() },
   ]);
   const text = branch ?? L('без ветки', 'detached');

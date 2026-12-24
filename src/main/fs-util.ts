@@ -78,6 +78,9 @@ export async function readJson(file: string): Promise<unknown> {
 
 export { isRecord } from '../shared/guards.ts';
 
+/** As git decides it: a NUL byte near the start. */
+export const isBinary = (data: Uint8Array): boolean => data.subarray(0, 8192).includes(0);
+
 /** Comparison key of a path: resolved, and case-folded on Windows like pi's `pathsEqual`. */
 export function pathKey(file: string, platform: NodeJS.Platform = process.platform): string {
   return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.posix.resolve(file);

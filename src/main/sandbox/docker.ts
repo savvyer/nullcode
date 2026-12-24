@@ -46,13 +46,13 @@ export class Docker {
     return file;
   }
 
-  /** Resolves for a failed command too; rejects only when docker cannot start. */
-  run(args: string[], options: { input?: string; timeoutMs?: number } = {}): Promise<CommandResult> {
+  /** Resolves for a failed command too; rejects only when docker cannot start. `raw` keeps the output's outer whitespace. */
+  run(args: string[], options: { input?: string | undefined; timeoutMs?: number; raw?: boolean } = {}): Promise<CommandResult> {
     const file = this.#file();
     return new Promise((resolve, reject) => {
-      const child = execFile(file, args, { env: this.#env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      const child = execFile(file, args, { env: this.#env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         if (error && typeof error.code !== 'number' && !error.killed) reject(error);
-        else resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: stdout.trim(), stderr: error?.killed ? `${stderr}\ntimed out`.trim() : stderr.trim() });
+        else resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: options.raw ? stdout : stdout.trim(), stderr: error?.killed ? `${stderr}\ntimed out`.trim() : stderr.trim() });
       });
       // A command that failed early closes its input; its exit code says why.
       child.stdin?.on('error', () => {});

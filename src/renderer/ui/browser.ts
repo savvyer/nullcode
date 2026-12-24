@@ -20,7 +20,7 @@ import { isLive, type LiveView, type SessionView, type ViewProps } from '../type
 import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
-import { MOD, toast } from './state.ts';
+import { comboLabel, toast } from './state.ts';
 
 /** App popups that may cover the page area. */
 const COVERS = '.popover, .pop, .modal';
@@ -250,7 +250,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
         data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
-      <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${MOD}⇧S)`, `Pick an element for the message (${MOD}⇧S)`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
+      <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${comboLabel('mod+shift+s')})`, `Pick an element for the message (${comboLabel('mod+shift+s')})`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}
     <div class=${'br-page' + (vp ? ' device' : '')} ref=${area}>

@@ -56,13 +56,13 @@ export interface CheckpointInfo extends CheckpointRecord {
   /** Path relative to the session cwd with `/` separators, or the absolute path when outside it. */
   relPath: string;
   reverted: boolean;
-  /** True for the newest unreverted checkpoint of its path (the one `revert` would undo). */
-  latest: boolean;
+  /** Made after the user's last message. */
+  lastTurn: boolean;
 }
 
 export interface RevertRequest {
-  /** Absolute path of the file (as in `CheckpointInfo.path`). */
-  path: string;
+  /** The file goes back to what it was before this checkpoint; its later changes are undone too. */
+  checkpointId: string;
   /** Overwrite even if the file changed since the checkpoint. */
   force?: boolean;
 }

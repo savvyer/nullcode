@@ -1,7 +1,9 @@
 import { effect, signal, type Signal } from '@preact/signals';
 import type { AppError } from '../../shared/errors.ts';
 import { store } from '../store.ts';
-import type { WidthLimits } from './kit/index.ts';
+import { L } from '../i18n.ts';
+import type { ComposerApi } from '../types.ts';
+import { copyText, type WidthLimits } from './kit/index.ts';
 
 export const SIDE_W: WidthLimits = { def: 264, min: 200, max: 420 };
 export const PANEL_W: WidthLimits = { def: 440, min: 320, max: 1100 };
@@ -63,5 +65,16 @@ export function toast(text: string | AppError): void {
   setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, 6000);
 }
 
+/** For menu items, which cannot show the outcome themselves. */
+export async function copyOrToast(text: string): Promise<void> {
+  if (!(await copyText(text))) toast(L('Не удалось скопировать', 'Copy failed'));
+}
+
+/** The mounted composer, for parts of the app outside it. */
+export const composer: { api: ComposerApi | null } = { api: null };
+
 /** Platform shortcut label of ⌘K / Ctrl K. */
 export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
+
+/** How a shortcut of `ui.keys` is written on this platform: `mod+shift+d` is ⌘⇧D or Ctrl Shift D. */
+export const comboLabel = (combo: string): string => combo.split('+').map((k) => (k === 'mod' ? MOD : k === 'shift' ? (MOD === '⌘' ? '⇧' : 'Shift ') : k.toUpperCase())).join('');

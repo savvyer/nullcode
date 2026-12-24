@@ -1,5 +1,5 @@
 /** What a shortcut reads of a `KeyboardEvent`. */
-export interface KeyPress { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }
+export interface KeyPress { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }
 
 /**
  * The key as a shortcut names it. A layout without Latin letters (Russian) gives its own character,
@@ -13,6 +13,6 @@ function keyName(e: KeyPress): string {
 
 /** `combo` as in `KeyBinding` (src/renderer/types.ts). */
 export function matchesCombo(combo: string, e: KeyPress): boolean {
-  const mod = combo.startsWith('mod+');
-  return (!mod || e.metaKey || e.ctrlKey) && keyName(e) === (mod ? combo.slice(4) : combo);
+  const [, mod, shift, key] = /^(mod\+(shift\+)?)?(.+)$/.exec(combo)!;
+  return (!mod || ((e.metaKey || e.ctrlKey) && e.shiftKey === !!shift)) && keyName(e) === key;
 }

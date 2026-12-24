@@ -11,7 +11,7 @@ import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
-import { foldContext, lineDiff, parsePatch, type DiffLine } from '../logic/diff.ts';
+import { foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
@@ -19,7 +19,7 @@ import { isLive, type ErrorActionProps, type ItemProps, type SessionView } from 
 import { Button, CopyButton, DiffText, I, IC, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
 import { Markdown } from './md.ts';
-import { toast } from './state.ts';
+import { composer, toast } from './state.ts';
 
 export const EFFORT_LABEL: Record<ThinkingLevel, Tx> = {
   off: T('Без размышлений', 'Off'),
@@ -53,7 +53,7 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
     ${busy && !compacting && isLive(s) && html`<${Button} kind="quiet" disabled=${moving} onClick=${() => run(() => agent.setQueueMode(s, it, steer ? 'followUp' : 'steer'))}>${other}<//>`}
-    ${isLive(s) && !compacting && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(async () => { if (await agent.dequeue(s, it)) document.getElementById('prompt')?.focus(); })}>${L('Изменить', 'Edit')}<//>`}
+    ${isLive(s) && !compacting && html`<${Button} kind="quiet" icon=${IC.pencil} disabled=${moving} onClick=${() => run(async () => { if (await agent.dequeue(s, it)) composer.api?.focus(); })}>${L('Изменить', 'Edit')}<//>`}
   </div></div>`;
 }
 
@@ -99,7 +99,7 @@ const plainLines = (text: string, kind: 'del' | 'add'): DiffLine[] => (text ? te
  * model is still writing the call the item changes every frame, so it shows old and new text
  * without the line diff, whose table can take milliseconds.
  */
-export function editDiff(t: ToolItem): DiffLine[] | null {
+function editDiff(t: ToolItem): DiffLine[] | null {
   if (editLines.has(t)) return editLines.get(t)!;
   const patch = str((t.details as { patch?: unknown } | undefined)?.patch);
   let lines: DiffLine[] | null = patch ? parsePatch(patch) : null;
