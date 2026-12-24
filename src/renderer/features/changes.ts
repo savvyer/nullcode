@@ -86,7 +86,8 @@ export function changes(ctx: Context): void {
     if (entry.type === 'custom' && 'customType' in entry && (entry.customType === CHECKPOINT_ENTRY || entry.customType === REVERT_ENTRY)) soon(view);
   });
   ctx.on('turn/settled', ({ view }) => soon(view));
-  window.addEventListener('focus', () => { for (const v of watched.keys()) if (!asksPi(v) && Date.now() - reading(v).at > FOCUS_RELOAD_MS) soon(v); });
+  // Nor in a sandbox, where git starts a container that stopped with its idle pi.
+  window.addEventListener('focus', () => { for (const v of watched.keys()) if (!asksPi(v) && !sessions.summary(v.id)?.sandbox && Date.now() - reading(v).at > FOCUS_RELOAD_MS) soon(v); });
 
   /** The tab is open, in every session. */
   const tab = signal<boolean>(store.get('nc.changesTab', false));
