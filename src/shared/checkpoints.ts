@@ -19,7 +19,7 @@ export const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
 export interface CheckpointRecord {
   v: 1;
-  /** Unique id: the tool call id, plus `#<n>` when one call changed several files. */
+  /** Not the tool call id (which it was in nullcode 0.9 and older): some servers count those anew, and a revert must not find another file. */
   id: string;
   toolCallId: string;
   /** Set for calls issued by another tool (codemode scripts). */
@@ -56,19 +56,17 @@ export interface CheckpointInfo extends CheckpointRecord {
   /** Path relative to the session cwd with `/` separators, or the absolute path when outside it. */
   relPath: string;
   reverted: boolean;
-  /** True for the newest unreverted checkpoint of its path (the one `revert` would undo). */
-  latest: boolean;
 }
 
 export interface RevertRequest {
-  /** Absolute path of the file (as in `CheckpointInfo.path`). */
-  path: string;
+  /** The file goes back to what it was before this checkpoint; its later changes are undone too. */
+  checkpointId: string;
   /** Overwrite even if the file changed since the checkpoint. */
   force?: boolean;
 }
 
 export type ListReply = { ok: true; checkpoints: CheckpointInfo[] } | ErrorReply;
-export type RevertReply = { ok: true; checkpoint: CheckpointInfo; restored: 'written' | 'deleted' } | ErrorReply;
+export type RevertReply = { ok: true } | ErrorReply;
 export interface ErrorReply {
   ok: false;
   /** `busy`: the agent is running; `not-revertible`: no snapshot was stored. */

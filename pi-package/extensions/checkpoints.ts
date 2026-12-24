@@ -1,18 +1,18 @@
 /**
- * Snapshots files before the `write` and `edit` tools change them and reverts the last change of a
- * file on request. Protocol and record fields: src/shared/checkpoints.ts. pi's `write` results
+ * Snapshots files before the `write` and `edit` tools change them and puts a file back to one of
+ * its snapshots on request. Protocol and record fields: src/shared/checkpoints.ts. pi's `write` results
  * carry no diff and no previous content, which is why the old content is recorded here.
  *
  * Not covered: changes made by `bash` (no snapshot), and parallel sibling calls on the same file
  * (each snapshot is taken before either runs, so both record the same old content).
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pathKey, writeFileAtomic } from '../../src/main/fs-util.ts';
+import { isBinary, samePath, writeFileAtomic } from '../../src/main/fs-util.ts';
 import { blobFile, blobPath } from '../../src/main/session-paths.ts';
 import {
   CHECKPOINT_ENTRY,
@@ -26,6 +26,7 @@ import {
   type ListReply,
   type RevertRecord,
   type RevertReply,
+  type RevertRequest,
 } from '../../src/shared/checkpoints.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
@@ -138,13 +139,10 @@ export function listCheckpoints(entries: ReadonlyArray<{ type: string; customTyp
     if (entry.customType === CHECKPOINT_ENTRY) records.push(entry.data as CheckpointRecord);
     else if (entry.customType === REVERT_ENTRY) reverted.add((entry.data as RevertRecord).checkpointId);
   }
-  const latest = new Map<string, string>();
-  for (const record of records) if (!reverted.has(record.id)) latest.set(pathKey(record.path), record.id);
   return records.map((record) => ({
     ...record,
     relPath: relPath(record.path, cwd),
     reverted: reverted.has(record.id),
-    latest: latest.get(pathKey(record.path)) === record.id,
   }));
 }
 
@@ -156,24 +154,16 @@ function failure(code: ErrorReply['code'], message: string): ErrorReply {
   return { ok: false, code, message };
 }
 
-/** Only the newest unreverted checkpoint of a file can be reverted. */
-async function revert(root: string, ctx: ExtensionContext, request: { path: string; force: boolean }, append: (data: RevertRecord) => void): Promise<RevertReply> {
+async function revert(root: string, ctx: ExtensionContext, request: RevertRequest, append: (data: RevertRecord) => void): Promise<RevertReply> {
   const list = listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd);
-  // Records hold the path as pi resolved it (from pi's real cwd); accept the caller's spelling
-  // through a symlinked parent too (macOS /var -> /private/var).
-  const keys = new Set([pathKey(request.path)]);
-  try {
-    keys.add(pathKey(path.join(await realpath(path.dirname(request.path)), path.basename(request.path))));
-  } catch {
-    // Parent folder gone: only the literal path can match.
-  }
-  const target = [...list].reverse().find((cp) => cp.latest && keys.has(pathKey(cp.path)));
-  if (!target) return failure('not-found', `no revertible checkpoint for ${request.path}`);
+  const at = list.findIndex((cp) => cp.id === request.checkpointId && !cp.reverted);
+  const target = list[at];
+  if (!target) return failure('not-found', `no revertible checkpoint ${request.checkpointId}`);
+  const undone = list.slice(at).filter((cp) => !cp.reverted && samePath(cp.path, target.path));
   if (target.skipped || (target.existed && !target.before)) return failure('not-revertible', `no snapshot was stored for ${target.relPath} (${target.skipped ?? 'missing'})`);
   const current = await currentHash(target.path);
   if (current === undefined) return failure('io', `cannot read ${target.relPath}`);
-  if (current !== target.after && !request.force) return failure('conflict', `${target.relPath} changed after the checkpoint`);
-  let restored: 'written' | 'deleted';
+  if (current !== undone.at(-1)!.after && !request.force) return failure('conflict', `${target.relPath} changed after the checkpoint`);
   try {
     if (target.existed && target.before) {
       const blob = blobPath(root, target);
@@ -186,16 +176,14 @@ async function revert(root: string, ctx: ExtensionContext, request: { path: stri
       if (sha256(data) !== target.before) return failure('io', `snapshot of ${target.relPath} is corrupted`);
       await mkdir(path.dirname(target.path), { recursive: true });
       await writeFile(target.path, data);
-      restored = 'written';
     } else {
       await rm(target.path, { force: true });
-      restored = 'deleted';
     }
   } catch (error) {
     return failure('io', `revert of ${target.relPath} failed: ${errorMessage(error)}`);
   }
-  append({ v: 1, checkpointId: target.id, path: target.path, timestamp: new Date().toISOString() });
-  return { ok: true, checkpoint: { ...target, reverted: true, latest: false }, restored };
+  for (const cp of undone) append({ v: 1, checkpointId: cp.id, path: cp.path, timestamp: new Date().toISOString() });
+  return { ok: true };
 }
 
 /**
@@ -221,7 +209,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (event.parentToolCallId) snapshot.parentToolCallId = event.parentToolCallId;
     if (state.kind === 'file') {
       snapshot.size = state.data.length;
-      snapshot.binary = state.data.subarray(0, 8192).includes(0);
+      snapshot.binary = isBinary(state.data);
       try {
         snapshot.before = await storeBlob(root, store, state.data);
       } catch {
@@ -243,13 +231,13 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (!list) return;
     pending.delete(event.toolCallId);
     const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'skipped'>> = [];
-    for (const [index, snap] of list.entries()) {
+    for (const snap of list) {
       const after = await currentHash(snap.path);
       const unchanged = snap.skipped ? await stampOf(snap.path) === snap.stamp : after === snap.before;
       if (unchanged) continue;
       const record: CheckpointRecord = {
         v: 1,
-        id: index === 0 ? snap.toolCallId : `${snap.toolCallId}#${index}`,
+        id: randomUUID(),
         toolCallId: snap.toolCallId,
         tool: snap.tool,
         path: snap.path,
@@ -286,17 +274,17 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
   });
 
   pi.registerCommand(REVERT_COMMAND, {
-    description: 'nullcode internal: revert the last change of a file',
+    description: 'nullcode internal: revert a file to a checkpoint',
     handler: async (args, ctx) => {
       const [nonce = '', encoded = ''] = args.trim().split(/\s+/);
       if (!NONCE.test(nonce)) return;
       if (!root) return reply(ctx, nonce, failure('io', `${SESSIONS_DIR_ENV} is not set`));
       if (!ctx.isIdle()) return reply(ctx, nonce, failure('busy', 'stop the agent before reverting'));
-      let request: { path: string; force: boolean };
+      let request: RevertRequest;
       try {
-        const value = decodeArg(encoded) as { path?: unknown; force?: unknown };
-        if (typeof value.path !== 'string' || !path.isAbsolute(value.path)) throw new Error('path must be absolute');
-        request = { path: value.path, force: value.force === true };
+        const value = decodeArg(encoded) as { checkpointId?: unknown; force?: unknown };
+        if (typeof value.checkpointId !== 'string') throw new Error('checkpointId must be a string');
+        request = { checkpointId: value.checkpointId, force: value.force === true };
       } catch (error) {
         return reply(ctx, nonce, failure('invalid-argument', errorMessage(error)));
       }

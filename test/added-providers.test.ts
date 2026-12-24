@@ -331,7 +331,9 @@ test('llama.cpp is pi\'s own provider: it lists the models and answers, with the
       assert.ok(started.ok);
       const reply = await started.value.callExtension(`/${LLAMA_MODELS_COMMAND}`);
       assert.ok(reply.ok);
-      assert.deepEqual([(JSON.parse(reply.value) as { models: Array<{ id: string }> }).models.map((m) => m.id), fetches], [['qwen'], 2], 'fetched again, not an empty list');
+      assert.deepEqual((JSON.parse(reply.value) as { models: Array<{ id: string }> }).models.map((m) => m.id), ['qwen'], 'not an empty list');
+      // A registration overtakes at once and again with its own refresh, which reads models.json first: on a slow machine that one hits the second fetch.
+      assert.ok(fetches === 2 || fetches === 3, `fetched again: ${fetches} fetches`);
     } finally {
       await host.stopAll();
       slow.closeAllConnections();

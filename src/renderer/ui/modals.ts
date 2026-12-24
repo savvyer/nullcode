@@ -165,7 +165,8 @@ export function ConfirmModal(): VNode | null {
   const [busy, setBusy] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const close = () => { confirmAsk.value = null; };
-  useLayoutEffect(() => { if (c) cancel.current?.focus(); }, [c]);
+  // A second question comes while the first still runs, with its buttons disabled.
+  useLayoutEffect(() => { if (c && !busy) cancel.current?.focus(); }, [c, busy]);
   if (!c) return null;
   async function ok() {
     if (!c) return;
@@ -174,7 +175,8 @@ export function ConfirmModal(): VNode | null {
       await c.run();
     } finally {
       setBusy(false);
-      close();
+      // It may have asked something else.
+      if (confirmAsk.value === c) close();
     }
   }
   return html`<${Modal} cls="ask confirm" role="alertdialog" labelledby="confirm-h" describedby="confirm-t" onClose=${() => { if (!busy) close(); }}>

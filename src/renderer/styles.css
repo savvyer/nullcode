@@ -19,6 +19,8 @@
   /* The tooltip: dark on the light theme; on the dark one a step above --raised, since an inverted (white) tip glares there. */
   --tip-bg: light-dark(#2a2924, #34342f); --tip-fg: light-dark(#f8f7f2, #e8e8e5); --tip-line: light-dark(transparent, #4a4a46);
   --code: light-dark(#eeede6, #292927); --term-bg: light-dark(#1c1c1a, #10100e); --term-fg: light-dark(#e9e8e3, #e8e8e5);
+  /* Code in diffs. Each reads on --add and --del too. */
+  --tk-com: light-dark(#6b6a63, #a09f98); --tk-str: light-dark(#3f6212, #b5cf8f); --tk-num: light-dark(#8a4b00, #e0b07a); --tk-kw: light-dark(#8424a8, #d09be8); --tk-type: light-dark(#0b6478, #7fc4d3); --tk-fn: light-dark(#1f56b0, #8fbcf5); --tk-prop: light-dark(#a02c2c, #ee9a96);
   --add: light-dark(#e3f2ce, #26330e); --del: light-dark(#fee4e1, #47211e);
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
@@ -93,7 +95,10 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 /* Above dialogs and the right panel at full screen. */
 .popover { position: fixed; z-index: 90; }
 .popover, .pop { display: flex; flex-direction: column; overflow-y: auto; padding: 4px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-pop); box-shadow: var(--shadow); animation: appear .12s ease-out; }
-.menu { min-width: 180px; max-width: 420px; }
+/* Room for a list beside it. */
+.menu { min-width: 180px; max-width: min(420px, max(260px, 48vw)); }
+/* What an item does stays readable; its hint is what gets cut. */
+.menu .opt-l { flex: none; max-width: 100%; }
 .menu-b { display: flex; flex-direction: column; }
 .opt { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; min-height: var(--ctl); padding: 4px 10px; border-radius: var(--r); text-align: left; font-size: 13.5px; }
 .opt:hover:not(:disabled), .menu .opt:focus-visible { background: var(--hover); outline: none; }
@@ -106,8 +111,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .opt-d { margin-left: auto; padding-left: 12px; min-width: 0; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .opt-d.mono { font-family: var(--mono); }
 /* A size, never cut by a long name. */
-.mp-list .opt-d { flex: none; }
+:is(.mp-list, .sl) .opt-d { flex: none; }
 .opt.on .opt-d, .opt:hover:not(:disabled) .opt-d { color: var(--muted); }
+.opt-more { flex: none; margin-left: 2px; }
+.opt-l + .opt-more { margin-left: auto; }
+.popover.beside { width: min(340px, 100vw - 16px); overflow: hidden; }
+/* A list with a search (ui/kit/search-list.ts). */
+.sl { overflow-y: auto; max-height: 380px; display: flex; flex-direction: column; }
+.sl .opt-l { flex: 0 1 auto; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .opt-h { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); white-space: nowrap; }
 .opt-line { height: 1px; margin: 4px 10px; background: var(--line); }
 .search-f { display: flex; align-items: center; gap: 8px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
@@ -238,7 +249,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .sub-p-items { display: flex; flex-direction: column; gap: 10px; flex: 1; }
 .sub-p-in { position: sticky; bottom: -18px; padding: 10px 0 18px; background: var(--surface); }
 /* One column as wide as the longest line: a line's color reaches as far as the text scrolls. */
-.tool-b.diff, pre.diff { display: grid; grid-template-columns: minmax(100%, max-content); }
+.tool-b.diff { display: grid; grid-template-columns: minmax(100%, max-content); }
 .dl { display: block; padding: 0 6px; margin: 0 -6px; }
 .dl.add { background: var(--add); } .dl.del { background: var(--del); }
 
@@ -314,14 +325,92 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 /* The hint says why the tool is not ready, so it stays readable. */
 .p-list .opt:disabled, .menu .opt:disabled { opacity: 1; color: var(--faint); }
 .p-list .opt { padding: 9px 12px; }
-.p-body { flex: 1; overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.p-body { --pad-t: 14px; --pad-x: 16px; --pad-b: 18px; flex: 1; overflow-y: auto; padding: var(--pad-t) var(--pad-x) var(--pad-b); display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .p-empty { color: var(--muted); text-align: center; margin-top: 40px; }
 .p-note { font-size: 12.5px; color: var(--muted); }
-.diff-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.diff-file code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-.add-n { color: var(--ok); font-family: var(--mono); font-size: 12px; } .del-n { color: var(--err); font-family: var(--mono); font-size: 12px; }
-.diff { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; background: var(--raised); white-space: pre; }
-.diff.reverted { opacity: .5; }
+/* The Changes panel (ui/changes.ts). */
+.chg { display: flex; flex: none; flex-direction: column; gap: 10px; min-height: 100%; }
+/* Over the panel's own padding, so nothing shows above it while the files scroll under it. */
+.chg-top { position: sticky; top: calc(-1 * var(--pad-t)); z-index: 3; margin: calc(-1 * var(--pad-t)) calc(-1 * var(--pad-x)) 0; padding: 8px var(--pad-x); background: var(--surface); box-shadow: 0 -4px var(--surface); }
+.chg-bar { display: flex; align-items: center; gap: 8px; container-type: inline-size; }
+.chg { container: chg / inline-size; }
+.chg.finding > * { --find: 40px; }
+.chg-find { display: flex; align-items: center; gap: 4px; height: 32px; margin-top: 8px; }
+.chg-find .search-f { flex: 1; min-width: 0; padding-right: 4px; gap: 6px; }
+.chg-count { flex: none; min-width: 56px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chg-count.err { color: var(--err); }
+/* The field takes a line of its own where it would have no room for a word. */
+@container chg (max-width: 460px) {
+  .chg.finding > * { --find: 74px; }
+  .chg-find { flex-wrap: wrap; height: auto; gap: 4px; justify-content: flex-end; }
+  .chg-find .search-f { flex: 1 0 100%; height: 30px; }
+  .chg-count { margin-right: auto; text-align: left; }
+}
+.find-o { flex: none; min-width: 24px; height: 22px; padding: 0 4px; border-radius: 5px; font: 12px var(--font); color: var(--muted); }
+.find-o:nth-of-type(2) { text-decoration: underline; }
+.find-o:hover { background: var(--hover); color: var(--fg); }
+.find-o[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+::highlight(nc-find) { background: light-dark(#ffe08a, #8f6c00); color: var(--fg); }
+::highlight(nc-find-now) { background: light-dark(#ffb02e, #d9930d); color: #1e1d17; }
+.chg-bar .pick:focus-visible { outline-offset: -1px; }
+.chg-bar .pick-t { max-width: none; }
+@container (max-width: 420px) { .chg-bar .diff-n { display: none; } }
+/* `clip` cuts the corners and still lets the header stick. */
+.chg-f { scroll-margin-top: calc(44px + var(--find, 0px)); overflow: clip; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
+.chg-h { container-type: inline-size; position: sticky; top: calc(30px + var(--find, 0px)); z-index: 2; display: flex; align-items: center; padding-right: 4px; background: var(--raised); }
+/* A few letters of a cut folder would read as a part of the name; the tooltip has it. */
+@container (max-width: 300px) { .chg-dir { display: none; } }
+.chg-h:has(+ .chg-b) { border-bottom: 1px solid var(--line); }
+.chg-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px; padding: 0 6px 0 10px; border-radius: var(--r); text-align: left; font-size: 13px; }
+.chg-seen[aria-pressed="true"] { color: var(--ok); }
+.chg-open:hover { background: var(--hover); }
+.chg-open:focus-visible { outline-offset: -2px; }
+.chg-open > .ic { width: 14px; height: 14px; color: var(--faint); }
+.chg-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.chg-name.added { color: var(--ok); } .chg-name.deleted { color: var(--err); text-decoration: line-through; } .chg-name:is(.modified, .renamed) { color: var(--warn); }
+.chg-open .diff-n { margin-left: auto; }
+.chg-dir { flex: 1 1000 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.chg-only { font-size: 13px; font-weight: 500; }
+.chg-b { container-type: inline-size; border-radius: 0 0 var(--r) var(--r); overflow-x: auto; }
+.chg-note { padding: 10px 12px; overflow-wrap: anywhere; }
+/* A diff (ui/diff.ts). As wide as its longest line, so the colors reach that far. */
+.df { width: max-content; min-width: 100%; font: 12.5px/20px var(--mono); white-space: pre; tab-size: 4; padding: 4px 0; }
+.chg-b.wrap .df { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.df-h.cut { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed var(--line-strong); }
+.df-l { display: grid; grid-template-columns: 22px 42px max-content; }
+.chg-b.wrap .df-l { grid-template-columns: 22px 42px minmax(0, 1fr); }
+/* The bar at the left edge: what kind of change this is. */
+.df-e { position: sticky; left: 0; z-index: 1; border-left: 4px solid transparent; background: var(--raised); }
+.df-l.mod .df-e { border-left-color: var(--warn); } .df-l.add:not(.mod) .df-e { border-left-color: var(--ok); } .df-l.del:not(.mod) .df-e { border-left-color: var(--err); }
+.df-l.add, .df-l.add :is(.df-e, .df-n) { background: var(--add); } .df-l.del, .df-l.del :is(.df-e, .df-n) { background: var(--del); }
+.df-more { display: flex; align-items: center; justify-content: center; width: 18px; height: 20px; color: var(--faint); }
+.df-more .ic { width: 12px; height: 12px; }
+.df-more:hover { color: var(--fg); }
+.df-n { position: sticky; left: 22px; z-index: 1; display: flex; justify-content: flex-end; align-items: flex-start; padding: 0 10px 0 0; font: 12px/20px var(--mono); color: var(--faint); background: var(--raised); user-select: none; }
+.df-l.add .df-n { color: var(--ok); }
+.df-n .ic { display: none; width: 14px; height: 20px; color: var(--accent-ink); }
+:is(.df-l:hover:not(:has(> .df-e:hover, > .df-u:hover)) > .df-n, .df-n:focus-visible) span { display: none; }
+:is(.df-l:hover:not(:has(> .df-e:hover, > .df-u:hover)) > .df-n, .df-n:focus-visible) .ic { display: block; }
+.df-n:focus-visible { outline-offset: -2px; }
+.df-t { padding-right: 12px; }
+.df-t .mark { border-radius: 2px; color: var(--fg); background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.df-l.del .df-t .mark { background: color-mix(in srgb, var(--err) 28%, transparent); }
+.tk-com { color: var(--tk-com); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); } .tk-kw { color: var(--tk-kw); }
+.tk-type { color: var(--tk-type); } .tk-fn { color: var(--tk-fn); } .tk-prop { color: var(--tk-prop); }
+/* As wide as what is seen of the code, however long its lines are. */
+.df-u { grid-column: 1 / -1; position: sticky; left: 0; width: 100cqw; padding: 8px 10px; background: var(--surface); border-block: 1px solid var(--line); white-space: normal; }
+.df-u > .chg-cm + .chg-cm { margin-top: 6px; }
+.chg-cm { scroll-margin-block: calc(90px + var(--find, 0px)) 70px; display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); font: 13px/1.5 var(--font); }
+.chg-b > .chg-cm { margin: 8px 10px; }
+.chg-cm > .ic { width: 14px; height: 14px; margin-top: 7px; color: var(--muted); }
+.chg-cm-t { flex: 1; min-width: 0; padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chg-cm.edit { flex-direction: column; align-items: stretch; padding: 8px 10px; }
+.chg-cm.edit:focus-within { border-color: var(--accent-ink); }
+.chg-cm textarea { width: 100%; border: 0; outline: none; resize: none; background: none; line-height: 1.5; padding: 0; }
+.chg-send { position: sticky; bottom: calc(-1 * var(--pad-b)); z-index: 3; display: flex; flex-direction: column; gap: 8px; margin: auto calc(-1 * var(--pad-x)) calc(-1 * var(--pad-b)); padding: 10px var(--pad-x); background: var(--surface); border-top: 1px solid var(--line); }
+.chg-send .row { flex-wrap: nowrap; }
+.chg-lost { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.chg-lost > * { flex: none; }
 
 /* Off is a solid track with a white knob, so it reads as a live control, not a disabled one. */
 .switch { grid-row: 1 / span 2; grid-column: 2; width: 36px; height: 20px; border-radius: 99px; background: color-mix(in srgb, var(--fg) 28%, transparent); position: relative; transition: background .2s; }
@@ -543,12 +632,6 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .json-help code { color: var(--fg); }
 .json-models { display: flex; flex-direction: column; gap: 6px; }
 .side-empty { color: var(--faint); font-size: 13px; padding: 4px 8px; }
-.chg-list { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
-.chg { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; text-align: left; min-width: 0; color: var(--muted); }
-.chg:hover { color: var(--fg); background: var(--hover); }
-.chg.on { background: var(--active); color: var(--fg); }
-.chg code { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chg.reverted code { text-decoration: line-through; text-decoration-color: var(--faint); }
 .p-note.err { color: var(--err); }
 .p-note.warn, .warn-t { color: var(--warn); }
 .p-note.warn { padding: 6px 10px; border-radius: 8px; background: var(--warn-soft); }
@@ -561,7 +644,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 /* model picker */
 .mp { display: inline-flex; }
 .mp-lv { flex: none; color: var(--faint); }
-.mp-q { flex: none; margin: 2px 2px 4px; }
+.sl-q, .mp-q { flex: none; margin: 2px 2px 4px; }
 .mp-pop { width: min(340px, 100vw - 16px); }
 .mp-list { overflow-y: auto; min-height: 120px; max-height: 340px; display: flex; flex-direction: column; }
 .mp-free { font-size: 11px; color: var(--ok); flex: none; }

@@ -7,6 +7,15 @@ const rect = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${
 export const IC = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   plus: 'M12 5v14M5 12h14',
+  down: 'M12 5v14M18 13l-6 6-6-6',
+  /** More lines above and below: an arrow from a line. */
+  linesUp: 'M5 20h14M12 16V4M7 9l5-5 5 5',
+  linesDown: 'M5 4h14M12 8v12M7 15l5 5 5-5',
+  foldAll: 'M7 4l5 5 5-5M7 20l5-5 5 5',
+  unfoldAll: 'M7 9l5-5 5 5M7 15l5 5 5-5',
+  open: 'M7 17L17 7M8.5 7H17v8.5',
+  circle: circ(12, 12, 8),
+  circleCheck: circ(12, 12, 8) + 'M8.5 12.3l2.4 2.4 4.6-5',
   search: circ(11, 11, 6.5) + 'M20 20l-4.2-4.2',
   /** Plus over minus in a rounded square, as Claude Code's diff button. */
   diff: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 7.5v5M9.5 10h5M9.5 15.5h5',
@@ -14,6 +23,7 @@ export const IC = {
   panel: 'M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM16 9v6',
   term: 'M4 7l5 5-5 5M12 18h8',
   branch: circ(6, 5, 2) + circ(6, 19, 2) + circ(18, 7, 2) + 'M6 7v10M18 9c0 5-7 4-11 8.4',
+  commit: circ(12, 12, 3.5) + 'M3 12h5.5M15.5 12H21',
   fork: circ(6, 5, 2) + circ(18, 5, 2) + circ(12, 19, 2) + 'M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5',
   up: 'M12 19V5M6 11l6-6 6 6',
   stop: rect(7, 7, 10, 10),

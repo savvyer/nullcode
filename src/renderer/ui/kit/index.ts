@@ -8,5 +8,6 @@ export { Modal, openDialogs } from './modal.ts';
 export { OptionRow } from './option.ts';
 export { PickButton, PickToggle, useFitRow } from './picker.ts';
 export { Popover } from './popover.ts';
+export { SearchList } from './search-list.ts';
 export { DiffText } from './status.ts';
 export { Tooltips } from './tooltip.ts';

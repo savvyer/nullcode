@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { locale } from '../src/renderer/i18n.ts';
 import { failures, flatSteps, segments, stepsText, type Step } from '../src/renderer/logic/steps.ts';
-import { applyEvents, emptyTranscript, fromEntries, toolItem, toolsById, type Item, type ToolItem } from '../src/renderer/logic/transcript.ts';
+import { applyEvents, emptyTranscript, fromEntries, toolItem, type Item, type ToolItem } from '../src/renderer/logic/transcript.ts';
 import type { PiEvent, SessionEntry } from '../src/shared/pi-types.ts';
 
 const none = () => false;
@@ -56,7 +56,6 @@ test('calls a script makes stay in its item, live and after the rebuild', () => 
   assert.equal(running.items.length, 1);
   const script = running.items[0] as ToolItem;
   assert.deepEqual(script.nested.map((n) => [n.name, n.status, n.output]), [['web_search', 'done', 'out c/1'], ['subagent', 'running', ''], ['read', 'running', '']]);
-  assert.equal(toolsById(running).get('c/1')?.name, 'web_search');
   const settled = applyEvents(running, [[{ type: 'agent_settled', aborted: true }, 9]]).items[0] as ToolItem;
   assert.deepEqual([settled.status, ...settled.nested.map((n) => n.status)], ['cancelled', 'done', 'cancelled', 'cancelled']);
 

@@ -13,7 +13,7 @@ import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
 import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
-import { toast } from './state.ts';
+import { composer, toast } from './state.ts';
 
 let attSeq = 0;
 export const attachmentId = () => `a${++attSeq}`;
@@ -91,8 +91,13 @@ export function Composer({ s }: ViewProps): VNode {
       if (!list.some(same)) s.attachments.value = [...list, a];
       requestAnimationFrame(() => ta.current?.focus());
     },
-    focus: () => ta.current?.focus(),
+    // A full-screen panel that hides it may close with the same click.
+    focus: () => requestAnimationFrame(() => ta.current?.focus()),
   }), [s]);
+  useEffect(() => {
+    composer.api = api;
+    return () => { composer.api = null; };
+  }, [api]);
 
   const [dropping, setDropping] = useState(false);
   // The whole window takes a drop, unless a dialog covers the chat.

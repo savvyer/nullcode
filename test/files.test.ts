@@ -209,6 +209,7 @@ test('handlers validate before touching services and only accept known projects'
     catalog: stub as never,
     files: stub as never,
     checkpoints: stub as never,
+    changes: stub as never,
     subagents: stub as never,
     processes: stub as never,
     systemInfo: () => { throw new Error('unused'); },
@@ -219,6 +220,8 @@ test('handlers validate before touching services and only accept known projects'
     openExternal: async (url) => { touched.push(`open ${url}`); },
     writeClipboard: async (text) => { touched.push(`clip ${text.length}`); },
     openTerminal: async (dir) => { touched.push(`terminal ${dir}`); },
+    revealFile: (file) => { touched.push(`reveal ${file}`); },
+    openInEditor: async (file) => { touched.push(`edit ${file}`); },
     browser: stub as never,
   });
   const bad = await dispatch(handlers['sessions.open'], { sessionId: 'x' });

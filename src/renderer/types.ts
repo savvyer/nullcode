@@ -4,13 +4,13 @@ import type { ProcessSnapshot } from '../shared/processes.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
-import type { AppSettings, CatalogState, CheckpointContent, ModelInfo, OpenedSession, ProjectInfo, RevertResult, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
+import type { AppSettings, CatalogState, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
 import type { BrowserState } from '../shared/browser.ts';
-import type { CheckpointInfo } from '../shared/checkpoints.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
 import type { Tx } from './i18n.ts';
 import type { ErrorAction } from './logic/errors.ts';
+import type { ChangeTarget, ShownChanges } from './logic/review.ts';
 import type { UserItem, EntryLog, Item, QueuedItem, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
@@ -143,12 +143,17 @@ export interface AgentService {
   effectiveModel(view: SessionView): string;
 }
 
-export interface CheckpointsService {
+/** The Changes panel. */
+export interface ChangesService {
+  /** What the session's panel compares; the whole branch at first. */
+  target(view: SessionView): Signal<ChangeTarget>;
   /** null until loaded. */
-  list(view: SessionView): Signal<CheckpointInfo[] | null>;
+  shown(view: SessionView): Signal<ShownChanges | null>;
+  /** Name of the branch compared with when none is chosen; '' while it is not known or there is none. */
+  defaultBase(view: SessionView): Signal<string>;
   refresh(view: LiveView): Promise<void>;
-  revert(view: LiveView, path: string, force: boolean): Promise<Result<RevertResult>>;
-  content(view: LiveView, checkpointId: string): Promise<Result<CheckpointContent>>;
+  /** Keeps the shown changes up to date until the returned function is called. */
+  watch(view: LiveView): () => void;
 }
 
 export interface SubagentsService {
@@ -184,6 +189,7 @@ export interface BrowserViewService {
 export interface AttachmentsService {
   /** Paths picked in the view; one may have spaces, which otherwise end a mention. */
   picked(v: SessionView): ReadonlySet<string>;
+  pick(v: SessionView, path: string): void;
   /** Picked paths mentioned in a prompt, sent as file attachments. */
   mentions(view: SessionView, text: string): string[];
   /** Forgets the picked paths after a sent prompt. */
@@ -273,7 +279,7 @@ export interface ErrorActionProps { error: AppError; s?: SessionView | undefined
 export interface ErrorActionDef { component: ComponentType<ErrorActionProps> }
 /**
  * A window keyboard shortcut (`ui.keys`), dispatched by the shell from one listener in `order`.
- * `combo` is a lowercase `KeyboardEvent.key`, optionally prefixed with `mod+` (⌘ or Ctrl).
+ * `combo` is a lowercase `KeyboardEvent.key`, optionally prefixed with `mod+` (⌘ or Ctrl) or `mod+shift+`.
  */
 export interface KeyBinding { combo: string; order?: number; run(e: KeyboardEvent): boolean }
 /** A slash command run by the app (`commands`); others go to pi. */
@@ -291,7 +297,7 @@ declare module './kernel.ts' {
     agent: AgentService;
     favorites: FavoritesService;
     settings: SettingsDialogService;
-    checkpoints: CheckpointsService;
+    changes: ChangesService;
     subagents: SubagentsService;
     tasks: TasksService;
     processes: ProcessesService;

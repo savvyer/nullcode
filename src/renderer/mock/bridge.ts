@@ -25,6 +25,7 @@ import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, modelInfos, parseCompatibleList, type ListedModel } from '../../main/catalog/added.ts';
 import type { PiModelEntry } from '../../main/catalog/map.ts';
 import { parentOf } from '../logic/completer.ts';
+import { mockGitChanges, mockRefs, mockSessionChanges, mockText } from './changes.ts';
 import { mergeServers, parseMcpImport } from '../../main/mcp-import.ts';
 import type { McpServerInfo } from '../../shared/mcp.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
@@ -43,6 +44,23 @@ const params = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, Number(params.get('speed') ?? 1) || 1);
 const NOTES = '/home/demo/notes';
 const SITE = '/home/demo/website';
+
+/** A replayed turn gives its checkpoints new ids after the recorded ones. */
+const recordedId = (id: string) => id.replace(/_r\d+.*$/, '');
+
+/** What a recorded call left in its file. */
+function written(cp: CheckpointInfo, old: string | null): string | null {
+  for (const e of REC.entries.entries) {
+    const message = e.type === 'message' && 'message' in e ? e.message as AgentMessage : null;
+    if (message?.role !== 'assistant') continue;
+    for (const block of message.content) {
+      if (block.type !== 'toolCall' || block.id !== recordedId(cp.toolCallId)) continue;
+      const args = block.arguments as { content?: string; edits?: Array<{ oldText: string; newText: string }> };
+      return args.content ?? (args.edits ?? []).reduce((text, edit) => text.replace(edit.oldText, () => edit.newText), old ?? '');
+    }
+  }
+  return old;
+}
 
 interface MockSession {
   summary: SessionSummary;
@@ -773,21 +791,35 @@ const handlers: { [K in CallName]: Handler<K> } = {
   }),
   'files.addAttachments': ({ files }) => ok({ attachments: files.map((f) => ({ token: crypto.randomUUID(), name: f.name, size: f.data.byteLength, kind: /\.(png|jpe?g|gif|webp)$/i.test(f.name) ? 'image' as const : 'text' as const, mimeType: '' })), rejected: [] }),
   'files.discardAttachment': () => ok(null),
-  'checkpoints.list': ({ sessionId }) => ok(need(sessionId)?.checkpoints ?? []),
-  'checkpoints.revert': ({ sessionId, path, force }) => {
+  'checkpoints.revert': ({ sessionId, checkpointIds, force }) => {
     const s = need(sessionId);
-    const cp = s?.checkpoints.find((c) => c.path === path && c.latest && !c.reverted);
-    if (!s || !cp) return fail('not-found', 'nothing to revert');
-    if (params.has('conflict') && !force) return fail('conflict', `${path} changed since the checkpoint`);
-    s.checkpoints = s.checkpoints.map((c) => (c === cp ? { ...c, reverted: true, latest: false } : c));
-    const older = [...s.checkpoints].reverse().find((c) => c.path === path && !c.reverted);
-    if (older) s.checkpoints = s.checkpoints.map((c) => (c === older ? { ...c, latest: true } : c));
-    return ok({ checkpoint: { ...cp, reverted: true }, restored: cp.existed ? 'written' as const : 'deleted' as const });
+    if (!s) return fail('not-found', 'nothing to revert');
+    if (params.has('conflict') && !force) return ok({ conflicts: checkpointIds });
+    s.checkpoints = s.checkpoints.map((c) => (checkpointIds.includes(c.id) ? { ...c, reverted: true } : c));
+    return ok({ conflicts: [] });
   },
-  'checkpoints.content': ({ checkpointId }) => {
-    const base = checkpointId.replace(/_r\d+.*$/, '');
-    const c = REC.contents[base];
-    return c ? ok(c) : fail('not-found', 'no checkpoint');
+  'changes.list': async ({ sessionId, scope, ref }) => {
+    await sleep(120);
+    const s = need(sessionId);
+    if (!s) return fail('not-found', 'no session');
+    if (scope === 'session' || s.summary.kind === 'nofolder') return ok(mockSessionChanges(s.summary.cwd, s.checkpoints, (id) => REC.contents[recordedId(id)]?.text ?? null, written));
+    return ok(mockGitChanges(s.summary.cwd, scope, ref));
+  },
+  'changes.refs': async () => {
+    await sleep(200);
+    return ok(mockRefs());
+  },
+  'changes.text': ({ sessionId, scope, id }) => {
+    const cp = scope === 'session' ? need(sessionId)?.checkpoints.find((c) => c.path === id) : undefined;
+    return ok(cp ? written(cp, REC.contents[recordedId(cp.id)]?.text ?? null) : mockText(id));
+  },
+  'changes.reveal': ({ file }) => {
+    console.log(`[mock] reveal ${file}`);
+    return ok(null);
+  },
+  'changes.open': ({ file }) => {
+    console.log(`[mock] open ${file}`);
+    return ok(null);
   },
   // Only the demo session has subagents; writing to one is not simulated.
   'subagents.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_SNAPS : []),

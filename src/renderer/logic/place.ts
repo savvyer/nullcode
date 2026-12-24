@@ -19,3 +19,12 @@ export function place(anchor: Box, size: { width: number; height: number }, view
     ? { left, top: anchor.bottom + gap, maxHeight: Math.max(0, below) }
     : { left, bottom: view.height - anchor.top + gap, maxHeight: Math.max(0, above) };
 }
+
+/** Beside a menu item, on the side with the room; over the menu when neither has it. */
+export function placeBeside(item: Box, size: { width: number; height: number }, view: { width: number; height: number }): Placement {
+  const right = item.right + GAP;
+  const left = item.left - GAP - size.width;
+  const x = right + size.width <= view.width - EDGE ? right : left >= EDGE ? left : Math.max(EDGE, view.width - EDGE - size.width);
+  const top = Math.max(EDGE, Math.min(item.top, view.height - EDGE - size.height));
+  return { left: x, top, maxHeight: view.height - 2 * EDGE };
+}

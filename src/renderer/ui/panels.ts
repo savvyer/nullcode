@@ -47,6 +47,11 @@ export function noteTabs(s: SessionView): void {
   lastShown(s).value = shown;
 }
 
+/** Whether panel `id` is the one on screen. */
+export function isShown(s: SessionView, id: string): boolean {
+  return panelOpen.value && shownTab(s, openTabs(s))?.id === id;
+}
+
 /** Panel `id` has a new tab the user did not ask for: the panel opens on it, if it was closed. */
 export function announceTab(s: SessionView, id: string): void {
   if (!panelOpen.value) showPanel(s, id);

@@ -58,10 +58,10 @@ export function browser(ctx: Context): void {
     component: BrowserPanel,
   });
   ctx.register('ui.keys', 'browser-pick', {
-    combo: 'mod+s',
+    combo: 'mod+shift+s',
     run: (e) => {
       const view = sessions.active.value;
-      if (!e.shiftKey || !isLive(view)) return false;
+      if (!isLive(view)) return false;
       e.preventDefault();
       if (!states(view).value.tabs.length) {
         // Nothing to pick from yet: a page to enter the address in.

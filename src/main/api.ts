@@ -7,6 +7,8 @@
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
+import { CHANGE_SCOPES } from '../shared/changes.ts';
+import type { ChangesService } from './changes.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import type { SubagentService } from './subagents.ts';
 import type { ProcessService } from './processes.ts';
@@ -42,6 +44,7 @@ export interface ApiDeps {
   catalog: Pick<ModelCatalog, 'refreshLlama' | 'loadLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
+  changes: ChangesService;
   subagents: SubagentService;
   processes: ProcessService;
   systemInfo: () => SystemInfo;
@@ -55,6 +58,8 @@ export interface ApiDeps {
   openExternal: (url: string) => Promise<void>;
   writeClipboard: (text: string) => Promise<void>;
   openTerminal: (dir: string) => Promise<void>;
+  revealFile: (file: string) => void;
+  openInEditor: (file: string) => Promise<void>;
   browser: BrowserApi;
 }
 
@@ -90,6 +95,8 @@ function on<A, R>(check: Check<A>, run: (arg: A) => Promise<R>): Handler<R> {
 }
 
 const subagentId = str({ min: 4, max: 40, pattern: SUBAGENT_ID });
+/** A branch's full name or a commit's id: never an option or an expression of git's. */
+const gitRef = str({ max: 1024, pattern: /^(?:refs\/(?:heads|remotes)\/[^\s~^:?*[\\]+|[0-9a-f]{40}|[0-9a-f]{64})$/ });
 const processId = str({ min: 4, max: 20, pattern: PROCESS_ID });
 
 const token = str({ max: 64, pattern: /^[0-9a-f-]{36}$/ });
@@ -311,9 +318,19 @@ export function createHandlers(d: ApiDeps): Handlers {
       return null;
     }),
 
-    'checkpoints.list': on(session, async (a) => d.checkpoints.list(a.sessionId)),
-    'checkpoints.revert': on(obj({ sessionId, path: absPath, force: optional(bool) }), async (a) => d.checkpoints.revert(a.sessionId, a.path, a.force === true)),
-    'checkpoints.content': on(obj({ sessionId, checkpointId: str({ min: 1, max: 256 }) }), async (a) => d.checkpoints.content(a.sessionId, a.checkpointId)),
+    'checkpoints.revert': on(obj({ sessionId, checkpointIds: arrayOf(str({ min: 1, max: 4096 }), 1000), force: optional(bool) }), async (a) => ({ conflicts: await d.checkpoints.revert(a.sessionId, a.checkpointIds, a.force === true) })),
+
+    'changes.list': on(obj({ sessionId, scope: oneOf(CHANGE_SCOPES), ref: optional(gitRef) }), (a) => d.changes.list(a.sessionId, a.scope, a.ref)),
+    'changes.refs': on(obj({ sessionId, base: optional(gitRef) }), (a) => d.changes.refs(a.sessionId, a.base)),
+    'changes.text': on(obj({ sessionId, scope: oneOf(CHANGE_SCOPES), id: str({ min: 1, max: 4096 }), ref: optional(gitRef) }), (a) => d.changes.text(a.sessionId, a.scope, a.id, a.ref)),
+    'changes.reveal': on(obj({ sessionId, file: absPath }), async (a) => {
+      d.revealFile(await d.changes.inside(a.sessionId, a.file));
+      return null;
+    }),
+    'changes.open': on(obj({ sessionId, file: absPath }), async (a) => {
+      await d.openInEditor(await d.changes.inside(a.sessionId, a.file));
+      return null;
+    }),
 
     'subagents.list': on(session, async (a) => d.subagents.list(a.sessionId)),
     'subagents.stop': on(obj({ sessionId, id: subagentId }), async (a) => d.subagents.stop(a.sessionId, a.id)),

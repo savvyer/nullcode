@@ -14,7 +14,7 @@ import { chatBlock, fileBlock } from '../shared/attachment-blocks.ts';
 import { AppFailure } from '../shared/errors.ts';
 import { fuzzyMatch, lastSegment, rankEntries, splitQuery, type RankedCandidate } from '../shared/fuzzy.ts';
 import { IMAGE_MIME_TYPES, type ImageContent } from '../shared/pi-types.ts';
-import { isPathInside } from './fs-util.ts';
+import { isBinary, isPathInside } from './fs-util.ts';
 
 const run = promisify(execFile);
 
@@ -87,7 +87,7 @@ function classify(name: string, size: number, start: Buffer): { kind: 'image' | 
     if (size > FILE_LIMITS.imageBytes) throw new AppFailure('too-large', `${name} is larger than ${FILE_LIMITS.imageBytes} bytes`);
     return { kind: 'image', mimeType: image.mime, size };
   }
-  if (start.includes(0)) throw new AppFailure('unsupported-file', `${name} is a binary file`);
+  if (isBinary(start)) throw new AppFailure('unsupported-file', `${name} is a binary file`);
   if (size > FILE_LIMITS.textBytes) throw new AppFailure('too-large', `${name} is larger than ${FILE_LIMITS.textBytes} bytes`);
   return { kind: 'text', mimeType: 'text/plain', size };
 }

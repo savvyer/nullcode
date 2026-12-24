@@ -13,8 +13,11 @@
  * Environment: `NULLCODE_E2E_PROJECT` (the project folder the scenario works in; the folder dialog
  * answers with it) and `NULLCODE_USER_DATA` (a temporary profile).
  */
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { webContents as allContents, type WebContents } from 'electron';
 import { PAGE_BG } from '../../src/shared/api.ts';
 
@@ -154,12 +157,22 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
         return /SANDBOX_OK/.test(t) && idle();
       }, () => 'SANDBOX_OK; transcript: ' + text($('.col')).slice(-600), 15 * 60000);
       return true;`);
-    await page('the session is marked, its worktree is in the sandbox, its changes are listed', `
+    await page('the session is marked, its worktree is in the sandbox', `
       const s = await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.find((x) => x.persisted), 'the saved session');
       if (!s.sandbox || !s.worktree || !s.worktree.root.includes('sandboxes')) throw new Error(JSON.stringify(s));
       if ($('.c-below .wt[aria-pressed]') || !byText('.c-below button.wt', /Sandbox/)) throw new Error('the mark: ' + $('.c-below').innerHTML);
-      const cps = (await window.nullcode.call('checkpoints.list', { sessionId: s.id })).value;
-      if (cps.length !== 1 || cps[0].relPath !== 'made.txt') throw new Error('changes ' + JSON.stringify(cps));
+      return true;`);
+    await page('git in the container lists the changes, branches and commits', `
+      const s = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => x.persisted);
+      const list = async (scope, expected) => {
+        const r = await window.nullcode.call('changes.list', { sessionId: s.id, scope });
+        const files = r.ok ? r.value.files.map((f) => f.path + ':' + f.status + ':' + f.add) : r;
+        if (JSON.stringify(files) !== JSON.stringify(expected)) throw new Error(scope + ' ' + JSON.stringify(r));
+      };
+      for (const scope of ['session', 'uncommitted', 'branch']) await list(scope, ['made.txt:added:1']);
+      const refs = await window.nullcode.call('changes.refs', { sessionId: s.id });
+      if (!refs.ok || refs.value.base?.name !== 'main' || refs.value.commits[0]?.subject !== 'init') throw new Error(JSON.stringify(refs));
+      await list('commit', ['AGENTS.md:added:1', 'README.md:added:1', 'sub/a.txt:added:1']);
       return true;`);
     await page('a reset makes a new container and the chat goes on', `
       click(byText('.c-below button.wt', /Sandbox/), 'the mark');
@@ -276,7 +289,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (!tools[2].disabled) throw new Error('the browser is offered before the session starts');
       click($('aside.panel .ptab-add'), 'the + button');
       click(await until(() => byText('.menu button', /Изменения/), 'Changes in the + menu'), 'Changes');
-      await until(() => $('aside.panel') && /Правок в этой сессии пока нет|No edits/.test(text($('aside.panel'))), 'the empty changes panel');
+      await until(() => $('aside.panel') && /Здесь будут изменения/.test(text($('aside.panel'))), 'the empty changes panel');
       click($('aside.panel .ptab.on .ptab-x'), 'the close button of the Changes tab');
       await until(() => $('aside.panel .p-list') && !$('aside.panel .ptab'), 'the list of tools again');
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
@@ -352,26 +365,39 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click($('.top button[aria-label="Открыть панель"]'), 'the panel button');
       click(await until(() => byText('aside.panel .p-list button', /Изменения/), 'the list of tools'), 'Changes');
       const panel = await until(() => $('aside.panel'), 'the panel');
-      await until(() => /hello\\.txt/.test(text(panel)) && $('.diff', panel), 'the diff of hello.txt');
+      await until(() => /hello\\.txt/.test(text(panel)) && $('.df-l.add', panel), 'the diff of hello.txt');
       return true;`);
-    // The revert button is disabled until the checkpoint list arrives, and pi may still report the
-    // turn as running for a moment after the reply ends (a "busy" toast): click again until the
-    // file is restored.
-    let content = '';
+    const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: options.project }).then((r) => r.stdout.trim());
+    await git('init', '-q');
+    await git('add', 'README.md');
+    await git('-c', 'user.name=e2e', '-c', 'user.email=e2e@localhost', 'commit', '-q', '-m', 'first');
+    await page('the panel goes between uncommitted changes, a commit and the edits of the agent', `
+      const menu = async (re) => {
+        click($('.chg-bar .pick'), 'what is shown');
+        click(await until(() => byText('.menu button', re), 'the menu'), String(re));
+      };
+      click($('.chg-bar button[aria-label="Действия"]'), 'the actions');
+      click(await until(() => byText('.menu button', /^Обновить/), 'the menu'), 'refresh');
+      await until(() => $('.chg-bar .pick'), 'the repository to be found');
+      await menu(/^Незафиксированные/);
+      await until(() => $('.chg-f[aria-label="hello.txt"]'), 'hello.txt');
+      await menu(/^Коммиты/);
+      click(await until(() => byText('.sl button', /first/), 'the commit'), 'the commit');
+      await until(() => $('.chg-f[aria-label="README.md"]') && !$('.chg-f[aria-label="hello.txt"]'), 'the files of the commit');
+      await menu(/^Правки агента/);
+      await until(() => $('.chg-f button[aria-label="Откатить файл"]'), 'the revert button');
+      return true;`);
+    // pi may still report the turn as running for a moment after the reply ends (a "busy" toast): click again.
     let lastToast = '';
-    for (let attempt = 1; attempt <= 10 && content !== 'hello world\n'; attempt++) {
+    for (let attempt = 1; attempt <= 10 && existsSync(file); attempt++) {
       lastToast = await page<string>(`revert (attempt ${attempt})`, `
-        const panel = $('aside.panel');
-        click(await until(() => { const b = byText('button', /^Откатить$/, panel); return b && !b.disabled ? b : null; }, 'the enabled revert button'), 'revert');
-        await new Promise((r) => setTimeout(r, 300));
+        click($('.chg-f button[aria-label="Откатить файл"]'), 'revert');
+        click(await until(() => byText('.modal.confirm button', /^Откатить$/), 'the confirmation'), 'the confirm button');
+        await until(() => !$('.modal.confirm'), 'the end of the revert');
         const toasts = $$('.toast');
         return toasts.length ? text(toasts[toasts.length - 1]) : '';`);
-      for (let i = 0; i < 30 && content !== 'hello world\n'; i++) {
-        content = await readFile(file, 'utf8');
-        if (content !== 'hello world\n') await new Promise((r) => setTimeout(r, 100));
-      }
     }
-    check('revert restored the file', content === 'hello world\n', `hello.txt is ${JSON.stringify(content)}; last toast: ${lastToast}`);
+    check('revert undid the file the agent made', !existsSync(file), `hello.txt is still there; last toast: ${lastToast}`);
     await page('branch from the last reply clones the session; the title shows the branch path', `
       click($('aside.panel .p-head button[aria-label="Закрыть панель"]'), 'close panel');
       const acts = $$('.msg-wrap.text .msg-acts button').filter((b) => /Ветка отсюда/.test(text(b)));

@@ -226,31 +226,46 @@ export class WorktreeStore {
   }
 }
 
-export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
+/** git's output as it is, up to 32 MB. */
+export function gitRaw(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (error, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (error, stdout, stderr) => {
       if (error) reject(new Error(String(stderr).trim() || error.message));
-      else resolve(String(stdout).trim());
+      else resolve(String(stdout));
     });
+    // An open stdin would keep a command that reads it waiting.
+    child.stdin?.on('error', () => {});
+    child.stdin?.end();
   });
 }
 
-/** For reading: a missing object is not fetched, which would run programs the repository's config names. */
-export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args, { GIT_NO_LAZY_FETCH: '1' }).catch(() => null);
+export const git = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> => gitRaw(cwd, args, env).then((out) => out.trim());
 
-export async function gitInfo(dir: string): Promise<GitInfo> {
-  const [root, head, branch, remoteHead, local] = await Promise.all([
-    gitOrNull(dir, ['rev-parse', '--show-toplevel']),
-    gitOrNull(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']),
-    gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    gitOrNull(dir, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']),
+/** For reading: a missing object is not fetched, which would run programs the repository's config names. */
+export const READ_ENV = { GIT_NO_LAZY_FETCH: '1' };
+export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args, READ_ENV).catch(() => null);
+
+/** @param read git in the repository; null for a command that failed. */
+export async function gitBranches(read: (args: string[]) => Promise<string | null>): Promise<Pick<GitInfo, 'branch' | 'defaultBranch'>> {
+  const [branch, remoteHead, local] = await Promise.all([
+    read(['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    read(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']),
     // Full names: `:short` turns into `heads/main` when a tag is called main too.
-    gitOrNull(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master']),
+    read(['for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master']),
   ]);
-  if (root === null) return { root: null, hasCommits: false, branch: null, defaultBranch: null };
   const existing = new Set(local?.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/heads\//, '')));
   const remote = remoteHead?.startsWith('origin/') ? remoteHead.slice('origin/'.length) : null;
-  if (remote && !existing.has(remote) && (await gitOrNull(dir, ['show-ref', '--verify', '--quiet', `refs/heads/${remote}`])) !== null) existing.add(remote);
-  const defaultBranch = [remote, 'main', 'master'].find((name) => name && existing.has(name)) ?? null;
-  return { root: path.resolve(root), hasCommits: head !== null, branch: branch || null, defaultBranch };
+  if (remote && !existing.has(remote) && (await read(['show-ref', '--verify', '--quiet', `refs/heads/${remote}`])) !== null) existing.add(remote);
+  return { branch: branch || null, defaultBranch: [remote, 'main', 'master'].find((name) => name && existing.has(name)) ?? null };
+}
+
+export async function gitInfo(dir: string): Promise<GitInfo> {
+  const read = (args: string[]) => gitOrNull(dir, args);
+  const [root, head, branches] = await Promise.all([
+    read(['rev-parse', '--show-toplevel']),
+    read(['rev-parse', '--verify', '--quiet', 'HEAD']),
+    gitBranches(read),
+  ]);
+  if (root === null) return { root: null, hasCommits: false, branch: null, defaultBranch: null };
+  return { root: path.resolve(root), hasCommits: head !== null, ...branches };
 }

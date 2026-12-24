@@ -17,6 +17,7 @@ export function attachments(ctx: Context): void {
   const picked = viewState(() => new Set<string>());
   ctx.provide('attachments', {
     picked,
+    pick: (v, path) => { picked(v).add(path); },
     mentions: (v, text) => mentionedPaths(text, picked(v)),
     clear: (v) => picked(v).clear(),
   });

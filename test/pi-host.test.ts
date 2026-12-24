@@ -158,12 +158,12 @@ test('a turn with tools writes files and records checkpoints', async () => {
   assert.equal(events.some((e) => e.name === 'pi.event' && (e.payload as { event: { type: string } }).event.type === 'extension_ui_request'), false, 'checkpoint replies are not forwarded');
 
   const list = await checkpoints.list(editId);
-  assert.deepEqual(list.map((c) => [c.tool, c.relPath, c.existed, c.latest, c.reverted]), [
-    ['write', 'hello.txt', false, false, false],
-    ['edit', 'hello.txt', true, true, false],
+  assert.deepEqual(list.map((c) => [c.tool, c.relPath, c.existed, c.reverted]), [
+    ['write', 'hello.txt', false, false],
+    ['edit', 'hello.txt', true, false],
   ]);
   const before = await checkpoints.content(editId, list[1]!.id);
-  assert.deepEqual(before, { text: 'hello world\n', binary: false, size: 12, existed: true });
+  assert.deepEqual(before, { text: 'hello world\n', binary: false, existed: true });
 });
 
 test('tool subprocesses get the bundled tools first on PATH', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {
@@ -259,18 +259,17 @@ test('a project .pi/settings.json sessionDir cannot move session files out of th
   await service.close(clone.sessionId);
 });
 
-test('revert undoes the last change per file, detects conflicts and can force', async () => {
+test('revert puts a file back to a checkpoint, detects conflicts and can force', async () => {
   const file = path.join(project, 'hello.txt');
   await writeFile(file, 'changed by hand\n');
-  const conflict = await toResult(() => checkpoints.revert(editId, file, false));
-  assert.equal(!conflict.ok && conflict.error.code, 'conflict');
-  const forced = await checkpoints.revert(editId, file, true);
-  assert.equal(forced.restored, 'written');
+  const [write, edit] = (await checkpoints.list(editId)).map((c) => c.id);
+  assert.deepEqual(await checkpoints.revert(editId, [edit!], false), [edit]);
+  assert.equal(await readFile(file, 'utf8'), 'changed by hand\n');
+  assert.deepEqual(await checkpoints.revert(editId, [edit!], true), []);
   assert.equal(await readFile(file, 'utf8'), 'hello world\n');
-  const second = await checkpoints.revert(editId, file, false);
-  assert.equal(second.restored, 'deleted');
+  assert.deepEqual(await checkpoints.revert(editId, [write!], false), []);
   assert.equal(existsSync(file), false);
-  const none = await toResult(() => checkpoints.revert(editId, file, false));
+  const none = await toResult(() => checkpoints.revert(editId, [write!], false));
   assert.equal(!none.ok && none.error.code, 'not-found');
   const list = await checkpoints.list(editId);
   assert.deepEqual(list.map((c) => c.reverted), [true, true]);

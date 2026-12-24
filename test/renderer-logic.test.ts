@@ -10,7 +10,10 @@ import { locale, ruCount, tx } from '../src/renderer/i18n.ts';
 import { baseName, matchTrigger, mentionedPaths, parentOf, slashCommand, tokenAt, visibleEntries } from '../src/renderer/logic/completer.ts';
 import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
-import { diffStats, foldContext, lineDiff, parsePatch } from '../src/renderer/logic/diff.ts';
+import { findIn, pattern } from '../src/renderer/logic/find.ts';
+import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
+import { fits, isInDiff, isSameChange, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
+import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
@@ -371,6 +374,100 @@ test('diffs: unified patches, line diffs and folding', () => {
   assert.deepEqual(lineDiff(null, 'x\ny').map((l) => l.kind), ['add', 'add']);
   const long = lineDiff(Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n'), Array.from({ length: 20 }, (_, i) => (i === 10 ? 'X' : `l${i}`)).join('\n'));
   assert.deepEqual(foldContext(long, 1).map((l) => l.kind), ['hunk', 'ctx', 'del', 'add', 'ctx', 'hunk']);
+});
+
+test('hunks carry line numbers and mark what changed in a line', () => {
+  const old = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+  const now = [...old];
+  now[4] = 'line five';
+  now.splice(20, 0, 'new');
+  const hunks = toHunks(lineDiff(old.join('\n'), now.join('\n')));
+  assert.deepEqual(hunks.map((h) => [h.oldStart, h.newStart, h.lines.length]), [[2, 2, 8], [18, 18, 7]]);
+  const [first, second] = hunks.map(numberLines);
+  assert.deepEqual(first!.filter((l) => l.kind !== 'ctx').map((l) => [l.kind, l.no, l.marks.map((m) => l.text.slice(...m)).join()]), [['del', 5, '5'], ['add', 5, 'five']]);
+  assert.deepEqual(second!.map((l) => [l.kind, l.no]).slice(2, 5), [['ctx', 20], ['add', 21], ['ctx', 22]]);
+  assert.deepEqual(toHunks(lineDiff('a\n', 'a\n')), []);
+  const words = (a: string, b: string) => numberLines(toHunks(lineDiff(a, b))[0]!).map((l) => l.marks.map((m) => l.text.slice(...m)));
+  assert.deepEqual(words('  browser: BrowserApi;', '  ide: IdeAPI;'), [['browser', 'BrowserApi'], ['ide', 'IdeAPI']]);
+  assert.deepEqual(words('completely', 'other words'), [[], []], 'different lines are not an edit of one');
+});
+
+test('review comments become one message, in file and line order', () => {
+  const line = (kind: 'add' | 'del', no: number, text: string) => ({ kind, no, text });
+  const comments = [
+    { id: 1, path: 'b.ts', line: line('add', 7, 'x = 1'), text: 'why?', commit: null },
+    { id: 2, path: 'a.ts', line: line('del', 12, 'gone()'), text: 'keep', commit: 'abcdef0123' },
+    { id: 3, path: 'a.ts', line: null, text: 'split this file', commit: null },
+  ];
+  assert.equal(reviewMessage('Notes:', comments), 'Notes:\n\na.ts\nsplit this file\n\na.ts:12 (deleted line) @ abcdef0\n> gone()\nkeep\n\nb.ts:7\n> x = 1\nwhy?');
+  assert.equal(isSameLine(comments[0]!.line, line('add', 7, 'x = 1')), true);
+  assert.equal(isSameLine(comments[0]!.line, line('del', 7, 'x = 1')), false);
+});
+
+test('a refresh keeps the objects of files that did not change', () => {
+  const set = (texts: string[]) => ({ target: { scope: 'session' as const }, result: { ok: true as const, value: { scope: 'session' as const, base: null, commit: null, omitted: 0, files: texts.map((t, i) => ({ id: `${i}`, path: `${i}`, add: 1, del: 0, hunks: toHunks(lineDiff(null, t)) }) as never) } } });
+  const files = (s: ReturnType<typeof reconcile>) => (s.result.ok ? s.result.value.files : []);
+  const first = set(['a', 'b']);
+  assert.equal(reconcile(first, set(['a', 'b'])), first, 'nothing to draw');
+  const second = reconcile(first, set(['a', 'c']));
+  assert.deepEqual(files(second).map((f, i) => f === files(first)[i]), [true, false]);
+  assert.equal(files(reconcile(first, set(['a']))).length, 1);
+  const [a, b] = files(set(['a', 'b']));
+  assert.deepEqual([files(first)[0]!, b!, { ...a!, hunks: [] }].map((f) => isSameChange(a!, f)), [true, false, false], 'a viewed file is known in another answer until it changes');
+  assert.notEqual(reconcile(first, { ...set(['a', 'b']), target: { scope: 'uncommitted' } }), first);
+  assert.deepEqual([{ no: 1, text: 'c' }, { no: 2, text: 'c' }].map((l) => isInDiff(files(second), null, { path: '1', commit: null, line: { kind: 'add', ...l } })), [true, false]);
+  assert.equal(isInDiff(files(second), null, { path: 'gone', commit: null, line: null }), false);
+});
+
+test('more lines around a hunk come from the new text, up to the next hunk', () => {
+  const old = Array.from({ length: 40 }, (_, i) => `${i + 1}`);
+  const now = old.with(9, 'ten').toSpliced(25, 0, 'new');
+  const hunks = toHunks(lineDiff(old.join('\n'), now.join('\n')));
+  assert.equal(fits(hunks, now), true);
+  assert.equal(fits(hunks, old), false, 'another version of the file');
+  assert.equal(fits(hunks, textLines(now.join('\r\n') + '\r\n')), true, 'git may leave out the \\r of a file on disk');
+  assert.equal(fits(toHunks(lineDiff('a\r\n', 'b\r\n')), textLines('b\r\n')), true, 'or not');
+  const [a, b] = widened(hunks, new Map([[0, { above: 50, below: 50 }], [1, { above: 5, below: 5 }]]), now);
+  assert.deepEqual([a!.newStart, a!.oldStart, a!.lines.length], [1, 1, 23]);
+  assert.deepEqual([b!.newStart, b!.lines[0]!.text, numberLines(b!).at(-1)!.no], [23, '23', 34], 'the lines between are shown once');
+  assert.equal(b!.oldStart, 23);
+  assert.deepEqual(runStarts({ hunks } as never).map((l) => [l.kind, l.no]), [['del', 10], ['add', 26]]);
+});
+
+test('code in a diff is colored by its language, over line ends too', () => {
+  const show = (file: string, lines: string[]) => {
+    let open: Open = null;
+    return lines.map((line) => {
+      const r = tokenize(line, languageOf(file)!, open);
+      open = r.open;
+      return r.tokens.map((t) => (t.kind ? `${t.kind}<${t.text}>` : t.text)).join('');
+    });
+  };
+  assert.deepEqual(show('a.ts', ['  dir: (x: Foo) => `a', '// b`; go(5_000) // c']), ['  prop<dir>: (prop<x>: type<Foo>) => str<`a>', 'str<// b`>; fn<go>(num<5_000>) com<// c>']);
+  assert.deepEqual(show('a.css', ['/* x', '*/ .a { color: red }']), ['com</* x>', 'com<*/> kw<.a> { prop<color>: red }']);
+  assert.deepEqual(show('a.sh', ['x=a#b # "c"']), ['x=a#b com<# "c">']);
+  assert.equal(languageOf('LICENSE'), null);
+  assert.deepEqual(pieces([{ text: 'abc', kind: 'kw' }, { text: 'def', kind: null }], [[1, 4]]).map((p) => `${p.text}${p.marked ? '!' : ''}`), ['a', 'bc!', 'd!', 'ef']);
+});
+
+test('the search goes through the lines of the diffs', () => {
+  const file = (path: string, before: string, after: string) => ({ path, hunks: toHunks(lineDiff(before, after)) }) as never;
+  const files = [file('a.ts', 'index.ts Index\n', 'reindex a.b\n'), file('b.ts', '', 'индекс index_1 a+b\n')];
+  const q = { text: '', matchCase: false, wholeWord: false, regex: false };
+  const found = (query: Partial<typeof q>) => findIn(files, pattern({ ...q, ...query })!).map((m) => `${m.file.path}:${m.line.kind}:${m.line.no}:${m.line.text.slice(m.from, m.to)}`);
+  assert.deepEqual(found({ text: 'index' }), ['a.ts:del:1:index', 'a.ts:del:1:Index', 'a.ts:add:1:index', 'b.ts:add:1:index']);
+  assert.deepEqual(found({ text: 'index', matchCase: true, wholeWord: true }), ['a.ts:del:1:index']);
+  assert.deepEqual(found({ text: 'ИНДЕКС', wholeWord: true }), ['b.ts:add:1:индекс']);
+  assert.deepEqual(found({ text: 'a.b' }), ['a.ts:add:1:a.b'], 'a dot is a dot');
+  assert.deepEqual(found({ text: 'a.b', regex: true }), ['a.ts:add:1:a.b', 'b.ts:add:1:a+b']);
+  assert.deepEqual(found({ text: 'x*', regex: true }), ['a.ts:del:1:x', 'a.ts:del:1:x', 'a.ts:add:1:x', 'b.ts:add:1:x'], 'empty matches are none');
+  assert.deepEqual([pattern(q), pattern({ ...q, text: '(', regex: true })], [null, null]);
+});
+
+test('long diffs stay closed at first', () => {
+  const file = (id: string, n: number) => ({ id, hunks: toHunks(lineDiff(null, 'x\n'.repeat(n))) }) as never;
+  assert.deepEqual([...openAtFirst([file('a', 401), file('b', 10), ...Array.from({ length: 6 }, (_, i) => file(`c${i}`, 390))])], ['b', 'c0', 'c1', 'c2', 'c3', 'c4']);
+  assert.deepEqual([...openAtFirst([file('a', 401), file('b', 401)], new Set(['a']))], ['a'], 'one that grew stays open');
 });
 
 test('formatting of tokens, sizes, durations and sidebar times', () => {
