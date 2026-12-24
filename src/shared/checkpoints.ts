@@ -56,8 +56,6 @@ export interface CheckpointInfo extends CheckpointRecord {
   /** Path relative to the session cwd with `/` separators, or the absolute path when outside it. */
   relPath: string;
   reverted: boolean;
-  /** Made after the user's last message. */
-  lastTurn: boolean;
 }
 
 export interface RevertRequest {

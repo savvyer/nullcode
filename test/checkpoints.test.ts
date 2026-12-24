@@ -52,7 +52,7 @@ test('a revert to a checkpoint undoes every later change of the file at once', a
   process.env[SESSIONS_DIR_ENV] = path.join(cwd, 'sessions');
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
   const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
-  const entries: Array<{ type: string; customType?: string; data?: unknown; message?: { role: string } }> = [];
+  const entries: Array<{ type: string; customType?: string; data?: unknown }> = [];
   createCheckpoints(() => 'session')({
     on: (name: string, handler: never) => handlers.set(name, handler),
     registerCommand: (name: string, command: { handler: never }) => commands.set(name, command.handler),
@@ -73,18 +73,16 @@ test('a revert to a checkpoint undoes every later change of the file at once', a
     await handlers.get('tool_result')!(event, ctx);
   };
   await writeFile(file, 'zero');
-  entries.push({ type: 'message', message: { role: 'user' } });
   await write('one', '1');
-  entries.push({ type: 'message', message: { role: 'user' } });
   await write('again', '2');
   await write('again', '3');
   const listed = (await ask(LIST_COMMAND)).checkpoints;
-  assert.deepEqual(listed.map((c) => [c.toolCallId, c.lastTurn]), [['one', false], ['again', true], ['again', true]]);
+  assert.deepEqual(listed.map((c) => c.toolCallId), ['one', 'again', 'again']);
   const [one, two, three] = listed.map((c) => c.id);
   assert.equal(new Set([one, two, three]).size, 3, 'a server may give two calls one id');
 
   assert.equal((await ask(REVERT_COMMAND, { checkpointId: two })).ok, true);
-  assert.equal(await readFile(file, 'utf8'), '1', 'both changes of the last turn are gone');
+  assert.equal(await readFile(file, 'utf8'), '1', 'both later changes are gone');
   assert.deepEqual(entries.filter((e) => e.customType === REVERT_ENTRY).map((e) => (e.data as { checkpointId: string }).checkpointId), [two, three]);
   assert.equal((await ask(REVERT_COMMAND, { checkpointId: three })).code, 'not-found', 'a reverted one is not reverted again');
   await rm(file);

@@ -65,8 +65,8 @@ export function unusedWorktrees(refs: readonly WorktreeRef[], sessions: Readonly
   return refs.filter((ref) => !roots.has(pathKey(ref.root)) && (ref.owner === null || !ids.has(ref.owner)));
 }
 
-/** Runs git, with `input` on its stdin; rejects with an `AppFailure` when it cannot run at all, else with git's message. */
-export type GitRunner = (cwd: string, args: string[], input?: string) => Promise<string>;
+/** Runs git; rejects with an `AppFailure` when it cannot run at all, else with git's message. */
+export type GitRunner = (cwd: string, args: string[]) => Promise<string>;
 
 /** A store whose folder a sandbox's container writes to, so its records and worktrees are not to be trusted. */
 export interface SandboxedWorktrees {
@@ -227,19 +227,19 @@ export class WorktreeStore {
 }
 
 /** git's output as it is, up to 32 MB. */
-export function gitRaw(cwd: string, args: string[], options: { env?: NodeJS.ProcessEnv; input?: string | undefined } = {}): Promise<string> {
+export function gitRaw(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...options.env } }, (error, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (error, stdout, stderr) => {
       if (error) reject(new Error(String(stderr).trim() || error.message));
       else resolve(String(stdout));
     });
-    // A command that failed early closes its input; its exit code says why.
+    // An open stdin would keep a command that reads it waiting.
     child.stdin?.on('error', () => {});
-    child.stdin?.end(options.input ?? '');
+    child.stdin?.end();
   });
 }
 
-export const git = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> => gitRaw(cwd, args, { env }).then((out) => out.trim());
+export const git = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> => gitRaw(cwd, args, env).then((out) => out.trim());
 
 /** For reading: a missing object is not fetched, which would run programs the repository's config names. */
 export const READ_ENV = { GIT_NO_LAZY_FETCH: '1' };

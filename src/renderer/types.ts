@@ -6,12 +6,11 @@ import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { AppSettings, CatalogState, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
 import type { BrowserState } from '../shared/browser.ts';
-import type { ChangeScope } from '../shared/changes.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
 import type { Tx } from './i18n.ts';
 import type { ErrorAction } from './logic/errors.ts';
-import type { ShownChanges } from './logic/review.ts';
+import type { ChangeTarget, ShownChanges } from './logic/review.ts';
 import type { UserItem, EntryLog, Item, QueuedItem, Transcript } from './logic/transcript.ts';
 import type { ModelGroup, PickerFilter } from './logic/models.ts';
 
@@ -146,8 +145,8 @@ export interface AgentService {
 
 /** The Changes panel. */
 export interface ChangesService {
-  /** Kept across sessions and launches. */
-  scope: Signal<ChangeScope>;
+  /** What the session's panel compares; the whole branch at first. */
+  target(view: SessionView): Signal<ChangeTarget>;
   /** null until loaded. */
   shown(view: SessionView): Signal<ShownChanges | null>;
   refresh(view: LiveView): Promise<void>;

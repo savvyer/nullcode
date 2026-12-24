@@ -162,23 +162,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       if (!s.sandbox || !s.worktree || !s.worktree.root.includes('sandboxes')) throw new Error(JSON.stringify(s));
       if ($('.c-below .wt[aria-pressed]') || !byText('.c-below button.wt', /Sandbox/)) throw new Error('the mark: ' + $('.c-below').innerHTML);
       return true;`);
-    await page('git in the container lists and stages the changes', `
+    await page('git in the container lists the changes, branches and commits', `
       const s = (await window.nullcode.call('sessions.list')).value.sessions.find((x) => x.persisted);
       const list = async (scope, expected) => {
         const r = await window.nullcode.call('changes.list', { sessionId: s.id, scope });
         const files = r.ok ? r.value.files.map((f) => f.path + ':' + f.status + ':' + f.add) : r;
         if (JSON.stringify(files) !== JSON.stringify(expected)) throw new Error(scope + ' ' + JSON.stringify(r));
-        return r.value.files[0];
       };
-      const apply = async (action, hunk) => {
-        const r = await window.nullcode.call('changes.apply', { sessionId: s.id, action, files: ['made.txt'], ...(hunk ? { hunk } : {}) });
-        if (!r.ok) throw new Error(action + ' ' + JSON.stringify(r));
-      };
-      for (const scope of ['turn', 'session', 'unstaged', 'branch']) await list(scope, ['made.txt:added:1']);
-      await apply('stage');
-      await list('unstaged', []);
-      await apply('unstage', (await list('staged', ['made.txt:added:1'])).hunks[0].id);
-      await list('staged', []);
+      for (const scope of ['session', 'uncommitted', 'branch']) await list(scope, ['made.txt:added:1']);
+      const refs = await window.nullcode.call('changes.refs', { sessionId: s.id });
+      if (!refs.ok || refs.value.base?.name !== 'main' || refs.value.commits[0]?.subject !== 'init') throw new Error(JSON.stringify(refs));
+      await list('commit', ['AGENTS.md:added:1', 'README.md:added:1', 'sub/a.txt:added:1']);
       return true;`);
     await page('a reset makes a new container and the chat goes on', `
       click(byText('.c-below button.wt', /Sandbox/), 'the mark');
@@ -371,25 +365,28 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click($('.top button[aria-label="Открыть панель"]'), 'the panel button');
       click(await until(() => byText('aside.panel .p-list button', /Изменения/), 'the list of tools'), 'Changes');
       const panel = await until(() => $('aside.panel'), 'the panel');
-      await until(() => /hello\\.txt/.test(text(panel)) && $('.cl.add', panel), 'the diff of hello.txt');
+      await until(() => /hello\\.txt/.test(text(panel)) && $('.df-l.add', panel), 'the diff of hello.txt');
       return true;`);
     const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: options.project }).then((r) => r.stdout.trim());
     await git('init', '-q');
-    await page('the git scopes list the repository, and a file is staged from them', `
-      const pick = async (re) => {
-        click($('.chg-bar .pick'), 'the scope');
-        click(await until(() => byText('.menu button', re), 'the scopes'), String(re));
+    await git('add', 'README.md');
+    await git('-c', 'user.name=e2e', '-c', 'user.email=e2e@localhost', 'commit', '-q', '-m', 'first');
+    await page('the panel goes between uncommitted changes, a commit and the edits of the agent', `
+      const menu = async (re) => {
+        click($('.chg-bar .pick'), 'what is shown');
+        click(await until(() => byText('.menu button', re), 'the menu'), String(re));
       };
-      await pick(/^Не в индексе/);
-      click($('button[aria-label="В индекс"]', await until(() => $('.chg-f[aria-label="hello.txt"]'), 'hello.txt')), 'stage');
-      await until(() => $('.chg-f') && !$('.chg-f[aria-label="hello.txt"]'), 'hello.txt to leave the list');
-      await pick(/^В индексе/);
-      await until(() => $('.chg-f[aria-label="hello.txt"]'), 'hello.txt among the staged files');
-      await pick(/^Вся сессия/);
+      click($('.chg-bar button[aria-label="Действия"]'), 'the actions');
+      click(await until(() => byText('.menu button', /^Обновить/), 'the menu'), 'refresh');
+      await until(() => $('.chg-bar .pick'), 'the repository to be found');
+      await menu(/^Незафиксированные/);
+      await until(() => $('.chg-f[aria-label="hello.txt"]'), 'hello.txt');
+      await menu(/^Коммиты/);
+      click(await until(() => byText('.sl button', /first/), 'the commit'), 'the commit');
+      await until(() => $('.chg-f[aria-label="README.md"]') && !$('.chg-f[aria-label="hello.txt"]'), 'the files of the commit');
+      await menu(/^Правки агента/);
       await until(() => $('.chg-f button[aria-label="Откатить файл"]'), 'the revert button');
       return true;`);
-    const staged = await git('ls-files');
-    check('git has the staged file', staged === 'hello.txt', `the index has ${staged}`);
     // pi may still report the turn as running for a moment after the reply ends (a "busy" toast): click again.
     let lastToast = '';
     for (let attempt = 1; attempt <= 10 && existsSync(file); attempt++) {

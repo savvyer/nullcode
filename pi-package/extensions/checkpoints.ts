@@ -131,21 +131,18 @@ function relPath(file: string, cwd: string): string {
 }
 
 /** Oldest first. */
-export function listCheckpoints(entries: ReadonlyArray<{ type: string; customType?: string; data?: unknown; message?: { role: string } }>, cwd: string): CheckpointInfo[] {
+export function listCheckpoints(entries: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, cwd: string): CheckpointInfo[] {
   const records: CheckpointRecord[] = [];
   const reverted = new Set<string>();
-  let turnStart = 0;
   for (const entry of entries) {
-    if (entry.type === 'message' && entry.message?.role === 'user') turnStart = records.length;
     if (entry.type !== 'custom') continue;
     if (entry.customType === CHECKPOINT_ENTRY) records.push(entry.data as CheckpointRecord);
     else if (entry.customType === REVERT_ENTRY) reverted.add((entry.data as RevertRecord).checkpointId);
   }
-  return records.map((record, i) => ({
+  return records.map((record) => ({
     ...record,
     relPath: relPath(record.path, cwd),
     reverted: reverted.has(record.id),
-    lastTurn: i >= turnStart,
   }));
 }
 

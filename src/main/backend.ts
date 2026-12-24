@@ -35,7 +35,7 @@ import { Docker } from './sandbox/docker.ts';
 import { containerLauncher } from './sandbox/launcher.ts';
 import { Places } from './sandbox/places.ts';
 import { SandboxService } from './sandbox/service.ts';
-import { requireIdle, SessionService } from './sessions/service.ts';
+import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { checkForUpdate } from './updates.ts';
 import { gitRaw, READ_ENV, renameLegacyRecords, type GitRunner } from './worktrees.ts';
@@ -196,18 +196,14 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const checkpoints = new CheckpointService((id) => sessions.sessionsDirOf(id), (id) => sessions.ensure(id));
   const changes = new ChangesService({
     checkpoints,
-    requireIdle: (id) => {
-      const proc = sessions.processOf(id);
-      if (proc) requireIdle(proc, 'discarding changes');
-    },
     folderOf: (id) => {
       const s = sessions.list().find((x) => x.id === id);
       if (!s) throw new AppFailure('not-found', `session ${id} not found`);
       const place = places.of(sessions.sessionsDirOf(id));
       const own = place.sandbox;
       const git: GitRunner = own
-        ? (cwd, args, input) => sandbox.git(place, cwd, args, input)
-        : (cwd, args, input) => gitRaw(cwd, args, { env: READ_ENV, input });
+        ? (cwd, args) => sandbox.git(place, cwd, args)
+        : (cwd, args) => gitRaw(cwd, args, READ_ENV);
       return { cwd: s.cwd, git: s.kind === 'nofolder' ? null : git, confined: own && [...(own.folders ?? [own.project]), place.worktrees.dir] };
     },
   });

@@ -239,12 +239,12 @@ export class SandboxService {
   }
 
   /** Runs git in a sandbox's container (`SandboxGit`); the output is as git wrote it. Starts the container, but does not build its image for that. */
-  async git(place: Place, cwd: string, args: string[], input?: string): Promise<string> {
+  async git(place: Place, cwd: string, args: string[]): Promise<string> {
     const name = this.container(place.sandbox!);
     const run = async () => {
       this.#holdRunning(name);
       try {
-        return await this.#o.docker.run(['exec', ...(input === undefined ? [] : ['-i']), '--user', AGENT_USER, '-w', guestPath(cwd), '-e', 'GIT_TERMINAL_PROMPT=0', name, 'sh', '-c', 'umask 022; exec git "$@"', 'sh', ...args.map((arg) => guestPath(arg))], { input, raw: true });
+        return await this.#o.docker.run(['exec', '--user', AGENT_USER, '-w', guestPath(cwd), '-e', 'GIT_TERMINAL_PROMPT=0', name, 'sh', '-c', 'umask 022; exec git "$@"', 'sh', ...args.map((arg) => guestPath(arg))], { raw: true });
       } finally {
         this.#stopSoon(name);
       }

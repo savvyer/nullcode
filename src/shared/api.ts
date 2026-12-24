@@ -1,6 +1,6 @@
 import type { McpImportResult, McpServerInfo, McpStatus } from './mcp.ts';
 import type { BrowserState, Emulation, PickedElement, Rect } from './browser.ts';
-import type { ChangeAction, ChangeScope, ChangeSet } from './changes.ts';
+import type { ChangeRefs, ChangeScope, ChangeSet } from './changes.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiQueue, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from './pi-types.ts';
 import { REPO_URL } from './release.ts';
@@ -599,12 +599,12 @@ export interface CallMap {
    */
   'checkpoints.revert': { arg: { sessionId: string; checkpointIds: string[]; force?: boolean }; result: { conflicts: string[] } };
 
-  'changes.list': { arg: { sessionId: string; scope: ChangeScope }; result: ChangeSet };
-  /**
-   * Stages, unstages or discards whole files (`FileChange.id`), or one hunk of one file, of the
-   * `unstaged` or `staged` scope. `conflict` when they are not in the diff as it is now.
-   */
-  'changes.apply': { arg: { sessionId: string; action: ChangeAction; files: string[]; hunk?: string }; result: null };
+  /** @param ref For `branch` a `Branch.ref`, for `commit` a `Commit.sha`. */
+  'changes.list': { arg: { sessionId: string; scope: ChangeScope; ref?: string }; result: ChangeSet };
+  /** Branches and commits to choose from; null outside a repository. `base`: the branch that tells the commits of this one (`Branch.ref`). */
+  'changes.refs': { arg: { sessionId: string; base?: string }; result: ChangeRefs | null };
+  /** The whole new text of a listed file (`FileChange.id`), to show more lines around its changes; null when it has none to show. */
+  'changes.text': { arg: { sessionId: string; scope: ChangeScope; id: string; ref?: string }; result: string | null };
   /** Shows a file of the session's folder or repository in the system's file manager. */
   'changes.reveal': { arg: { sessionId: string; file: string }; result: null };
 

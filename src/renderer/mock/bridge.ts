@@ -25,7 +25,7 @@ import { buildCatalog, type OpenCodeModel } from '../../main/catalog/map.ts';
 import { addedConfigs, addedModelInfos, cleanCompatible, cleanLlama, cleanSettings, modelInfos, parseCompatibleList, type ListedModel } from '../../main/catalog/added.ts';
 import type { PiModelEntry } from '../../main/catalog/map.ts';
 import { parentOf } from '../logic/completer.ts';
-import { mockApply, mockGitChanges, mockSessionChanges } from './changes.ts';
+import { mockGitChanges, mockRefs, mockSessionChanges, mockText } from './changes.ts';
 import { mergeServers, parseMcpImport } from '../../main/mcp-import.ts';
 import type { McpServerInfo } from '../../shared/mcp.ts';
 import modelList from '../../../test/fixtures/opencode-go-models.json';
@@ -798,18 +798,19 @@ const handlers: { [K in CallName]: Handler<K> } = {
     s.checkpoints = s.checkpoints.map((c) => (checkpointIds.includes(c.id) ? { ...c, reverted: true } : c));
     return ok({ conflicts: [] });
   },
-  'changes.list': async ({ sessionId, scope }) => {
+  'changes.list': async ({ sessionId, scope, ref }) => {
     await sleep(120);
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
-    if (scope === 'turn' || scope === 'session') return ok(mockSessionChanges(s.summary.cwd, s.checkpoints, scope, (id) => REC.contents[recordedId(id)]?.text ?? null, written));
-    if (s.summary.kind === 'nofolder') return ok({ available: false, base: null, files: [], omitted: 0 });
-    return ok(mockGitChanges(s.summary.cwd, scope));
+    if (scope === 'session') return ok(mockSessionChanges(s.summary.cwd, s.checkpoints, (id) => REC.contents[recordedId(id)]?.text ?? null, written));
+    if (s.summary.kind === 'nofolder') return ok({ available: false, base: null, commit: null, files: [], omitted: 0 });
+    return ok(mockGitChanges(s.summary.cwd, scope, ref));
   },
-  'changes.apply': ({ action, files, hunk }) => {
-    mockApply(action, files, hunk);
-    return ok(null);
+  'changes.refs': async () => {
+    await sleep(200);
+    return ok(mockRefs());
   },
+  'changes.text': ({ id }) => ok(mockText(id)),
   'changes.reveal': ({ file }) => {
     console.log(`[mock] reveal ${file}`);
     return ok(null);

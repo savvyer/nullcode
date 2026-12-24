@@ -89,8 +89,6 @@ export function diffStats(lines: DiffLine[]): { add: number; del: number } {
 
 /** Changed lines with their context, and where they start (1-based) in the old and the new file. */
 export interface Hunk {
-  /** Names the hunk in a stage or discard request; null when it cannot be applied on its own. */
-  id: string | null;
   oldStart: number;
   newStart: number;
   /** The function or section git found around it. */
@@ -113,7 +111,7 @@ export function toHunks(lines: DiffLine[], context = 3): Hunk[] {
       else {
         hunk?.lines.push(...quiet.slice(0, context));
         const lead = quiet.slice(-context);
-        hunk = { id: null, oldStart: oldLine - lead.length, newStart: newLine - lead.length, section: '', lines: lead };
+        hunk = { oldStart: oldLine - lead.length, newStart: newLine - lead.length, section: '', lines: lead };
         out.push(hunk);
       }
       hunk.lines.push(line);
@@ -129,8 +127,10 @@ export function toHunks(lines: DiffLine[], context = 3): Hunk[] {
 export interface NumberedLine extends DiffLine {
   /** Line number in the new file, or in the old one for a deleted line. */
   no: number;
-  /** The part of a changed line that differs from its counterpart. */
-  mark: [from: number, to: number] | null;
+  /** Of an unchanged line: its number in the old file. */
+  old: number | null;
+  /** The words of a changed line that its counterpart does not have, in order. */
+  marks: Array<[from: number, to: number]>;
 }
 
 /** A run of deleted lines followed by as many added ones is read as those lines edited. */
@@ -139,9 +139,10 @@ export function numberLines(hunk: Hunk): NumberedLine[] {
   let newLine = hunk.newStart;
   const out = hunk.lines.map((line): NumberedLine => {
     const no = line.kind === 'del' ? oldLine : newLine;
+    const old = line.kind === 'ctx' ? oldLine : null;
     if (line.kind !== 'add') oldLine++;
     if (line.kind !== 'del') newLine++;
-    return { ...line, no, mark: null };
+    return { ...line, no, old, marks: [] };
   });
   for (let i = 0; i < out.length;) {
     let mid = i;
@@ -154,14 +155,49 @@ export function numberLines(hunk: Hunk): NumberedLine[] {
   return out;
 }
 
+/** Words above this count make the table of two lines large, and their marks noise. */
+const MAX_WORDS = 300;
+
 function markChange(a: NumberedLine, b: NumberedLine): void {
-  const max = Math.min(a.text.length, b.text.length);
-  let start = 0;
-  while (start < max && a.text[start] === b.text[start]) start++;
-  let end = 0;
-  while (end < max - start && a.text[a.text.length - 1 - end] === b.text[b.text.length - 1 - end]) end++;
-  // Lines with little in common are different lines, not an edit of one.
-  if (start + end < Math.max(a.text.length, b.text.length) / 3) return;
-  a.mark = [start, a.text.length - end];
-  b.mark = [start, b.text.length - end];
+  const split = (l: NumberedLine): string[] => l.text.match(/[\p{L}\p{N}_$]+|\s+|[^\p{L}\p{N}_$\s]/gu) ?? [];
+  const x = split(a);
+  const y = split(b);
+  if (x.length > MAX_WORDS || y.length > MAX_WORDS) return;
+  const width = y.length + 1;
+  const table = new Uint16Array((x.length + 1) * width);
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) table[i * width + j] = x[i] === y[j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+  }
+  const same: string[] = [];
+  let i = 0;
+  let j = 0;
+  let atA = 0;
+  let atB = 0;
+  const mark = (marks: NumberedLine['marks'], from: number, to: number) => {
+    const last = marks.at(-1);
+    if (last?.[1] === from) last[1] = to;
+    else marks.push([from, to]);
+  };
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      same.push(x[i]!);
+      atA += x[i++]!.length;
+      atB += y[j++]!.length;
+    } else if (i < x.length && (j >= y.length || table[(i + 1) * width + j]! >= table[i * width + j + 1]!)) mark(a.marks, atA, (atA += x[i++]!.length));
+    else mark(b.marks, atB, (atB += y[j++]!.length));
+  }
+  // Nothing in common: another line, not an edit of one.
+  if (same.every((word) => !word.trim())) a.marks.length = b.marks.length = 0;
+}
+
+/** Lines shown around a hunk beyond its own context. */
+export interface Extra { above: number; below: number }
+
+/** A hunk with more of the lines around it, taken from the new file; never over its neighbours. */
+export function widen(hunk: Hunk, extra: Extra, text: readonly string[], room: { from: number; to: number }): Hunk {
+  const end = hunk.newStart + hunk.lines.filter((l) => l.kind !== 'del').length;
+  const above = Math.max(0, Math.min(extra.above, hunk.newStart - room.from));
+  const below = Math.max(0, Math.min(extra.below, room.to - end));
+  const ctx = (from: number, n: number) => text.slice(from - 1, from - 1 + n).map((line): DiffLine => ({ kind: 'ctx', text: line }));
+  return { ...hunk, oldStart: hunk.oldStart - above, newStart: hunk.newStart - above, lines: [...ctx(hunk.newStart - above, above), ...hunk.lines, ...ctx(end, below)] };
 }

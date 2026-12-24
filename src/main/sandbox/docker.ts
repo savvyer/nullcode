@@ -47,7 +47,7 @@ export class Docker {
   }
 
   /** Resolves for a failed command too; rejects only when docker cannot start. `raw` keeps the output's outer whitespace. */
-  run(args: string[], options: { input?: string | undefined; timeoutMs?: number; raw?: boolean } = {}): Promise<CommandResult> {
+  run(args: string[], options: { input?: string; timeoutMs?: number; raw?: boolean } = {}): Promise<CommandResult> {
     const file = this.#file();
     return new Promise((resolve, reject) => {
       const child = execFile(file, args, { env: this.#env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {

@@ -2,19 +2,15 @@
 import type { Hunk } from './diff.ts';
 
 /**
- * `turn` and `session`: files the agent's `write` and `edit` calls changed since the user's last
- * message or in the whole session, from checkpoints (no git needed). The others are the
- * repository's, whoever made the change: `branch` compares the working tree with where the branch
- * left the default one.
+ * `branch`: the working tree against where the branch left another one, or without one against the
+ * last commit. `uncommitted`: against the last commit. `commit`: what one commit changed. `session`:
+ * files the agent's `write` and `edit` calls changed, from checkpoints (no git needed).
  */
-export const CHANGE_SCOPES = ['turn', 'session', 'unstaged', 'staged', 'branch'] as const;
+export const CHANGE_SCOPES = ['branch', 'uncommitted', 'commit', 'session'] as const;
 export type ChangeScope = (typeof CHANGE_SCOPES)[number];
 
-export const CHANGE_ACTIONS = ['stage', 'unstage', 'discard'] as const;
-export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
-
 export interface FileChange {
-  /** Names the file in the calls: relative to the repository, or the absolute path for a checkpoint scope. */
+  /** Names the file among the others: relative to the repository, or the absolute path in the session scope. */
   id: string;
   /** Relative to the session's folder with `/` separators (`../x` in the repository around it), or absolute when outside both. */
   path: string;
@@ -22,9 +18,7 @@ export interface FileChange {
   file: string;
   /** Of a renamed file, as `path`. */
   oldPath: string | null;
-  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'conflict';
-  /** git has no content of it yet: discarding deletes it. */
-  untracked: boolean;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
   add: number;
   del: number;
   hunks: Hunk[];
@@ -34,11 +28,37 @@ export interface FileChange {
   checkpoint: string | null;
 }
 
+export interface Commit {
+  sha: string;
+  /** First line of its message. */
+  subject: string;
+  /** Made on this branch: not in the branch compared with. */
+  own: boolean;
+}
+
+export interface Branch {
+  /** Full name: `refs/heads/x` or `refs/remotes/origin/x`. */
+  ref: string;
+  name: string;
+}
+
+/** What the panel can be pointed at. */
+export interface ChangeRefs {
+  /** Latest commit first, local ones before remote ones. */
+  branches: Branch[];
+  /** What `branch` compares with when no branch is chosen; null when there is nothing. */
+  base: Branch | null;
+  /** Of the current branch, latest first: its own, then some of those before it. */
+  commits: Commit[];
+}
+
 export interface ChangeSet {
   /** False: the scope needs a git repository and the folder is in none. */
   available: boolean;
-  /** `branch` only: the branch compared with; null when there is none. */
-  base: string | null;
+  /** `branch` only: the branch compared with; null when there is none, or no common commit with it. */
+  base: Branch | null;
+  /** `commit` only; null when it is not there (any more). */
+  commit: Commit | null;
   files: FileChange[];
   /** Files left out. */
   omitted: number;
