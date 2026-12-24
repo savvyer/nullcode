@@ -817,6 +817,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     console.log(`[mock] reveal ${file}`);
     return ok(null);
   },
+  'changes.open': ({ file }) => {
+    console.log(`[mock] open ${file}`);
+    return ok(null);
+  },
   // Only the demo session has subagents; writing to one is not simulated.
   'subagents.list': ({ sessionId }) => ok(sessionId === SUB_SESSION ? SUB_SNAPS : []),
   'subagents.stop': ({ id }) => {

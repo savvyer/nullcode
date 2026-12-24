@@ -24,6 +24,7 @@ import { SubagentService } from './subagents.ts';
 import { ProcessService } from './processes.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
+import { openInEditor } from './editor.ts';
 import { openTerminal } from './terminal.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
@@ -256,6 +257,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     writeClipboard: (text) => clipboard.writeText(text),
     openTerminal,
     revealFile: (file) => shell.showItemInFolder(file),
+    openInEditor,
     browser,
   });
 

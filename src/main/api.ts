@@ -59,6 +59,7 @@ export interface ApiDeps {
   writeClipboard: (text: string) => Promise<void>;
   openTerminal: (dir: string) => Promise<void>;
   revealFile: (file: string) => void;
+  openInEditor: (file: string) => Promise<void>;
   browser: BrowserApi;
 }
 
@@ -324,6 +325,10 @@ export function createHandlers(d: ApiDeps): Handlers {
     'changes.text': on(obj({ sessionId, scope: oneOf(CHANGE_SCOPES), id: str({ min: 1, max: 4096 }), ref: optional(gitRef) }), (a) => d.changes.text(a.sessionId, a.scope, a.id, a.ref)),
     'changes.reveal': on(obj({ sessionId, file: absPath }), async (a) => {
       d.revealFile(await d.changes.inside(a.sessionId, a.file));
+      return null;
+    }),
+    'changes.open': on(obj({ sessionId, file: absPath }), async (a) => {
+      await d.openInEditor(await d.changes.inside(a.sessionId, a.file));
       return null;
     }),
 

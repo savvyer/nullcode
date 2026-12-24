@@ -8,7 +8,7 @@ import { call } from '../bridge.ts';
 import { svc, viewState } from '../ctx.ts';
 import { L, ruCount } from '../i18n.ts';
 import { baseName, parentOf } from '../logic/completer.ts';
-import { isInDiff, isSameLine, openAtFirst, refOf, reviewMessage, runStarts, type ChangeTarget, type LineRef, type ReviewComment } from '../logic/review.ts';
+import { isInDiff, isSameChange, isSameLine, openAtFirst, refOf, reviewMessage, runStarts, type ChangeTarget, type LineRef, type ReviewComment } from '../logic/review.ts';
 import { store } from '../store.ts';
 import { isLive, type LiveView, type ViewProps } from '../types.ts';
 import { CommentBox, CommentCard, comments, drafts, writeComment } from './changes-comments.ts';
@@ -24,6 +24,9 @@ persist(wrap, 'nc.changesWrap');
 
 /** Files the user opened (true) or closed (false) themself, by id. */
 const toggled = viewState(() => signal<ReadonlyMap<string, boolean>>(new Map()));
+
+/** The changes the user marked as viewed. A file that changes again is not among them any more. */
+const viewed = viewState(() => signal<readonly FileChange[]>([]));
 
 const short = (sha: string): string => sha.slice(0, 7);
 
@@ -90,19 +93,33 @@ function mention(s: LiveView, path: string): void {
   composer.api?.insert(`@${path} `);
 }
 
-function FileSection({ s, f, drawn, target, commit, open, onSend }: { s: LiveView; f: FileChange; drawn: FileChange; target: ChangeTarget; commit: string | null; open: boolean; onSend: () => void }): VNode {
+function FileSection({ s, f, drawn, target, commit, open, seen, onSend }: { s: LiveView; f: FileChange; drawn: FileChange; target: ChangeTarget; commit: string | null; open: boolean; seen: boolean; onSend: () => void }): VNode {
   const section = useRef<HTMLElement>(null);
   const mine = comments(s).value.filter((c) => c.path === f.path && c.commit === commit);
   const writing = drafts(s).value.filter((d) => d.path === f.path && d.commit === commit);
+  // A header stuck over a long diff would otherwise leave the user in another file.
+  const stay = () => { if (open) requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'nearest' })); };
   const toggle = () => {
     toggled(s).value = new Map(toggled(s).value).set(f.id, !open);
-    // A header stuck over a long diff would otherwise leave the user in another file.
-    if (open) requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'nearest' }));
+    stay();
+  };
+  /** A viewed file closes, until it changes or the mark is taken off. */
+  const mark = () => {
+    const others = viewed(s).value.filter((v) => !isSameChange(v, f));
+    viewed(s).value = seen ? others : [...others, f];
+    const own = new Map(toggled(s).value);
+    own.delete(f.id);
+    toggled(s).value = own;
+    stay();
   };
   // What a commit holds may be gone from the disk.
   const onDisk = target.scope !== 'commit' && f.status !== 'deleted';
   const reveal = async () => {
     const r = await call('changes.reveal', { sessionId: s.id, file: f.file });
+    if (!r.ok) toast(r.error);
+  };
+  const openFile = async () => {
+    const r = await call('changes.open', { sessionId: s.id, file: f.file });
     if (!r.ok) toast(r.error);
   };
   const loadText = async () => {
@@ -142,6 +159,8 @@ function FileSection({ s, f, drawn, target, commit, open, onSend }: { s: LiveVie
         <${DiffStat} added=${f.add} removed=${f.del} />
       </button>
       ${f.checkpoint && html`<${IconButton} small icon=${IC.undo} label=${L('Откатить файл', 'Revert the file')} onClick=${() => revert(s, [f])} />`}
+      <${IconButton} small cls="chg-seen" icon=${seen ? IC.circleCheck : IC.circle} label=${L('Просмотрено', 'Viewed')} aria-pressed=${seen} onClick=${mark} />
+      ${onDisk && html`<${IconButton} small icon=${IC.open} label=${L('Открыть в редакторе', 'Open in the editor')} onClick=${() => void openFile()} />`}
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${menu} />
     </div>
     ${open && html`<div class=${`chg-b${wrap.value ? ' wrap' : ''}`}>
@@ -190,7 +209,9 @@ export function ChangesPanel({ s }: ViewProps): VNode {
 
   const opened = useRef<ReadonlySet<string>>(new Set());
   const first = useMemo(() => (opened.current = openAtFirst(files, opened.current)), [files]);
-  const isOpen = (f: FileChange) => toggled(s).value.get(f.id) ?? first.has(f.id);
+  const marked = viewed(s).value;
+  const seen = useMemo(() => new Set(files.filter((f) => marked.some((v) => isSameChange(v, f)))), [files, marked]);
+  const isOpen = (f: FileChange) => toggled(s).value.get(f.id) ?? (first.has(f.id) && !seen.has(f));
   const anyOpen = files.some(isOpen);
 
   const waiting = comments(s).value;
@@ -250,8 +271,8 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     ...(live && revertable.length > 0 ? [{ label: L('Откатить всё…', 'Revert all…'), icon: IC.undo, danger: true, divider: true, run: () => revert(live, revertable) } satisfies MenuItem] : []),
   ]);
   const root = useRef<HTMLDivElement>(null);
-  /** Every run of changed lines, also in closed files. */
-  const stops = useMemo(() => files.flatMap((file) => runStarts(file).map((line) => ({ file, line }))), [files]);
+  /** Every run of changed lines, also in closed files but not in viewed ones. */
+  const stops = useMemo(() => files.filter((f) => !seen.has(f)).flatMap((file) => runStarts(file).map((line) => ({ file, line }))), [files, seen]);
   /** What a sticky bar or header hides is not in view. */
   const view = (section: HTMLElement | undefined) => {
     const box = root.current!.parentElement!.getBoundingClientRect();
@@ -310,7 +331,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     if (commit && !set?.commit) return html`<div class="p-empty">${L('Этого коммита больше нет.', 'This commit is gone.')}</div>`;
     if (base && !noGit && !set?.base) return html`<div class="p-empty">${L(`У этой ветки нет общих коммитов с ${base.name}.`, `This branch has no commits in common with ${base.name}.`)}</div>`;
     if (files.length === 0) return html`<div class="p-empty">${set?.scope === 'session' ? L('Правок агента нет.', 'No edits by the agent.') : L('Изменений нет.', 'No changes.')}</div>`;
-    return html`${files.map((f, i) => html`<${FileSection} key=${f.id} s=${live} f=${f} drawn=${drawn[i]} target=${noGit ? { scope: 'session' } : target} commit=${commit} open=${isOpen(f)} onSend=${send} />`)}
+    return html`${files.map((f, i) => html`<${FileSection} key=${f.id} s=${live} f=${f} drawn=${drawn[i]} target=${noGit ? { scope: 'session' } : target} commit=${commit} open=${isOpen(f)} seen=${seen.has(f)} onSend=${send} />`)}
       ${set!.omitted > 0 && html`<div class="p-note">${L(`Не показано файлов: ${set!.omitted}.`, `Files not shown: ${set!.omitted}.`)}</div>`}`;
   };
   return html`<div class=${`chg${finding(s).value.open ? ' finding' : ''}`} ref=${root} onKeyDown=${onKey}>

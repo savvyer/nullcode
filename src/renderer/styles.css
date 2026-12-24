@@ -362,6 +362,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 @container (max-width: 300px) { .chg-dir { display: none; } }
 .chg-h:has(+ .chg-b) { border-bottom: 1px solid var(--line); }
 .chg-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px; padding: 0 6px 0 10px; border-radius: var(--r); text-align: left; font-size: 13px; }
+.chg-seen[aria-pressed="true"] { color: var(--ok); }
 .chg-open:hover { background: var(--hover); }
 .chg-open:focus-visible { outline-offset: -2px; }
 .chg-open > .ic { width: 14px; height: 14px; color: var(--faint); }

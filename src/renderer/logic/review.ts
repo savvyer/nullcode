@@ -33,14 +33,17 @@ export function isInDiff(files: readonly FileChange[], commit: string | null, at
   return at.commit === commit && files.some((f) => f.path === at.path && (!at.line || f.hunks.some((h) => placeLines(h).some((l) => isSameLine(at.line, l)))));
 }
 
+/** Whether two answers have the same change of the same file. */
+export const isSameChange = (a: FileChange, b: FileChange): boolean =>
+  a === b || (a.id === b.id && a.add === b.add && a.del === b.del && a.hunks.length === b.hunks.length && JSON.stringify(a) === JSON.stringify(b));
+
 /** The next answer with the objects of the last one for what did not change, so that only the rest is drawn anew. */
 export function reconcile(last: ShownChanges | null, next: ShownChanges): ShownChanges {
   if (!last || JSON.stringify(last.target) !== JSON.stringify(next.target) || !last.result.ok || !next.result.ok) return next;
   const known = new Map(last.result.value.files.map((f) => [f.id, f]));
-  const same = (a: FileChange, b: FileChange) => a.add === b.add && a.del === b.del && a.hunks.length === b.hunks.length && JSON.stringify(a) === JSON.stringify(b);
   const files = next.result.value.files.map((f) => {
     const old = known.get(f.id);
-    return old && same(old, f) ? old : f;
+    return old && isSameChange(old, f) ? old : f;
   });
   const { value } = last.result;
   const rest = (v: ChangeSet) => JSON.stringify({ ...v, files: null });

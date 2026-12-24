@@ -13,6 +13,9 @@ export const IC = {
   linesDown: 'M5 4h14M12 8v12M7 15l5 5 5-5',
   foldAll: 'M7 4l5 5 5-5M7 20l5-5 5 5',
   unfoldAll: 'M7 9l5-5 5 5M7 15l5 5 5-5',
+  open: 'M7 17L17 7M8.5 7H17v8.5',
+  circle: circ(12, 12, 8),
+  circleCheck: circ(12, 12, 8) + 'M8.5 12.3l2.4 2.4 4.6-5',
   search: circ(11, 11, 6.5) + 'M20 20l-4.2-4.2',
   /** Plus over minus in a rounded square, as Claude Code's diff button. */
   diff: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 7.5v5M9.5 10h5M9.5 15.5h5',

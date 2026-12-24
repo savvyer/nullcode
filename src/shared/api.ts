@@ -607,6 +607,8 @@ export interface CallMap {
   'changes.text': { arg: { sessionId: string; scope: ChangeScope; id: string; ref?: string }; result: string | null };
   /** Shows a file of the session's folder or repository in the system's file manager. */
   'changes.reveal': { arg: { sessionId: string; file: string }; result: null };
+  /** Opens such a file in the system's text editor. */
+  'changes.open': { arg: { sessionId: string; file: string }; result: null };
 
   /** Subagents of the session's running process (src/shared/subagents.ts); [] when it is not running. */
   'subagents.list': { arg: { sessionId: string }; result: SubagentSnapshot[] };

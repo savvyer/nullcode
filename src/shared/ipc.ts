@@ -82,6 +82,7 @@ export const CALL_NAMES = [
   'changes.refs',
   'changes.text',
   'changes.reveal',
+  'changes.open',
   'subagents.list',
   'subagents.stop',
   'subagents.send',

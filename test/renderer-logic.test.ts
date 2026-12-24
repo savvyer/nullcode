@@ -12,7 +12,7 @@ import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
 import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
-import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
+import { fits, isInDiff, isSameChange, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
@@ -412,6 +412,8 @@ test('a refresh keeps the objects of files that did not change', () => {
   const second = reconcile(first, set(['a', 'c']));
   assert.deepEqual(files(second).map((f, i) => f === files(first)[i]), [true, false]);
   assert.equal(files(reconcile(first, set(['a']))).length, 1);
+  const [a, b] = files(set(['a', 'b']));
+  assert.deepEqual([files(first)[0]!, b!, { ...a!, hunks: [] }].map((f) => isSameChange(a!, f)), [true, false, false], 'a viewed file is known in another answer until it changes');
   assert.notEqual(reconcile(first, { ...set(['a', 'b']), target: { scope: 'uncommitted' } }), first);
   assert.deepEqual([{ no: 1, text: 'c' }, { no: 2, text: 'c' }].map((l) => isInDiff(files(second), null, { path: '1', commit: null, line: { kind: 'add', ...l } })), [true, false]);
   assert.equal(isInDiff(files(second), null, { path: 'gone', commit: null, line: null }), false);
