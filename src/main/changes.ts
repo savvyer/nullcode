@@ -169,6 +169,17 @@ async function currentText(file: string, confined: string[] | null, followLink: 
   }
 }
 
+/** Whether a folder on the way to a file of the repository is something else now. Windows says ENOENT for a path through a file. */
+async function parentTaken(root: string, name: string): Promise<boolean> {
+  const parts = name.split('/').slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) {
+    const info = await lstat(path.join(root, ...parts.slice(0, i))).catch(() => null);
+    if (!info) return false;
+    if (!info.isDirectory()) return true;
+  }
+  return false;
+}
+
 /** Tells whether a file is the one it was, without reading it. */
 async function stampOf(file: string): Promise<string> {
   const info = await stat(file, { bigint: true }).catch(() => null);
@@ -241,6 +252,12 @@ export class ChangesService {
     };
     if (action === 'stage') return run(['add', '-A'], ids);
     if (action === 'unstage') return run(['reset', '-q'], [...ids, ...ids.flatMap((id) => known.get(id)!.oldPath ?? [])]);
+    // git restores a deleted file over anything: a folder at its path goes with all that is in it, and so does a file in place of its folder.
+    for (const id of ids) {
+      if (known.get(id)?.status !== 'deleted') continue;
+      const there = await lstat(path.join(repo.root, id)).then(() => 'EEXIST', (error: NodeJS.ErrnoException) => error.code);
+      if (there !== 'ENOENT' || (await parentTaken(repo.root, id))) throw new AppFailure('conflict', `something else is at ${id} now`);
+    }
     // Added with `git add -N`: the index has only its name, and restoring it would leave an empty file.
     const named = ids.filter((id) => known.get(id)?.status === 'added');
     await run(['reset', '-q'], named);

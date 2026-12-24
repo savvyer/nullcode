@@ -197,6 +197,27 @@ test('a file added with -N is a new file: discarding deletes it', async () => {
   assert.deepEqual((await changes.list('s', 'unstaged')).files.map((f) => [f.path, f.status]), [['AGENTS.md', 'deleted'], ['moved.md', 'added']], 'each half can be staged');
 });
 
+test('a deletion is not undone over what took the place of the file', async () => {
+  const repo = await makeRepo(path.join(tmp, 'taken'));
+  const changes = serviceIn(repo);
+  const refused = async () => {
+    const r = await toResult(() => changes.apply('s', 'discard', ['sub/a.txt']));
+    return !r.ok && r.error.code;
+  };
+  const file = path.join(repo, 'sub', 'a.txt');
+  await rm(file);
+  await mkdir(file);
+  await write(file, 'kept.txt', ['1']);
+  assert.equal(await refused(), 'conflict');
+  assert.equal(await readFile(path.join(file, 'kept.txt'), 'utf8'), '1\n');
+  await rename(path.join(repo, 'sub'), path.join(repo, 'elsewhere'));
+  await writeFile(path.join(repo, 'sub'), 'mine');
+  assert.equal(await refused(), 'conflict');
+  await rename(path.join(repo, 'sub'), path.join(repo, 'mine'));
+  await changes.apply('s', 'discard', ['sub/a.txt']);
+  assert.equal(await readFile(file, 'utf8'), 'a\n');
+});
+
 test('patch parsing: files without hunks and changed modes', () => {
   const [mode, empty, both] = parseGitDiff([
     'diff --git a/run me.sh b/run me.sh', 'old mode 100644', 'new mode 100755',
