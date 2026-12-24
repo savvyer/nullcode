@@ -275,7 +275,9 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   const changes = svc('changes');
   const scope = changes.scope.value;
   const live = isLive(s) ? s : null;
-  const ready = s.loaded.value;
+  const git = scope !== 'turn' && scope !== 'session';
+  // The agent's edits come from its process, which is there once the session is open.
+  const ready = git || s.loaded.value;
   useEffect(() => {
     if (live && ready) void changes.refresh(live);
   }, [s, s.id, ready, scope]);
@@ -285,7 +287,8 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   const result = shown?.scope === scope ? shown.result : null;
   const set: ChangeSet | null = result?.ok ? result.value : null;
   const files = set?.files ?? [];
-  const first = useMemo(() => openAtFirst(files), [files]);
+  const opened = useRef<ReadonlySet<string>>(new Set());
+  const first = useMemo(() => (opened.current = openAtFirst(files, opened.current)), [files]);
   const isOpen = (f: FileChange) => toggled(s).value.get(f.id) ?? first.has(f.id);
   const anyOpen = files.some(isOpen);
   const waiting = comments(s).value;
@@ -294,8 +297,8 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     const all = comments(s).value;
     if (!live || all.length === 0 || sending.current) return;
     sending.current = true;
-    const sent = await svc('agent').send(live, reviewMessage(L('Замечания к изменениям:', 'Review comments on the changes:'), all), [], []).finally(() => { sending.current = false; });
-    if (!sent) return;
+    // What cannot be sent is put into the composer.
+    await svc('agent').send(live, reviewMessage(L('Замечания к изменениям:', 'Review comments on the changes:'), all), [], []).finally(() => { sending.current = false; });
     comments(s).value = comments(s).value.filter((c) => !all.includes(c));
     panelMax.value = false;
   };
@@ -312,8 +315,8 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   };
   const act = live && actionsOf(live, scope);
   const writing = drafts(s).value;
-  const lost = useMemo(() => waiting.filter((c) => !isInDiff(files, c)), [waiting, files]);
-  const lostDrafts = useMemo(() => writing.filter((d) => d.text && !isInDiff(files, d)), [writing, files]);
+  const lost = useMemo(() => (result ? waiting.filter((c) => !isInDiff(files, c)) : []), [waiting, result]);
+  const lostDrafts = useMemo(() => (result ? writing.filter((d) => d.text && !isInDiff(files, d)) : []), [writing, result]);
   const whereIs = (c: Pick<ReviewComment, 'path' | 'line'>) => `${c.path}${c.line ? `:${c.line.no}` : ''} · ${L('нет в показанном диффе', 'not in the shown diff')}`;
   const clear = () => {
     if (waiting.length === 1) {
@@ -363,7 +366,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   const label = scope === 'branch' && set?.base ? L(`Ветка от ${set.base}`, `Branch vs ${set.base}`) : text.label;
   const body = () => {
     if (!live) return html`<div class="p-empty">${L('Здесь будут изменения после первого сообщения.', 'Changes appear here after the first message.')}</div>`;
-    if (!result) return html`<div class="p-empty">${L('Загружаю…', 'Loading…')}</div>`;
+    if (!result) return html`<div class="p-empty">${!ready && s.loadError.value ? L('Правки агента видны, когда сессия открыта.', 'The agent\'s edits are listed once the session is open.') : L('Загружаю…', 'Loading…')}</div>`;
     if (!result.ok) return html`<${ErrorCard} error=${result.error} s=${live} />`;
     if (!result.value.available) return html`<div class="p-empty">${L('Папка этой сессии не в репозитории git. Правки агента видны в «Вся сессия».', 'The folder of this session is not in a git repository. The agent\'s edits are under "Session".')}</div>`;
     if (scope === 'branch' && !result.value.base) return html`<div class="p-empty">${L('Не с чем сравнить: нет основной ветки или её копии на origin.', 'Nothing to compare with: no default branch or its copy on origin.')}</div>`;
@@ -383,7 +386,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     ${waiting.length + lostDrafts.length > 0 && html`<div class="chg-send">
       ${lost.length + lostDrafts.length > 0 && html`<div class="chg-lost">
       ${lost.map((c) => html`<${CommentCard} key=${c.id} c=${c} where=${whereIs(c)} onRemove=${() => review.remove(c.id)} />`)}
-      ${lostDrafts.map((d) => html`<${CommentBox} key=${`${d.path}:${d.line?.no}`} draft=${d} where=${whereIs(d)} review=${review} />`)}</div>`}
+      ${lostDrafts.map((d) => html`<${CommentBox} key=${d.id} draft=${d} where=${whereIs(d)} review=${review} />`)}</div>`}
       ${waiting.length > 0 && html`<div class="row"><${Button} small kind="primary" icon=${IC.up} data-tip=${`${MOD}Enter`} onClick=${() => void send()}>${L(`Отправить ${ruCount(waiting.length, 'комментарий', 'комментария', 'комментариев')}`, `Send ${waiting.length} ${waiting.length === 1 ? 'comment' : 'comments'}`)}<//>
         <${Button} kind="quiet" onClick=${clear}>${L('Удалить', 'Delete')}<//></div>`}
     </div>`}

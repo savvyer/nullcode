@@ -315,7 +315,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       return null;
     }),
 
-    'checkpoints.revert': on(obj({ sessionId, checkpointIds: arrayOf(str({ min: 1, max: 256 }), 1000), force: optional(bool) }), async (a) => ({ conflicts: await d.checkpoints.revert(a.sessionId, a.checkpointIds, a.force === true) })),
+    'checkpoints.revert': on(obj({ sessionId, checkpointIds: arrayOf(str({ min: 1, max: 4096 }), 1000), force: optional(bool) }), async (a) => ({ conflicts: await d.checkpoints.revert(a.sessionId, a.checkpointIds, a.force === true) })),
 
     'changes.list': on(obj({ sessionId, scope: oneOf(CHANGE_SCOPES) }), (a) => d.changes.list(a.sessionId, a.scope)),
     'changes.apply': on(obj({ sessionId, action: oneOf(CHANGE_ACTIONS), files: arrayOf(str({ min: 1, max: 4096 }), 1000), hunk: optional(str({ max: 40, pattern: /^[0-9a-f]{40}$/ })) }), async (a) => {

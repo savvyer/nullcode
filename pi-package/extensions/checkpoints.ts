@@ -7,7 +7,7 @@
  * (each snapshot is taken before either runs, so both record the same old content).
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -237,13 +237,13 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (!list) return;
     pending.delete(event.toolCallId);
     const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'skipped'>> = [];
-    for (const [index, snap] of list.entries()) {
+    for (const snap of list) {
       const after = await currentHash(snap.path);
       const unchanged = snap.skipped ? await stampOf(snap.path) === snap.stamp : after === snap.before;
       if (unchanged) continue;
       const record: CheckpointRecord = {
         v: 1,
-        id: index === 0 ? snap.toolCallId : `${snap.toolCallId}#${index}`,
+        id: randomUUID(),
         toolCallId: snap.toolCallId,
         tool: snap.tool,
         path: snap.path,

@@ -76,17 +76,20 @@ test('a revert to a checkpoint undoes every later change of the file at once', a
   entries.push({ type: 'message', message: { role: 'user' } });
   await write('one', '1');
   entries.push({ type: 'message', message: { role: 'user' } });
-  await write('two', '2');
-  await write('three', '3');
-  assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => [c.id, c.lastTurn]), [['one', false], ['two', true], ['three', true]]);
+  await write('again', '2');
+  await write('again', '3');
+  const listed = (await ask(LIST_COMMAND)).checkpoints;
+  assert.deepEqual(listed.map((c) => [c.toolCallId, c.lastTurn]), [['one', false], ['again', true], ['again', true]]);
+  const [one, two, three] = listed.map((c) => c.id);
+  assert.equal(new Set([one, two, three]).size, 3, 'a server may give two calls one id');
 
-  assert.equal((await ask(REVERT_COMMAND, { checkpointId: 'two' })).ok, true);
+  assert.equal((await ask(REVERT_COMMAND, { checkpointId: two })).ok, true);
   assert.equal(await readFile(file, 'utf8'), '1', 'both changes of the last turn are gone');
-  assert.deepEqual(entries.filter((e) => e.customType === REVERT_ENTRY).map((e) => (e.data as { checkpointId: string }).checkpointId), ['two', 'three']);
-  assert.equal((await ask(REVERT_COMMAND, { checkpointId: 'three' })).code, 'not-found', 'a reverted one is not reverted again');
+  assert.deepEqual(entries.filter((e) => e.customType === REVERT_ENTRY).map((e) => (e.data as { checkpointId: string }).checkpointId), [two, three]);
+  assert.equal((await ask(REVERT_COMMAND, { checkpointId: three })).code, 'not-found', 'a reverted one is not reverted again');
   await rm(file);
-  assert.equal((await ask(REVERT_COMMAND, { checkpointId: 'one' })).code, 'conflict');
-  assert.equal((await ask(REVERT_COMMAND, { checkpointId: 'one', force: true })).ok, true);
+  assert.equal((await ask(REVERT_COMMAND, { checkpointId: one })).code, 'conflict');
+  assert.equal((await ask(REVERT_COMMAND, { checkpointId: one, force: true })).ok, true);
   assert.equal(await readFile(file, 'utf8'), 'zero');
   assert.equal(entries.filter((e) => e.customType === CHECKPOINT_ENTRY).length, 3);
 });

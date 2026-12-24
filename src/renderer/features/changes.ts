@@ -68,12 +68,16 @@ export function changes(ctx: Context): void {
     watched.set(v, setTimeout(() => void svc.refresh(v), 200));
   };
   ctx.on('pi/event', ({ view, event }) => {
+    // The last turn begins with the user's message.
+    if (event.type === 'message_end' && event.message.role === 'user' && scope.value === 'turn') soon(view);
     if (event.type !== 'entry_appended') return;
     const entry = event.entry;
     if (entry.type === 'custom' && 'customType' in entry && (entry.customType === CHECKPOINT_ENTRY || entry.customType === REVERT_ENTRY)) soon(view);
   });
   ctx.on('turn/settled', ({ view }) => soon(view));
-  window.addEventListener('focus', () => { for (const v of watched.keys()) if (Date.now() - reading(v).at > FOCUS_RELOAD_MS) soon(v); });
+  // Not the agent's edits: listing them starts a pi that stopped while idle.
+  const usesGit = () => scope.value !== 'turn' && scope.value !== 'session';
+  window.addEventListener('focus', () => { if (usesGit()) for (const v of watched.keys()) if (Date.now() - reading(v).at > FOCUS_RELOAD_MS) soon(v); });
 
   /** The tab is open, in every session. */
   const tab = signal<boolean>(store.get('nc.changesTab', false));

@@ -416,6 +416,7 @@ test('a refresh keeps the objects of files that did not change', () => {
 test('long diffs stay closed at first', () => {
   const file = (id: string, n: number) => ({ id, hunks: toHunks(lineDiff(null, 'x\n'.repeat(n))) }) as never;
   assert.deepEqual([...openAtFirst([file('a', 401), file('b', 10), ...Array.from({ length: 6 }, (_, i) => file(`c${i}`, 390))])], ['b', 'c0', 'c1', 'c2', 'c3', 'c4']);
+  assert.deepEqual([...openAtFirst([file('a', 401), file('b', 401)], new Set(['a']))], ['a'], 'one that grew stays open');
 });
 
 test('formatting of tokens, sizes, durations and sidebar times', () => {

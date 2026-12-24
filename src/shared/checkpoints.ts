@@ -19,7 +19,7 @@ export const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
 export interface CheckpointRecord {
   v: 1;
-  /** Unique id: the tool call id, plus `#<n>` when one call changed several files. */
+  /** Not the tool call id (which it was in nullcode 0.9 and older): some servers count those anew, and a revert must not find another file. */
   id: string;
   toolCallId: string;
   /** Set for calls issued by another tool (codemode scripts). */

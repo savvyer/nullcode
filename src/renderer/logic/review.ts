@@ -54,13 +54,16 @@ export function reviewMessage(title: string, comments: readonly ReviewComment[])
 const OPEN_FILE_LINES = 400;
 const OPEN_TOTAL_LINES = 2000;
 
-/** The files whose diffs are open at first: the rest would make the list slow and long. */
-export function openAtFirst(files: readonly FileChange[]): Set<string> {
+/**
+ * The files whose diffs are open unless the user closed them: the rest would make the list slow and long.
+ * @param kept Those open so far: a diff that grows while it is read stays open.
+ */
+export function openAtFirst(files: readonly FileChange[], kept: ReadonlySet<string> = new Set()): Set<string> {
   const open = new Set<string>();
   let total = 0;
   for (const f of files) {
     const lines = f.hunks.reduce((n, h) => n + h.lines.length, 0);
-    if (lines > OPEN_FILE_LINES || total + lines > OPEN_TOTAL_LINES) continue;
+    if (!kept.has(f.id) && (lines > OPEN_FILE_LINES || total + lines > OPEN_TOTAL_LINES)) continue;
     total += lines;
     open.add(f.id);
   }

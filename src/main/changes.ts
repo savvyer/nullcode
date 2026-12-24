@@ -48,6 +48,9 @@ const GIT = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.quotePath
 const DIFF = [...GIT, '-c', 'diff.suppressBlankEmpty=false', '-c', `core.bigFileThreshold=${MAX_FILE_BYTES}`,
   'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--submodule=short', '--ignore-submodules=dirty', '-M'];
 
+/** After `git add -N` git would see a rename here, of which staging the new name takes only half. */
+const UNSTAGED = ['--no-renames'];
+
 /** One file of `git diff`; names are relative to the repository. */
 export interface GitFile {
   path: string;
@@ -134,7 +137,13 @@ export function parseGitDiff(text: string): GitFile[] {
     } else if (section.length > 0) section.push(line);
   }
   flush();
-  return files;
+  // A file that became a link, or the reverse, is a deletion and an addition of one path.
+  const byName = new Map<string, GitFile>();
+  for (const f of files) {
+    const same = byName.get(f.path);
+    byName.set(f.path, same ? { ...same, status: 'modified', binary: same.binary || f.binary, hunks: [...same.hunks, ...f.hunks].map((h) => ({ ...h, id: null })), patches: new Map() } : f);
+  }
+  return [...byName.values()];
 }
 
 /** A file's text, or why there is none to show. */
@@ -203,8 +212,9 @@ export class ChangesService {
     if (scope === 'staged') return changeSet((await this.#diff(repo, ['--cached'])).map((f) => this.#ofGit(repo, f)));
     const base = scope === 'branch' ? await this.#base(repo) : null;
     if (scope === 'branch' && !base) return changeSet([]);
-    const [tracked, untracked] = await Promise.all([this.#diff(repo, base ? [base.commit] : []), this.#untracked(repo)]);
-    return changeSet([...tracked.map((f) => this.#ofGit(repo, f)), ...untracked], { base: base?.name ?? null });
+    const [tracked, untracked] = await Promise.all([this.#diff(repo, base ? [base.commit] : UNSTAGED), this.#untracked(repo)]);
+    const ofIndex = (f: GitFile): FileChange => ({ ...this.#ofGit(repo, f), untracked: scope === 'unstaged' && f.status === 'added' });
+    return changeSet([...tracked.map(ofIndex), ...untracked], { base: base?.name ?? null });
   }
 
   /** Works on the diff as it is now, so nothing is discarded that the panel did not list. */
@@ -213,7 +223,7 @@ export class ChangesService {
     const repo = await this.#repository(this.#d.folderOf(sessionId));
     if (!repo) throw new AppFailure('not-found', 'the session\'s folder is in no git repository');
     const gone = () => new AppFailure('conflict', 'the changes are not what they were when listed');
-    const side = action === 'unstage' ? ['--cached'] : [];
+    const side = action === 'unstage' ? ['--cached'] : UNSTAGED;
     if (hunkId !== undefined) {
       const patch = (await this.#diff(repo, side, ids))[0]?.patches.get(hunkId);
       if (!patch || ids.length !== 1) throw gone();
@@ -231,8 +241,11 @@ export class ChangesService {
     };
     if (action === 'stage') return run(['add', '-A'], ids);
     if (action === 'unstage') return run(['reset', '-q'], [...ids, ...ids.flatMap((id) => known.get(id)!.oldPath ?? [])]);
-    await run(['restore', '--worktree'], ids.filter((id) => known.has(id)));
-    await run(['clean', '-f', '-q'], ids.filter((id) => !known.has(id)));
+    // Added with `git add -N`: the index has only its name, and restoring it would leave an empty file.
+    const named = ids.filter((id) => known.get(id)?.status === 'added');
+    await run(['reset', '-q'], named);
+    await run(['restore', '--worktree'], ids.filter((id) => known.has(id) && !named.includes(id)));
+    await run(['clean', '-f', '-q'], ids.filter((id) => !known.has(id) || named.includes(id)));
   }
 
   /** The path, once it is known to be in the session's folder or repository. */

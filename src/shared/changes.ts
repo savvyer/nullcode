@@ -23,7 +23,7 @@ export interface FileChange {
   /** Of a renamed file, as `path`. */
   oldPath: string | null;
   status: 'added' | 'modified' | 'deleted' | 'renamed' | 'conflict';
-  /** Not known to git yet: discarding deletes it. */
+  /** git has no content of it yet: discarding deletes it. */
   untracked: boolean;
   add: number;
   del: number;

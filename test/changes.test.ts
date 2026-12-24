@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -38,7 +38,9 @@ test('git scopes: unstaged with new files, staged with renames, and the branch',
   await write(repo, 'committed.txt', ['on the branch']);
   gitSync(repo, 'add', '.');
   gitSync(repo, 'commit', '-q', '-m', 'one');
-  gitSync(repo, 'mv', 'AGENTS.md', 'имя с "кавычкой".md');
+  // git quotes it in a patch; Windows has no such names.
+  const odd = process.platform === 'win32' ? 'имя с пробелом.md' : 'имя с "кавычкой".md';
+  gitSync(repo, 'mv', 'AGENTS.md', odd);
   await write(repo, 'sub/a.txt', ['b', '-- not a header', '']);
   await write(repo, 'new file.txt', ['1', '2']);
   await writeFile(path.join(repo, 'blob.bin'), Buffer.from([1, 0, 2]));
@@ -53,11 +55,11 @@ test('git scopes: unstaged with new files, staged with renames, and the branch',
   assert.deepEqual(unstaged.files[2]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
 
   const [renamed] = (await changes.list('s', 'staged')).files;
-  assert.deepEqual([renamed!.status, renamed!.oldPath, renamed!.path], ['renamed', '../AGENTS.md', '../имя с "кавычкой".md']);
+  assert.deepEqual([renamed!.status, renamed!.oldPath, renamed!.path], ['renamed', '../AGENTS.md', `../${odd}`]);
 
   const branch = await changes.list('s', 'branch');
   assert.equal(branch.base, 'main');
-  assert.deepEqual(branch.files.map((f) => f.path).sort(), ['../blob.bin', '../committed.txt', '../new file.txt', '../имя с "кавычкой".md', 'a.txt'].sort());
+  assert.deepEqual(branch.files.map((f) => f.path).sort(), ['../blob.bin', '../committed.txt', '../new file.txt', `../${odd}`, 'a.txt'].sort());
 
   await changes.apply('s', 'unstage', [renamed!.id]);
   assert.equal(gitSync(repo, 'diff', '--cached', '--name-only'), '', 'both names of a renamed file leave the index');
@@ -180,6 +182,21 @@ test('a sandbox\'s files are read only where they really are in its folders', { 
   assert.equal(await changes.inside('s', path.join(repo, 'link.txt')), path.join(repo, 'link.txt'));
 });
 
+test('a file added with -N is a new file: discarding deletes it', async () => {
+  const repo = await makeRepo(path.join(tmp, 'intent'));
+  await write(repo, 'later.txt', ['1']);
+  gitSync(repo, 'add', '-N', 'later.txt');
+  const changes = serviceIn(repo);
+  assert.deepEqual((await changes.list('s', 'unstaged')).files.map((f) => [f.path, f.status, f.untracked]), [['later.txt', 'added', true]]);
+  await changes.apply('s', 'discard', ['later.txt']);
+  assert.equal(existsSync(path.join(repo, 'later.txt')), false);
+  assert.equal(gitSync(repo, 'status', '--porcelain'), '');
+
+  await rename(path.join(repo, 'AGENTS.md'), path.join(repo, 'moved.md'));
+  gitSync(repo, 'add', '-N', 'moved.md');
+  assert.deepEqual((await changes.list('s', 'unstaged')).files.map((f) => [f.path, f.status]), [['AGENTS.md', 'deleted'], ['moved.md', 'added']], 'each half can be staged');
+});
+
 test('patch parsing: files without hunks and changed modes', () => {
   const [mode, empty, both] = parseGitDiff([
     'diff --git a/run me.sh b/run me.sh', 'old mode 100644', 'new mode 100755',
@@ -187,6 +204,11 @@ test('patch parsing: files without hunks and changed modes', () => {
     'diff --git a/s b/s', 'old mode 100644', 'new mode 100755', 'index 1..2', '--- a/s', '+++ b/s', '@@ -1 +1 @@ fn()', '-diff --git a', '+@ b', '',
   ].join('\n'));
   assert.deepEqual([mode!.path, mode!.status, empty!.path, empty!.status], ['run me.sh', 'modified', 'e', 'added']);
+  const typed = parseGitDiff([
+    'diff --git a/f b/f', 'deleted file mode 100644', '--- a/f', '+++ /dev/null', '@@ -1 +0,0 @@', '-a',
+    'diff --git a/f b/f', 'new file mode 120000', '--- /dev/null', '+++ b/f', '@@ -0,0 +1 @@', '+g', '\\ No newline at end of file', '',
+  ].join('\n'));
+  assert.deepEqual(typed.map((f) => [f.path, f.status, f.hunks.map((h) => h.id), f.patches.size]), [['f', 'modified', [null, null], 0]], 'a file that became a link');
   assert.equal(both!.hunks[0]!.section, 'fn()');
   assert.equal(both!.patches.get(both!.hunks[0]!.id!), 'diff --git a/s b/s\nindex 1..2\n--- a/s\n+++ b/s\n@@ -1 +1 @@ fn()\n-diff --git a\n+@ b\n');
 });
