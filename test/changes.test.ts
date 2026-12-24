@@ -19,7 +19,7 @@ function serviceIn(cwd: string, more: { checkpoints?: CheckpointInfo[]; old?: Re
     folderOf: () => ({ cwd, git: (dir, args) => gitRaw(dir, args), confined: null, ...folder }),
     checkpoints: {
       list: async () => checkpoints,
-      content: async (_s, id) => (id in old ? { text: old[id]!, binary: false, size: 1, existed: true } : { text: null, binary: false, size: 0, existed: false }),
+      content: async (_s, id) => (id in old ? { text: old[id]!, binary: false, existed: true } : { text: null, binary: false, existed: false }),
     },
   });
 }
@@ -112,8 +112,8 @@ test('a repository without commits, a folder without one, and a session without 
   gitSync(empty, 'add', 'a.txt');
   assert.deepEqual(brief((await changes.list('s', 'uncommitted')).files), [['a.txt', 'added', 1, 0]], 'staged');
   assert.deepEqual([(await changes.list('s', 'commit')).commit, await changes.refs('s')], [null, { branches: [], base: null, commits: [] }]);
-  assert.equal((await serviceIn(tmp).list('s', 'uncommitted')).available, false);
-  assert.equal((await serviceIn(empty, { git: null }).list('s', 'uncommitted')).available, false);
+  assert.equal((await serviceIn(tmp).list('s', 'uncommitted')).scope, 'session');
+  assert.equal((await serviceIn(empty, { git: null }).list('s', 'uncommitted')).scope, 'session');
   const down = await toResult(() => serviceIn(empty, { git: async () => { throw new AppFailure('docker-unavailable', 'stopped'); } }).list('s', 'uncommitted'));
   assert.equal(!down.ok && down.error.code, 'docker-unavailable', 'not the same as no repository');
 });

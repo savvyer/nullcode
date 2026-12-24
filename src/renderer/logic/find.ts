@@ -1,5 +1,5 @@
 import type { FileChange } from '../../shared/changes.ts';
-import { numberLines, type NumberedLine } from '../../shared/diff.ts';
+import { placeLines, type NumberedLine } from '../../shared/diff.ts';
 
 export interface FindQuery { text: string; matchCase: boolean; wholeWord: boolean; regex: boolean }
 
@@ -26,7 +26,7 @@ export function pattern({ text, matchCase, wholeWord, regex }: FindQuery): RegEx
 export function findIn(files: readonly FileChange[], re: RegExp): Match[] {
   const out: Match[] = [];
   for (const file of files) {
-    for (const line of file.hunks.flatMap(numberLines)) {
+    for (const line of file.hunks.flatMap(placeLines)) {
       for (const m of line.text.slice(0, MAX_LINE).matchAll(re)) {
         if (m[0] === '') continue;
         out.push({ file, line, from: m.index, to: m.index + m[0].length });

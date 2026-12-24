@@ -66,7 +66,7 @@ export interface RevertRequest {
 }
 
 export type ListReply = { ok: true; checkpoints: CheckpointInfo[] } | ErrorReply;
-export type RevertReply = { ok: true; checkpoint: CheckpointInfo; restored: 'written' | 'deleted' } | ErrorReply;
+export type RevertReply = { ok: true } | ErrorReply;
 export interface ErrorReply {
   ok: false;
   /** `busy`: the agent is running; `not-revertible`: no snapshot was stored. */

@@ -163,7 +163,7 @@ test('a turn with tools writes files and records checkpoints', async () => {
     ['edit', 'hello.txt', true, false],
   ]);
   const before = await checkpoints.content(editId, list[1]!.id);
-  assert.deepEqual(before, { text: 'hello world\n', binary: false, size: 12, existed: true });
+  assert.deepEqual(before, { text: 'hello world\n', binary: false, existed: true });
 });
 
 test('tool subprocesses get the bundled tools first on PATH', { skip: process.platform === 'win32' && 'POSIX shell syntax' }, async () => {

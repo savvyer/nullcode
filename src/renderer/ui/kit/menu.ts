@@ -63,7 +63,6 @@ function Side({ item, onEnter, children }: { item: HTMLElement; onEnter: () => v
 export function Menu(): VNode | null {
   const m = menu.value;
   const [side, setSide] = useState<{ at: number; item: HTMLElement } | null>(null);
-  useEffect(() => setSide(null), [m]);
   const wait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** The item the pointer moved on last. A menu that opens under a still pointer keeps its first item: Enter must not choose another. */
   const over = useRef(-1);
@@ -79,6 +78,7 @@ export function Menu(): VNode | null {
     }, side ? SIDE_DELAY_MS : 0);
   };
   useEffect(() => {
+    setSide(null);
     over.current = -1;
     return () => clearTimeout(wait.current);
   }, [m]);

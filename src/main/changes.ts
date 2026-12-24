@@ -160,8 +160,8 @@ const branchOf = (ref: string): Branch => ({ ref, name: ref.replace(/^refs\/(?:h
 
 const byPath = (a: FileChange, b: FileChange) => a.path.localeCompare(b.path);
 
-function changeSet(files: FileChange[], rest: Partial<ChangeSet> = {}): ChangeSet {
-  return { available: true, base: null, commit: null, files: files.sort(byPath).slice(0, MAX_FILES), omitted: Math.max(0, files.length - MAX_FILES), ...rest };
+function changeSet(scope: ChangeScope, files: FileChange[], rest: Partial<ChangeSet> = {}): ChangeSet {
+  return { scope, base: null, commit: null, files: files.sort(byPath).slice(0, MAX_FILES), omitted: Math.max(0, files.length - MAX_FILES), ...rest };
 }
 
 interface Repository { folder: ChangesFolder; root: string; git: (args: string[]) => Promise<string> }
@@ -178,18 +178,17 @@ export class ChangesService {
   /** @param ref For `branch` the branch to compare with, for `commit` its id. */
   async list(sessionId: string, scope: ChangeScope, ref?: string): Promise<ChangeSet> {
     const folder = this.#d.folderOf(sessionId);
-    if (scope === 'session') return changeSet(await this.#fromCheckpoints(sessionId, folder));
-    const repo = await this.#repository(folder);
-    if (!repo) return changeSet([], { available: false });
+    const repo = scope === 'session' ? null : await this.#repository(folder);
+    if (!repo) return changeSet('session', await this.#fromCheckpoints(sessionId, folder));
     if (scope === 'commit') return this.#ofCommit(repo, ref ?? 'HEAD');
     const base = scope === 'branch' ? await this.#base(repo, ref) : null;
     // Not the last commit instead: the panel would name a branch it does not compare with.
-    if (ref !== undefined && scope === 'branch' && !base) return changeSet([]);
+    if (ref !== undefined && scope === 'branch' && !base) return changeSet(scope, []);
     const from = base?.commit ?? (await this.#read(repo, ['rev-parse', '--verify', '--quiet', 'HEAD'])) ?? (await this.#emptyTree(repo));
     const [listed, untracked] = await Promise.all([this.#diff(repo, [from]), this.#untracked(repo)]);
     // `git rm --cached` makes a file deleted for git and untracked at once: it is there, so it is shown as that.
     const there = new Set(untracked.map((f) => f.id));
-    return changeSet([...listed.filter((f) => !there.has(f.path)).map((f) => this.#ofGit(repo, f)), ...untracked], { base: base?.branch ?? null });
+    return changeSet(scope, [...listed.filter((f) => !there.has(f.path)).map((f) => this.#ofGit(repo, f)), ...untracked], { base: base?.branch ?? null });
   }
 
   async text(sessionId: string, scope: ChangeScope, id: string, ref = 'HEAD'): Promise<string | null> {
@@ -229,11 +228,6 @@ export class ChangesService {
     return parseGitDiff(await repo.git([...DIFF, ...revisions, '--']));
   }
 
-  /** A folder with a repository of its own is named with a `/` at the end; git neither shows nor adds what is in it. */
-  async #untrackedNames(repo: Repository): Promise<string[]> {
-    return (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((name) => name && !name.endsWith('/'));
-  }
-
   /** Where the branch left the default one: the nearer of its local and remote state. */
   async #base(repo: Repository, ref?: string): Promise<{ branch: Branch; commit: string } | null> {
     const read = (args: string[]) => this.#read(repo, args);
@@ -266,10 +260,10 @@ export class ChangesService {
   /** A merge is shown as what it brought into the branch: against its first parent. */
   async #ofCommit(repo: Repository, sha: string): Promise<ChangeSet> {
     const [commit] = await this.#log(repo, ['-1', sha], true);
-    if (!commit) return changeSet([]);
+    if (!commit) return changeSet('commit', []);
     const parent = await this.#read(repo, ['rev-parse', '--verify', '--quiet', `${commit.sha}^`]);
     const files = await this.#diff(repo, [parent ?? (await this.#emptyTree(repo)), commit.sha]);
-    return changeSet(files.map((f) => this.#ofGit(repo, f)), { commit });
+    return changeSet('commit', files.map((f) => this.#ofGit(repo, f)), { commit });
   }
 
   async refs(sessionId: string, chosen?: string): Promise<ChangeRefs | null> {
@@ -303,7 +297,9 @@ export class ChangesService {
   async #untracked(repo: Repository): Promise<FileChange[]> {
     const out: FileChange[] = [];
     let bytes = 0;
-    for (const name of await this.#untrackedNames(repo)) {
+    for (const name of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
+      // A folder with a repository of its own ends with `/`; git shows nothing of what is in it.
+      if (!name || name.endsWith('/')) continue;
       const abs = path.join(repo.root, name);
       const content = bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
       // Deleted since it was listed.

@@ -1,5 +1,5 @@
 import type { Branch, ChangeSet, FileChange } from '../../shared/changes.ts';
-import { numberLines, widen, type Extra, type Hunk, type NumberedLine } from '../../shared/diff.ts';
+import { endOf, placeLines, type DiffLine, type Hunk, type NumberedLine } from '../../shared/diff.ts';
 import type { Result } from '../../shared/errors.ts';
 
 /** `branch` without a `base`: the default one. */
@@ -7,8 +7,8 @@ export type ChangeTarget = { scope: 'branch'; base: Branch | null } | { scope: '
 
 export const refOf = (t: ChangeTarget): string | undefined => (t.scope === 'commit' ? t.sha : t.scope === 'branch' ? t.base?.ref : undefined);
 
-/** An answer to `changes.list`. `git` is false when the agent's edits stand in, as the folder is in no repository. */
-export interface ShownChanges { target: ChangeTarget; git: boolean; result: Result<ChangeSet> }
+/** An answer to `changes.list`. */
+export interface ShownChanges { target: ChangeTarget; result: Result<ChangeSet> }
 
 export type LineRef = Pick<NumberedLine, 'kind' | 'no' | 'text'>;
 
@@ -30,12 +30,12 @@ export function isSameLine(at: LineRef | null, line: LineRef): boolean {
 
 /** Whether what a comment is on is in the shown files, of `commit` or as they are. */
 export function isInDiff(files: readonly FileChange[], commit: string | null, at: Pick<ReviewComment, 'path' | 'line' | 'commit'>): boolean {
-  return at.commit === commit && files.some((f) => f.path === at.path && (!at.line || f.hunks.some((h) => numberLines(h).some((l) => isSameLine(at.line, l)))));
+  return at.commit === commit && files.some((f) => f.path === at.path && (!at.line || f.hunks.some((h) => placeLines(h).some((l) => isSameLine(at.line, l)))));
 }
 
 /** The next answer with the objects of the last one for what did not change, so that only the rest is drawn anew. */
 export function reconcile(last: ShownChanges | null, next: ShownChanges): ShownChanges {
-  if (!last || JSON.stringify(last.target) !== JSON.stringify(next.target) || last.git !== next.git || !last.result.ok || !next.result.ok) return next;
+  if (!last || JSON.stringify(last.target) !== JSON.stringify(next.target) || !last.result.ok || !next.result.ok) return next;
   const known = new Map(last.result.value.files.map((f) => [f.id, f]));
   const same = (a: FileChange, b: FileChange) => a.add === b.add && a.del === b.del && a.hunks.length === b.hunks.length && JSON.stringify(a) === JSON.stringify(b);
   const files = next.result.value.files.map((f) => {
@@ -43,8 +43,8 @@ export function reconcile(last: ShownChanges | null, next: ShownChanges): ShownC
     return old && same(old, f) ? old : f;
   });
   const { value } = last.result;
-  const { available, base, omitted } = next.result.value;
-  if (value.available === available && value.base?.ref === base?.ref && value.commit?.sha === next.result.value.commit?.sha && value.omitted === omitted && value.files.length === files.length && files.every((f, i) => f === value.files[i])) return last;
+  const rest = (v: ChangeSet) => JSON.stringify({ ...v, files: null });
+  if (rest(value) === rest(next.result.value) && value.files.length === files.length && files.every((f, i) => f === value.files[i])) return last;
   return { ...next, result: { ok: true, value: { ...next.result.value, files } } };
 }
 
@@ -78,19 +78,29 @@ export function openAtFirst(files: readonly FileChange[], kept: ReadonlySet<stri
   return open;
 }
 
-/** The hunks with the lines the user asked for around them (`extra`, by index) from the file's new text. */
+/** The first line of every run of changed lines. */
+export function runStarts(f: FileChange): NumberedLine[] {
+  return f.hunks.flatMap((h) => placeLines(h).filter((l, i, all) => l.kind !== 'ctx' && (all[i - 1]?.kind ?? 'ctx') === 'ctx'));
+}
+
+/** Lines shown around a hunk beyond its own context. */
+export interface Extra { above: number; below: number }
+
+/** The hunks with the lines the user asked for around them (`extra`, by index) from the file's new text; never over a neighbour. */
 export function widened(hunks: readonly Hunk[], extra: ReadonlyMap<number, Extra>, text: readonly string[]): Hunk[] {
-  const end = (h: Hunk) => h.newStart + h.lines.filter((l) => l.kind !== 'del').length;
   const out: Hunk[] = [];
+  const ctx = (from: number, n: number) => text.slice(from - 1, from - 1 + n).map((line): DiffLine => ({ kind: 'ctx', text: line }));
   hunks.forEach((h, i) => {
+    const { above, below } = extra.get(i) ?? { above: 0, below: 0 };
     const before = out.at(-1);
-    const after = hunks[i + 1];
-    out.push(widen(h, extra.get(i) ?? { above: 0, below: 0 }, text, { from: before ? end(before) : 1, to: after ? after.newStart : text.length + 1 }));
+    const up = Math.min(above, h.newStart - (before ? endOf(before) : 1));
+    const down = Math.max(0, Math.min(below, (hunks[i + 1]?.newStart ?? text.length + 1) - endOf(h)));
+    out.push({ ...h, oldStart: h.oldStart - up, newStart: h.newStart - up, lines: [...ctx(h.newStart - up, up), ...h.lines, ...ctx(endOf(h), down)] });
   });
   return out;
 }
 
 /** Whether the text is the one the hunks were made from: the file may have changed since. */
 export function fits(hunks: readonly Hunk[], text: readonly string[]): boolean {
-  return hunks.every((h) => numberLines(h).every((l) => l.kind === 'del' || text[l.no - 1] === l.text));
+  return hunks.every((h) => placeLines(h).every((l) => l.kind === 'del' || text[l.no - 1] === l.text));
 }

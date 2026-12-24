@@ -53,8 +53,8 @@ export interface ChangeRefs {
 }
 
 export interface ChangeSet {
-  /** False: the scope needs a git repository and the folder is in none. */
-  available: boolean;
+  /** The scope this is of: `session` instead of the one asked for when the folder is in no git repository. */
+  scope: ChangeScope;
   /** `branch` only: the branch compared with; null when there is none, or no common commit with it. */
   base: Branch | null;
   /** `commit` only; null when it is not there (any more). */

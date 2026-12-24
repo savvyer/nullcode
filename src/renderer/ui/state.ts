@@ -18,9 +18,12 @@ export function persist<T>(sig: Signal<T>, key: string, toJson: (value: T) => un
   });
 }
 
+/** Whether the window is so narrow that styles.css lays the panel over the chat. */
+export const coversChat = (): boolean => window.innerWidth <= 1100;
+
 /** Right sidebar: the panel last chosen in any session (a session not looked at yet starts with it), whether the sidebar is open (restored only on wide windows, where it does not cover the chat), and full-screen mode. */
 export const panel = signal<string>(store.get('nc.panel', 'diff'));
-export const panelOpen = signal<boolean>(store.get('nc.panelOpen', false) && (typeof window === 'undefined' || window.innerWidth > 1100));
+export const panelOpen = signal<boolean>(store.get('nc.panelOpen', false) && (typeof window === 'undefined' || !coversChat()));
 export const panelMax = signal(false);
 /** Narrow windows: the sidebar slides over the transcript. */
 export const sidebarOpen = signal(false);

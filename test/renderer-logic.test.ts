@@ -12,7 +12,7 @@ import { activeBranch } from '../src/shared/fork.ts';
 import { splitQuery } from '../src/shared/fuzzy.ts';
 import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
-import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, widened } from '../src/renderer/logic/review.ts';
+import { fits, isInDiff, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
 import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
@@ -405,7 +405,7 @@ test('review comments become one message, in file and line order', () => {
 });
 
 test('a refresh keeps the objects of files that did not change', () => {
-  const set = (texts: string[]) => ({ target: { scope: 'session' as const }, git: true, result: { ok: true as const, value: { available: true, base: null, commit: null, omitted: 0, files: texts.map((t, i) => ({ id: `${i}`, path: `${i}`, add: 1, del: 0, hunks: toHunks(lineDiff(null, t)) }) as never) } } });
+  const set = (texts: string[]) => ({ target: { scope: 'session' as const }, result: { ok: true as const, value: { scope: 'session' as const, base: null, commit: null, omitted: 0, files: texts.map((t, i) => ({ id: `${i}`, path: `${i}`, add: 1, del: 0, hunks: toHunks(lineDiff(null, t)) }) as never) } } });
   const files = (s: ReturnType<typeof reconcile>) => (s.result.ok ? s.result.value.files : []);
   const first = set(['a', 'b']);
   assert.equal(reconcile(first, set(['a', 'b'])), first, 'nothing to draw');
@@ -426,7 +426,8 @@ test('more lines around a hunk come from the new text, up to the next hunk', () 
   const [a, b] = widened(hunks, new Map([[0, { above: 50, below: 50 }], [1, { above: 5, below: 5 }]]), now);
   assert.deepEqual([a!.newStart, a!.oldStart, a!.lines.length], [1, 1, 23]);
   assert.deepEqual([b!.newStart, b!.lines[0]!.text, numberLines(b!).at(-1)!.no], [23, '23', 34], 'the lines between are shown once');
-  assert.deepEqual(numberLines(b!).at(-1)!.old, 33);
+  assert.equal(b!.oldStart, 23);
+  assert.deepEqual(runStarts({ hunks } as never).map((l) => [l.kind, l.no]), [['del', 10], ['add', 26]]);
 });
 
 test('code in a diff is colored by its language, over line ends too', () => {

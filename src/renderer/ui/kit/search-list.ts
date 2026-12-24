@@ -2,11 +2,12 @@ import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { L } from '../../i18n.ts';
+import { queryWords } from '../../logic/search.ts';
 import { SearchField } from './form.ts';
 import { IC } from './icons.ts';
 import { OptionRow } from './option.ts';
 
-export interface SearchItem {
+interface SearchItem {
   key: string;
   label: string;
   /** Searched too. */
@@ -26,7 +27,7 @@ export function SearchList({ label, items, current, empty, onPick }: { label: st
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const found = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = queryWords(query);
     return (items ?? []).filter((it) => words.every((w) => `${it.label} ${it.hint ?? ''}`.toLowerCase().includes(w)));
   }, [items, query]);
   const shown = found.slice(0, MAX_ROWS);

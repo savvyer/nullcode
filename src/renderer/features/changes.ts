@@ -6,7 +6,8 @@ import { T } from '../i18n.ts';
 import { reconcile, refOf, type ChangeTarget, type ShownChanges } from '../logic/review.ts';
 import { store } from '../store.ts';
 import { isLive, type ChangesService, type LiveView, type SessionView } from '../types.ts';
-import { ChangesPanel, openFind } from '../ui/changes.ts';
+import { toggleFind } from '../ui/changes-find.ts';
+import { ChangesPanel } from '../ui/changes.ts';
 import { IC } from '../ui/kit/index.ts';
 import { isShown, showPanel } from '../ui/panels.ts';
 import { closePanel, comboLabel, persist } from '../ui/state.ts';
@@ -19,33 +20,35 @@ const FOCUS_RELOAD_MS = 2000;
 const SOON_MS = 200;
 /** A command may have changed files, but most did not. */
 const AFTER_COMMAND_MS = 1000;
+/** Tools that change no file. */
+const READERS = new Set(['read', 'grep', 'find', 'ls', 'web_search', 'web_fetch']);
 
 export function changes(ctx: Context): void {
   const sessions = ctx.need('sessions');
   const target = viewState(() => signal<ChangeTarget>({ scope: 'branch', base: null }));
   const shown = viewState(() => signal<ShownChanges | null>(null));
+  const defaultBase = viewState(() => signal(''));
   /** One list at a time: what asks meanwhile gets the answer of one more, made after it. */
   const reading = viewState(() => ({ now: null as Promise<void> | null, again: false, at: 0 }));
   /** The views whose panel is on screen, with the refresh that is due: only those follow the files. */
   const watched = new Map<LiveView, ReturnType<typeof setTimeout> | undefined>();
 
-  const list = async (v: LiveView, t: ChangeTarget): Promise<ShownChanges> => {
-    const ref = refOf(t);
-    const result = await call('changes.list', { sessionId: v.id, scope: t.scope, ...(ref === undefined ? {} : { ref }) });
-    if (!result.ok || result.value.available) return { target: t, git: true, result };
-    return { target: t, git: false, result: await call('changes.list', { sessionId: v.id, scope: 'session' }) };
-  };
   const read = async (v: LiveView) => {
     const state = reading(v);
     do {
       state.again = false;
       state.at = Date.now();
-      shown(v).value = reconcile(shown(v).value, await list(v, target(v).value));
+      const t = target(v).value;
+      const ref = refOf(t);
+      const result = await call('changes.list', { sessionId: v.id, scope: t.scope, ...(ref === undefined ? {} : { ref }) });
+      if (t.scope === 'branch' && !t.base && result.ok) defaultBase(v).value = result.value.base?.name ?? '';
+      shown(v).value = reconcile(shown(v).value, { target: t, result });
     } while (state.again);
   };
   const svc: ChangesService = {
     target,
     shown,
+    defaultBase,
     refresh(v) {
       if (watched.has(v)) {
         clearTimeout(watched.get(v));
@@ -72,9 +75,12 @@ export function changes(ctx: Context): void {
     watched.set(v, setTimeout(() => void svc.refresh(v), ms));
   };
   /** What pi lists itself: asking for it starts a pi that stopped while idle. */
-  const asksPi = (v: LiveView) => target(v).value.scope === 'session' || shown(v).value?.git === false;
+  const asksPi = (v: LiveView) => {
+    const last = shown(v).value?.result;
+    return target(v).value.scope === 'session' || (last?.ok === true && last.value.scope === 'session');
+  };
   ctx.on('pi/event', ({ view, event }) => {
-    if (event.type === 'tool_execution_end' && !asksPi(view)) soon(view, AFTER_COMMAND_MS);
+    if (event.type === 'tool_execution_end' && !READERS.has(event.toolName) && !asksPi(view)) soon(view, AFTER_COMMAND_MS);
     if (event.type !== 'entry_appended') return;
     const entry = event.entry;
     if (entry.type === 'custom' && 'customType' in entry && (entry.customType === CHECKPOINT_ENTRY || entry.customType === REVERT_ENTRY)) soon(view);
@@ -105,7 +111,7 @@ export function changes(ctx: Context): void {
       const s = sessions.active.value;
       if (!isShown(s, PANEL) || !isLive(s)) return false;
       e.preventDefault();
-      openFind(s);
+      toggleFind(s, true);
       return true;
     },
   });

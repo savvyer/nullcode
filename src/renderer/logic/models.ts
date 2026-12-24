@@ -1,3 +1,4 @@
+import { queryWords } from './search.ts';
 import { LLAMA_CPP, LLAMA_CPP_NAME, PROVIDERS, type CatalogState, type ModelInfo } from '../../shared/api.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 
@@ -24,9 +25,6 @@ export interface PickerFilter {
   keyed: ReadonlySet<string>;
   query: string;
 }
-
-/** The words of a search, every one of which must match. */
-const queryWords = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** What a search matches in a model. */
 const modelHay = (m: ModelInfo): string => `${m.name} ${m.id}`.toLowerCase();

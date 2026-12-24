@@ -32,7 +32,6 @@ export interface CheckpointContent {
   /** UTF-8 text, or null for binary or missing content. */
   text: string | null;
   binary: boolean;
-  size: number;
   existed: boolean;
 }
 
@@ -82,12 +81,12 @@ export class CheckpointService {
     const find = (list: CheckpointInfo[] | undefined) => list?.find((c) => c.id === checkpointId);
     const checkpoint = find(this.#listings.get(sessionId)) ?? find(await this.list(sessionId));
     if (!checkpoint) throw new AppFailure('not-found', `checkpoint ${checkpointId} not found`);
-    if (!checkpoint.existed) return { text: null, binary: false, size: 0, existed: false };
+    if (!checkpoint.existed) return { text: null, binary: false, existed: false };
     const blob = blobPath(this.#rootOf(sessionId), checkpoint);
-    if (!blob) return { text: null, binary: checkpoint.binary, size: checkpoint.size, existed: true };
+    if (!blob) return { text: null, binary: checkpoint.binary, existed: true };
     const info = await stat(blob).catch(() => null);
     if (!info) throw new AppFailure('not-found', 'the snapshot file is missing');
-    if (checkpoint.binary || info.size > MAX_CONTENT_BYTES) return { text: null, binary: checkpoint.binary, size: info.size, existed: true };
-    return { text: await readFile(blob, 'utf8'), binary: false, size: info.size, existed: true };
+    if (checkpoint.binary || info.size > MAX_CONTENT_BYTES) return { text: null, binary: checkpoint.binary, existed: true };
+    return { text: await readFile(blob, 'utf8'), binary: false, existed: true };
   }
 }

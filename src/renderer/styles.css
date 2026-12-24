@@ -111,16 +111,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .opt-d { margin-left: auto; padding-left: 12px; min-width: 0; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .opt-d.mono { font-family: var(--mono); }
 /* A size, never cut by a long name. */
-.mp-list .opt-d { flex: none; }
+:is(.mp-list, .sl) .opt-d { flex: none; }
 .opt.on .opt-d, .opt:hover:not(:disabled) .opt-d { color: var(--muted); }
 .opt-more { flex: none; margin-left: 2px; }
 .opt-l + .opt-more { margin-left: auto; }
 .popover.beside { width: min(340px, 100vw - 16px); overflow: hidden; }
 /* A list with a search (ui/kit/search-list.ts). */
-.sl-q { flex: none; margin: 2px 2px 4px; }
 .sl { overflow-y: auto; max-height: 380px; display: flex; flex-direction: column; }
 .sl .opt-l { flex: 0 1 auto; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.sl .opt-d { flex: none; }
 .opt-h { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); white-space: nowrap; }
 .opt-line { height: 1px; margin: 4px 10px; background: var(--line); }
 .search-f { display: flex; align-items: center; gap: 8px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
@@ -335,22 +333,28 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 /* Over the panel's own padding, so nothing shows above it while the files scroll under it. */
 .chg-top { position: sticky; top: calc(-1 * var(--pad-t)); z-index: 3; margin: calc(-1 * var(--pad-t)) calc(-1 * var(--pad-x)) 0; padding: 8px var(--pad-x); background: var(--surface); box-shadow: 0 -4px var(--surface); }
 .chg-bar { display: flex; align-items: center; gap: 8px; container-type: inline-size; }
-.chg.finding { --find: 40px; }
+.chg { container: chg / inline-size; }
+.chg.finding > * { --find: 40px; }
 .chg-find { display: flex; align-items: center; gap: 4px; height: 32px; margin-top: 8px; }
 .chg-find .search-f { flex: 1; min-width: 0; padding-right: 4px; gap: 6px; }
 .chg-count { flex: none; min-width: 56px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chg-count.err { color: var(--err); }
+/* The field takes a line of its own where it would have no room for a word. */
+@container chg (max-width: 460px) {
+  .chg.finding > * { --find: 74px; }
+  .chg-find { flex-wrap: wrap; height: auto; gap: 4px; justify-content: flex-end; }
+  .chg-find .search-f { flex: 1 0 100%; height: 30px; }
+  .chg-count { margin-right: auto; text-align: left; }
+}
 .find-o { flex: none; min-width: 24px; height: 22px; padding: 0 4px; border-radius: 5px; font: 12px var(--font); color: var(--muted); }
 .find-o:nth-of-type(2) { text-decoration: underline; }
 .find-o:hover { background: var(--hover); color: var(--fg); }
 .find-o[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
-::highlight(nc-find) { background: light-dark(#ffe08a, #6a5410); color: var(--fg); }
+::highlight(nc-find) { background: light-dark(#ffe08a, #8f6c00); color: var(--fg); }
 ::highlight(nc-find-now) { background: light-dark(#ffb02e, #d9930d); color: #1e1d17; }
-.chg-bar .pick { flex: 0 1 auto; min-width: 0; }
 .chg-bar .pick:focus-visible { outline-offset: -1px; }
 .chg-bar .pick-t { max-width: none; }
 @container (max-width: 420px) { .chg-bar .diff-n { display: none; } }
-.chg-bar .diff-n { flex: none; }
 /* `clip` cuts the corners and still lets the header stick. */
 .chg-f { scroll-margin-top: calc(44px + var(--find, 0px)); overflow: clip; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
 .chg-h { container-type: inline-size; position: sticky; top: calc(30px + var(--find, 0px)); z-index: 2; display: flex; align-items: center; padding-right: 4px; background: var(--raised); }
@@ -395,9 +399,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 /* As wide as what is seen of the code, however long its lines are. */
 .df-u { grid-column: 1 / -1; position: sticky; left: 0; width: 100cqw; padding: 8px 10px; background: var(--surface); border-block: 1px solid var(--line); white-space: normal; }
 .df-u > .chg-cm + .chg-cm { margin-top: 6px; }
-.chg-cm { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); font: 13px/1.5 var(--font); }
+.chg-cm { scroll-margin-block: calc(90px + var(--find, 0px)) 70px; display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); font: 13px/1.5 var(--font); }
 .chg-b > .chg-cm { margin: 8px 10px; }
-.chg-cm { scroll-margin-block: calc(90px + var(--find, 0px)) 70px; }
 .chg-cm > .ic { width: 14px; height: 14px; margin-top: 7px; color: var(--muted); }
 .chg-cm-t { flex: 1; min-width: 0; padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chg-cm.edit { flex-direction: column; align-items: stretch; padding: 8px 10px; }
@@ -640,7 +643,7 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 /* model picker */
 .mp { display: inline-flex; }
 .mp-lv { flex: none; color: var(--faint); }
-.mp-q { flex: none; margin: 2px 2px 4px; }
+.sl-q, .mp-q { flex: none; margin: 2px 2px 4px; }
 .mp-pop { width: min(340px, 100vw - 16px); }
 .mp-list { overflow-y: auto; min-height: 120px; max-height: 340px; display: flex; flex-direction: column; }
 .mp-free { font-size: 11px; color: var(--ok); flex: none; }

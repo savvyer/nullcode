@@ -1,4 +1,4 @@
-/** A small repository for the Changes panel: each file as it is in the last commit, in the index and on disk. */
+/** A small repository for the Changes panel: each file as it is on the main branch, in the last commit and on disk. */
 import type { Branch, ChangeRefs, ChangeSet, Commit, FileChange } from '../../shared/changes.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
 import { diffStats, lineDiff, toHunks } from '../../shared/diff.ts';
@@ -81,7 +81,7 @@ export function mockGitChanges(root: string, scope: 'branch' | 'uncommitted' | '
     const moved = f.oldPath !== undefined && scope !== 'uncommitted';
     return from === to && !moved ? [] : [change(root, path, from, to, { note: f.note ?? null, ...(moved ? { status: 'renamed' as const, oldPath: f.oldPath! } : {}) })];
   });
-  return { available: true, base: scope === 'branch' ? (ref ? branch(ref) : MAIN) : null, commit, files: list.sort((a, b) => a.path.localeCompare(b.path)), omitted: 0 };
+  return { scope, base: scope === 'branch' ? (ref ? branch(ref) : MAIN) : null, commit, files: list.sort((a, b) => a.path.localeCompare(b.path)), omitted: 0 };
 }
 
 export const mockText = (id: string): Text => files.get(id)?.disk ?? null;
@@ -92,5 +92,5 @@ export function mockSessionChanges(root: string, checkpoints: CheckpointInfo[], 
     const old = c.existed ? before(c.id) : null;
     return change(root, c.relPath, old, written(c, old), { id: c.path, checkpoint: c.id });
   });
-  return { available: true, base: null, commit: null, files: list, omitted: 0 };
+  return { scope: 'session', base: null, commit: null, files: list, omitted: 0 };
 }

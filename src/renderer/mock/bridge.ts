@@ -802,8 +802,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(120);
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
-    if (scope === 'session') return ok(mockSessionChanges(s.summary.cwd, s.checkpoints, (id) => REC.contents[recordedId(id)]?.text ?? null, written));
-    if (s.summary.kind === 'nofolder') return ok({ available: false, base: null, commit: null, files: [], omitted: 0 });
+    if (scope === 'session' || s.summary.kind === 'nofolder') return ok(mockSessionChanges(s.summary.cwd, s.checkpoints, (id) => REC.contents[recordedId(id)]?.text ?? null, written));
     return ok(mockGitChanges(s.summary.cwd, scope, ref));
   },
   'changes.refs': async () => {

@@ -149,6 +149,8 @@ export interface ChangesService {
   target(view: SessionView): Signal<ChangeTarget>;
   /** null until loaded. */
   shown(view: SessionView): Signal<ShownChanges | null>;
+  /** Name of the branch compared with when none is chosen; '' while it is not known or there is none. */
+  defaultBase(view: SessionView): Signal<string>;
   refresh(view: LiveView): Promise<void>;
   /** Keeps the shown changes up to date until the returned function is called. */
   watch(view: LiveView): () => void;

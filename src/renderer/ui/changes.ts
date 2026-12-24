@@ -8,43 +8,22 @@ import { call } from '../bridge.ts';
 import { svc, viewState } from '../ctx.ts';
 import { L, ruCount } from '../i18n.ts';
 import { baseName, parentOf } from '../logic/completer.ts';
-import { findIn, MAX_MATCHES, pattern, type FindQuery, type Match } from '../logic/find.ts';
-import { isInDiff, isSameLine, openAtFirst, refOf, reviewMessage, type ChangeTarget, type LineRef, type ReviewComment } from '../logic/review.ts';
+import { isInDiff, isSameLine, openAtFirst, refOf, reviewMessage, runStarts, type ChangeTarget, type LineRef, type ReviewComment } from '../logic/review.ts';
 import { store } from '../store.ts';
-import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { FileDiff } from './diff.ts';
+import { isLive, type LiveView, type ViewProps } from '../types.ts';
+import { CommentBox, CommentCard, comments, drafts, writeComment } from './changes-comments.ts';
+import { FindBar, finding, toggleFind } from './changes-find.ts';
+import { DrawnLines, drawnFiles, FileDiff } from './diff.ts';
 import { DiffStat, ErrorCard } from './items.ts';
-import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, SearchField, SearchList, useAutoGrow } from './kit/index.ts';
+import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, SearchList } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
-import { closePanel, comboLabel, composer, copyOrToast, MOD, panelMax, persist, toast } from './state.ts';
+import { closePanel, comboLabel, composer, copyOrToast, coversChat, MOD, panelMax, persist, toast } from './state.ts';
 
 const wrap = signal<boolean>(store.get('nc.changesWrap', true));
 persist(wrap, 'nc.changesWrap');
 
 /** Files the user opened (true) or closed (false) themself, by id. */
 const toggled = viewState(() => signal<ReadonlyMap<string, boolean>>(new Map()));
-
-/** A comment being written; its text outlives the box, which goes away with the panel, another diff or a closed file. */
-interface Draft extends ReviewComment { focus: boolean }
-const drafts = viewState(() => signal<Draft[]>([]));
-/** Comments that were not sent yet. */
-const comments = viewState(() => signal<ReviewComment[]>([]));
-/** The search over the diffs; null while it is closed. */
-const finding = viewState(() => signal<FindQuery | null>(null));
-
-/** Opens the search, or takes the user back to its field. */
-export function openFind(s: SessionView): void {
-  const picked = getSelection()?.toString() ?? '';
-  const old = finding(s).value ?? { text: '', matchCase: false, wholeWord: false, regex: false };
-  // What is selected in a diff is what is looked for.
-  const text = picked && !picked.includes('\n') && getSelection()!.anchorNode?.parentElement?.closest('.df') ? picked : old.text;
-  finding(s).value = { ...old, text };
-  requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.chg-find input')?.select());
-}
-
-/** Name of the branch the default comparison is with; '' when it has none. */
-const fallback = viewState(() => signal(''));
-let seq = 0;
 
 const short = (sha: string): string => sha.slice(0, 7);
 
@@ -62,6 +41,12 @@ const STATUS: Record<FileChange['status'], () => string> = {
   renamed: () => L('Переименован', 'Renamed'),
 };
 
+const SCOPE = {
+  branch: () => L('Все изменения', 'All changes'),
+  uncommitted: () => L('Незафиксированные изменения', 'Uncommitted changes'),
+  session: () => L('Правки агента', 'Agent\'s edits'),
+};
+
 const filesText = (n: number): string => L(ruCount(n, 'файл', 'файла', 'файлов'), `${n} ${n === 1 ? 'file' : 'files'}`);
 
 /** The pressed button is gone with what it was for. */
@@ -74,7 +59,7 @@ function revert(s: LiveView, files: FileChange[]): void {
   const added = files.filter((f) => f.status === 'added').length;
   const deleted = added === 0 ? '' : files.length === 1 ? L(' Это новый файл, он будет удалён.', ' This file is new and will be deleted.') : L(` Новых файлов, которые будут удалены: ${added}.`, ` New files that will be deleted: ${added}.`);
   const run = async (some: FileChange[], force: boolean): Promise<void> => {
-    const r = await call('checkpoints.revert', { sessionId: s.id, checkpointIds: some.map((f) => f.checkpoint!), ...(force ? { force: true } : {}) });
+    const r = await call('checkpoints.revert', { sessionId: s.id, checkpointIds: some.map((f) => f.checkpoint!), force });
     await svc('changes').refresh(s);
     toBar();
     if (!r.ok) {
@@ -98,172 +83,6 @@ function revert(s: LiveView, files: FileChange[]): void {
   };
 }
 
-interface Review {
-  /** Opens a box for a comment, or goes to the one already open there. */
-  write(path: string, line: LineRef | null): void;
-  drop(draft: Draft): void;
-  add(c: Omit<ReviewComment, 'id'>): void;
-  remove(id: number): void;
-  send(): void;
-}
-
-function CommentBox({ draft, where, review }: { draft: Draft; where?: string; review: Review }): VNode {
-  const [text, setText] = useState(draft.text);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useAutoGrow(ref, [text]);
-  useEffect(() => {
-    if (draft.focus) {
-      ref.current?.focus({ preventScroll: true });
-      ref.current?.closest('.chg-cm')?.scrollIntoView({ block: 'nearest' });
-    }
-    draft.focus = false;
-  }, []);
-  const close = () => {
-    leave(ref.current);
-    review.drop(draft);
-  };
-  const add = () => {
-    if (!text.trim()) return;
-    review.add({ path: draft.path, line: draft.line, commit: draft.commit, text: text.trim() });
-    close();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing) return;
-    // What is typed stays; Cancel drops it.
-    if (e.key === 'Escape') {
-      if (text.trim()) leave(ref.current);
-      else close();
-    }
-    else if (e.key === 'Enter' && !e.shiftKey) {
-      add();
-      if (e.metaKey || e.ctrlKey) review.send();
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const onInput = (e: Event) => {
-    draft.text = (e.target as HTMLTextAreaElement).value;
-    setText(draft.text);
-  };
-  return html`<div class="chg-cm edit">
-    ${where && html`<div class="p-note">${where}</div>`}
-    <textarea ref=${ref} rows="1" aria-label=${L('Комментарий', 'Comment')} placeholder=${L('Что здесь изменить?', 'What should change here?')} value=${text} onInput=${onInput} onKeyDown=${onKey}></textarea>
-    <div class="row"><${Button} small kind="primary" disabled=${!text.trim()} onClick=${add}>${L('Добавить', 'Add')}<//><${Button} small onClick=${close}>${L('Отмена', 'Cancel')}<//></div>
-  </div>`;
-}
-
-/** Focuses what a comment is on before the comment goes away with the focus in it: its line, its file, or the panel. */
-function leave(el: Element | null | undefined): void {
-  (el?.closest('.df-l')?.querySelector<HTMLElement>('.df-n') ?? el?.closest('.chg-f')?.querySelector<HTMLElement>('.chg-open') ?? el?.closest('.chg')?.querySelector<HTMLElement>('.chg-bar button'))?.focus();
-}
-
-function CommentCard({ c, where, onRemove }: { c: ReviewComment; where?: string; onRemove: () => void }): VNode {
-  return html`<div class="chg-cm"><${I} d=${IC.chat} /><div class="chg-cm-t">${where && html`<div class="p-note">${where}</div>`}${c.text}</div>
-    <${IconButton} small icon=${IC.x} label=${L('Удалить комментарий', 'Delete the comment')} onClick=${(e: MouseEvent) => { leave(e.currentTarget as Element); onRemove(); }} /></div>`;
-}
-
-const FIND = 'nc-find';
-const FIND_NOW = 'nc-find-now';
-
-/** The line of a match in the drawn diffs; none while its file is closed. */
-function rowOf(root: HTMLElement | null, { file, line }: Match): HTMLElement | null {
-  const section = [...(root?.querySelectorAll<HTMLElement>('.chg-f') ?? [])].find((el) => el.dataset['id'] === file.id);
-  return section?.querySelector<HTMLElement>(`.df-l[data-line="${line.kind === 'del' ? '-' : ''}${line.no}"]`) ?? null;
-}
-
-/** The characters of a match, over the pieces a line is colored in. */
-function rangeOf(row: HTMLElement, { from, to }: Match): Range | null {
-  const range = document.createRange();
-  const texts = document.createTreeWalker(row.querySelector('.df-t')!, NodeFilter.SHOW_TEXT);
-  let start = 0;
-  let begun = false;
-  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    const end = start + node.textContent!.length;
-    if (!begun && from < end) {
-      range.setStart(node, from - start);
-      begun = true;
-    }
-    if (begun && to <= end) {
-      range.setEnd(node, to - start);
-      return range;
-    }
-    start = end;
-  }
-  return null;
-}
-
-function FindBar({ s, root, files, bring }: { s: LiveView; root: { current: HTMLElement | null }; files: FileChange[]; bring: (f: FileChange, find: () => HTMLElement | null | undefined) => void }): VNode {
-  const query = finding(s).value!;
-  const re = useMemo(() => pattern(query), [query]);
-  const matches = useMemo(() => (re ? findIn(files, re) : []), [re, files]);
-  const [now, setNow] = useState(0);
-  const at = Math.min(now, matches.length - 1);
-  useEffect(() => setNow(0), [re]);
-  // Marked over the drawn text (the CSS Custom Highlight API), so a search draws no line anew. Lines come and go as files open.
-  useEffect(() => {
-    let frame = 0;
-    const paint = () => {
-      const all = new Highlight();
-      const current = new Highlight();
-      matches.forEach((m, i) => {
-        const row = rowOf(root.current, m);
-        const range = row && rangeOf(row, m);
-        if (range) (i === at ? current : all).add(range);
-      });
-      current.priority = 1;
-      CSS.highlights.set(FIND, all);
-      CSS.highlights.set(FIND_NOW, current);
-    };
-    paint();
-    const drawn = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(paint);
-    });
-    drawn.observe(root.current!, { childList: true, subtree: true });
-    return () => {
-      cancelAnimationFrame(frame);
-      drawn.disconnect();
-      CSS.highlights.delete(FIND);
-      CSS.highlights.delete(FIND_NOW);
-    };
-  }, [matches, at]);
-  // Also as the user types: the first match comes into view.
-  useEffect(() => {
-    const m = matches[at];
-    if (m) bring(m.file, () => rowOf(root.current, m));
-  }, [re, at]);
-  const step = (dir: 1 | -1) => { if (matches.length > 0) setNow((at + dir + matches.length) % matches.length); };
-  const close = () => {
-    finding(s).value = null;
-    document.querySelector<HTMLElement>('.chg-bar .chg-find-b')?.focus();
-  };
-  const set = (patch: Partial<FindQuery>) => { finding(s).value = { ...query, ...patch }; };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing) return;
-    if (e.key === 'Escape') close();
-    else if (e.key === 'Enter' && e.target instanceof HTMLInputElement) step(e.shiftKey ? -1 : 1);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const wrong = query.text !== '' && !re;
-  const total = matches.length === MAX_MATCHES ? `${MAX_MATCHES}+` : `${matches.length}`;
-  const count = query.text === '' ? '' : wrong ? L('Ошибка в выражении', 'Not a valid expression') : matches.length === 0 ? L('Не найдено', 'No results') : L(`${at + 1} из ${total}`, `${at + 1} of ${total}`);
-  const option = (key: 'matchCase' | 'wholeWord' | 'regex', sign: string, label: string) =>
-    html`<button class="find-o" aria-pressed=${query[key]} aria-label=${label} data-tip=${label} onClick=${() => set({ [key]: !query[key] })}>${sign}</button>`;
-  return html`<div class="chg-find" role="search" onKeyDown=${onKey}>
-    <${SearchField} label=${L('Поиск по изменениям', 'Search the changes')} placeholder=${L('Поиск по изменениям', 'Search the changes')} value=${query.text} onInput=${(text: string) => set({ text })}>
-      ${option('matchCase', 'Aa', L('Учитывать регистр', 'Match case'))}
-      ${option('wholeWord', 'ab', L('Слово целиком', 'Whole word'))}
-      ${option('regex', '.*', L('Регулярное выражение', 'Regular expression'))}
-    <//>
-    <span class=${`chg-count${wrong ? ' err' : ''}`} role="status">${count}</span>
-    <${IconButton} small icon=${IC.up} label=${L('Предыдущее совпадение', 'Previous match')} disabled=${matches.length === 0} onClick=${() => step(-1)} />
-    <${IconButton} small icon=${IC.down} label=${L('Следующее совпадение', 'Next match')} disabled=${matches.length === 0} onClick=${() => step(1)} />
-    <${IconButton} small icon=${IC.x} label=${L('Закрыть поиск', 'Close the search')} onClick=${close} />
-  </div>`;
-}
-
 function mention(s: LiveView, path: string): void {
   // A path with spaces is a mention only when it was picked (service `attachments`).
   svc('attachments').pick(s, path);
@@ -271,7 +90,7 @@ function mention(s: LiveView, path: string): void {
   composer.api?.insert(`@${path} `);
 }
 
-function FileSection({ s, f, target, commit, open, review }: { s: LiveView; f: FileChange; target: ChangeTarget; commit: string | null; open: boolean; review: Review }): VNode {
+function FileSection({ s, f, drawn, target, commit, open, onSend }: { s: LiveView; f: FileChange; drawn: FileChange; target: ChangeTarget; commit: string | null; open: boolean; onSend: () => void }): VNode {
   const section = useRef<HTMLElement>(null);
   const mine = comments(s).value.filter((c) => c.path === f.path && c.commit === commit);
   const writing = drafts(s).value.filter((d) => d.path === f.path && d.commit === commit);
@@ -298,7 +117,7 @@ function FileSection({ s, f, target, commit, open, review }: { s: LiveView; f: F
   const menu = (e: MouseEvent) => openMenu(e, f.path, [
     { label: L('Комментарий к файлу', 'Comment on the file'), icon: IC.chat, run: () => {
       if (!open) toggle();
-      review.write(f.path, null);
+      writeComment(s, f.path, null, commit);
     } },
     ...(onDisk && !f.path.startsWith('../') && f.path !== f.file ? [{ label: L('Упомянуть в сообщении', 'Mention in the message'), icon: IC.file, run: () => mention(s, f.path) }] : []),
     { label: L('Копировать путь', 'Copy path'), icon: IC.copy, divider: true, run: () => void copyOrToast(f.path) },
@@ -306,8 +125,8 @@ function FileSection({ s, f, target, commit, open, review }: { s: LiveView; f: F
     ...(onDisk ? [{ label: L('Показать в папке', 'Show in folder'), icon: IC.folder, run: () => void reveal() }] : []),
   ]);
   const notes = (on: (line: LineRef | null) => boolean) => [
-    ...mine.filter((c) => on(c.line)).map((c) => html`<${CommentCard} key=${c.id} c=${c} onRemove=${() => review.remove(c.id)} />`),
-    ...writing.filter((d) => on(d.line)).map((d) => html`<${CommentBox} key=${d.id} draft=${d} review=${review} />`),
+    ...mine.filter((c) => on(c.line)).map((c) => html`<${CommentCard} key=${c.id} s=${s} c=${c} />`),
+    ...writing.filter((d) => on(d.line)).map((d) => html`<${CommentBox} key=${d.id} s=${s} draft=${d} onSend=${onSend} />`),
   ];
   const noted = [...mine, ...writing].map((c) => c.id).join();
   const below = (line: NumberedLine) => {
@@ -328,13 +147,10 @@ function FileSection({ s, f, target, commit, open, review }: { s: LiveView; f: F
     ${open && html`<div class=${`chg-b${wrap.value ? ' wrap' : ''}`}>
       ${notes((at) => at === null)}
       ${f.hunks.length === 0 && html`<div class="p-note chg-note">${f.note ? NOTES[f.note]() : f.status === 'renamed' ? `${f.oldPath} → ${f.path}` : L('Содержимое не изменилось: пустой файл или другие права.', 'No content changed: an empty file or other permissions.')}</div>`}
-      <${FileDiff} f=${f} below=${below} noted=${noted} onComment=${(line: NumberedLine) => review.write(f.path, line)} loadText=${loadText} onStale=${onStale} />
+      <${FileDiff} s=${s} f=${f} drawn=${drawn} below=${below} noted=${noted} onComment=${(line: NumberedLine) => writeComment(s, f.path, line, commit)} loadText=${loadText} onStale=${onStale} />
     </div>`}
   </section>`;
 }
-
-/** Runs of changed lines in a file, as `.df-first` marks them (ui/diff.ts). */
-const runsOf = (f: FileChange): number => f.hunks.reduce((n, h) => n + h.lines.filter((l, i) => l.kind !== 'ctx' && (h.lines[i - 1]?.kind ?? 'ctx') === 'ctx').length, 0);
 
 /** Loads the branches or commits to choose from as it opens beside the menu. */
 function RefList({ s, base, what, current, onPick }: { s: LiveView; base: string | undefined; what: 'branches' | 'commits'; current: string | null; onPick: (key: string, refs: ChangeRefs) => void }): VNode {
@@ -364,11 +180,13 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   const last = changes.shown(s).value;
   const shown = last && JSON.stringify(last.target) === key ? last : null;
   const set = shown?.result.ok ? shown.result.value : null;
-  const files = set?.files ?? [];
+  const files = useMemo(() => set?.files ?? [], [set]);
+  const drawn = drawnFiles(s, files);
+  /** The folder is in no repository: the agent's edits stand in for the rest. */
+  const noGit = set !== null && set.scope !== target.scope;
   const commit = target.scope === 'commit' ? target.sha : null;
   const base = target.scope === 'branch' ? target.base : null;
-  useEffect(() => { if (target.scope === 'branch' && !base && set) fallback(s).value = set.base?.name ?? ''; }, [set]);
-  const against = base?.name ?? fallback(s).value;
+  const known = changes.defaultBase(s).value;
 
   const opened = useRef<ReadonlySet<string>>(new Set());
   const first = useMemo(() => (opened.current = openAtFirst(files, opened.current)), [files]);
@@ -386,22 +204,11 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     comments(s).value = comments(s).value.filter((c) => !all.includes(c));
     panelMax.value = false;
     // Over the chat it would hide the message that was sent.
-    if (matchMedia(COVERS_CHAT).matches) closePanel();
-  };
-  const review: Review = {
-    add: (c) => { comments(s).value = [...comments(s).value, { ...c, id: ++seq }]; },
-    remove: (id) => { comments(s).value = comments(s).value.filter((c) => c.id !== id); },
-    write(path, line) {
-      const there = drafts(s).value.find((d) => d.path === path && d.commit === commit && (line ? isSameLine(d.line, line) : !d.line));
-      // Anew, so that its box mounts again and takes the focus.
-      drafts(s).value = [...drafts(s).value.filter((d) => d !== there && d.text.trim()), { id: ++seq, path, line: line && { kind: line.kind, no: line.no, text: line.text }, commit, text: there?.text ?? '', focus: true }];
-    },
-    drop: (draft) => { drafts(s).value = drafts(s).value.filter((d) => d !== draft); },
-    send: () => void send(),
+    if (coversChat()) closePanel();
   };
   const writing = drafts(s).value;
-  const lost = useMemo(() => (shown ? waiting.filter((c) => !isInDiff(files, commit, c)) : []), [waiting, shown]);
-  const lostDrafts = useMemo(() => (shown ? writing.filter((d) => d.text && !isInDiff(files, commit, d)) : []), [writing, shown]);
+  const lost = shown ? waiting.filter((c) => !isInDiff(drawn, commit, c)) : [];
+  const lostDrafts = shown ? writing.filter((d) => d.text && !isInDiff(drawn, commit, d)) : [];
   const whereIs = (c: ReviewComment) => `${c.path}${c.line ? `:${c.line.no}` : ''}${c.line?.kind === 'del' ? L(' (удалённая строка)', ' (deleted line)') : ''}${c.commit ? ` @ ${short(c.commit)}` : ''}`;
   const clear = () => {
     const run = async () => {
@@ -419,9 +226,9 @@ export function ChangesPanel({ s }: ViewProps): VNode {
 
   const go = (t: ChangeTarget) => { changes.target(s).value = t; };
   const pick = (e: MouseEvent) => openMenu(e, L('Что показать', 'What to show'), [
-    { label: L('Все изменения', 'All changes'), icon: IC.check, checked: target.scope === 'branch' && !base, hint: fallback(s).value && L(`по сравнению с ${fallback(s).value}`, `compared with ${fallback(s).value}`), run: () => go({ scope: 'branch', base: null }) },
-    { label: L('Незафиксированные изменения', 'Uncommitted changes'), icon: IC.check, checked: target.scope === 'uncommitted', run: () => go({ scope: 'uncommitted' }) },
-    { label: L('Сравнить с', 'Compare with'), icon: IC.branch, hint: against, divider: true, side: (close) => html`<${RefList} s=${live} what="branches" current=${base?.ref ?? null} onPick=${(ref: string, refs: ChangeRefs) => {
+    { label: SCOPE.branch(), icon: IC.check, checked: target.scope === 'branch' && !base, hint: known && L(`по сравнению с ${known}`, `compared with ${known}`), run: () => go({ scope: 'branch', base: null }) },
+    { label: SCOPE.uncommitted(), icon: IC.check, checked: target.scope === 'uncommitted', run: () => go({ scope: 'uncommitted' }) },
+    { label: L('Сравнить с', 'Compare with'), icon: IC.branch, hint: base?.name ?? known, divider: true, side: (close) => html`<${RefList} s=${live} what="branches" current=${base?.ref ?? null} onPick=${(ref: string, refs: ChangeRefs) => {
       close();
       go({ scope: 'branch', base: ref === refs.base?.ref ? null : refs.branches.find((b) => b.ref === ref)! });
     }} />` },
@@ -429,7 +236,7 @@ export function ChangesPanel({ s }: ViewProps): VNode {
       close();
       go({ scope: 'commit', sha });
     }} />` },
-    { label: L('Правки агента', 'Agent\'s edits'), icon: IC.check, checked: target.scope === 'session', divider: true, run: () => go({ scope: 'session' }) },
+    { label: SCOPE.session(), icon: IC.check, checked: target.scope === 'session', divider: true, run: () => go({ scope: 'session' }) },
   ]);
   const revertable = files.filter((f) => f.checkpoint);
   const more = (e: MouseEvent) => openMenu(e, L('Действия', 'Actions'), [
@@ -444,40 +251,49 @@ export function ChangesPanel({ s }: ViewProps): VNode {
   ]);
   const root = useRef<HTMLDivElement>(null);
   /** Every run of changed lines, also in closed files. */
-  const stops = useMemo(() => files.flatMap((f) => Array.from({ length: runsOf(f) }, (_, n) => ({ f, n }))), [files]);
+  const stops = useMemo(() => files.flatMap((file) => runStarts(file).map((line) => ({ file, line }))), [files]);
+  /** What a sticky bar or header hides is not in view. */
+  const view = (section: HTMLElement | undefined) => {
+    const box = root.current!.parentElement!.getBoundingClientRect();
+    const top = (root.current!.querySelector('.chg-top')?.getBoundingClientRect().bottom ?? box.top) + (section?.querySelector<HTMLElement>('.chg-h')?.offsetHeight ?? 0);
+    return { top, bottom: root.current!.querySelector('.chg-send')?.getBoundingClientRect().top ?? box.bottom };
+  };
+  /** Opens a file and, once it is drawn, hands over its lines. */
+  const withOpen = (file: FileChange, then: (lines: DrawnLines, scroller: HTMLElement) => void) => {
+    if (!isOpen(file)) toggled(s).value = new Map(toggled(s).value).set(file.id, true);
+    requestAnimationFrame(() => { if (root.current?.parentElement) then(new DrawnLines(root.current), root.current.parentElement); });
+  };
   /** The run gone to last; it counts while the user has not scrolled away from it. */
   const at = useRef({ i: -1, top: 0 });
-  /** Where a line gone to comes: under the panel's bar and the file's header. */
-  const topLine = () => (root.current?.querySelector('.chg-top')?.getBoundingClientRect().bottom ?? 0) + HEADER;
-  /** Brings a line of a file into view once the file is open; `then` gets it. */
-  const bring = (f: FileChange, find: () => HTMLElement | null | undefined, then?: (el: HTMLElement, scroller: HTMLElement) => void) => {
-    if (!isOpen(f)) toggled(s).value = new Map(toggled(s).value).set(f.id, true);
-    requestAnimationFrame(() => {
-      const el = find();
-      const scroller = root.current?.parentElement;
-      if (!el || !scroller) return;
-      scroller.scrollBy({ top: el.getBoundingClientRect().top - topLine() });
-      then?.(el, scroller);
-    });
-  };
   const jump = (dir: 1 | -1) => {
     const scroller = root.current?.parentElement;
     if (!scroller) return;
-    const sections = [...root.current!.querySelectorAll<HTMLElement>('.chg-f')];
-    const find = ({ f, n }: (typeof stops)[number]) => {
-      const section = sections[files.indexOf(f)];
-      return section?.querySelectorAll<HTMLElement>('.df-first')[n] ?? section;
+    const lines = new DrawnLines(root.current!);
+    const nearest = () => {
+      if (dir === 1 && scroller.scrollTop === 0) return 0;
+      const i = stops.findIndex(({ file, line }) => {
+        const section = lines.section(file);
+        return ((lines.row(file, line) ?? section)?.getBoundingClientRect().top ?? 0) >= view(section).top;
+      });
+      return dir === 1 ? i : (i < 0 ? stops.length : i) - 1;
     };
-    const line = topLine();
-    const below = () => stops.findIndex((stop) => (find(stop)?.getBoundingClientRect().top ?? 0) >= line - 1);
     const stayed = at.current.i >= 0 && Math.abs(scroller.scrollTop - at.current.top) < 2;
-    const from = stayed ? at.current.i + dir : dir === 1 ? (scroller.scrollTop === 0 ? 0 : below()) : (below() < 0 ? stops.length : below()) - 1;
-    const i = Math.min(Math.max(from, 0), stops.length - 1);
-    bring(stops[i]!.f, () => find(stops[i]!), (el) => {
+    const i = Math.min(Math.max(stayed ? at.current.i + dir : nearest(), 0), stops.length - 1);
+    const { file, line } = stops[i]!;
+    withOpen(file, (drawnLines) => {
+      const el = drawnLines.row(file, line);
+      if (!el) return;
+      // With a line of context above it.
+      scroller.scrollBy({ top: el.getBoundingClientRect().top - view(drawnLines.section(file)).top - el.offsetHeight });
       at.current = { i, top: scroller.scrollTop };
-      // The last ones cannot come up to the line: this shows which one it is.
+      // The last ones cannot come up that far: this shows which one it is.
       el.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent-ink)' }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 900, easing: 'ease-in' });
     });
+  };
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const closeFind = () => {
+    toggleFind(s, false);
+    searchButton.current?.focus();
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || waiting.length === 0) return;
@@ -485,56 +301,36 @@ export function ChangesPanel({ s }: ViewProps): VNode {
     void send();
   };
   const totals = files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
-  const label = target.scope === 'commit' ? `${short(target.sha)} ${set?.commit?.subject ?? ''}` : target.scope === 'uncommitted' ? L('Незафиксированные изменения', 'Uncommitted changes')
-    : target.scope === 'session' ? L('Правки агента', 'Agent\'s edits') : base ? L(`Сравнение с ${base.name}`, `Compared with ${base.name}`) : L('Все изменения', 'All changes');
-  const scopeButton = useRef<HTMLButtonElement>(null);
-  // The whole text as a tooltip, only while the button shows a part of it.
-  useEffect(() => {
-    const button = scopeButton.current;
-    if (!button) return;
-    const sized = new ResizeObserver(() => {
-      const text = button.querySelector('.pick-t')!;
-      if (text.scrollWidth > text.clientWidth) button.dataset['tip'] = label;
-      else delete button.dataset['tip'];
-    });
-    sized.observe(button);
-    return () => sized.disconnect();
-  }, [label, live, shown?.git]);
+  const label = target.scope === 'commit' ? `${short(target.sha)} ${set?.commit?.subject ?? ''}` : base ? L(`Сравнение с ${base.name}`, `Compared with ${base.name}`) : SCOPE[target.scope]();
   const body = () => {
     if (!live) return html`<div class="p-empty">${L('Здесь будут изменения после первого сообщения.', 'Changes appear here after the first message.')}</div>`;
     if (!shown) return html`<div class="p-empty">${L('Загружаю…', 'Loading…')}</div>`;
     if (!shown.result.ok) return html`<${ErrorCard} error=${shown.result.error} s=${live} />`;
     if (commit && !set?.commit) return html`<div class="p-empty">${L('Этого коммита больше нет.', 'This commit is gone.')}</div>`;
-    if (base && shown.git && !set?.base) return html`<div class="p-empty">${L(`У этой ветки нет общих коммитов с ${base.name}.`, `This branch has no commits in common with ${base.name}.`)}</div>`;
-    if (files.length === 0) return html`<div class="p-empty">${shown.git && target.scope !== 'session' ? L('Изменений нет.', 'No changes.') : L('Правок агента нет.', 'No edits by the agent.')}</div>`;
-    return html`${files.map((f) => html`<${FileSection} key=${f.id} s=${live} f=${f} target=${shown.git ? target : SESSION} commit=${commit} open=${isOpen(f)} review=${review} />`)}
+    if (base && !noGit && !set?.base) return html`<div class="p-empty">${L(`У этой ветки нет общих коммитов с ${base.name}.`, `This branch has no commits in common with ${base.name}.`)}</div>`;
+    if (files.length === 0) return html`<div class="p-empty">${set?.scope === 'session' ? L('Правок агента нет.', 'No edits by the agent.') : L('Изменений нет.', 'No changes.')}</div>`;
+    return html`${files.map((f, i) => html`<${FileSection} key=${f.id} s=${live} f=${f} drawn=${drawn[i]} target=${noGit ? { scope: 'session' } : target} commit=${commit} open=${isOpen(f)} onSend=${send} />`)}
       ${set!.omitted > 0 && html`<div class="p-note">${L(`Не показано файлов: ${set!.omitted}.`, `Files not shown: ${set!.omitted}.`)}</div>`}`;
   };
-  return html`<div class=${`chg${finding(s).value ? ' finding' : ''}`} ref=${root} onKeyDown=${onKey}>
+  return html`<div class=${`chg${finding(s).value.open ? ' finding' : ''}`} ref=${root} onKeyDown=${onKey}>
     ${live && html`<div class="chg-top"><div class="chg-bar">
-      ${shown?.git === false ? html`<span class="chg-only">${L('Правки агента', 'Agent\'s edits')}</span>` : html`<${PickButton} framed text=${label} ref=${scopeButton} aria-label=${`${L('Показано', 'Shown')}: ${label}`} onClick=${pick} />`}
+      ${noGit ? html`<span class="chg-only">${SCOPE.session()}</span>` : html`<${PickButton} framed tipWhenCut text=${label} aria-label=${`${L('Показано', 'Shown')}: ${label}`} onClick=${pick} />`}
       <${DiffStat} added=${totals.add} removed=${totals.del} />
       <span class="grow"></span>
       ${stops.length > 0 && html`<${IconButton} small icon=${IC.up} label=${L('Предыдущее изменение', 'Previous change')} onClick=${() => jump(-1)} />
         <${IconButton} small icon=${IC.down} label=${L('Следующее изменение', 'Next change')} onClick=${() => jump(1)} />`}
       ${files.length > 1 && html`<${IconButton} small icon=${anyOpen ? IC.foldAll : IC.unfoldAll} label=${anyOpen ? L('Свернуть все файлы', 'Collapse all files') : L('Развернуть все файлы', 'Expand all files')} onClick=${() => { toggled(s).value = new Map(files.map((f) => [f.id, !anyOpen])); }} />`}
-      ${files.length > 0 && html`<${IconButton} small cls="chg-find-b" icon=${IC.search} label=${L('Поиск по изменениям', 'Search the changes')} tip=${`${L('Поиск по изменениям', 'Search the changes')} (${comboLabel('mod+f')})`} aria-pressed=${!!finding(s).value} onClick=${() => (finding(s).value ? (finding(s).value = null) : openFind(s))} />`}
+      ${files.length > 0 && html`<${IconButton} small ref=${searchButton} icon=${IC.search} label=${L('Поиск по изменениям', 'Search the changes')} tip=${`${L('Поиск по изменениям', 'Search the changes')} (${comboLabel('mod+f')})`} aria-pressed=${finding(s).value.open} onClick=${() => toggleFind(s, !finding(s).value.open)} />`}
       <${IconButton} small icon=${IC.more} label=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${more} />
     </div>
-    ${finding(s).value && html`<${FindBar} s=${live} root=${root} files=${files} bring=${bring} />`}</div>`}
+    ${finding(s).value.open && html`<${FindBar} s=${live} root=${root} files=${drawn} shownKey=${shown ? key : ''} view=${view} withOpen=${withOpen} onClose=${closeFind} />`}</div>`}
     ${body()}
     ${waiting.length + lostDrafts.length > 0 && html`<div class="chg-send">
       ${lost.length + lostDrafts.length > 0 && html`<div class="chg-lost"><div class="p-note">${L('Не в показанном диффе:', 'Not in the shown diff:')}</div>
-        ${lost.map((c) => html`<${CommentCard} key=${c.id} c=${c} where=${whereIs(c)} onRemove=${() => review.remove(c.id)} />`)}
-        ${lostDrafts.map((d) => html`<${CommentBox} key=${d.id} draft=${d} where=${whereIs(d)} review=${review} />`)}</div>`}
+        ${lost.map((c) => html`<${CommentCard} key=${c.id} s=${live} c=${c} where=${whereIs(c)} />`)}
+        ${lostDrafts.map((d) => html`<${CommentBox} key=${d.id} s=${live} draft=${d} where=${whereIs(d)} onSend=${send} />`)}</div>`}
       ${waiting.length > 0 && html`<div class="row"><${Button} small kind="primary" icon=${IC.up} data-tip=${`${MOD}Enter`} onClick=${() => void send()}>${L(`Отправить ${ruCount(waiting.length, 'комментарий', 'комментария', 'комментариев')}`, `Send ${waiting.length} ${waiting.length === 1 ? 'comment' : 'comments'}`)}<//>
         <${Button} kind="quiet" onClick=${clear}>${L('Удалить', 'Delete')}<//></div>`}
     </div>`}
   </div>`;
 }
-
-const SESSION: ChangeTarget = { scope: 'session' };
-/** Height of a file's header, and a line of context. */
-const HEADER = 58;
-/** Where styles.css lays the panel over the chat. */
-const COVERS_CHAT = '(max-width: 1100px)';

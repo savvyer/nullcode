@@ -164,7 +164,6 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   const current = await currentHash(target.path);
   if (current === undefined) return failure('io', `cannot read ${target.relPath}`);
   if (current !== undone.at(-1)!.after && !request.force) return failure('conflict', `${target.relPath} changed after the checkpoint`);
-  let restored: 'written' | 'deleted';
   try {
     if (target.existed && target.before) {
       const blob = blobPath(root, target);
@@ -177,16 +176,14 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
       if (sha256(data) !== target.before) return failure('io', `snapshot of ${target.relPath} is corrupted`);
       await mkdir(path.dirname(target.path), { recursive: true });
       await writeFile(target.path, data);
-      restored = 'written';
     } else {
       await rm(target.path, { force: true });
-      restored = 'deleted';
     }
   } catch (error) {
     return failure('io', `revert of ${target.relPath} failed: ${errorMessage(error)}`);
   }
   for (const cp of undone) append({ v: 1, checkpointId: cp.id, path: cp.path, timestamp: new Date().toISOString() });
-  return { ok: true, checkpoint: { ...target, reverted: true }, restored };
+  return { ok: true };
 }
 
 /**
