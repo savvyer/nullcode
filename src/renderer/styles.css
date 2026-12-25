@@ -9,7 +9,7 @@
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f8f7f2, #1a1a17); /* = PAGE_BG (src/shared/api.ts) */ --side: light-dark(#f0efe9, #141412); --surface: light-dark(#ffffff, #222220); --raised: light-dark(#fbfbf8, #282826);
-  --fg: light-dark(#1e1d17, #e8e8e5); --muted: light-dark(#65635d, #a5a5a2); --faint: light-dark(#86857f, #757572);
+  --fg: light-dark(#1e1d17, #e8e8e5); /* = PAGE_FG */ --muted: light-dark(#65635d, #a5a5a2); --faint: light-dark(#86857f, #757572);
   --line: light-dark(#e3e2db, #30302e); --line-strong: light-dark(#d4d3cc, #40403d);
   --accent: #b8f041; --accent-fg: light-dark(#172104, #171b11); --accent-ink: light-dark(#516f03, #b2e648); --accent-soft: light-dark(#e4f6cb, #273215);
   --unread: light-dark(#0576bd, #66b2f2);
@@ -29,6 +29,8 @@
   --hover: color-mix(in srgb, var(--fg) 6%, transparent); --active: color-mix(in srgb, var(--fg) 10%, transparent);
   /* Controls: two heights (the small one under the composer, in toolbars and forms) and one radius; a floating surface adds its padding to it. */
   --head: 42px; --ctl: 32px; --ctl-sm: 28px; --r: 8px; --r-pop: 12px;
+  /* The macOS window buttons lie over the page's top left corner: the width they take, and the height of the sidebar's strip under them. 0 in full screen. On Windows and Linux they lie over the top right corner: `--btns` is their width there. */
+  --lights: env(titlebar-area-x, 0px); --strip: min(var(--head), var(--lights)); --btns: calc(100vw - var(--lights) - env(titlebar-area-width, 100vw));
   /* One rhythm for every sign of work in progress. Short enough that a glance catches the motion: a slow pulse reads as a still dot, that is as "done". */
   --beat: .9s;
   /* Chevron of native selects (.sel): an image, which light-dark() cannot switch, so one gray
@@ -138,7 +140,11 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .shell { --chat-min: 440px; --side-fit: min(var(--side-w, 264px), calc(100vw - var(--chat-min))); display: grid; grid-template-columns: var(--side-fit) minmax(0, 1fr); height: 100%; }
 .shell.with-panel { grid-template-columns: var(--side-fit) minmax(0, 1fr) min(var(--panel-w, 440px), calc(100vw - var(--side-fit) - var(--chat-min))); }
 
-.side { position: relative; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; padding: calc((var(--head) - var(--ctl)) / 2) 10px 6px 10px; min-height: 0; }
+.side { position: relative; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; padding: calc(var(--strip) + (var(--head) - var(--ctl)) / 2) 10px 6px 10px; min-height: 0; }
+.side-top { position: absolute; top: 0; left: 0; right: 0; height: var(--strip); }
+/* The headers move the window, as a title bar does. A drag area gets no mouse events at all, so whatever in or over it needs them is cut out. */
+.side-top, .top, .p-head { -webkit-app-region: drag; user-select: none; }
+:is(.top, .p-head) :is(button, input, [data-tip]), .resizer, .panel, .popover, .toast, .side-open .top { -webkit-app-region: no-drag; }
 .side-act { display: flex; align-items: center; gap: 10px; width: 100%; height: var(--ctl); padding: 0 8px; border-radius: var(--r); border: 0; background: none; color: var(--fg); text-align: left; cursor: pointer; }
 .side-act:hover, .side-act:focus-within { background: var(--hover); }
 .side-act input { border: 0; background: none; outline: none; flex: 1; min-width: 0; height: 100%; padding: 0; color: var(--fg); cursor: text; }
@@ -172,6 +178,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .top { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); height: var(--head); flex: none; }
 .top-title { min-width: 0; flex: 1; }
 .tt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shell:not(.with-panel) .top { padding-right: max(12px, var(--btns)); }
 .menu-btn { display: none; }
 
 .scroll { flex: 1; overflow-y: auto; min-height: 0; }
@@ -304,7 +311,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .pop .opt-l { flex: none; max-width: 70%; }
 
 .panel { position: relative; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.p-head { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; border-bottom: 1px solid var(--line); height: var(--head); flex: none; }
+.p-head { display: flex; align-items: center; gap: 4px; padding: 0 max(12px, var(--btns)) 0 8px; border-bottom: 1px solid var(--line); height: var(--head); flex: none; }
 .panel-toggle .ic { width: 18px; height: 18px; }
 /* Tabs of the right sidebar (ui/panels.ts). */
 .ptabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -427,14 +434,16 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 @media (max-width: 1100px) {
   .shell.with-panel { grid-template-columns: var(--side-fit) minmax(0, 1fr); }
   .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--panel-w, 440px), 100%); z-index: 30; box-shadow: var(--shadow); padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); padding-right: env(safe-area-inset-right, 0px); }
+  /* A wide panel in a narrow window reaches under the window buttons. */
+  .p-head { padding-left: max(8px, var(--lights) - max(0px, 100vw - var(--panel-w, 440px))); }
 }
 @media (max-width: 760px) {
   .shell, .shell.with-panel { grid-template-columns: minmax(0, 1fr); }
-  .side { position: fixed; top: 0; left: 0; bottom: 0; width: min(300px, 86%); z-index: 40; transform: translateX(-100%); transition: transform .22s ease; padding-top: calc(5px + env(safe-area-inset-top, 0px)); padding-left: max(10px, env(safe-area-inset-left, 0px)); }
+  .side { position: fixed; top: 0; left: 0; bottom: 0; width: min(300px, 86%); z-index: 40; transform: translateX(-100%); transition: transform .22s ease; padding-top: calc(var(--strip) + 5px + env(safe-area-inset-top, 0px)); padding-left: max(10px, env(safe-area-inset-left, 0px)); }
   .side-open .side { transform: none; box-shadow: var(--shadow); }
   .side-open .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 35; }
   .menu-btn { display: inline-flex; }
-  .top { padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .top { padding-left: max(12px, var(--lights), env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
 }
 .st { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 99px; }
 .st.on { background: var(--ok-soft); color: var(--ok); }
@@ -470,6 +479,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .resizer:focus-visible { outline: none; }
 .resizing, .resizing * { cursor: col-resize !important; user-select: none !important; }
 .panel.max { position: fixed; inset: 0; width: auto; z-index: 50; border-left: 0; box-shadow: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.panel.max .p-head { padding-left: max(8px, var(--lights)); }
 .panel.max .p-body { padding-left: max(24px, 4vw); padding-right: max(24px, 4vw); }
 .panel.max .p-body > * { width: 100%; max-width: 1200px; margin-left: auto; margin-right: auto; }
 @media (max-width: 760px) { .resizer { display: none; } }

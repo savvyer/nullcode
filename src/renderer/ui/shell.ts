@@ -235,6 +235,7 @@ function Sidebar(): VNode {
   };
   const links = sorted(reg('ui.sidebar'));
   return html`<aside class="side">
+    <div class="side-top"></div>
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
       <button class="side-act" onClick=${() => sessions.newDraft(null)} data-tip=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>

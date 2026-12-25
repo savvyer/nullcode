@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, sessi
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PAGE_BG } from '../shared/api.ts';
+import { PAGE_BG, PAGE_FG } from '../shared/api.ts';
 import { errorMessage } from '../shared/errors.ts';
 import { APP_ENTRY_URL, APP_SCHEME, IPC, type ReadyPayload } from '../shared/ipc.ts';
 import { CONTENT_SECURITY_POLICY, isAppUrl, mimeType, resolveAppFile } from './security.ts';
@@ -190,6 +190,9 @@ function guardWebContents(): void {
 
 const windowBackground = () => PAGE_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
 
+/** The window buttons on Windows and Linux: over the page's header, one pixel short of its bottom line (--head). */
+const buttonsOverlay = () => ({ color: '#00000000', symbolColor: PAGE_FG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'], height: 41 });
+
 function createWindow(): void {
   const stateFile = dataPaths(app.getPath('userData')).windowStateFile;
   const restored = restoreState(loadWindowState(stateFile), screen.getAllDisplays().map((d) => d.workArea));
@@ -201,6 +204,10 @@ function createWindow(): void {
     title: 'nullcode',
     icon: ICON_FILE,
     backgroundColor: windowBackground(),
+    // No title bar: the page's own headers take its place, and the overlay tells the page where the
+    // system's window buttons are (styles.css, `--lights` and `--btns`).
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? { titleBarOverlay: true, trafficLightPosition: { x: 18, y: 14 } } : { titleBarOverlay: buttonsOverlay() }),
     webPreferences: {
       ...HARDENED_PREFERENCES,
       preload: PRELOAD_FILE,
@@ -211,7 +218,11 @@ function createWindow(): void {
     },
   });
   mainWindow = win;
-  const onTheme = () => { if (!win.isDestroyed()) win.setBackgroundColor(windowBackground()); };
+  const onTheme = () => {
+    if (win.isDestroyed()) return;
+    win.setBackgroundColor(windowBackground());
+    if (process.platform !== 'darwin') win.setTitleBarOverlay(buttonsOverlay());
+  };
   nativeTheme.on('updated', onTheme);
   win.once('closed', () => nativeTheme.off('updated', onTheme));
   win.once('ready-to-show', () => {

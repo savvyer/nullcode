@@ -243,6 +243,8 @@ export const THEMES = ['system', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** `--bg` of each theme (styles.css): the window's color before the page paints, and what e2e expects. */
 export const PAGE_BG = { light: '#f8f7f2', dark: '#1a1a17' } as const;
+/** `--fg` of each theme: the window buttons over the page, where Electron draws them. */
+export const PAGE_FG = { light: '#1e1d17', dark: '#e8e8e5' } as const;
 
 /** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
 export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
