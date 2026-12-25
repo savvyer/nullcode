@@ -21,24 +21,32 @@ const QUIET = { DISABLE_AUTO_UPDATE: 'true', ZSH_TMUX_AUTOSTARTED: 'true', ZSH_T
 /** About the shell that was asked, not about the user's setup. */
 const SHELL_OWN = new Set(['_', 'PWD', 'OLDPWD', 'SHLVL', 'TERM', ...Object.keys(QUIET)]);
 
-/** Interactive as well as login: nvm, pnpm and pyenv write their setup to `.zshrc` or `.bashrc`, which a login shell alone skips. */
-export function shellArgs(shell: string): string[] {
+export function shellArgs(shell: string, interactive: boolean): string[] {
   const name = path.posix.basename(shell);
   // csh takes -l only as its sole argument.
-  if (name === 'csh' || name === 'tcsh') return ['-i', '-c'];
+  if (name === 'csh' || name === 'tcsh') return interactive ? ['-i', '-c'] : ['-c'];
   if (name === 'pwsh') return ['-Login', '-Command'];
-  return ['-i', '-l', '-c'];
+  return interactive ? ['-i', '-l', '-c'] : ['-l', '-c'];
+}
+
+/**
+ * Interactive as well as login: nvm, pnpm and pyenv write their setup to `.zshrc` or `.bashrc`, which
+ * a login shell alone skips. Without an answer from that, login alone: such a file may start another
+ * shell or tmux in place of the one that was asked.
+ */
+export function readShellEnv(shell: string, env: NodeJS.ProcessEnv, timeoutMs = TIMEOUT_MS): Promise<Record<string, string>> {
+  return askShell(shell, true, env, timeoutMs).catch((error: unknown) => askShell(shell, false, env, timeoutMs).catch(() => { throw error; }));
 }
 
 /** Rejects when the shell does not start, ends without an answer or takes longer than `timeoutMs`. */
-export function readShellEnv(shell: string, env: NodeJS.ProcessEnv, timeoutMs = TIMEOUT_MS): Promise<Record<string, string>> {
+function askShell(shell: string, interactive: boolean, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Record<string, string>> {
   const mark = `nullcode-${randomUUID()}`;
   const answer = new RegExp(`${mark}\n([^]*?)\\0${mark}\n`);
   // One external command in plain single quotes reads the same in every shell, fish and nushell included.
   const command = `/bin/sh -c 'echo ${mark}; /usr/bin/env -0; echo ${mark}'`;
   return new Promise((resolve, reject) => {
     // Its own session: an interactive shell would take over the terminal the app may have, or stop waiting for it.
-    const child = spawn(shell, [...shellArgs(shell), command], { cwd: os.homedir(), detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, ...QUIET } });
+    const child = spawn(shell, [...shellArgs(shell, interactive), command], { cwd: os.homedir(), detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, ...QUIET } });
     let output = '';
     const cleanup = () => {
       clearTimeout(timer);
@@ -79,12 +87,23 @@ export function readShellEnv(shell: string, env: NodeJS.ProcessEnv, timeoutMs = 
 
 /** What of a shell's environment the app takes over; the switches and keys `buildPiEnv` drops never enter. */
 export function adoptedEnv(shellEnv: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(shellEnv).filter(([key]) => !SHELL_OWN.has(key) && !isDroppedEnvKey(key)));
+  const env = Object.fromEntries(Object.entries(shellEnv).filter(([key]) => !SHELL_OWN.has(key) && !isDroppedEnvKey(key)));
+  return { ...env, ...directLoopback(env) };
+}
+
+/** pi would send requests to a model server on this machine through the user's proxy too, which cannot reach it. */
+function directLoopback(env: Record<string, string>): Record<string, string> {
+  if (!Object.keys(env).some((key) => /^(https?|all)_proxy$/i.test(key))) return {};
+  const direct = [env['NO_PROXY'], env['no_proxy']].flatMap((list) => (list ?? '').split(',')).map((host) => host.trim()).filter(Boolean);
+  // `*` turns the proxy off, but only as the whole value.
+  if (direct.includes('*')) return {};
+  const value = [...new Set([...direct, 'localhost', '127.0.0.1', '::1', '[::1]'])].join(',');
+  return { NO_PROXY: value, no_proxy: value };
 }
 
 /**
- * Brings `process.env` up to the user's login shell and returns it; never rejects. Windows gives every program the
- * user's environment, and an app started from a terminal already has that terminal's, which may be
+ * Brings `process.env` up to the user's login shell and returns it; never rejects.
+ * Windows gives every program the user's environment, and an app started from a terminal already has that terminal's, which may be
  * set up for the project (a virtual environment, direnv).
  */
 export async function adoptShellEnv(): Promise<NodeJS.ProcessEnv> {

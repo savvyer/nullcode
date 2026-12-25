@@ -30,6 +30,11 @@ for (const [shell, login, interactive, first] of [
   });
 }
 
+test('an interactive startup file that starts another shell leaves what the login files set', { skip }, async () => {
+  const { env } = home({ '.bash_profile': 'export LOGIN=yes\ncase $- in *i*) exec /bin/sh -c "exit 0";; esac\n' });
+  assert.equal((await readShellEnv('/bin/bash', env))['LOGIN'], 'yes');
+});
+
 test('a shell that hangs, ends early or does not exist is an error; a program it left running is not', { skip }, async () => {
   const { dir, env } = home({});
   const script = (name: string, text: string) => {
@@ -54,9 +59,16 @@ test('the shell\'s own variables, app switches and provider keys are not taken o
   );
 });
 
+test('a proxy taken over leaves servers on this machine direct', () => {
+  const direct = 'corp.example,localhost,127.0.0.1,::1,[::1]';
+  assert.deepEqual(adoptedEnv({ https_proxy: 'http://p', NO_PROXY: 'corp.example, localhost' }), { https_proxy: 'http://p', NO_PROXY: direct, no_proxy: direct });
+  assert.deepEqual(adoptedEnv({ HTTP_PROXY: 'http://p', NO_PROXY: '*' }), { HTTP_PROXY: 'http://p', NO_PROXY: '*' });
+  assert.deepEqual(adoptedEnv({ NO_PROXY: 'a' }), { NO_PROXY: 'a' });
+});
+
 test('arguments per shell', () => {
-  assert.deepEqual(shellArgs('/bin/zsh'), ['-i', '-l', '-c']);
-  assert.deepEqual(shellArgs('/opt/homebrew/bin/fish'), ['-i', '-l', '-c']);
-  assert.deepEqual(shellArgs('/bin/tcsh'), ['-i', '-c']);
-  assert.deepEqual(shellArgs('/usr/local/bin/pwsh'), ['-Login', '-Command']);
+  assert.deepEqual(shellArgs('/bin/zsh', true), ['-i', '-l', '-c']);
+  assert.deepEqual(shellArgs('/opt/homebrew/bin/fish', false), ['-l', '-c']);
+  assert.deepEqual(shellArgs('/bin/tcsh', true), ['-i', '-c']);
+  assert.deepEqual(shellArgs('/usr/local/bin/pwsh', true), ['-Login', '-Command']);
 });
