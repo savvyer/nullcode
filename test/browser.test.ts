@@ -5,9 +5,9 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.ts';
-import { createBrowser, DESCRIPTION, foldArguments } from '../pi-package/extensions/browser.ts';
+import { createBrowser, DESCRIPTION } from '../pi-package/extensions/browser.ts';
 import { ACTION_DEFS, help, usage } from '../src/shared/browser-actions.ts';
-import { DEFAULT_EMULATION, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_ACTIONS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
+import { DEFAULT_EMULATION, DEVICES, MAX_VIEWPORT, MIN_VIEWPORT, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_ACTIONS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
 import { elementBlock, INLINE_BLOCKS } from '../src/shared/attachment-blocks.ts';
 import { decodeArg, encodeArg, parseEvent, parseReply } from '../src/shared/extension-rpc.ts';
 import { unwrapWeb } from '../src/shared/web.ts';
@@ -33,7 +33,8 @@ test('addresses: a scheme is added, only http, https and about:blank open', () =
   assert.equal(isOpenableUrl('data:text/html,hi'), false);
   assert.equal(isOpenableUrl('http://localhost:3000/'), true);
   assert.equal(agentUrl(' http://localhost:3000 '), 'http://localhost:3000/');
-  assert.throws(() => agentUrl('file:///etc/passwd'), /only http and https/);
+  assert.throws(() => agentUrl('file:///etc/passwd'), /file URLs cannot be opened; serve the folder over HTTP/);
+  assert.throws(() => agentUrl('ftp://x.org'), /only http and https/);
 });
 
 test('mock patterns match whole URLs with * and ?', () => {
@@ -157,7 +158,7 @@ test("the user's tabs are the agent's only after a tabs select; without a tab th
     },
   } as unknown as ToolHost;
   const run = async (tool: Parameters<typeof runTool>[1], args: Record<string, unknown>) => {
-    const reply = await runTool(host, tool, args, false);
+    const reply = await runTool(host, tool, args);
     if (!reply.ok) throw new Error(reply.message);
     return reply;
   };
@@ -180,8 +181,8 @@ test("the user's tabs are the agent's only after a tabs select; without a tab th
 });
 
 test('requests and replies are checked on both sides', () => {
-  assert.ok(isBrowserRequest({ id: 'abc_-1', action: 'click', args: { ref: 'e1' }, images: false }));
-  for (const bad of [{ id: 'a b', action: 'click', args: {}, images: false }, { id: 'a', action: 'browser_click', args: {}, images: false }, { id: 'a', action: 'click', args: [], images: false }, { id: 'a', action: 'click', args: {} }]) assert.ok(!isBrowserRequest(bad), JSON.stringify(bad));
+  assert.ok(isBrowserRequest({ id: 'abc_-1', action: 'click', args: { ref: 'e1' } }));
+  for (const bad of [{ id: 'a b', action: 'click', args: {} }, { id: 'a', action: 'browser_click', args: {} }, { id: 'a', action: 'click', args: [] }]) assert.ok(!isBrowserRequest(bad), JSON.stringify(bad));
   assert.ok(isBrowserReply({ ok: true, text: 'x', page: 'y', image: { file: '/f.png', mimeType: 'image/png' } }));
   assert.ok(isBrowserReply({ ok: false, message: 'no' }));
   assert.ok(!isBrowserReply({ ok: true }));
@@ -190,7 +191,7 @@ test('requests and replies are checked on both sides', () => {
 });
 
 function fakePi(enabled: boolean) {
-  const tools = new Map<string, { parameters: { properties: { action: { enum: string[] } } }; prepareArguments: (args: unknown) => unknown; execute: (...a: unknown[]) => Promise<{ content: Array<{ type: string; text?: string; data?: string }> }> }>();
+  const tools = new Map<string, { parameters: { properties: { action: { enum: string[] } } }; execute: (...a: unknown[]) => Promise<{ content: Array<{ type: string; text?: string; data?: string }> }> }>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const notes: string[] = [];
   const pi = { registerTool: (t: { name: string }) => tools.set(t.name, t as never), registerCommand: (name: string, c: unknown) => commands.set(name, c as never) } as unknown as ExtensionAPI;
@@ -208,9 +209,9 @@ test('the extension carries a call to the main process and its reply back', asyn
   const running = tool.execute('call1', { action: 'screenshot', args: { fullPage: true } }, undefined, undefined, ctx);
   const event = parseEvent(notes.shift()!)!;
   assert.equal(event.channel, BROWSER_CHANNEL);
-  const request = event.value as { id: string; action: string; args: unknown; images: boolean };
+  const request = event.value as { id: string; action: string; args: unknown };
   assert.ok(isBrowserRequest(request));
-  assert.deepEqual([request.action, request.args, request.images], ['screenshot', { fullPage: true }, true]);
+  assert.deepEqual([request.action, request.args], ['screenshot', { fullPage: true }]);
   const file = path.join(tmp, 'shot.png');
   await writeFile(file, Buffer.from([1, 2, 3]));
   await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n1 ${request.id} ${encodeArg({ ok: true, text: 'Screenshot.', page: 'title: <b>evil</b>', image: { file, mimeType: 'image/png' } })}`, ctx);
@@ -221,9 +222,8 @@ test('the extension carries a call to the main process and its reply back', asyn
   assert.deepEqual([result.content[1]!.type, result.content[1]!.data], ['image', 'AQID']);
   assert.ok(!existsSync(file), 'the picture file is deleted once read');
 
-  const failing = tool.execute('call2', tool.prepareArguments({ action: 'click', ref: 'e1' }), undefined, undefined, ctx);
+  const failing = tool.execute('call2', { action: 'click', args: { ref: 'e1' } }, undefined, undefined, ctx);
   const click = parseEvent(notes.shift()!)!.value as { id: string; args: unknown };
-  assert.deepEqual(click.args, { ref: 'e1' }, 'arguments given next to action reach the browser');
   const id = click.id;
   await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n2 ${id} ${encodeArg({ ok: false, message: 'element e1 is gone' })}`, ctx);
   await assert.rejects(failing, /^Error: element e1 is gone\nUsage: click ref:string \[double:boolean\] \[button:left\|right\|middle\] \[snapshot:boolean\]$/, 'a failure ends with the usage line');
@@ -244,7 +244,8 @@ test('the extension carries a call to the main process and its reply back', asyn
   assert.equal(one.content[0]!.text, help('wait'));
   assert.equal((await tool.execute('call5', { action: 'help' }, undefined, undefined, ctx)).content[0]!.text, help());
   await assert.rejects(tool.execute('call6', { action: 'help', args: { action: 'clik' } }, undefined, undefined, ctx), /^Error: unknown action clik; use one of tabs, .*\nUsage: help \[action:string\]$/);
-  assert.deepEqual(notes, [], 'help is answered without the main process');
+  await assert.rejects(tool.execute('call7', { action: 'screenshot' }, undefined, undefined, { ...ctx, model: { input: ['text'] } }), /needs a model that accepts images/);
+  assert.deepEqual(notes, [], 'help, and a screenshot for a model without images, are answered without the main process');
 });
 
 test('the description has a usage line per action; help has the long texts', () => {
@@ -253,35 +254,41 @@ test('the description has a usage line per action; help has the long texts', () 
   assert.equal(lines.at(-1), 'help [action:string] explains one action or all in detail.');
   const line = (name: string) => usage(ACTION_DEFS.find((d) => d.name === name)!);
   assert.equal(line('snapshot'), 'snapshot');
-  assert.equal(line('navigate'), 'navigate url:string');
-  assert.equal(line('wait'), 'wait [text:string] [gone:string] [timeout:number]');
-  assert.equal(line('fill_form'), 'fill_form fields:[{ref,value}] [snapshot:boolean]');
-  assert.equal(line('tabs'), 'tabs action:list|new|select|close [url:string] [tab:string]');
-  assert.equal(line('emulate'), 'emulate [device:string] [width:integer] [height:integer] [landscape:boolean] [colorScheme:system|light|dark] [network:online|fast4g|slow3g|offline] [cpu:1|4|6]');
-  assert.equal(help('wait'), 'wait [text:string] [gone:string] [timeout:number]\n  Wait until the page shows text and/or a ref or text is gone.\n  text: Must appear.\n  gone: Ref or text that must go.\n  timeout: Seconds, 0.1 to 30; default 10.');
-  assert.match(help('emulate'), /device: responsive \(fills the panel\), custom \(width, height\), iphone-se, /);
+  assert.equal(line('navigate'), 'navigate url:http(s) URL|back|forward|reload');
+  assert.equal(line('wait'), 'wait [text:string] [gone:string] [timeout:0.1..30 seconds]');
+  assert.equal(line('fill_form'), 'fill_form fields:[{ref,value}] with string values, "true"|"false" for a checkbox [snapshot:boolean]');
+  assert.equal(line('tabs'), 'tabs action:list|new|select|close [url:http(s) URL] [tab:tab id]');
+  assert.equal(line('emulate'), `emulate [device:responsive|custom|${DEVICES.map((d) => d.id).join('|')}] [width:${MIN_VIEWPORT}..${MAX_VIEWPORT} CSS px] [height:${MIN_VIEWPORT}..${MAX_VIEWPORT} CSS px] [landscape:boolean] [colorScheme:system|light|dark] [network:online|fast4g|slow3g|offline] [cpu:1|4|6]`);
+  assert.equal(help('wait'), 'wait [text:string] [gone:string] [timeout:0.1..30 seconds]\n  Wait until the page shows text and/or a ref or text is gone; with timeout alone, just pause that long.\n  text: Must appear.\n  gone: Ref or text that must go.\n  timeout: Default 10.');
+  assert.match(help('emulate'), /\n  device: responsive fills the panel; custom takes width and height\./);
   assert.equal(help('nothing'), help());
   assert.equal(help().split('\n\n').length, BROWSER_ACTIONS.length);
-});
-
-test('arguments given next to action are moved into args before pi checks the call', () => {
-  assert.deepEqual(foldArguments({ action: 'click', ref: 'e3', double: true }), { action: 'click', args: { ref: 'e3', double: true } });
-  assert.deepEqual(foldArguments({ action: 'type', ref: 'e3', args: { text: 'a', ref: 'e4' } }), { action: 'type', args: { ref: 'e4', text: 'a' } });
-  assert.deepEqual(foldArguments({ action: 'wait', args: null, text: 'Done' }), { action: 'wait', args: { text: 'Done' } });
-  assert.deepEqual(foldArguments({ action: 'click', args: '{"ref":"e3"}' }), { action: 'click', args: { ref: 'e3' } }, 'args as a JSON string');
-  for (const kept of [{ action: 'snapshot' }, { action: 'click', args: { ref: 'e3' } }, { action: 'click', args: 'e3', ref: 'e3' }, { action: 'click', args: '[1]' }, { ref: 'e3' }, null, 'click']) assert.equal(foldArguments(kept), kept, JSON.stringify(kept));
 });
 
 test('the main process names what an action misses or does not know', async () => {
   const tab = { id: 'tab1', url: () => 'http://localhost:3000/', title: () => 't', emulation: { ...DEFAULT_EMULATION }, page: {} } as unknown as ToolTab;
   const host = { agentTab: async () => tab, tabs: () => [], emulate: async () => {} } as unknown as ToolHost;
-  await assert.rejects(runTool(host, 'click', {}, false), /^Error: ref is required$/);
-  await assert.rejects(runTool(host, 'dialog', {}, false), /^Error: accept is required$/);
-  await assert.rejects(runTool(host, 'mock', { pattern: '*/api/*', status: 503 }, false), /^Error: action is required$/, 'what a flat call of mock becomes');
-  await assert.rejects(runTool(host, 'screenshot', { full_page: true }, false), /^Error: unknown argument full_page$/);
-  await assert.rejects(runTool(host, 'click', { ref: 'e1', toString: 1 }, false), /^Error: unknown argument toString$/);
-  await assert.rejects(runTool(host, 'wait', {}, false), /^Error: give text or gone$/);
-  await assert.rejects(runTool(host, 'emulate', { device: 'iPhone 14' }, false), /^Error: unknown device iPhone 14; use responsive, custom or one of iphone-se, iphone-15, /);
+  await assert.rejects(runTool(host, 'click', {}), /^Error: ref is required$/);
+  await assert.rejects(runTool(host, 'dialog', {}), /^Error: accept is required$/);
+  await assert.rejects(runTool(host, 'mock', { pattern: '*/api/*', status: 503 }), /^Error: action is required$/);
+  await assert.rejects(runTool(host, 'screenshot', { full_page: true }), /^Error: unknown argument full_page$/);
+  await assert.rejects(runTool(host, 'click', { ref: 'e1', toString: 1 }), /^Error: unknown argument toString$/);
+  await assert.rejects(runTool(host, 'wait', {}), /^Error: give text, gone or timeout$/);
+  await assert.rejects(runTool(host, 'emulate', { device: 'iPhone 14' }), /^Error: unknown device iPhone 14; use responsive, custom or one of iphone-se, iphone-15, /);
+});
+
+test('wait: a timeout alone pauses; timeouts are seconds', async () => {
+  const calls: unknown[] = [];
+  const page = { pause: async (ms: number) => { calls.push(ms); return 'Waited.'; }, wait: async (o: unknown) => { calls.push(o); return 'Done.'; } };
+  const host = { agentTab: async () => ({ id: 'tab1', page }) as unknown as ToolTab } as unknown as ToolHost;
+  for (const timeout of [2, 0.5, 30]) await runTool(host, 'wait', { timeout });
+  await runTool(host, 'wait', { text: 'Ready', timeout: 8 });
+  await runTool(host, 'wait', { gone: 'e4' });
+  assert.deepEqual(calls, [2000, 500, 30_000, { text: 'Ready', timeoutMs: 8000 }, { gone: 'e4', timeoutMs: 10_000 }]);
+  const noTab = { agentTab: async () => null, tabs: () => [] } as unknown as ToolHost;
+  assert.deepEqual(await runTool(noTab, 'wait', { timeout: 0.1 }), { ok: true, text: 'Waited 0.1 s.' }, 'a pause needs no page');
+  await assert.rejects(runTool(noTab, 'wait', { text: 'Ready' }), /no page is open/);
+  for (const timeout of [0, 0.05, 31, 120, 2000]) await assert.rejects(runTool(host, 'wait', { timeout }), /timeout must be a number in 0\.1\.\.30$/, String(timeout));
 });
 
 test('browser calls of sessions written with a tool per action read like the single tool\'s', () => {
@@ -452,8 +459,21 @@ test('fields whose value is picked are set through the native setter; others are
   field = new Input('text', 'old');
   await page.fill([{ ref: 'e1', value: 'new' }]);
   assert.deepEqual([typed, field.events], [['new'], []]);
+  field = new Input('checkbox', '');
+  await assert.rejects(page.fill([{ ref: 'e1', value: 'on' }]), /e1 is a checkbox: its value must be "true" or "false"/);
   for (const combo of ['Meta+A', 'Control+a', 'Shift+A']) await page.press(combo);
   assert.deepEqual(keys.filter((k) => k['type'] !== 'keyUp').map((k) => k['commands']), [['selectAll'], ['selectAll'], undefined]);
+});
+
+test('a request that failed after its status came shows both', async () => {
+  const page = new PageDriver({ send: async () => ({}) as never }, { picture: (png) => png });
+  for (const [requestId, status, failed] of [['a', 503, true], ['b', null, true], ['c', 200, false]] as const) {
+    page.onEvent('Network.requestWillBeSent', { requestId, type: 'Fetch', request: { url: `http://x.test/${requestId}`, method: 'GET' } });
+    if (status) page.onEvent('Network.responseReceived', { requestId, response: { status } });
+    if (failed) page.onEvent('Network.loadingFailed', { requestId, canceled: true });
+  }
+  assert.deepEqual(page.network('', false, true).split('\n').map((l) => l.replace(/^.*→ /, '')), ['503, FAILED canceled (Fetch)', 'FAILED canceled (Fetch)', '200 (Fetch)']);
+  assert.match(await page.request('1'), /\nstatus: 503, FAILED canceled\n/);
 });
 
 test('console objects are shown with their content', () => {

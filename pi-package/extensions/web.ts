@@ -51,8 +51,8 @@ const SEARCH_PARAMS = {
   additionalProperties: false,
   required: ['query'],
   properties: {
-    query: { type: 'string', minLength: 1, maxLength: MAX_QUERY, description: 'A description of the ideal page, not keywords: "blog post comparing React and Vue performance", not "React vs Vue".' },
-    numResults: { type: 'integer', minimum: 1, maximum: MAX_RESULTS, description: `Default ${DEFAULT_RESULTS}.` },
+    query: { type: 'string', minLength: 1, maxLength: MAX_QUERY, description: `At most ${MAX_QUERY} characters. Describe the ideal page, not keywords: "blog post comparing React and Vue", not "React vs Vue".` },
+    numResults: { type: 'integer', minimum: 1, maximum: MAX_RESULTS, description: `1 to ${MAX_RESULTS}; default ${DEFAULT_RESULTS}.` },
   },
 };
 
@@ -61,8 +61,8 @@ const FETCH_PARAMS = {
   additionalProperties: false,
   required: ['urls'],
   properties: {
-    urls: { type: 'array', minItems: 1, maxItems: MAX_URLS, items: { type: 'string', minLength: 1, maxLength: MAX_URL }, description: 'Public URLs; put all pages you need in one call.' },
-    maxCharacters: { type: 'integer', minimum: 1, maximum: MAX_PAGE_CHARS, description: `Per page; default ${DEFAULT_PAGE_CHARS}.` },
+    urls: { type: 'array', minItems: 1, maxItems: MAX_URLS, items: { type: 'string', minLength: 1, maxLength: MAX_URL }, description: `1 to ${MAX_URLS} public URLs; put all pages you need in one call.` },
+    maxCharacters: { type: 'integer', minimum: 1, maximum: MAX_PAGE_CHARS, description: `Per page, at most ${MAX_PAGE_CHARS}; default ${DEFAULT_PAGE_CHARS}.` },
   },
 };
 
@@ -246,17 +246,6 @@ function result(text: string): AgentToolResult<undefined> {
   return { content: [{ type: 'text', text: wrapUntrusted(capped) }], details: undefined };
 }
 
-/** Models often write `url`, one page or a list, or pass the address alone (measured with qwen4, December 2026): both are read as `urls`. */
-export function fetchArguments(raw: unknown): unknown {
-  if (typeof raw === 'string') return { urls: [raw] };
-  if (!isRecord(raw) || raw['urls'] !== undefined || raw['url'] === undefined) return raw;
-  const { url, ...rest } = raw;
-  return { ...rest, urls: Array.isArray(url) ? url : [url] };
-}
-
-// Arguments of calls from codemode scripts may not have passed pi's schema check.
-const clamp = (value: unknown, fallback: number, max: number): number => Math.min(Math.max(Math.trunc(Number.isFinite(value) ? (value as number) : fallback), 1), max);
-
 export function createWeb(options: { endpoint: string; enabled: boolean; timeoutMs?: number; maxWaitMs?: number }) {
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   const call = (tool: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> =>
@@ -273,9 +262,8 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       namespace: NAMESPACES.web,
       parameters: SEARCH_PARAMS as never,
       async execute(_id, raw, signal) {
-        const { query, numResults } = raw as { query: unknown; numResults?: number };
-        const q = String(query ?? '').slice(0, MAX_QUERY);
-        const text = await call('web_search_exa', { query: q, objective: q, numResults: clamp(numResults, DEFAULT_RESULTS, MAX_RESULTS) }, signal);
+        const { query, numResults = DEFAULT_RESULTS } = raw as { query: string; numResults?: number };
+        const text = await call('web_search_exa', { query, objective: query, numResults }, signal);
         return result(text);
       },
     });
@@ -288,11 +276,9 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       exposure: 'deferred',
       namespace: NAMESPACES.web,
       parameters: FETCH_PARAMS as never,
-      prepareArguments: fetchArguments as never,
       async execute(_id, raw, signal) {
-        const { urls, maxCharacters } = raw as { urls: unknown; maxCharacters?: number };
-        const list = (Array.isArray(urls) ? urls : [urls]).slice(0, MAX_URLS).map((u) => checkUrl(String(u)));
-        const text = await call('web_fetch_exa', { urls: list, maxCharacters: clamp(maxCharacters, DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS) }, signal);
+        const { urls, maxCharacters = DEFAULT_PAGE_CHARS } = raw as { urls: string[]; maxCharacters?: number };
+        const text = await call('web_fetch_exa', { urls: urls.map(checkUrl), maxCharacters }, signal);
         return result(text);
       },
     });

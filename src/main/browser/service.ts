@@ -429,7 +429,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
       if (typeof url === 'string' && (await this.#options.forward(sessionId, url)) === 'busy') {
         return { ok: false, message: `${url}: another program on the user's computer (or another sandbox) uses this port, so the browser cannot show yours. Start the server on another port.` };
       }
-      return await runTool(this.#host(sessionId), request.action, request.args, request.images);
+      return await runTool(this.#host(sessionId), request.action, request.args);
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
     } finally {

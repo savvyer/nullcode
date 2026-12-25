@@ -75,7 +75,7 @@ const CREATE_PARAMS = {
   additionalProperties: false,
   required: ['tasks'],
   properties: {
-    tasks: { type: 'array', minItems: 1, maxItems: MAX_TASKS, items: { type: 'string', minLength: 1, maxLength: MAX_SUBJECT }, description: 'Task subjects in order, short and imperative.' },
+    tasks: { type: 'array', minItems: 1, maxItems: MAX_TASKS, items: { type: 'string', minLength: 1, maxLength: MAX_SUBJECT }, description: `Task subjects in order, short and imperative, at most ${MAX_SUBJECT} characters each.` },
   },
 } as const;
 
@@ -84,9 +84,9 @@ const UPDATE_PARAMS = {
   additionalProperties: false,
   required: ['id'],
   properties: {
-    id: { type: 'integer', minimum: 1 },
+    id: { type: 'integer', minimum: 1, description: 'The number after # in the list.' },
     status: { type: 'string', enum: [...TASK_STATUSES, 'deleted'] },
-    subject: { type: 'string', maxLength: MAX_SUBJECT },
+    subject: { type: 'string', maxLength: MAX_SUBJECT, description: `The new subject, at most ${MAX_SUBJECT} characters.` },
     owner: { type: 'string', maxLength: MAX_OWNER, description: 'Id of the subagent working on it; give that subagent the task id so it marks it completed. Empty clears.' },
   },
 } as const;

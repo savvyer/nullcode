@@ -3,6 +3,7 @@
  * module has no `electron` import. Arguments come from the model and are checked only here: the
  * `browser` tool's schema leaves `args` open (pi-package/extensions/browser.ts).
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
@@ -62,6 +63,7 @@ const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 3
 
 export function agentUrl(raw: string): string {
   const url = raw.trim();
+  if (/^file:/i.test(url)) throw new Error('file URLs cannot be opened; serve the folder over HTTP with a background command (for example python3 -m http.server 8000 --bind 127.0.0.1) and open http://localhost:8000/<file>');
   if (!isOpenableUrl(url)) throw new Error(`only http and https URLs without a user name or password can be opened: ${url.slice(0, 200)}`);
   return new URL(url).href;
 }
@@ -163,10 +165,9 @@ async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string
 }
 
 /**
- * @param images The model accepts images.
  * @returns The reply; failures are thrown.
  */
-export async function runTool(host: ToolHost, action: BrowserAction, args: Args, images: boolean): Promise<BrowserReply> {
+export async function runTool(host: ToolHost, action: BrowserAction, args: Args): Promise<BrowserReply> {
   const def = actionDef(action);
   const known = { ...def?.required, ...def?.optional };
   // An argument that is ignored looks like success to the model: a misspelt one is refused instead.
@@ -250,16 +251,22 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       return ok(await tab.page.answerDialog(bool(args, 'accept'), str(args, 'text', { max: 10_000 })));
     }
     case 'wait': {
-      const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
-      if (!text && !gone) throw new Error('give text or gone');
-      const seconds = num(args, 'timeout', 0.1, 30) ?? 10;
-      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round(seconds * 1000) }));
+      const seconds = num(args, 'timeout', 0.1, 30);
+      if (!text && !gone) {
+        if (seconds === undefined) throw new Error('give text, gone or timeout');
+        // Without a tab too: scripts have no other timer, and may pause for a server before they navigate.
+        const page = (await host.agentTab())?.page;
+        if (page) return ok(await page.pause(Math.round(seconds * 1000)));
+        await delay(seconds * 1000);
+        return ok(`Waited ${seconds} s.`);
+      }
+      const tab = await ownTab(host);
+      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round((seconds ?? 10) * 1000) }));
     }
     case 'screenshot': {
       const tab = await ownTab(host);
-      if (!images) return ok('The current model does not accept images; use the snapshot action to read the page.');
       const ref = str(args, 'ref', { max: 32 });
       const shot = await tab.page.screenshot({ ...(ref ? { ref } : {}), fullPage: bool(args, 'fullPage') });
       const file = await host.writeImage(shot.data, shot.mimeType);

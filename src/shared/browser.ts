@@ -69,8 +69,6 @@ export interface BrowserRequest {
   id: string;
   action: BrowserAction;
   args: Record<string, unknown>;
-  /** The model accepts images (screenshots are sent as images only then). */
-  images: boolean;
 }
 
 /** The main process's answer. `text` is the tool's own words; `page` is text from the page (untrusted). */
@@ -81,7 +79,7 @@ export type BrowserReply =
 export function isBrowserRequest(value: unknown): value is BrowserRequest {
   return isRecord(value) && typeof value['id'] === 'string' && NONCE.test(value['id'])
     && typeof value['action'] === 'string' && (BROWSER_ACTIONS as readonly string[]).includes(value['action'])
-    && isRecord(value['args']) && typeof value['images'] === 'boolean';
+    && isRecord(value['args']);
 }
 
 export function isBrowserReply(value: unknown): value is BrowserReply {

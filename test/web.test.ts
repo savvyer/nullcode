@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { after, before, beforeEach, test } from 'node:test';
-import { checkUrl, createWeb, EXA_ENDPOINT, fetchArguments, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, pace } from '../pi-package/extensions/web.ts';
+import { checkUrl, createWeb, EXA_ENDPOINT, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, pace } from '../pi-package/extensions/web.ts';
 import { unwrapWeb, wrapUntrusted } from '../src/shared/web.ts';
 import { until } from './helpers/until.ts';
 
@@ -62,20 +62,13 @@ test('web_search sends one tools/call without credentials and wraps the answer',
   assert.equal(unwrapWeb(text), 'Title: A\nURL: https://a.example/\nHighlights:\nhello');
 });
 
-test('web_fetch reads `url`, one page or a list, and an address alone as `urls`; `urls` wins', () => {
-  assert.deepEqual(fetchArguments('https://a.example'), { urls: ['https://a.example'] });
-  assert.deepEqual(fetchArguments({ url: 'https://a.example', maxCharacters: 5 }), { urls: ['https://a.example'], maxCharacters: 5 });
-  assert.deepEqual(fetchArguments({ url: ['https://a.example', 'https://b.example'] }), { urls: ['https://a.example', 'https://b.example'] });
-  assert.deepEqual(fetchArguments({ urls: ['https://a.example'], url: 'https://b.example' }), { urls: ['https://a.example'], url: 'https://b.example' });
-});
-
-test('web_fetch checks URLs and clamps sizes; JSON bodies work too', async () => {
+test('web_fetch checks URLs; JSON bodies work too', async () => {
   requests.length = 0;
   reply = { type: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '# Page' }] } }) };
-  await tools().get('web_fetch')!.execute('1', { urls: ['http://Example.com/a b'], maxCharacters: 10_000_000 });
-  assert.deepEqual(requests[0]!.body.params.arguments, { urls: ['http://example.com/a%20b'], maxCharacters: 30_000 });
-  await tools().get('web_search')!.execute('1', { query: 'q', numResults: 'many' });
-  assert.equal(requests[1]!.body.params.arguments.numResults, 5);
+  await tools().get('web_fetch')!.execute('1', { urls: ['http://Example.com/a b'], maxCharacters: 20_000 });
+  assert.deepEqual(requests[0]!.body.params.arguments, { urls: ['http://example.com/a%20b'], maxCharacters: 20_000 });
+  await tools().get('web_search')!.execute('1', { query: 'q', numResults: 3 });
+  assert.equal(requests[1]!.body.params.arguments.numResults, 3);
 });
 
 test('local and private URLs never leave the machine', async () => {

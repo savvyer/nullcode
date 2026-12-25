@@ -99,6 +99,7 @@ interface ObjectPreview {
 }
 interface RemoteObject { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string; preview?: ObjectPreview }
 interface ExceptionDetails { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number }
+interface Evaluated { result: RemoteObject; exceptionDetails?: ExceptionDetails }
 
 export interface ElementInfo {
   label: string;
@@ -218,6 +219,12 @@ function headers(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (isRecord(value)) for (const [k, v] of Object.entries(value)) out[k] = clip(String(v), 500);
   return out;
+}
+
+/** A request can have both: canceled after its status came, as when the page never reads the body. */
+function outcome(r: RequestEntry): string {
+  const parts = [...(r.status !== null ? [String(r.status)] : []), ...(r.failure ? [`FAILED ${r.failure}`] : [])];
+  return parts.join(', ') || (r.finished ? 'done' : 'pending');
 }
 
 export class PageDriver {
@@ -520,7 +527,7 @@ export class PageDriver {
       if (filter && !r.url.includes(filter)) continue;
       const bad = r.failure !== null || (r.status !== null && r.status >= 400);
       if (failed && !bad) continue;
-      const result = r.failure ? `FAILED ${r.failure}` : r.status !== null ? String(r.status) : r.finished ? 'done' : 'pending';
+      const result = outcome(r);
       lines.push(`#${r.id} ${r.method} ${clip(r.url, 500)} → ${result} (${r.type}${r.mimeType ? `, ${r.mimeType}` : ''})`);
     }
     return lines.join('\n');
@@ -530,7 +537,7 @@ export class PageDriver {
   async request(id: string): Promise<string> {
     const r = [...this.#requests.values()].find((x) => x.id === id.replace(/^#/, ''));
     if (!r) throw new Error(`no request #${id}; list them with the network action`);
-    const lines = [`${r.method} ${r.url}`, `status: ${r.failure ?? r.status ?? 'pending'}`, 'request headers:', ...Object.entries(r.requestHeaders).map(([k, v]) => `  ${k}: ${v}`), 'response headers:', ...Object.entries(r.responseHeaders).map(([k, v]) => `  ${k}: ${v}`)];
+    const lines = [`${r.method} ${r.url}`, `status: ${outcome(r)}`, 'request headers:', ...Object.entries(r.requestHeaders).map(([k, v]) => `  ${k}: ${v}`), 'response headers:', ...Object.entries(r.responseHeaders).map(([k, v]) => `  ${k}: ${v}`)];
     if (r.finished && !r.failure) {
       try {
         const body = await this.#cdp.send<{ body: string; base64Encoded: boolean }>('Network.getResponseBody', { requestId: r.requestId });
@@ -544,12 +551,27 @@ export class PageDriver {
 
   async evaluate(expression: string): Promise<string> {
     this.#noDialog();
-    const r = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: LOAD_TIMEOUT_MS }));
+    const r = await this.#raceDialog(this.#run(expression));
     if (r === 'dialog') return this.#settle(r);
     if (r.exceptionDetails) throw new Error(`the expression threw:${fromPage(clip(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error', MAX_EVAL_CHARS))}`);
     const v = r.result;
     const text = v.type === 'undefined' ? 'undefined' : v.unserializableValue ?? (v.value !== undefined ? JSON.stringify(v.value, null, 2) : (v.description ?? v.type ?? ''));
     return clip(text, MAX_EVAL_CHARS);
+  }
+
+  /**
+   * `replMode` lets a later call declare the same `const` again and allows top-level `await`, but
+   * leaves a promise that is the result itself unawaited, so the value is read in a second step.
+   */
+  async #run(expression: string): Promise<Evaluated> {
+    const r = await this.#cdp.send<Evaluated>('Runtime.evaluate', { expression, replMode: true, awaitPromise: true, userGesture: true, timeout: LOAD_TIMEOUT_MS });
+    const { objectId } = r.result;
+    try {
+      if (r.exceptionDetails || !objectId) return r;
+      return await this.#cdp.send<Evaluated>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this; }', awaitPromise: true, returnByValue: true });
+    } finally {
+      for (const id of [objectId, r.exceptionDetails?.exception?.objectId]) if (id) this.#cdp.send('Runtime.releaseObject', { objectId: id }).catch(() => {});
+    }
   }
 
   #noDialog(): void {
@@ -599,7 +621,7 @@ export class PageDriver {
 
   /** `this` in `fn` is the element. */
   async #call<T>(objectId: string, fn: string, args: unknown[] = []): Promise<T> {
-    const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
+    const r = await this.#cdp.send<Evaluated>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
     if (r.exceptionDetails) throw new Error(`the page reported:${fromPage(clip(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error', MAX_ENTRY_CHARS))}`);
     return r.result.value as T;
   }
@@ -707,6 +729,7 @@ export class PageDriver {
       const kind = await this.#call<string>(objectId, "function () { return this.tagName === 'SELECT' ? 'select' : this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio') ? this.type : 'text'; }");
       if (kind === 'select') await this.select(f.ref, [f.value]);
       else if (kind === 'checkbox' || kind === 'radio') {
+        if (f.value !== 'true' && f.value !== 'false') throw new Error(`${f.ref} is a ${kind}: its value must be "true" or "false"`);
         const want = f.value === 'true';
         // Clicking a checked radio leaves it checked: another option of the group unchecks it.
         if (kind === 'radio' && !want) throw new Error(`${f.ref} is a radio button: it cannot be unchecked, set another option of its group to "true"`);
@@ -783,6 +806,18 @@ export class PageDriver {
     this.#answer?.({ accept: false, text: '' });
     this.#dialog = null;
     this.#answer = null;
+  }
+
+  /** `wait` with a timeout alone. */
+  async pause(ms: number): Promise<string> {
+    this.#noDialog();
+    const stop = new AbortController();
+    try {
+      const r = await this.#raceDialog(delay(ms, undefined, { signal: stop.signal }));
+      return r === 'dialog' ? await this.#settle(r) : `Waited ${ms / 1000} s.`;
+    } finally {
+      stop.abort();
+    }
   }
 
   async wait(options: { text?: string; gone?: string; timeoutMs: number }): Promise<string> {
