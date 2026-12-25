@@ -35,7 +35,7 @@ import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
 import type { CommandLister } from '../pi/commands.ts';
-import { buildPiArgs, buildPiEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
+import { buildPiArgs, buildPiEnv, type HostEnv, type LaunchModel, type LaunchSpec } from '../pi/launch.ts';
 import { projectFiles } from '../project-files.ts';
 import { guestPath, hostPath } from '../sandbox/guest-path.ts';
 import type { Place, Places, Sandbox } from '../sandbox/places.ts';
@@ -73,7 +73,7 @@ export interface SessionServiceDeps {
   resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null; taken?: () => void } };
-  baseEnv: NodeJS.ProcessEnv;
+  baseEnv: HostEnv;
   platform: NodeJS.Platform;
   /** Time source and timer of the idle policy (tests pass a fake clock). */
   clock?: Clock;
@@ -754,7 +754,8 @@ export class SessionService extends Emitter<EventMap> {
     const configuration = this.#configuration;
     const place = this.#d.places.of(spec.sessionDir);
     const agent = this.#d.settings.agent();
-    const [apiKeys, mcp, box, token] = await Promise.all([
+    const [base, apiKeys, mcp, box, token] = await Promise.all([
+      this.#d.baseEnv,
       this.#d.secrets.envKeys(),
       this.#d.mcp.launchServers(),
       place.sandbox ? (launch ?? this.#d.sandbox.prepare(place)) : null,
@@ -773,7 +774,7 @@ export class SessionService extends Emitter<EventMap> {
       // Nothing of the host's environment enters a container: it may hold secrets, and its PATH means nothing there.
       ...(box
         ? { base: {}, binDir: null, platform: 'linux', mcp: JSON.parse(box.reach(JSON.stringify(mcp))) as McpLaunchServer[] }
-        : { base: this.#d.baseEnv, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
+        : { base, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
     });
     if (box) env['GIT_TERMINAL_PROMPT'] = '0';
     if (token) env['GH_TOKEN'] = token;

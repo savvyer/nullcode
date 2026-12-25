@@ -25,6 +25,7 @@ import { ProcessService } from './processes.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { openInEditor } from './editor.ts';
+import { adoptShellEnv } from './shell-env.ts';
 import { openTerminal } from './terminal.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
@@ -49,6 +50,8 @@ export interface BackendOptions {
   assertTrustedSender: (event: IpcMainInvokeEvent) => void;
   /** Fetch the model list once at startup (off in smoke and e2e runs, which stay offline). */
   fetchCatalogAtStart: boolean;
+  /** Take over the user's login shell environment (off in smoke and e2e runs). */
+  shellEnv: boolean;
   /** Accept `http://127.0.0.1` model base URLs from the catalog cache (e2e runs against a local fake server). */
   allowLoopbackHttp: boolean;
   /** Replaces the folder dialog (e2e runs); null shows the dialog. */
@@ -102,6 +105,8 @@ export function startBackend(options: BackendOptions): Backend {
 }
 
 async function startServices(options: BackendOptions): Promise<Services> {
+  // Not awaited here: a slow shell must not hold up the window. What starts the user's programs waits for it.
+  const hostEnv = options.shellEnv ? adoptShellEnv() : process.env;
   // The realpath of userData: pi reports realpaths (cwd, session files), so every data path is
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
@@ -129,7 +134,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     launch: utilityLauncher(resources.piBridge),
     piEntry: resources.piEntry,
     piPackage: resources.piPackage,
-    env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
+    env: { base: hostEnv, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
   };
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
@@ -151,7 +156,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
-  const docker = new Docker(process.env);
+  const docker = new Docker(hostEnv);
   const onHost = utilityLauncher(resources.piBridge);
   const inContainer = containerLauncher(docker);
   const host = new PiHost({ launch: (start) => (start.container ? inContainer : onHost)(start) });
@@ -185,7 +190,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     elements: browser,
     paths,
     resources,
-    baseEnv: process.env,
+    baseEnv: hostEnv,
     platform: process.platform,
   });
   await sessions.syncPiSettings();

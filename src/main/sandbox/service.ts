@@ -28,7 +28,7 @@ import { homeFolder, pathKey, samePath, writeFileAtomic } from '../fs-util.ts';
 import type { DataPaths } from '../paths.ts';
 import type { PiHost } from '../pi/host.ts';
 import { gitOrNull } from '../worktrees.ts';
-import { githubToken, type CommandResult, type Docker } from './docker.ts';
+import type { CommandResult, Docker } from './docker.ts';
 import { Forwards, type ForwardResult } from './forwards.ts';
 import { guestPath } from './guest-path.ts';
 import { AGENT_DIR, AGENT_USER, CONFIG_MOUNT, dockerfile, imageName, RELAY, RELAY_PORT, USER_FILES } from './image.ts';
@@ -115,7 +115,7 @@ export class SandboxService {
 
   /** The token of the user's `gh` login, or null without one. */
   githubToken(): Promise<string | null> {
-    return githubToken(process.env);
+    return this.#o.docker.githubToken();
   }
 
   async status(): Promise<SandboxStatus> {

@@ -3,12 +3,12 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathVariable } from '../pi/launch.ts';
+import { pathVariable, type HostEnv } from '../pi/launch.ts';
 import type { SandboxStatus } from '../../shared/sandbox.ts';
 
 export interface CommandResult { code: number; stdout: string; stderr: string }
 
-/** Where the installers put programs that an app started from the Finder or a launcher does not have on its PATH. */
+/** Where the installers put programs, for a PATH without them: on Windows, or when the login shell gave none (src/main/shell-env.ts). */
 function extraDirs(): string[] {
   if (process.platform === 'win32') {
     const programs = process.env['ProgramFiles'] ?? 'C:\\Program Files';
@@ -34,10 +34,17 @@ export function findTool(name: string, env: NodeJS.ProcessEnv): string | null {
 }
 
 export class Docker {
-  readonly #env: NodeJS.ProcessEnv;
+  readonly #host: HostEnv;
+  /** Complete after the first `run`: `spawn` and `detach`, which cannot wait, act on containers a `run` has prepared. */
+  #env: NodeJS.ProcessEnv = {};
 
-  constructor(env: NodeJS.ProcessEnv) {
-    this.#env = toolEnv(env);
+  constructor(env: HostEnv) {
+    this.#host = env;
+  }
+
+  async #ready(): Promise<NodeJS.ProcessEnv> {
+    this.#env = toolEnv(await this.#host);
+    return this.#env;
   }
 
   #file(): string {
@@ -47,10 +54,11 @@ export class Docker {
   }
 
   /** Resolves for a failed command too; rejects only when docker cannot start. `raw` keeps the output's outer whitespace. */
-  run(args: string[], options: { input?: string; timeoutMs?: number; raw?: boolean } = {}): Promise<CommandResult> {
+  async run(args: string[], options: { input?: string; timeoutMs?: number; raw?: boolean } = {}): Promise<CommandResult> {
+    const env = await this.#ready();
     const file = this.#file();
     return new Promise((resolve, reject) => {
-      const child = execFile(file, args, { env: this.#env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      const child = execFile(file, args, { env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         if (error && typeof error.code !== 'number' && !error.killed) reject(error);
         else resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: options.raw ? stdout : stdout.trim(), stderr: error?.killed ? `${stderr}\ntimed out`.trim() : stderr.trim() });
       });
@@ -93,19 +101,19 @@ export class Docker {
   }
 
   async status(): Promise<SandboxStatus['docker']> {
-    if (!findTool('docker', this.#env)) return 'missing';
+    if (!findTool('docker', await this.#ready())) return 'missing';
     const r = await this.run(['version', '--format', '{{.Server.Os}}'], { timeoutMs: 15_000 }).catch(() => null);
     if (!r || r.code !== 0) return 'stopped';
     return r.stdout === 'windows' ? 'windows' : 'ready';
   }
-}
 
-/** The token of the user's `gh` login, or null without one. */
-export function githubToken(env: NodeJS.ProcessEnv): Promise<string | null> {
-  const full = toolEnv(env);
-  const gh = findTool('gh', full);
-  if (!gh) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    execFile(gh, ['auth', 'token', '--hostname', 'github.com'], { env: full, timeout: 15_000, windowsHide: true }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
-  });
+  /** The token of the user's `gh` login, or null without one. */
+  async githubToken(): Promise<string | null> {
+    const env = await this.#ready();
+    const gh = findTool('gh', env);
+    if (!gh) return null;
+    return new Promise((resolve) => {
+      execFile(gh, ['auth', 'token', '--hostname', 'github.com'], { env, timeout: 15_000, windowsHide: true }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
+    });
+  }
 }

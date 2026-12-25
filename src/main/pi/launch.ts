@@ -84,6 +84,12 @@ export function buildMcpCheckArgs(spec: Pick<LaunchSpec, 'sessionDir' | 'piPacka
 /** PATH's spelling in `env`: Windows names are case-insensitive, and its own is `Path`. */
 export const pathVariable = (env: NodeJS.ProcessEnv): string => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 
+/** The host's environment; a promise while the login shell is still asked for it (src/main/shell-env.ts). */
+export type HostEnv = NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>;
+
+/** For the pi processes without a session, which only list something. */
+export type ListerEnv = Pick<EnvInput, 'agentDir' | 'sessionsDir' | 'worktreesDir' | 'platform'> & { base: HostEnv };
+
 export interface EnvInput {
   base: NodeJS.ProcessEnv;
   /** pi agent dir (`<userData>/pi`). */

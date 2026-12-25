@@ -27,7 +27,7 @@ function appFacts(): AppFacts {
 
 function resolveRunMode(env: NodeJS.ProcessEnv): RunMode {
   const base = defaultMode(env);
-  const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, background: true, quitWithLastWindow: true, fetchCatalogAtStart: false };
+  const offlineCheck = { mockKeychain: process.platform === 'darwin', singleInstance: false, background: true, quitWithLastWindow: true, fetchCatalogAtStart: false, shellEnv: false };
   if (env['NULLCODE_E2E']) {
     const scenario = E2E_SCENARIOS.find((s) => s === env['NULLCODE_E2E']);
     const project = env['NULLCODE_E2E_PROJECT'] ?? '';

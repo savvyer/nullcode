@@ -43,6 +43,8 @@ export interface RunMode {
   /** Quit when the last window closes even on macOS. */
   quitWithLastWindow: boolean;
   fetchCatalogAtStart: boolean;
+  /** Take over the user's login shell environment (src/main/shell-env.ts); test runs read no machine config. */
+  shellEnv: boolean;
   allowLoopbackHttp: boolean;
   devReload: boolean;
   /** Answer of the folder dialog instead of the dialog (e2e: its project; a system dialog cannot be driven). */
@@ -65,6 +67,7 @@ export function defaultMode(env: NodeJS.ProcessEnv): RunMode {
     background: env['NULLCODE_BACKGROUND'] === '1',
     quitWithLastWindow: process.platform !== 'darwin',
     fetchCatalogAtStart: true,
+    shellEnv: true,
     allowLoopbackHttp: false,
     devReload: env['NULLCODE_DEV'] === '1',
     pickFolder: null,
@@ -335,7 +338,7 @@ export function startApp(mode: RunMode): void {
       const check = MODE.check;
       if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();
       // The window opens while the backend loads; bridge calls wait for it.
-      backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder, fixedKeys: MODE.fixedKeys });
+      backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, shellEnv: MODE.shellEnv, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder, fixedKeys: MODE.fixedKeys });
       backend.ready.catch((error: unknown) => reportFailure(`backend failed to start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`));
       createWindow();
     });
