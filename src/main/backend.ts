@@ -106,11 +106,7 @@ export function startBackend(options: BackendOptions): Backend {
 
 async function startServices(options: BackendOptions): Promise<Services> {
   // Not awaited here: a slow shell must not hold up the window. What starts the user's programs waits for it.
-  const shellEnv = options.shellEnv ? adoptShellEnv() : Promise.resolve();
-  const inShellEnv = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
-    await shellEnv;
-    return fn(...args);
-  };
+  const hostEnv = options.shellEnv ? adoptShellEnv() : process.env;
   // The realpath of userData: pi reports realpaths (cwd, session files), so every data path is
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
@@ -138,7 +134,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     launch: utilityLauncher(resources.piBridge),
     piEntry: resources.piEntry,
     piPackage: resources.piPackage,
-    env: { base: process.env, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
+    env: { base: hostEnv, agentDir: paths.agentDir, sessionsDir: paths.sessionsDir, worktreesDir: paths.worktreesDir, platform: process.platform },
   };
   const catalog = new ModelCatalog({
     cacheFile: paths.catalogCacheFile,
@@ -148,7 +144,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
-    listLlama: inShellEnv(llamaLister(lister)),
+    listLlama: llamaLister(lister),
   });
   const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
   const index = new SessionIndex(places, paths);
@@ -160,7 +156,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   await index.watch();
 
   const gitBash = (): GitBashStatus => detectGitBash({ platform: process.platform, env: process.env, exists: (file) => existsSync(file) });
-  const docker = new Docker(process.env);
+  const docker = new Docker(hostEnv);
   const onHost = utilityLauncher(resources.piBridge);
   const inContainer = containerLauncher(docker);
   const host = new PiHost({ launch: (start) => (start.container ? inContainer : onHost)(start) });
@@ -186,7 +182,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     sandbox,
     settings,
     files,
-    listCommands: inShellEnv(commandLister(lister)),
+    listCommands: commandLister(lister),
     secrets,
     mcp,
     catalog,
@@ -194,12 +190,12 @@ async function startServices(options: BackendOptions): Promise<Services> {
     elements: browser,
     paths,
     resources,
-    baseEnv: shellEnv.then(() => process.env),
+    baseEnv: hostEnv,
     platform: process.platform,
   });
   await sessions.syncPiSettings();
   // Not for a user without sandboxes: it runs the docker command.
-  if (places.all().length > 1) void shellEnv.then(() => sandbox.sweep()).catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
+  if (places.all().length > 1) void sandbox.sweep().catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
   await sessions.loadBranches();
   // Chosen now, before bridge calls run; removed in the background.
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
@@ -244,7 +240,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     settings,
     secrets,
     mcp,
-    checkMcp: inShellEnv(mcpChecker(lister)),
+    checkMcp: mcpChecker(lister),
     catalog,
     files,
     checkpoints,

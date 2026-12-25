@@ -33,42 +33,47 @@ export function shellArgs(shell: string): string[] {
 /** Rejects when the shell does not start, ends without an answer or takes longer than `timeoutMs`. */
 export function readShellEnv(shell: string, env: NodeJS.ProcessEnv, timeoutMs = TIMEOUT_MS): Promise<Record<string, string>> {
   const mark = `nullcode-${randomUUID()}`;
-  const [start, end] = [`${mark}\n`, `\0${mark}\n`];
+  const answer = new RegExp(`${mark}\n([^]*?)\\0${mark}\n`);
   // One external command in plain single quotes reads the same in every shell, fish and nushell included.
   const command = `/bin/sh -c 'echo ${mark}; /usr/bin/env -0; echo ${mark}'`;
   return new Promise((resolve, reject) => {
     // Its own session: an interactive shell would take over the terminal the app may have, or stop waiting for it.
     const child = spawn(shell, [...shellArgs(shell), command], { cwd: os.homedir(), detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, ...QUIET } });
     let output = '';
-    const settle = (finish: () => void) => {
+    const cleanup = () => {
       clearTimeout(timer);
       child.stdout.destroy();
       child.unref();
-      finish();
     };
-    const timer = setTimeout(() => settle(() => {
+    const timer = setTimeout(() => {
+      cleanup();
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        process.kill(-child.pid!, 'SIGKILL');
       } catch {
         // Already gone.
       }
       reject(new Error(`${shell} did not answer within ${timeoutMs} ms`));
-    }), timeoutMs);
-    child.once('error', (error) => settle(() => reject(error)));
+    }, timeoutMs);
+    child.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
     // The end mark counts, not the exit: a program the startup files left running may hold stdout
     // open, and their last command may fail.
     child.stdout.setEncoding('utf8').on('data', (text: string) => {
       output += text;
-      const from = output.indexOf(start);
-      const to = from < 0 ? -1 : output.indexOf(end, from);
-      if (to < 0) return;
-      const entries = output.slice(from + start.length, to).split('\0').map((entry): [string, string] => {
+      const found = answer.exec(output)?.[1];
+      if (found === undefined) return;
+      cleanup();
+      resolve(Object.fromEntries(found.split('\0').map((entry): [string, string] => {
         const at = entry.indexOf('=');
         return [entry.slice(0, at), entry.slice(at + 1)];
-      });
-      settle(() => resolve(Object.fromEntries(entries)));
+      })));
     });
-    child.once('close', (code, signal) => settle(() => reject(new Error(`${shell} ended without its environment (${signal ?? code})`))));
+    child.once('close', (code, signal) => {
+      cleanup();
+      reject(new Error(`${shell} ended without its environment (${signal ?? code})`));
+    });
   });
 }
 
@@ -78,16 +83,17 @@ export function adoptedEnv(shellEnv: Record<string, string>): Record<string, str
 }
 
 /**
- * Brings `process.env` up to the user's login shell; never rejects. Windows gives every program the
+ * Brings `process.env` up to the user's login shell and returns it; never rejects. Windows gives every program the
  * user's environment, and an app started from a terminal already has that terminal's, which may be
  * set up for the project (a virtual environment, direnv).
  */
-export async function adoptShellEnv(): Promise<void> {
-  if (process.platform === 'win32' || [0, 1, 2].some((fd) => isatty(fd))) return;
+export async function adoptShellEnv(): Promise<NodeJS.ProcessEnv> {
+  if (process.platform === 'win32' || [0, 1, 2].some((fd) => isatty(fd))) return process.env;
   try {
     const shell = process.env['SHELL'] || os.userInfo().shell || '/bin/sh';
     Object.assign(process.env, adoptedEnv(await readShellEnv(shell, process.env)));
   } catch (error) {
     console.error(`nullcode: the login shell's environment is not available: ${errorMessage(error)}`);
   }
+  return process.env;
 }

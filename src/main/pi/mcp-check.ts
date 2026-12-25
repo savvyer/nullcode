@@ -21,7 +21,7 @@ export function withoutSecrets(text: string, { config }: McpLaunchServer): strin
 export function mcpChecker(options: CommandListerOptions): (server: McpLaunchServer) => Promise<McpStatus> {
   const host = new PiHost({ launch: options.launch });
   return async (server) => {
-    const env = buildPiEnv({ ...options.env, binDir: null, apiKeys: {}, subagentDepth: 0, web: false, mcp: [server] });
+    const env = buildPiEnv({ ...options.env, base: await options.env.base, binDir: null, apiKeys: {}, subagentDepth: 0, web: false, mcp: [server] });
     const args = buildMcpCheckArgs({ sessionDir: options.env.sessionsDir, piPackage: options.piPackage });
     const proc = unwrap(await host.start({ entry: options.piEntry, args, env, cwd: options.env.agentDir }));
     let timer: NodeJS.Timeout | undefined;
