@@ -572,7 +572,7 @@ const SPAWN_PARAMS = {
   required: ['prompt'],
   properties: {
     prompt: { type: 'string', minLength: 1, description: 'The complete task. The subagent has not seen this conversation: include the goal, what is known, file paths, constraints, whether it may edit files, and what its final reply must contain.' },
-    description: { type: 'string', maxLength: 200, description: 'A short label of 3-5 words, shown to the user on the subagent card.' },
+    description: { type: 'string', maxLength: 200, description: 'A label of 3-5 words, at most 200 characters, shown to the user on the subagent card.' },
     background: { type: 'boolean', description: 'Default true: returns the subagent id at once, and the final reply arrives later as a message. false: this call waits and returns the final reply; use it only when your very next step needs the result.' },
     model: { type: 'string', description: 'provider/id of the model. Omit to use your model; set it only when the user or a skill asks.' },
     thinking: { type: 'string', enum: THINKING_LEVELS, description: 'Thinking level. Omit to use yours.' },
@@ -580,7 +580,7 @@ const SPAWN_PARAMS = {
     contextFiles: { type: 'boolean', description: 'Load the project\'s context files (AGENTS.md, CLAUDE.md). Default true.' },
     skills: { type: 'boolean', description: 'Load skills. Default true.' },
     systemPrompt: { type: 'string', description: 'Extra instructions appended to its system prompt, for a role or a reply format.' },
-    maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns of a run; the reply is then marked partial and the subagent can be continued with subagent_send.' },
+    maxTurns: { type: 'integer', minimum: 1, maximum: 1000, description: 'Stop after this many model turns of a run, 1 to 1000; the reply is then marked partial and the subagent can be continued with subagent_send.' },
     worktree: { type: 'boolean', description: 'Run it in its own git worktree on a new branch from your last commit (your uncommitted changes are not in it). Only for a subagent that edits files while you or other subagents edit too. Its commits stay on that branch: to get them into your checkout, merge the branch named in its result.' },
   },
 } as const;
@@ -590,7 +590,7 @@ const SEND_PARAMS = {
   additionalProperties: false,
   required: ['id', 'message'],
   properties: {
-    id: { type: 'string', description: 'Subagent id.' },
+    id: { type: 'string', description: 'Subagent id (sa-…).' },
     message: { type: 'string', minLength: 1, description: 'The new information, correction or follow-up task, written so it makes sense without this conversation.' },
   },
 } as const;

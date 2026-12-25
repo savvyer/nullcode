@@ -58,12 +58,6 @@ function str(args: Args, key: string, options: { required?: boolean; max: number
 const bool = (args: Args, key: string): boolean => arg(args, key, boolCheck) ?? false;
 const num = (args: Args, key: string, min: number, max: number): number | undefined => arg(args, key, numCheck(min, max));
 const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]): T | undefined => arg(args, key, oneOfCheck(values));
-/** Seconds. Models often give milliseconds, as other browser tools take: from 100 on the number can only be that. */
-const waitCheck: Check<number> = (value) => {
-  const ms = typeof value === 'number' ? Math.round(value >= 100 ? value : value * 1000) : NaN;
-  if (!(ms >= 100 && ms <= 30_000)) throw new Error('timeout is in seconds, 0.1 to 30');
-  return ms;
-};
 const refCheck = strCheck({ min: 1, max: 32 });
 const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 32 })!;
 
@@ -171,10 +165,9 @@ async function withSnapshot(tab: ToolTab, args: Args, note: string, done: string
 }
 
 /**
- * @param images The model accepts images.
  * @returns The reply; failures are thrown.
  */
-export async function runTool(host: ToolHost, action: BrowserAction, args: Args, images: boolean): Promise<BrowserReply> {
+export async function runTool(host: ToolHost, action: BrowserAction, args: Args): Promise<BrowserReply> {
   const def = actionDef(action);
   const known = { ...def?.required, ...def?.optional };
   // An argument that is ignored looks like success to the model: a misspelt one is refused instead.
@@ -182,9 +175,7 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
   for (const key of Object.keys(def?.required ?? {})) if (args[key] === undefined || args[key] === null) throw new Error(`${key} is required`);
   switch (action) {
     case 'tabs': {
-      const given = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
-      if (!given && args['tab']) throw new Error('give action select or close with tab');
-      const op = given ?? (args['url'] ? 'new' : 'list');
+      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
       if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
         const url = raw ? agentUrl(raw) : null;
@@ -262,21 +253,20 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
     case 'wait': {
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
-      const timeoutMs = arg(args, 'timeout', waitCheck);
+      const seconds = num(args, 'timeout', 0.1, 30);
       if (!text && !gone) {
-        if (timeoutMs === undefined) throw new Error('give text, gone or timeout');
+        if (seconds === undefined) throw new Error('give text, gone or timeout');
         // Without a tab too: scripts have no other timer, and may pause for a server before they navigate.
         const page = (await host.agentTab())?.page;
-        if (page) return ok(await page.pause(timeoutMs));
-        await delay(timeoutMs);
-        return ok(`Waited ${timeoutMs / 1000} s.`);
+        if (page) return ok(await page.pause(Math.round(seconds * 1000)));
+        await delay(seconds * 1000);
+        return ok(`Waited ${seconds} s.`);
       }
       const tab = await ownTab(host);
-      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: timeoutMs ?? 10_000 }));
+      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round((seconds ?? 10) * 1000) }));
     }
     case 'screenshot': {
       const tab = await ownTab(host);
-      if (!images) return ok('No screenshot was taken: the current model does not accept images. Use the snapshot action to read the page, or evaluate to measure it.');
       const ref = str(args, 'ref', { max: 32 });
       const shot = await tab.page.screenshot({ ...(ref ? { ref } : {}), fullPage: bool(args, 'fullPage') });
       const file = await host.writeImage(shot.data, shot.mimeType);

@@ -26,37 +26,15 @@ import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 const REQUEST_TIMEOUT_MS = 120_000;
 
 export const DESCRIPTION = [
-  'Drive the app\'s built-in browser, which the user sees. Take a snapshot to get element refs (e12) before click, hover, type, fill_form, select; take a new one after the page changes. Actions and their args (required, [optional]):',
+  'Drive the app\'s built-in browser, which the user sees. Take a snapshot to get element refs (e12) before click, hover, type, fill_form, select; take a new one after the page changes. An action\'s arguments go in args: { action: "click", args: { ref: "e12", snapshot: true } }. Actions and their args, name:type (required, [optional]):',
   ...ACTION_DEFS.map(usage),
   'help [action:string] explains one action or all in detail.',
 ].join('\n');
-
-/**
- * Models often put an action's arguments next to `action` instead of inside `args`, which the
- * schema would refuse as unknown fields: they are moved into `args` (a key given in both keeps
- * the value of `args`). `args` written as a JSON string is read as that object.
- */
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-export function foldArguments(raw: unknown): unknown {
-  if (!isRecord(raw) || typeof raw['action'] !== 'string') return raw;
-  const { action, args: given, ...stray } = raw;
-  const args = typeof given === 'string' ? parseJson(given) : given;
-  if ((!Object.keys(stray).length && args === given) || (args !== undefined && args !== null && !isRecord(args))) return raw;
-  return { action, args: { ...stray, ...(isRecord(args) ? args : {}) } };
-}
 
 const pending = new Map<string, (reply: BrowserReply) => void>();
 
 function request(ctx: ExtensionContext, action: BrowserAction, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<BrowserReply> {
   const id = randomBytes(9).toString('base64url');
-  const images = ctx.model?.input?.includes('image') === true;
   return new Promise<BrowserReply>((resolve, reject) => {
     const timer = setTimeout(() => done(() => reject(new Error(`the browser did not answer in ${REQUEST_TIMEOUT_MS / 1000} s`))), REQUEST_TIMEOUT_MS);
     const onAbort = () => done(() => reject(new Error('aborted')));
@@ -69,21 +47,14 @@ function request(ctx: ExtensionContext, action: BrowserAction, args: Record<stri
     if (signal?.aborted) return reject(new Error('aborted'));
     signal?.addEventListener('abort', onAbort, { once: true });
     pending.set(id, (reply) => done(() => resolve(reply)));
-    ctx.ui.notify(eventMessage(BROWSER_CHANNEL, { id, action, args, images }), 'info');
+    ctx.ui.notify(eventMessage(BROWSER_CHANNEL, { id, action, args }), 'info');
   });
 }
-
-/**
- * What a script gets for a screenshot when the model takes no images: a transparent pixel, because
- * `image()` throws on a string and the script's other results would be lost with it. pi tells the
- * model of the omitted image, and `note` says why.
- */
-const NO_PICTURE = { type: 'image' as const, mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' };
 
 async function toResult(reply: BrowserReply, def: ActionDef): Promise<AgentToolResult<undefined>> {
   if (!reply.ok) throw new Error(`${reply.message}\nUsage: ${usage(def)}`);
   const text = reply.page ? `${reply.text}\n${wrapUntrusted(reply.page)}` : reply.text;
-  if (!reply.image) return def.name === 'screenshot' ? { ...textResult(text), structuredContent: { ...NO_PICTURE, note: text } } : textResult(text);
+  if (!reply.image) return textResult(text);
   let data: string;
   try {
     data = (await readFile(reply.image.file)).toString('base64');
@@ -160,7 +131,6 @@ export function createBrowser(enabled: boolean) {
         required: ['action'],
         properties: { action: { type: 'string', enum: ['help', ...BROWSER_ACTIONS] }, args: { type: 'object', description: 'Arguments of the action.' } },
       } as never,
-      prepareArguments: foldArguments as never,
       // pi runs a message's tool calls in parallel by default; these share one page and one tab.
       executionMode: 'sequential',
       async execute(_id, raw, signal, _onUpdate, ctx) {
@@ -174,6 +144,7 @@ export function createBrowser(enabled: boolean) {
         }
         const def = actionDef(call['action']);
         if (!def) throw new Error(`unknown action ${String(call['action'])}; use one of ${BROWSER_ACTIONS.join(', ')}`);
+        if (def.name === 'screenshot' && !ctx.model?.input.includes('image')) throw new Error('screenshot needs a model that accepts images, and yours does not; use snapshot to read the page, or evaluate to measure it');
         return toResult(await request(ctx, def.name, args, signal), def);
       },
     });

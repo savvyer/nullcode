@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { createArguments, REMIND_AFTER_TURNS } from '../pi-package/extensions/tasks.ts';
+import { REMIND_AFTER_TURNS } from '../pi-package/extensions/tasks.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { taskListFile } from '../src/main/session-paths.ts';
 import { addTasks, EMPTY_LIST, formatTasks, parseTaskList, updateTask, type Task, type TaskList } from '../src/shared/tasks.ts';
@@ -53,11 +53,6 @@ before(async () => {
 });
 
 const listFile = (sessionId: string) => taskListFile(harness.paths.sessionsDir, sessionId);
-
-test('a task given as a title is read as a list of one', () => {
-  assert.deepEqual(createArguments({ title: 'Fix it' }), { tasks: ['Fix it'] });
-  for (const kept of [{ tasks: ['a'] }, { tasks: ['a'], title: 'b' }, { title: 'a', steps: ['b'] }, {}, 'a']) assert.equal(createArguments(kept), kept);
-});
 
 test('the session and its subagent share one list; each change is reported; deleting the session deletes it', async () => {
   const { sessionId } = await harness.service.create(project);

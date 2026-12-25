@@ -76,12 +76,11 @@ export function browserStep(origin: string, raw: string[]): { call: Record<strin
   const input = /textbox "Name" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const ask = /button "Ask" \[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
   const agree = /checkbox "Agree"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1] ?? 'e0';
-  const steps: Array<{ action: string; args: Record<string, unknown>; expect: RegExp; flat?: true }> = [
+  const steps: Array<{ action: string; args: Record<string, unknown>; expect: RegExp }> = [
     { action: 'navigate', args: { url: `${origin}/page` }, expect: /HTTP 200[\s\S]*e2e page/ },
     { action: 'snapshot', args: {}, expect: /heading "Browser check"[\s\S]*button "Press me" \[ref=e\d+\]/ },
     { action: 'click', args: { ref: button }, expect: /^Clicked e\d+\./ },
-    // Arguments next to `action`, as models often send them: the extension moves them into `args`.
-    { action: 'type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/, flat: true },
+    { action: 'type', args: { ref: input, text: 'hello' }, expect: /^Typed 5 characters/ },
     { action: 'evaluate', args: { expression: 'document.title + "|" + document.querySelector("input").value' }, expect: /"clicked\|hello"/ },
     { action: 'fill_form', args: { fields: [{ ref: input, value: 'filled' }, { ref: agree, value: 'true' }] }, expect: /^Filled 2 fields\./ },
     { action: 'evaluate', args: { expression: 'document.querySelector("input").value + "|" + document.querySelector("[type=checkbox]").checked' }, expect: /"filled\|true"/ },
@@ -104,11 +103,11 @@ export function browserStep(origin: string, raw: string[]): { call: Record<strin
     { action: 'evaluate', args: { expression: 'const strict = await Promise.resolve(41); strict + 1' }, expect: /\n42\n/ },
     { action: 'evaluate', args: { expression: '(async () => ({ list: [1, null] }))()' }, expect: /"list": \[\s*1,\s*null\s*\]/ },
     { action: 'evaluate', args: { expression: 'Promise.reject(new Error("rejected-mark"))' }, expect: /^the expression threw:[\s\S]*rejected-mark/ },
-    { action: 'wait', args: { timeout: 300 }, expect: /^Waited 0\.3 s\.$/ },
+    { action: 'wait', args: { timeout: 0.3 }, expect: /^Waited 0\.3 s\.$/ },
     { action: 'console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
   const step = steps[results.length];
-  if (step) return { call: step.flat ? { action: step.action, ...step.args } : { action: step.action, args: step.args } };
+  if (step) return { call: { action: step.action, args: step.args } };
   const failed = steps.flatMap((s, i) => (s.expect.test(results[i] ?? '') ? [] : [`${s.action}#${i}: ${JSON.stringify((results[i] ?? '').slice(0, 300))}`]));
   return { text: failed.length ? `BROWSER_FAIL ${failed.join(' | ')}` : 'BROWSER_OK' };
 }

@@ -18,7 +18,6 @@ import { writeFileAtomicSync } from '../../src/main/fs-util.ts';
 import { eventMessage } from '../../src/shared/extension-rpc.ts';
 import { sessionsDirFromEnv } from './env.ts';
 import { taskListFile } from '../../src/main/session-paths.ts';
-import { isRecord } from '../../src/shared/guards.ts';
 import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import {
   addTasks,
@@ -76,26 +75,18 @@ const CREATE_PARAMS = {
   additionalProperties: false,
   required: ['tasks'],
   properties: {
-    tasks: { type: 'array', minItems: 1, maxItems: MAX_TASKS, items: { type: 'string', minLength: 1, maxLength: MAX_SUBJECT }, description: 'Task subjects in order, short and imperative.' },
+    tasks: { type: 'array', minItems: 1, maxItems: MAX_TASKS, items: { type: 'string', minLength: 1, maxLength: MAX_SUBJECT }, description: `Task subjects in order, short and imperative, at most ${MAX_SUBJECT} characters each.` },
   },
 } as const;
-
-/**
- * Models sometimes create one task per call, as `{ title }` (seen with qwen4, December 2026). With
- * other fields it is left alone: pi's error then shows the arguments as the model wrote them.
- */
-export function createArguments(raw: unknown): unknown {
-  return isRecord(raw) && typeof raw['title'] === 'string' && Object.keys(raw).length === 1 ? { tasks: [raw['title']] } : raw;
-}
 
 const UPDATE_PARAMS = {
   type: 'object',
   additionalProperties: false,
   required: ['id'],
   properties: {
-    id: { type: 'integer', minimum: 1 },
+    id: { type: 'integer', minimum: 1, description: 'The number after # in the list.' },
     status: { type: 'string', enum: [...TASK_STATUSES, 'deleted'] },
-    subject: { type: 'string', maxLength: MAX_SUBJECT },
+    subject: { type: 'string', maxLength: MAX_SUBJECT, description: `The new subject, at most ${MAX_SUBJECT} characters.` },
     owner: { type: 'string', maxLength: MAX_OWNER, description: 'Id of the subagent working on it; give that subagent the task id so it marks it completed. Empty clears.' },
   },
 } as const;
@@ -124,7 +115,6 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       exposure: 'deferred',
       namespace: NAMESPACES.tasks,
       parameters: CREATE_PARAMS as never,
-      prepareArguments: createArguments as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const listId = options.listId(ctx);
         const r = addTasks(loadList(listId), (raw as { tasks: string[] }).tasks);
