@@ -188,10 +188,11 @@ function guardWebContents(): void {
   });
 }
 
-const windowBackground = () => PAGE_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+const shownTheme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+const windowBackground = () => PAGE_BG[shownTheme()];
 
 /** The window buttons on Windows and Linux: over the page's header, one pixel short of its bottom line (--head). */
-const buttonsOverlay = () => ({ color: '#00000000', symbolColor: PAGE_FG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'], height: 41 });
+const buttonsOverlay = () => ({ color: '#00000000', symbolColor: PAGE_FG[shownTheme()], height: 41 });
 
 function createWindow(): void {
   const stateFile = dataPaths(app.getPath('userData')).windowStateFile;
@@ -207,7 +208,8 @@ function createWindow(): void {
     // No title bar: the page's own headers take its place, and the overlay tells the page where the
     // system's window buttons are (styles.css, `--lights` and `--btns`).
     titleBarStyle: 'hidden',
-    ...(process.platform === 'darwin' ? { titleBarOverlay: true, trafficLightPosition: { x: 18, y: 14 } } : { titleBarOverlay: buttonsOverlay() }),
+    titleBarOverlay: process.platform === 'darwin' || buttonsOverlay(),
+    trafficLightPosition: { x: 18, y: 14 },
     webPreferences: {
       ...HARDENED_PREFERENCES,
       preload: PRELOAD_FILE,

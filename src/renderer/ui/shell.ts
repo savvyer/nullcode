@@ -279,9 +279,9 @@ export function App(): VNode {
   const s = sessions.active.value;
   return html`<div class=${'shell' + (panelOpen.value ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
     <${Sidebar} />
-    <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>
     <main class="main"><${TopBar} s=${s} /><${Transcript} s=${s} /><${Composer} s=${s} /></main>
     ${panelOpen.value && html`<${Panel} s=${s} />`}
+    <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>
     ${sorted(reg('ui.overlays')).map(([k, o]) => html`<${o.component} key=${k} />`)}
   </div>`;
 }
