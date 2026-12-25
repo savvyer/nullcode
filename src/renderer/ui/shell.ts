@@ -235,6 +235,7 @@ function Sidebar(): VNode {
   };
   const links = sorted(reg('ui.sidebar'));
   return html`<aside class="side">
+    <div class="side-top"></div>
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
       <button class="side-act" onClick=${() => sessions.newDraft(null)} data-tip=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
@@ -278,9 +279,9 @@ export function App(): VNode {
   const s = sessions.active.value;
   return html`<div class=${'shell' + (panelOpen.value ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
     <${Sidebar} />
-    <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>
     <main class="main"><${TopBar} s=${s} /><${Transcript} s=${s} /><${Composer} s=${s} /></main>
     ${panelOpen.value && html`<${Panel} s=${s} />`}
+    <div class="scrim" onClick=${() => { sidebarOpen.value = false; }}></div>
     ${sorted(reg('ui.overlays')).map(([k, o]) => html`<${o.component} key=${k} />`)}
   </div>`;
 }
