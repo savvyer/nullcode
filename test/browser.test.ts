@@ -295,6 +295,9 @@ test('wait: a timeout alone pauses, and milliseconds are read as such', async ()
   await runTool(host, 'wait', { text: 'Ready', timeout: 8000 }, false);
   await runTool(host, 'wait', { gone: 'e4' }, false);
   assert.deepEqual(calls, [2000, 500, 30_000, 100, 1500, 30_000, { text: 'Ready', timeoutMs: 8000 }, { gone: 'e4', timeoutMs: 10_000 }]);
+  const noTab = { agentTab: async () => null, tabs: () => [] } as unknown as ToolHost;
+  assert.deepEqual(await runTool(noTab, 'wait', { timeout: 0.1 }, false), { ok: true, text: 'Waited 0.1 s.' }, 'a pause needs no page');
+  await assert.rejects(runTool(noTab, 'wait', { text: 'Ready' }, false), /no page is open/);
   for (const timeout of [0, 0.05, 31, 99, 60_000]) await assert.rejects(runTool(host, 'wait', { timeout }, false), /^Error: timeout is in seconds, 0\.1 to 30$/, String(timeout));
 });
 

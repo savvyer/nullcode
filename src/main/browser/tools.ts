@@ -3,6 +3,7 @@
  * module has no `electron` import. Arguments come from the model and are checked only here: the
  * `browser` tool's schema leaves `args` open (pi-package/extensions/browser.ts).
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { arrayOf, bool as boolCheck, intOf, num as numCheck, obj, oneOf as oneOfCheck, str as strCheck, type Check } from '../validate.ts';
@@ -259,14 +260,18 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       return ok(await tab.page.answerDialog(bool(args, 'accept'), str(args, 'text', { max: 10_000 })));
     }
     case 'wait': {
-      const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
       const timeoutMs = arg(args, 'timeout', waitCheck);
       if (!text && !gone) {
         if (timeoutMs === undefined) throw new Error('give text, gone or timeout');
-        return ok(await tab.page.pause(timeoutMs));
+        // Without a tab too: scripts have no other timer, and may pause for a server before they navigate.
+        const page = (await host.agentTab())?.page;
+        if (page) return ok(await page.pause(timeoutMs));
+        await delay(timeoutMs);
+        return ok(`Waited ${timeoutMs / 1000} s.`);
       }
+      const tab = await ownTab(host);
       return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: timeoutMs ?? 10_000 }));
     }
     case 'screenshot': {
