@@ -34,10 +34,15 @@ export function findTool(name: string, env: NodeJS.ProcessEnv): string | null {
 }
 
 export class Docker {
-  readonly #env: NodeJS.ProcessEnv;
+  readonly #base: NodeJS.ProcessEnv;
 
   constructor(env: NodeJS.ProcessEnv) {
-    this.#env = toolEnv(env);
+    this.#base = env;
+  }
+
+  /** Read at each use: the app's environment is completed after start (src/main/shell-env.ts). */
+  get #env(): NodeJS.ProcessEnv {
+    return toolEnv(this.#base);
   }
 
   #file(): string {

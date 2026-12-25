@@ -25,6 +25,7 @@ import { ProcessService } from './processes.ts';
 import { FileService } from './files.ts';
 import { detectGitBash } from './git-bash.ts';
 import { openInEditor } from './editor.ts';
+import { adoptShellEnv } from './shell-env.ts';
 import { openTerminal } from './terminal.ts';
 import { appResources, dataPaths, findPackageFile } from './paths.ts';
 import { PiHost } from './pi/host.ts';
@@ -49,6 +50,8 @@ export interface BackendOptions {
   assertTrustedSender: (event: IpcMainInvokeEvent) => void;
   /** Fetch the model list once at startup (off in smoke and e2e runs, which stay offline). */
   fetchCatalogAtStart: boolean;
+  /** Take over the user's login shell environment (off in smoke and e2e runs). */
+  shellEnv: boolean;
   /** Accept `http://127.0.0.1` model base URLs from the catalog cache (e2e runs against a local fake server). */
   allowLoopbackHttp: boolean;
   /** Replaces the folder dialog (e2e runs); null shows the dialog. */
@@ -102,6 +105,12 @@ export function startBackend(options: BackendOptions): Backend {
 }
 
 async function startServices(options: BackendOptions): Promise<Services> {
+  // Not awaited here: a slow shell must not hold up the window. What starts the user's programs waits for it.
+  const shellEnv = options.shellEnv ? adoptShellEnv() : Promise.resolve();
+  const inShellEnv = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    await shellEnv;
+    return fn(...args);
+  };
   // The realpath of userData: pi reports realpaths (cwd, session files), so every data path is
   // compared in that form (a temp or symlinked profile such as /var → /private/var).
   await mkdir(app.getPath('userData'), { recursive: true });
@@ -139,7 +148,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
-    listLlama: llamaLister(lister),
+    listLlama: inShellEnv(llamaLister(lister)),
   });
   const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
   const index = new SessionIndex(places, paths);
@@ -177,7 +186,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     sandbox,
     settings,
     files,
-    listCommands: commandLister(lister),
+    listCommands: inShellEnv(commandLister(lister)),
     secrets,
     mcp,
     catalog,
@@ -185,12 +194,12 @@ async function startServices(options: BackendOptions): Promise<Services> {
     elements: browser,
     paths,
     resources,
-    baseEnv: process.env,
+    baseEnv: shellEnv.then(() => process.env),
     platform: process.platform,
   });
   await sessions.syncPiSettings();
   // Not for a user without sandboxes: it runs the docker command.
-  if (places.all().length > 1) void sandbox.sweep().catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
+  if (places.all().length > 1) void shellEnv.then(() => sandbox.sweep()).catch((error: unknown) => console.error(`nullcode: sandbox sweep failed: ${errorMessage(error)}`));
   await sessions.loadBranches();
   // Chosen now, before bridge calls run; removed in the background.
   void sessions.sweepWorktrees().catch((error: unknown) => console.error(`nullcode: worktree sweep failed: ${errorMessage(error)}`));
@@ -235,7 +244,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     settings,
     secrets,
     mcp,
-    checkMcp: mcpChecker(lister),
+    checkMcp: inShellEnv(mcpChecker(lister)),
     catalog,
     files,
     checkpoints,

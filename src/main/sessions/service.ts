@@ -73,7 +73,8 @@ export interface SessionServiceDeps {
   resources: { piEntry: string; piPackage: string; binDir: string | null };
   /** Elements picked in the built-in browser, for `element` attachments (src/main/browser/service.ts). */
   elements?: { takeElement(token: string): { block: string; image: ImageContent | null; taken?: () => void } };
-  baseEnv: NodeJS.ProcessEnv;
+  /** The host's environment, once it is complete (src/main/shell-env.ts). */
+  baseEnv: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>;
   platform: NodeJS.Platform;
   /** Time source and timer of the idle policy (tests pass a fake clock). */
   clock?: Clock;
@@ -754,6 +755,8 @@ export class SessionService extends Emitter<EventMap> {
     const configuration = this.#configuration;
     const place = this.#d.places.of(spec.sessionDir);
     const agent = this.#d.settings.agent();
+    // First: preparing a container already runs docker in it.
+    const base = await this.#d.baseEnv;
     const [apiKeys, mcp, box, token] = await Promise.all([
       this.#d.secrets.envKeys(),
       this.#d.mcp.launchServers(),
@@ -773,7 +776,7 @@ export class SessionService extends Emitter<EventMap> {
       // Nothing of the host's environment enters a container: it may hold secrets, and its PATH means nothing there.
       ...(box
         ? { base: {}, binDir: null, platform: 'linux', mcp: JSON.parse(box.reach(JSON.stringify(mcp))) as McpLaunchServer[] }
-        : { base: this.#d.baseEnv, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
+        : { base, binDir: this.#d.resources.binDir, platform: this.#d.platform, mcp }),
     });
     if (box) env['GIT_TERMINAL_PROMPT'] = '0';
     if (token) env['GH_TOKEN'] = token;
