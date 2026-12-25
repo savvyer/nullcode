@@ -18,6 +18,7 @@ import { writeFileAtomicSync } from '../../src/main/fs-util.ts';
 import { eventMessage } from '../../src/shared/extension-rpc.ts';
 import { sessionsDirFromEnv } from './env.ts';
 import { taskListFile } from '../../src/main/session-paths.ts';
+import { isRecord } from '../../src/shared/guards.ts';
 import { NAMESPACES } from '../../src/shared/tool-namespaces.ts';
 import {
   addTasks,
@@ -79,6 +80,14 @@ const CREATE_PARAMS = {
   },
 } as const;
 
+/**
+ * Models sometimes create one task per call, as `{ title }` (seen with qwen4, December 2026). With
+ * other fields it is left alone: pi's error then shows the arguments as the model wrote them.
+ */
+export function createArguments(raw: unknown): unknown {
+  return isRecord(raw) && typeof raw['title'] === 'string' && Object.keys(raw).length === 1 ? { tasks: [raw['title']] } : raw;
+}
+
 const UPDATE_PARAMS = {
   type: 'object',
   additionalProperties: false,
@@ -115,6 +124,7 @@ export function createTasksExtension(options: Options): ExtensionFactory {
       exposure: 'deferred',
       namespace: NAMESPACES.tasks,
       parameters: CREATE_PARAMS as never,
+      prepareArguments: createArguments as never,
       async execute(_id, raw, _signal, _onUpdate, ctx) {
         const listId = options.listId(ctx);
         const r = addTasks(loadList(listId), (raw as { tasks: string[] }).tasks);

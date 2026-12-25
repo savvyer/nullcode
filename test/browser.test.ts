@@ -33,7 +33,8 @@ test('addresses: a scheme is added, only http, https and about:blank open', () =
   assert.equal(isOpenableUrl('data:text/html,hi'), false);
   assert.equal(isOpenableUrl('http://localhost:3000/'), true);
   assert.equal(agentUrl(' http://localhost:3000 '), 'http://localhost:3000/');
-  assert.throws(() => agentUrl('file:///etc/passwd'), /only http and https/);
+  assert.throws(() => agentUrl('file:///etc/passwd'), /file URLs cannot be opened; serve the folder over HTTP/);
+  assert.throws(() => agentUrl('ftp://x.org'), /only http and https/);
 });
 
 test('mock patterns match whole URLs with * and ?', () => {
@@ -176,6 +177,7 @@ test("the user's tabs are the agent's only after a tabs select; without a tab th
   assert.match((await run('emulate', { colorScheme: 'dark' })).text, /^Opened your own tab tab3\. The user's tabs: tab1 \(shown to the user\), tab2 .*Emulating/);
   assert.match((await run('tabs', { action: 'new', url: 'http://localhost:1/' })).text, /^Opened tab tab4; it is your tab now\. Now at .*still loading/);
   await assert.rejects(run('tabs', { action: 'new', url: 'http://down.test/' }), /Opened tab tab5; it is your tab now\. The page did not open: .*REFUSED/);
+  assert.match((await run('tabs', {})).text, /^\d+ tabs:$/, 'without an action: the list');
   assert.equal((await run('tabs', { action: 'new' })).text, 'Opened tab tab6; it is your tab now.');
 });
 
@@ -253,12 +255,12 @@ test('the description has a usage line per action; help has the long texts', () 
   assert.equal(lines.at(-1), 'help [action:string] explains one action or all in detail.');
   const line = (name: string) => usage(ACTION_DEFS.find((d) => d.name === name)!);
   assert.equal(line('snapshot'), 'snapshot');
-  assert.equal(line('navigate'), 'navigate url:string');
-  assert.equal(line('wait'), 'wait [text:string] [gone:string] [timeout:number]');
+  assert.equal(line('navigate'), 'navigate url:http(s) URL|back|forward|reload');
+  assert.equal(line('wait'), 'wait [text:string] [gone:string] [timeout:seconds]');
   assert.equal(line('fill_form'), 'fill_form fields:[{ref,value}] [snapshot:boolean]');
-  assert.equal(line('tabs'), 'tabs action:list|new|select|close [url:string] [tab:string]');
+  assert.equal(line('tabs'), 'tabs [action:list|new|select|close] [url:http(s) URL] [tab:string]');
   assert.equal(line('emulate'), 'emulate [device:string] [width:integer] [height:integer] [landscape:boolean] [colorScheme:system|light|dark] [network:online|fast4g|slow3g|offline] [cpu:1|4|6]');
-  assert.equal(help('wait'), 'wait [text:string] [gone:string] [timeout:number]\n  Wait until the page shows text and/or a ref or text is gone.\n  text: Must appear.\n  gone: Ref or text that must go.\n  timeout: Seconds, 0.1 to 30; default 10.');
+  assert.equal(help('wait'), 'wait [text:string] [gone:string] [timeout:seconds]\n  Wait until the page shows text and/or a ref or text is gone; with timeout alone, just pause that long.\n  text: Must appear.\n  gone: Ref or text that must go.\n  timeout: 0.1 to 30; default 10.');
   assert.match(help('emulate'), /device: responsive \(fills the panel\), custom \(width, height\), iphone-se, /);
   assert.equal(help('nothing'), help());
   assert.equal(help().split('\n\n').length, BROWSER_ACTIONS.length);
@@ -280,8 +282,35 @@ test('the main process names what an action misses or does not know', async () =
   await assert.rejects(runTool(host, 'mock', { pattern: '*/api/*', status: 503 }, false), /^Error: action is required$/, 'what a flat call of mock becomes');
   await assert.rejects(runTool(host, 'screenshot', { full_page: true }, false), /^Error: unknown argument full_page$/);
   await assert.rejects(runTool(host, 'click', { ref: 'e1', toString: 1 }, false), /^Error: unknown argument toString$/);
-  await assert.rejects(runTool(host, 'wait', {}, false), /^Error: give text or gone$/);
+  await assert.rejects(runTool(host, 'wait', {}, false), /^Error: give text, gone or timeout$/);
+  await assert.rejects(runTool(host, 'tabs', { tab: 'tab1' }, false), /^Error: give action select or close with tab$/);
   await assert.rejects(runTool(host, 'emulate', { device: 'iPhone 14' }, false), /^Error: unknown device iPhone 14; use responsive, custom or one of iphone-se, iphone-15, /);
+});
+
+test('wait: a timeout alone pauses, and milliseconds are read as such', async () => {
+  const calls: unknown[] = [];
+  const page = { pause: async (ms: number) => { calls.push(ms); return 'Waited.'; }, wait: async (o: unknown) => { calls.push(o); return 'Done.'; } };
+  const host = { agentTab: async () => ({ id: 'tab1', page }) as unknown as ToolTab } as unknown as ToolHost;
+  for (const timeout of [2, 0.5, 30, 100, 1500, 30_000]) await runTool(host, 'wait', { timeout }, false);
+  await runTool(host, 'wait', { text: 'Ready', timeout: 8000 }, false);
+  await runTool(host, 'wait', { gone: 'e4' }, false);
+  assert.deepEqual(calls, [2000, 500, 30_000, 100, 1500, 30_000, { text: 'Ready', timeoutMs: 8000 }, { gone: 'e4', timeoutMs: 10_000 }]);
+  for (const timeout of [0, 0.05, 31, 99, 60_000]) await assert.rejects(runTool(host, 'wait', { timeout }, false), /^Error: timeout is in seconds, 0\.1 to 30$/, String(timeout));
+});
+
+test('a model without images gets a block that image() takes, and the reason', async () => {
+  const { tools, commands, notes, ctx } = fakePi(true);
+  ctx.model.input = ['text'];
+  const running = tools.get('browser')!.execute('call1', { action: 'screenshot' }, undefined, undefined, ctx);
+  const request = parseEvent(notes.shift()!)!.value as { id: string; images: boolean };
+  assert.equal(request.images, false);
+  const reply = await runTool({ agentTab: async () => ({}) } as unknown as ToolHost, 'screenshot', {}, request.images);
+  await commands.get(BROWSER_REPLY_COMMAND)!.handler(`n1 ${request.id} ${encodeArg(reply)}`, ctx);
+  const result = await running as unknown as { content: unknown[]; structuredContent: { type: string; data: string; note: string } };
+  assert.equal(result.content.length, 1, 'no picture outside scripts');
+  assert.equal(result.structuredContent.type, 'image');
+  assert.match(result.structuredContent.note, /does not accept images/);
+  assert.equal(Buffer.from(result.structuredContent.data, 'base64').subarray(1, 4).toString(), 'PNG');
 });
 
 test('browser calls of sessions written with a tool per action read like the single tool\'s', () => {

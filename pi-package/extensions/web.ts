@@ -246,6 +246,9 @@ function result(text: string): AgentToolResult<undefined> {
   return { content: [{ type: 'text', text: wrapUntrusted(capped) }], details: undefined };
 }
 
+/** Models sometimes pass the query alone (seen with qwen4, December 2026). */
+export const searchArguments = (raw: unknown): unknown => (typeof raw === 'string' ? { query: raw } : raw);
+
 /** Models often write `url`, one page or a list, or pass the address alone (measured with qwen4, December 2026): both are read as `urls`. */
 export function fetchArguments(raw: unknown): unknown {
   if (typeof raw === 'string') return { urls: [raw] };
@@ -272,6 +275,7 @@ export function createWeb(options: { endpoint: string; enabled: boolean; timeout
       exposure: 'deferred',
       namespace: NAMESPACES.web,
       parameters: SEARCH_PARAMS as never,
+      prepareArguments: searchArguments as never,
       async execute(_id, raw, signal) {
         const { query, numResults } = raw as { query: unknown; numResults?: number };
         const q = String(query ?? '').slice(0, MAX_QUERY);

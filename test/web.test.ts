@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text as readBody } from 'node:stream/consumers';
 import { after, before, beforeEach, test } from 'node:test';
-import { checkUrl, createWeb, EXA_ENDPOINT, fetchArguments, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, pace } from '../pi-package/extensions/web.ts';
+import { checkUrl, createWeb, EXA_ENDPOINT, fetchArguments, isLocalHost, MAX_BODY_BYTES, MAX_OUTPUT_CHARS, pace, searchArguments } from '../pi-package/extensions/web.ts';
 import { unwrapWeb, wrapUntrusted } from '../src/shared/web.ts';
 import { until } from './helpers/until.ts';
 
@@ -63,6 +63,8 @@ test('web_search sends one tools/call without credentials and wraps the answer',
 });
 
 test('web_fetch reads `url`, one page or a list, and an address alone as `urls`; `urls` wins', () => {
+  assert.deepEqual(searchArguments('a query'), { query: 'a query' });
+  assert.deepEqual(searchArguments({ query: 'a query', numResults: 3 }), { query: 'a query', numResults: 3 });
   assert.deepEqual(fetchArguments('https://a.example'), { urls: ['https://a.example'] });
   assert.deepEqual(fetchArguments({ url: 'https://a.example', maxCharacters: 5 }), { urls: ['https://a.example'], maxCharacters: 5 });
   assert.deepEqual(fetchArguments({ url: ['https://a.example', 'https://b.example'] }), { urls: ['https://a.example', 'https://b.example'] });

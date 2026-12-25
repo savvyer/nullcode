@@ -22,13 +22,12 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   {
     name: 'tabs',
     description: 'Tabs of the built-in browser, which the user sees in the app. The other actions work on your tab, marked "agent"; a tab you open or select becomes yours. The list also shows the tabs the user opened; select one when the user asks you to work in it.',
-    required: { action: ['list|new|select|close'] },
-    optional: { url: ['string', 'For new.'], tab: ['string', 'Tab id, for select and close.'] },
+    optional: { action: ['list|new|select|close', 'Default: new with url, else list.'], url: ['http(s) URL', 'For new.'], tab: ['string', 'Tab id, for select and close.'] },
   },
   {
     name: 'navigate',
     description: 'Open an http(s) URL (local dev servers too) in your tab, or go back, forward, reload. Opens a new tab if you have none, never one the user opened (tabs select takes those). Waits for the load (at most 30 s); returns the final URL, HTTP status and title.',
-    required: { url: ['string', 'URL, or back, forward, reload.'] },
+    required: { url: ['http(s) URL|back|forward|reload'] },
   },
   {
     name: 'snapshot',
@@ -78,8 +77,8 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     name: 'wait',
-    description: 'Wait until the page shows text and/or a ref or text is gone.',
-    optional: { text: ['string', 'Must appear.'], gone: ['string', 'Ref or text that must go.'], timeout: ['number', 'Seconds, 0.1 to 30; default 10.'] },
+    description: 'Wait until the page shows text and/or a ref or text is gone; with timeout alone, just pause that long.',
+    optional: { text: ['string', 'Must appear.'], gone: ['string', 'Ref or text that must go.'], timeout: ['seconds', '0.1 to 30; default 10.'] },
   },
   {
     name: 'screenshot',
@@ -98,7 +97,7 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     name: 'evaluate',
-    description: 'Run a JavaScript expression in the page; returns its value as JSON, a promise awaited. No top-level await: wrap code in (async () => {...})(). For what other actions do not cover: app state, storage, computed styles.',
+    description: 'Run JavaScript in the page, as in the DevTools console: several statements and top-level await work. Returns the value of the last expression as JSON, a promise awaited. For what other actions do not cover: app state, storage, computed styles.',
     required: { expression: ['string'] },
   },
   {

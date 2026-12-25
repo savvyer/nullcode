@@ -73,10 +73,17 @@ function request(ctx: ExtensionContext, action: BrowserAction, args: Record<stri
   });
 }
 
+/**
+ * What a script gets for a screenshot when the model takes no images: a transparent pixel, because
+ * `image()` throws on a string and the script's other results would be lost with it. pi tells the
+ * model of the omitted image, and `note` says why.
+ */
+const NO_PICTURE = { type: 'image' as const, mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' };
+
 async function toResult(reply: BrowserReply, def: ActionDef): Promise<AgentToolResult<undefined>> {
   if (!reply.ok) throw new Error(`${reply.message}\nUsage: ${usage(def)}`);
   const text = reply.page ? `${reply.text}\n${wrapUntrusted(reply.page)}` : reply.text;
-  if (!reply.image) return textResult(text);
+  if (!reply.image) return def.name === 'screenshot' ? { ...textResult(text), structuredContent: { ...NO_PICTURE, note: text } } : textResult(text);
   let data: string;
   try {
     data = (await readFile(reply.image.file)).toString('base64');
@@ -139,9 +146,14 @@ export function createBrowser(enabled: boolean) {
       exposure: 'deferred',
       namespace: NAMESPACES.browser,
       outputSchema: OUTPUT_SCHEMA as never,
-      // Read with the tool's API, as it is called only from scripts. Measured with qwen4: without it the
-      // model returned the block and so read its base64 as text before it found `image()`.
-      promptGuidelines: ['In a codemode script a screenshot resolves to an image block r: show it with image(r), the whole block, not r.data, and return r.note; never return r itself, which prints its base64.'],
+      // Read with the tool's API, as it is called only from scripts. Without the first two, setTimeout and
+      // file URLs were the first calls to fail in most real sessions; without the last, qwen4 returned the
+      // block and so read its base64 as text before it found `image()` (December 2026).
+      promptGuidelines: [
+        'Codemode scripts have no setTimeout: to pause, use the wait action with timeout alone, in seconds: await tools.browser({ action: "wait", args: { timeout: 2 } }).',
+        'Only http(s) pages open, never file://. For a local HTML file start a static server with a background bash command and open it at http://localhost:<port>/.',
+        'In a codemode script a screenshot resolves to an image block r: show it with image(r), the whole block, not r.data, and return r.note; never return r itself, which prints its base64.',
+      ],
       parameters: {
         type: 'object',
         additionalProperties: false,

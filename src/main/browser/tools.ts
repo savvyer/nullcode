@@ -57,11 +57,20 @@ function str(args: Args, key: string, options: { required?: boolean; max: number
 const bool = (args: Args, key: string): boolean => arg(args, key, boolCheck) ?? false;
 const num = (args: Args, key: string, min: number, max: number): number | undefined => arg(args, key, numCheck(min, max));
 const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]): T | undefined => arg(args, key, oneOfCheck(values));
+/** Seconds. Models often give milliseconds, as other browser tools take: from 100 on the number can only be that. */
+function waitMs(args: Args): number | undefined {
+  const value = args['timeout'];
+  if (value === undefined || value === null) return undefined;
+  const ms = typeof value === 'number' ? Math.round(value >= 100 ? value : value * 1000) : NaN;
+  if (!(ms >= 100 && ms <= 30_000)) throw new Error('timeout is in seconds, 0.1 to 30');
+  return ms;
+}
 const refCheck = strCheck({ min: 1, max: 32 });
 const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 32 })!;
 
 export function agentUrl(raw: string): string {
   const url = raw.trim();
+  if (/^file:/i.test(url)) throw new Error('file URLs cannot be opened; serve the folder over HTTP with a background command (for example python3 -m http.server 8000 --bind 127.0.0.1) and open http://localhost:8000/<file>');
   if (!isOpenableUrl(url)) throw new Error(`only http and https URLs without a user name or password can be opened: ${url.slice(0, 200)}`);
   return new URL(url).href;
 }
@@ -174,7 +183,8 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
   for (const key of Object.keys(def?.required ?? {})) if (args[key] === undefined || args[key] === null) throw new Error(`${key} is required`);
   switch (action) {
     case 'tabs': {
-      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
+      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const) ?? (args['url'] ? 'new' : 'list');
+      if (args['tab'] && (args['action'] === undefined || args['action'] === null)) throw new Error('give action select or close with tab');
       if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
         const url = raw ? agentUrl(raw) : null;
@@ -253,13 +263,16 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
-      if (!text && !gone) throw new Error('give text or gone');
-      const seconds = num(args, 'timeout', 0.1, 30) ?? 10;
-      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: Math.round(seconds * 1000) }));
+      const timeoutMs = waitMs(args);
+      if (!text && !gone) {
+        if (timeoutMs === undefined) throw new Error('give text, gone or timeout');
+        return ok(await tab.page.pause(timeoutMs));
+      }
+      return ok(await tab.page.wait({ ...(text ? { text } : {}), ...(gone ? { gone } : {}), timeoutMs: timeoutMs ?? 10_000 }));
     }
     case 'screenshot': {
       const tab = await ownTab(host);
-      if (!images) return ok('The current model does not accept images; use the snapshot action to read the page.');
+      if (!images) return ok('No screenshot was taken: the current model does not accept images. Use the snapshot action to read the page, or evaluate to measure it.');
       const ref = str(args, 'ref', { max: 32 });
       const shot = await tab.page.screenshot({ ...(ref ? { ref } : {}), fullPage: bool(args, 'fullPage') });
       const file = await host.writeImage(shot.data, shot.mimeType);

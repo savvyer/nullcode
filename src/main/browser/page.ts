@@ -544,12 +544,29 @@ export class PageDriver {
 
   async evaluate(expression: string): Promise<string> {
     this.#noDialog();
-    const r = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: LOAD_TIMEOUT_MS }));
+    const r = await this.#raceDialog(this.#run(expression));
     if (r === 'dialog') return this.#settle(r);
     if (r.exceptionDetails) throw new Error(`the expression threw:${fromPage(clip(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error', MAX_EVAL_CHARS))}`);
     const v = r.result;
     const text = v.type === 'undefined' ? 'undefined' : v.unserializableValue ?? (v.value !== undefined ? JSON.stringify(v.value, null, 2) : (v.description ?? v.type ?? ''));
     return clip(text, MAX_EVAL_CHARS);
+  }
+
+  /**
+   * `replMode` lets a later call declare the same `const` again and allows top-level `await`, but
+   * leaves a promise that is the result itself unawaited, so the value is read in a second step.
+   */
+  async #run(expression: string): Promise<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }> {
+    const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, replMode: true, awaitPromise: true, userGesture: true, timeout: LOAD_TIMEOUT_MS });
+    const { objectId, subtype } = r.result;
+    if (r.exceptionDetails || !objectId) return r;
+    try {
+      return subtype === 'promise'
+        ? await this.#cdp.send('Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue: true })
+        : await this.#cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this; }', returnByValue: true });
+    } finally {
+      this.#cdp.send('Runtime.releaseObject', { objectId }).catch(() => {});
+    }
   }
 
   #noDialog(): void {
@@ -783,6 +800,13 @@ export class PageDriver {
     this.#answer?.({ accept: false, text: '' });
     this.#dialog = null;
     this.#answer = null;
+  }
+
+  /** `wait` with a timeout alone. */
+  async pause(ms: number): Promise<string> {
+    this.#noDialog();
+    const r = await this.#raceDialog(delay(ms));
+    return r === 'dialog' ? this.#settle(r) : `Waited ${ms / 1000} s.`;
   }
 
   async wait(options: { text?: string; gone?: string; timeoutMs: number }): Promise<string> {

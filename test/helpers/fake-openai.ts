@@ -100,6 +100,10 @@ export function browserStep(origin: string, raw: string[]): { call: Record<strin
     { action: 'navigate', args: { url: `${origin}/strict` }, expect: /HTTP 200[\s\S]*strict page/ },
     // The page reports the dismissal without waiting for an answer, so `console` may come first: the pause lets it arrive.
     { action: 'evaluate', args: { expression: 'const strict = String(confirm("Strict?")); new Promise((done) => setTimeout(() => done(strict), 1000))' }, expect: /"false"/ },
+    // Declares `strict` again, with top-level await; then an object behind a promise.
+    { action: 'evaluate', args: { expression: 'const strict = await Promise.resolve(41); strict + 1' }, expect: /\n42\n/ },
+    { action: 'evaluate', args: { expression: '(async () => ({ list: [1, null] }))()' }, expect: /"list": \[\s*1,\s*null\s*\]/ },
+    { action: 'wait', args: { timeout: 300 }, expect: /^Waited 0\.3 s\.$/ },
     { action: 'console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
   const step = steps[results.length];
