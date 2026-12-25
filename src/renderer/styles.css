@@ -145,6 +145,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 /* The headers move the window, as a title bar does. A drag area gets no mouse events at all, so whatever in or over it needs them is cut out; it has to come later in the document. Beside an open dialog they still move the window. */
 .side-top, .top, .p-head { -webkit-app-region: drag; user-select: none; }
 :is(.top, .p-head) :is(button, input, [data-tip]), .resizer, .panel, .scrim, .modal, .popover, .toast { -webkit-app-region: no-drag; }
+/* A press beside an open popover has to reach the page, which closes it. */
+:root:has(.popover) :is(.side-top, .top, .p-head) { -webkit-app-region: no-drag; }
 /* The window buttons of Windows and Linux lie over the top right corner: the width they take. Set here, not on :root: it changes at every step of a resize, which would restyle the whole page. */
 .top, .p-head { --btns: calc(100vw - var(--lights) - env(titlebar-area-width, 100vw)); }
 .side-act { display: flex; align-items: center; gap: 10px; width: 100%; height: var(--ctl); padding: 0 8px; border-radius: var(--r); border: 0; background: none; color: var(--fg); text-align: left; cursor: pointer; }
@@ -482,6 +484,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .resizing, .resizing * { cursor: col-resize !important; user-select: none !important; }
 .panel.max { position: fixed; inset: 0; width: auto; z-index: 50; border-left: 0; box-shadow: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .panel.max .p-head { padding-left: max(8px, var(--lights)); }
+.panel.max .p-head > .grow { min-width: 40px; }
 .panel.max .p-body { padding-left: max(24px, 4vw); padding-right: max(24px, 4vw); }
 .panel.max .p-body > * { width: 100%; max-width: 1200px; margin-left: auto; margin-right: auto; }
 @media (max-width: 760px) { .resizer { display: none; } }
@@ -568,7 +571,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 @media (hover: none) { .msg-acts, .grp-tog .ic { opacity: 1; } }
 .msg-time { align-self: center; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: default; }
 .msg-time:hover { color: var(--fg); }
-.crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; }
+/* The margin is left to move the window by: everything in a long path is cut out of the drag area. */
+.crumbs { margin-right: 40px; display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .crumb { flex: 0 1 auto; min-width: 24px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; padding: 2px 5px; border-radius: 5px; color: var(--muted); }
 .crumb:hover { background: var(--hover); color: var(--fg); }
 .crumb-sep { flex: none; color: var(--faint); }
