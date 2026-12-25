@@ -99,6 +99,7 @@ interface ObjectPreview {
 }
 interface RemoteObject { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string; preview?: ObjectPreview }
 interface ExceptionDetails { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number }
+interface Evaluated { result: RemoteObject; exceptionDetails?: ExceptionDetails }
 
 export interface ElementInfo {
   label: string;
@@ -556,16 +557,14 @@ export class PageDriver {
    * `replMode` lets a later call declare the same `const` again and allows top-level `await`, but
    * leaves a promise that is the result itself unawaited, so the value is read in a second step.
    */
-  async #run(expression: string): Promise<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }> {
-    const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.evaluate', { expression, replMode: true, awaitPromise: true, userGesture: true, timeout: LOAD_TIMEOUT_MS });
-    const { objectId, subtype } = r.result;
-    if (r.exceptionDetails || !objectId) return r;
+  async #run(expression: string): Promise<Evaluated> {
+    const r = await this.#cdp.send<Evaluated>('Runtime.evaluate', { expression, replMode: true, awaitPromise: true, userGesture: true, timeout: LOAD_TIMEOUT_MS });
+    const { objectId } = r.result;
     try {
-      return subtype === 'promise'
-        ? await this.#cdp.send('Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue: true })
-        : await this.#cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this; }', returnByValue: true });
+      if (r.exceptionDetails || !objectId) return r;
+      return await this.#cdp.send<Evaluated>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this; }', awaitPromise: true, returnByValue: true });
     } finally {
-      this.#cdp.send('Runtime.releaseObject', { objectId }).catch(() => {});
+      for (const id of [objectId, r.exceptionDetails?.exception?.objectId]) if (id) this.#cdp.send('Runtime.releaseObject', { objectId: id }).catch(() => {});
     }
   }
 
@@ -616,7 +615,7 @@ export class PageDriver {
 
   /** `this` in `fn` is the element. */
   async #call<T>(objectId: string, fn: string, args: unknown[] = []): Promise<T> {
-    const r = await this.#cdp.send<{ result: RemoteObject; exceptionDetails?: ExceptionDetails }>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
+    const r = await this.#cdp.send<Evaluated>('Runtime.callFunctionOn', { objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
     if (r.exceptionDetails) throw new Error(`the page reported:${fromPage(clip(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'error', MAX_ENTRY_CHARS))}`);
     return r.result.value as T;
   }
@@ -805,8 +804,13 @@ export class PageDriver {
   /** `wait` with a timeout alone. */
   async pause(ms: number): Promise<string> {
     this.#noDialog();
-    const r = await this.#raceDialog(delay(ms));
-    return r === 'dialog' ? this.#settle(r) : `Waited ${ms / 1000} s.`;
+    const stop = new AbortController();
+    try {
+      const r = await this.#raceDialog(delay(ms, undefined, { signal: stop.signal }));
+      return r === 'dialog' ? await this.#settle(r) : `Waited ${ms / 1000} s.`;
+    } finally {
+      stop.abort();
+    }
   }
 
   async wait(options: { text?: string; gone?: string; timeoutMs: number }): Promise<string> {

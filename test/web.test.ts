@@ -62,9 +62,12 @@ test('web_search sends one tools/call without credentials and wraps the answer',
   assert.equal(unwrapWeb(text), 'Title: A\nURL: https://a.example/\nHighlights:\nhello');
 });
 
-test('web_fetch reads `url`, one page or a list, and an address alone as `urls`; `urls` wins', () => {
+test('web_search reads a query alone', () => {
   assert.deepEqual(searchArguments('a query'), { query: 'a query' });
   assert.deepEqual(searchArguments({ query: 'a query', numResults: 3 }), { query: 'a query', numResults: 3 });
+});
+
+test('web_fetch reads `url`, one page or a list, and an address alone as `urls`; `urls` wins', () => {
   assert.deepEqual(fetchArguments('https://a.example'), { urls: ['https://a.example'] });
   assert.deepEqual(fetchArguments({ url: 'https://a.example', maxCharacters: 5 }), { urls: ['https://a.example'], maxCharacters: 5 });
   assert.deepEqual(fetchArguments({ url: ['https://a.example', 'https://b.example'] }), { urls: ['https://a.example', 'https://b.example'] });

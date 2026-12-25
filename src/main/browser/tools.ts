@@ -58,13 +58,11 @@ const bool = (args: Args, key: string): boolean => arg(args, key, boolCheck) ?? 
 const num = (args: Args, key: string, min: number, max: number): number | undefined => arg(args, key, numCheck(min, max));
 const oneOf = <T extends string>(args: Args, key: string, values: readonly T[]): T | undefined => arg(args, key, oneOfCheck(values));
 /** Seconds. Models often give milliseconds, as other browser tools take: from 100 on the number can only be that. */
-function waitMs(args: Args): number | undefined {
-  const value = args['timeout'];
-  if (value === undefined || value === null) return undefined;
+const waitCheck: Check<number> = (value) => {
   const ms = typeof value === 'number' ? Math.round(value >= 100 ? value : value * 1000) : NaN;
   if (!(ms >= 100 && ms <= 30_000)) throw new Error('timeout is in seconds, 0.1 to 30');
   return ms;
-}
+};
 const refCheck = strCheck({ min: 1, max: 32 });
 const refArg = (args: Args): string => str(args, 'ref', { required: true, max: 32 })!;
 
@@ -183,8 +181,9 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
   for (const key of Object.keys(def?.required ?? {})) if (args[key] === undefined || args[key] === null) throw new Error(`${key} is required`);
   switch (action) {
     case 'tabs': {
-      const op = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const) ?? (args['url'] ? 'new' : 'list');
-      if (args['tab'] && (args['action'] === undefined || args['action'] === null)) throw new Error('give action select or close with tab');
+      const given = oneOf(args, 'action', ['list', 'new', 'select', 'close'] as const);
+      if (!given && args['tab']) throw new Error('give action select or close with tab');
+      const op = given ?? (args['url'] ? 'new' : 'list');
       if (op === 'new') {
         const raw = str(args, 'url', { max: 4096 });
         const url = raw ? agentUrl(raw) : null;
@@ -263,7 +262,7 @@ export async function runTool(host: ToolHost, action: BrowserAction, args: Args,
       const tab = await ownTab(host);
       const text = str(args, 'text', { max: 1000 });
       const gone = str(args, 'gone', { max: 1000 });
-      const timeoutMs = waitMs(args);
+      const timeoutMs = arg(args, 'timeout', waitCheck);
       if (!text && !gone) {
         if (timeoutMs === undefined) throw new Error('give text, gone or timeout');
         return ok(await tab.page.pause(timeoutMs));

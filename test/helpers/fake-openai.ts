@@ -103,6 +103,7 @@ export function browserStep(origin: string, raw: string[]): { call: Record<strin
     // Declares `strict` again, with top-level await; then an object behind a promise.
     { action: 'evaluate', args: { expression: 'const strict = await Promise.resolve(41); strict + 1' }, expect: /\n42\n/ },
     { action: 'evaluate', args: { expression: '(async () => ({ list: [1, null] }))()' }, expect: /"list": \[\s*1,\s*null\s*\]/ },
+    { action: 'evaluate', args: { expression: 'Promise.reject(new Error("rejected-mark"))' }, expect: /^the expression threw:[\s\S]*rejected-mark/ },
     { action: 'wait', args: { timeout: 300 }, expect: /^Waited 0\.3 s\.$/ },
     { action: 'console', args: {}, expect: /\[nullcode\] the page's confirm "Strict\?" was dismissed at once/ },
   ];
