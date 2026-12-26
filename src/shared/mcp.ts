@@ -56,7 +56,7 @@ export interface McpLaunchServer {
 
 export type McpStatus = { state: 'connected'; tools: number } | { state: 'needs-auth' } | { state: 'failed'; error: string };
 
-/** One server's state in what pi's `/mcp` prints (pi 1.10.0 `formatStatus`); null when the text is about something else. */
+/** One server's state in what pi's `/mcp` prints (pi 1.11.0 `formatStatus`); null when the text is about something else. */
 export function parseMcpStatus(name: string, text: string): McpStatus | null {
   const lines = text.split('\n');
   const at = lines.findIndex((line) => line.startsWith(`${name}: `));
@@ -73,7 +73,7 @@ export function parseMcpStatus(name: string, text: string): McpStatus | null {
   return { state: 'failed', error: error.join('\n').trim() || state };
 }
 
-/** The servers in pi's one notice about those that did not connect at startup (pi 1.10.0 `reportProblems`); none when the text is another notice. */
+/** The servers in pi's one notice about those that did not connect at startup (pi 1.11.0 `reportProblems`); none when the text is another notice. */
 export function failedMcpServers(text: string): string[] {
   const [head, ...lines] = text.split('\n');
   return head === 'MCP servers need attention:' ? lines.flatMap((line) => /^ {2}([\w-]+): (?:failed|needs sign-in)/.exec(line)?.[1] ?? []) : [];
@@ -108,7 +108,7 @@ export function mcpNameKey(name: string): string {
   return name.replace(/-/g, '_');
 }
 
-/** A tool of pi's MCP extension: a server tool (`mcp__<server>__<tool>`) or a resource tool (pi 1.10.0 `isMcpToolName`). */
+/** A tool of pi's MCP extension: a server tool (`mcp__<server>__<tool>`) or a resource tool (pi 1.11.0 `isMcpToolName`). */
 export function isMcpTool(name: string): boolean {
   return name.startsWith('mcp__') || name === 'list_mcp_resources' || name === 'list_mcp_resource_templates' || name === 'read_mcp_resource';
 }

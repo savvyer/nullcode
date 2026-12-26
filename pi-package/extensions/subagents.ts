@@ -330,7 +330,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
  * when it has something to stop: `bash`, or subagents of its own (reached from codemode scripts).
  * With codemode among them its scripts also reach every `deferred` tool it registers (the subagent
  * tools only below the depth limit). A plain `tools` list is an allowlist, and pi declares every tool
- * on one whenever its registry changes (pi 1.10.0), so a deferred tool would be declared too.
+ * on one whenever its registry changes (pi 1.11.0), so a deferred tool would be declared too.
  * `+name` entries with every other tool excluded give the same tools without that. The top-level session registers every tool
  * a subagent can have.
  */
@@ -367,7 +367,7 @@ function ensureSession(child: Child): Promise<ChildSession> {
   if (child.opening) return child.opening;
   const file = child.snapshot.file;
   if (!file) return Promise.reject(new Error(`subagent ${child.snapshot.id} has no session file`));
-  // Without the folder pi 1.10.0 puts the subagent's own subagents in the cwd's default session folder.
+  // Without the folder pi 1.11.0 puts the subagent's own subagents in the cwd's default session folder.
   const sessionManager = child.loaded ?? SessionManager.open(file, path.dirname(file));
   child.loaded = null;
   child.opening = openSession(child.snapshot.id, child.config, child.env, sessionManager)

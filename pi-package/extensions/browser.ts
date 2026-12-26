@@ -70,7 +70,7 @@ function textResult(text: string): AgentToolResult<undefined> {
 }
 
 /**
- * As pi's `read` (pi 1.10.0): a script gets the text, or for a screenshot an image block it shows
+ * As pi's `read` (pi 1.11.0): a script gets the text, or for a screenshot an image block it shows
  * with `image()`. Without it a script would get the text alone and the picture would be lost.
  */
 const OUTPUT_SCHEMA = {

@@ -218,7 +218,7 @@ export type CompatibleProvider = CompatibleInput & FetchStatus & {
 /**
  * A model reference `<provider>/<model id>`, the form of `--model` without the effort suffix. Ids
  * are what a server calls its models (`...:free`, `~openai/gpt-latest`, `/models/My Model.gguf`,
- * `C:\m\q.gguf`): pi takes any text but trims the reference (core/model-resolver.js, pi 1.10.0), so
+ * `C:\m\q.gguf`): pi takes any text but trims the reference (core/model-resolver.js, pi 1.11.0), so
  * only control characters and spaces at the ends are refused. Provider ids never contain `/`.
  */
 export const MODEL_REF = /^[a-z0-9][a-z0-9.-]{0,39}\/(?!\s)[^\p{Cc}]{1,200}(?<!\s)$/u;
@@ -423,7 +423,7 @@ export interface AgentSettings {
   sandboxGithub: boolean;
 }
 
-/** pi 1.10.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools`, `browserTools` and `sandboxGithub` (core/settings-defaults.js; test/stores.test.ts compares them). */
+/** pi 1.11.0 defaults of the Agent keys, and nullcode's defaults for `subagentDepth`, `webTools`, `browserTools` and `sandboxGithub` (core/settings-defaults.js; test/stores.test.ts compares them). */
 export const AGENT_DEFAULTS: Readonly<AgentSettings> = Object.freeze({
   compactionEnabled: true,
   keepRecentTokens: 20000,

@@ -17,7 +17,7 @@ export function mentionedCommands(text: string, known: { has(name: string): bool
   return [...out].map(([name, args]) => ({ name, args }));
 }
 
-/** Splits arguments as pi 1.10.0 does (`parseCommandArgs`, not exported): quotes group only at the start of an argument, an unclosed one is text. */
+/** Splits arguments as pi 1.11.0 does (`parseCommandArgs`, not exported): quotes group only at the start of an argument, an unclosed one is text. */
 export function splitArgs(args: string): string[] {
   const out: string[] = [];
   for (const m of args.matchAll(/(?<=^|\s)(?:"((?:\\"|[^"])*)"|'((?:\\'|[^'])*)')(\S*)|\S+/g)) {
@@ -27,7 +27,7 @@ export function splitArgs(args: string): string[] {
   return out;
 }
 
-/** Fills a template's placeholders as pi 1.10.0 does (`substituteArgs`, not exported): `$1`, `$@`, `$ARGUMENTS`, `${1:-default}`, `${@:2}`, `${@:2:1}`. */
+/** Fills a template's placeholders as pi 1.11.0 does (`substituteArgs`, not exported): `$1`, `$@`, `$ARGUMENTS`, `${1:-default}`, `${@:2}`, `${@:2:1}`. */
 export function fillTemplate(template: string, argsText: string): string {
   const args = splitArgs(argsText);
   const all = args.join(' ');

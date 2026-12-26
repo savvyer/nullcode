@@ -1,6 +1,6 @@
 /**
  * pi runs the agent's `bash` tool through Git Bash on Windows; nullcode finds it from the same
- * install paths as pi (pi 1.10.0 utils/shell.js `getShellConfig`) plus the per-user install location,
+ * install paths as pi (pi 1.11.0 utils/shell.js `getShellConfig`) plus the per-user install location,
  * and passes it to pi as `shellPath` in settings.json so both agree. Registry-free: only standard
  * install paths and PATH are checked; where pi asks git.exe on PATH (`git var GIT_SHELL_PATH`),
  * nullcode takes `Git\bin` next to `Git\cmd` without running git.
