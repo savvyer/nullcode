@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createCheckpoints, windowsShellPath } from '../pi-package/extensions/checkpoints.ts';
+import { pathToFileURL } from 'node:url';
+import { createCheckpoints, toolFile, windowsShellPath } from '../pi-package/extensions/checkpoints.ts';
 import { CHECKPOINT_ENTRY, LIST_COMMAND, MAX_SNAPSHOT_BYTES, REVERT_COMMAND, REVERT_ENTRY, type CheckpointInfo, type CheckpointRecord } from '../src/shared/checkpoints.ts';
 import { encodeArg } from '../src/shared/extension-rpc.ts';
 import { SESSIONS_DIR_ENV } from '../src/shared/session-data.ts';
@@ -45,6 +46,21 @@ test('drive paths of Windows shells are read as pi reads them', () => {
     ['/c/a/b.txt', 'C:\\a\\b.txt'], ['/mnt/d/a', 'D:\\a'], ['/cygdrive/e/a', 'E:\\a'], ['/c', 'C:\\'],
     ['/mnt/data/a', '/mnt/data/a'], ['//c/share', '//c/share'], ['/c/a\\b', '/c/a\\b'], ['c/a', 'c/a'],
   ] as const) assert.equal(windowsShellPath(input), expected);
+});
+
+test('the recorded file is the one pi writes or edits', async () => {
+  const cwd = await tempDir('nullcode-checkpoints-');
+  const at = (name: string) => path.join(cwd, name);
+  await writeFile(at('a b.txt'), '');
+  await writeFile(at('it\u2019s.txt'), '');
+  assert.equal(await toolFile('write', '@types/a.ts', cwd), at('@types/a.ts'));
+  assert.equal(await toolFile('write', 'a\u3000b.txt', cwd), at('a\u3000b.txt'));
+  assert.equal(await toolFile('edit', 'a\u3000b.txt', cwd), at('a b.txt'));
+  assert.equal(await toolFile('edit', pathToFileURL(at('a\u3000b.txt')).href, cwd), at('a b.txt'));
+  assert.equal(await toolFile('edit', "it's.txt", cwd), at('it\u2019s.txt'));
+  assert.equal(await toolFile('edit', 'a\u3000c.txt', cwd), at('a\u3000c.txt'));
+  await writeFile(at('a\u3000b.txt'), '');
+  assert.equal(await toolFile('edit', 'a\u3000b.txt', cwd), at('a\u3000b.txt'), 'the name as written wins');
 });
 
 test('a revert to a checkpoint undoes every later change of the file at once', async () => {

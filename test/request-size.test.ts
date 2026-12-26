@@ -37,7 +37,7 @@ const BUDGETS: Record<string, { tools: RegExp; max: number }> = {
   // With codemode active pi adds to read's and bash's descriptions what a script's call resolves to.
   builtIn: { tools: /^(read|bash|background_stop|edit|write)$/, max: 3700 },
   // pi's: its description is not ours to shorten. Measured without the path of pi's docs, which differs between machines.
-  codemode: { tools: /^codemode$/, max: 1400 },
+  codemode: { tools: /^codemode$/, max: 1500 },
 };
 /** nullcode's own prompt (src/shared/prompt.ts) with pi's `model` and `codemode` sections; 2,782 when measured. */
 const SYSTEM_PROMPT_MAX = 2900;

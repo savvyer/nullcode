@@ -8,7 +8,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,25 +50,43 @@ interface Pending {
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-/** pi's `normalizeWindowsShellPath` (pi 1.10.0, utils/paths.js, not exported): drive paths of Git Bash, Cygwin and WSL. */
+/** pi's `normalizeWindowsShellPath` (pi 1.11.0, utils/paths.js, not exported): drive paths of Git Bash, Cygwin and WSL. */
 export function windowsShellPath(value: string): string {
   const match = value.includes('\\') ? null : /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(value);
   return match ? `${match[1]!.toUpperCase()}:\\${(match[2] ?? '').replaceAll('/', '\\')}` : value;
 }
 
-/**
- * Resolves a tool path argument the way pi's tools do (`resolveToCwd` in pi 1.10.0
- * core/tools/path-utils.js): Unicode spaces become spaces, a leading `@` is dropped, `~` expands,
- * `file://` URLs convert, and on Windows shell paths become drive paths.
- */
-export function resolveToolPath(input: string, cwd: string): string {
-  let value = input.replace(UNICODE_SPACES, ' ');
-  if (value.startsWith('@')) value = value.slice(1);
-  if (process.platform === 'win32') value = windowsShellPath(value);
+/** pi's `resolveToCwd` (pi 1.11.0, core/tools/path-utils.js, not exported). */
+function resolveToolPath(input: string, cwd: string): string {
+  let value = process.platform === 'win32' ? windowsShellPath(input) : input;
   if (value === '~') value = os.homedir();
   else if (value.startsWith('~/') || (process.platform === 'win32' && value.startsWith('~\\'))) value = path.join(os.homedir(), value.slice(2));
   else if (/^file:\/\//.test(value)) value = fileURLToPath(value);
   return path.isAbsolute(value) ? path.resolve(value) : path.resolve(cwd, value);
+}
+
+/** The spellings pi's `edit` looks a file up by, in its order (pi 1.11.0 `readCandidates`, core/tools/path-utils.js, not exported). */
+function spellings(input: string): string[] {
+  const written = input.startsWith('file://') ? fileURLToPath(input) : input;
+  return [written, written.replace(UNICODE_SPACES, ' ')].flatMap((value) => {
+    const decomposed = value.normalize('NFD');
+    return [value, value.replace(/ (AM|PM)\./gi, '\u202F$1.'), decomposed, value.replace(/'/g, '\u2019'), decomposed.replace(/'/g, '\u2019')];
+  });
+}
+
+/** The file a call changes: `write` takes the path as written, `edit` the first spelling that names an entry. */
+export async function toolFile(tool: 'write' | 'edit', input: string, cwd: string): Promise<string> {
+  const written = resolveToolPath(input, cwd);
+  if (tool === 'write') return written;
+  for (const file of new Set(spellings(input).map((spelling) => resolveToolPath(spelling, cwd)))) {
+    try {
+      await lstat(file);
+      return file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return file;
+    }
+  }
+  return written;
 }
 
 function sha256(data: Uint8Array): string {
@@ -202,7 +220,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (!root || (event.toolName !== 'write' && event.toolName !== 'edit')) return;
     const input = event.input as { path?: unknown };
     if (typeof input.path !== 'string' || input.path === '') return;
-    const file = resolveToolPath(input.path, ctx.cwd);
+    const file = await toolFile(event.toolName, input.path, ctx.cwd);
     const store = storeOf(ctx);
     const state = await readState(file);
     const snapshot: Pending = { toolCallId: event.toolCallId, tool: event.toolName, path: file, existed: state.kind !== 'missing', before: null, size: 0, binary: false, store };

@@ -22,7 +22,7 @@ export function createPrompt(subagent: boolean): (pi: ExtensionAPI) => void {
 
 export default createPrompt(false);
 
-/** As pi's first prompt waits for MCP servers whose tools are declared (pi 1.10.0). */
+/** As pi's first prompt waits for MCP servers whose tools are declared (pi 1.11.0). */
 const CONNECT_WAIT_MS = 10_000;
 
 function install(pi: ExtensionAPI, subagent: boolean): void {
@@ -54,7 +54,7 @@ function install(pi: ExtensionAPI, subagent: boolean): void {
     if (options.selectedTools.includes(CODEMODE_TOOL)) options.promptGuidelines.push(NAMESPACE_RULE);
 
     const declared = options.selectedTools.filter((name) => !options.hiddenTools.includes(name));
-    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.10.0
+    // With a custom prompt pi renders no tool list, rules or docs of its own (pi 1.11.0
     // `buildSystemPromptSections`). A SYSTEM.md of the user's stays the preamble.
     options.customPrompt ||= preamble(declared, subagent);
     const rules = rulesSection(declared, options.toolGuidelines, options.promptGuidelines);

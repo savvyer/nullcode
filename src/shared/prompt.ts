@@ -51,11 +51,11 @@ export function preamble(declared: readonly string[], subagent: boolean): string
   return declared.every((name) => (WEB_TOOLS as readonly string[]).includes(name)) ? WEB_PREAMBLE : SUBAGENT_PREAMBLE;
 }
 
-/** pi's own first rule (pi 1.10.0 `buildRules`), which its prompt adds when no file tool but bash is declared. */
+/** pi's own first rule (pi 1.11.0 `buildRules`), which its prompt adds when no file tool but bash is declared. */
 export const BASH_RULE = 'Use bash for file operations like ls, rg, find';
 
 /**
- * pi's rules left out (pi 1.10.0): the one about `PI_*` variables describes pi, which the model is not
+ * pi's rules left out (pi 1.11.0): the one about `PI_*` variables describes pi, which the model is not
  * told about; edit's `oldText` rule repeats what edit's own description and parameters say.
  */
 function omitted(rule: string): boolean {
