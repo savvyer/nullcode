@@ -1,6 +1,7 @@
 import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
+import { withPlainMentions } from '../logic/completer.ts';
 import { answerUi, withQueued, type UserItem } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, ModelPicker } from '../ui/composer.ts';
@@ -44,7 +45,7 @@ export function agentLoop(ctx: Context): void {
       restore(view, text, attachments);
       return false;
     }
-    const message = asSent(text, attachments);
+    const message = asSent(withPlainMentions(text, mentions), attachments);
     const v = isLive(view) ? view : await whileSending(view, message, () => sessions.startIn(view.project.value));
     if (!v) {
       restore(view, text, attachments);
@@ -60,7 +61,7 @@ export function agentLoop(ctx: Context): void {
     const sandbox = canMove(v) && wantsSandbox();
     if (sandbox) void announceFirstBuild();
     // Only the requests: the main process decides whether the session can move.
-    const r = await call('turn.prompt', { sessionId: v.id, text, ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });
+    const r = await call('turn.prompt', { sessionId: v.id, text: withPlainMentions(text, mentions), ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });
     if (!r.ok) {
       sessions.fail(v, r.error);
       restore(v, text, attachments);
