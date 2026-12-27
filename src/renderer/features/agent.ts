@@ -45,13 +45,18 @@ export function agentLoop(ctx: Context): void {
       restore(view, text, attachments);
       return false;
     }
-    const message = asSent(withPlainMentions(text, mentions), attachments);
+    const sent = withPlainMentions(text, mentions);
+    const message = asSent(sent, attachments);
     const v = isLive(view) ? view : await whileSending(view, message, () => sessions.startIn(view.project.value));
     if (!v) {
       restore(view, text, attachments);
       return false;
     }
-    return whileSending(v, message, () => prompt(v, text, attachments, mentions));
+    return whileSending(v, message, async () => {
+      const ok = await prompt(v, sent, attachments, mentions);
+      if (!ok) restore(v, text, attachments);
+      return ok;
+    });
   }
   async function prompt(v: LiveView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     const list: PromptAttachment[] = [
@@ -61,10 +66,9 @@ export function agentLoop(ctx: Context): void {
     const sandbox = canMove(v) && wantsSandbox();
     if (sandbox) void announceFirstBuild();
     // Only the requests: the main process decides whether the session can move.
-    const r = await call('turn.prompt', { sessionId: v.id, text: withPlainMentions(text, mentions), ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });
+    const r = await call('turn.prompt', { sessionId: v.id, text, ...(list.length ? { attachments: list } : {}), ...(worktreePref.value ? { worktree: true } : {}), ...(sandbox ? { sandbox: true } : {}) });
     if (!r.ok) {
       sessions.fail(v, r.error);
-      restore(v, text, attachments);
       return false;
     }
     if (r.value.disposition === 'handled') void sessions.refreshStats(v);

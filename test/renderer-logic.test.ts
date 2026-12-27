@@ -361,6 +361,7 @@ test('composer tokens: triggers, "@" folders, mentions and slash commands', () =
   assert.equal(plain('@src/main.ts: see @docs/, @src/main.ts and @nope, me@src/main.ts', 'src/main.ts', 'docs/'), 'src/main.ts: see docs/, src/main.ts and @nope, me@src/main.ts', 'only picked paths lose the "@"');
   assert.equal(plain('fix @@types/a.ts', '@types/a.ts'), 'fix @types/a.ts', 'an "@" of the name itself stays');
   assert.equal(plain('see @docs/My File.md, @docs/My', 'docs/My', 'docs/My File.md'), 'see "docs/My File.md", docs/My', 'a path with spaces is quoted');
+  assert.equal(plain('see @a @b.md now', 'a @b.md', 'b.md'), 'see "a @b.md" now', 'no mention inside a path');
   assert.deepEqual(tokenAt('fix @my dir/ma', 14, ['my dir/']), { token: '@my dir/ma', start: 4 }, 'a picked folder with a space is browsed further');
   assert.deepEqual(tokenAt('fix @my dir/a.md now', 20, ['my dir/', 'my dir/a.md']), { token: 'now', start: 17 });
   assert.deepEqual(slashCommand('/compact keep tests'), { name: '/compact', args: 'keep tests' });

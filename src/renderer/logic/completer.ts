@@ -53,10 +53,15 @@ function findMentions(text: string, picked: Iterable<string>): Array<{ start: nu
   const out: Array<{ start: number; path: string }> = [];
   // Looked up as they are, the longest first: a path may have spaces and start with another one.
   const paths = [...picked].sort((a, b) => b.length - a.length);
+  let end = 0;
   for (const m of text.matchAll(/(?<!\S)@/g)) {
+    // Inside the path just found, which may hold " @" itself.
+    if (m.index < end) continue;
     const rest = text.slice(m.index + 1);
     const hit = paths.find((p) => rest.startsWith(p) && /^[.,;:!?)]*(?!\S)/.test(rest.slice(p.length)));
-    if (hit) out.push({ start: m.index, path: hit });
+    if (!hit) continue;
+    out.push({ start: m.index, path: hit });
+    end = m.index + 1 + hit.length;
   }
   return out;
 }
