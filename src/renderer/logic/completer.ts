@@ -49,17 +49,41 @@ export function visibleEntries<E extends { path: string }>(entries: E[], query: 
   return entries.slice(0, limit);
 }
 
-/** The "@" mentions in a prompt that refer to entries the user picked from the list. */
-export function mentionedPaths(text: string, picked: ReadonlySet<string>): string[] {
-  const out = new Set<string>();
+function findMentions(text: string, picked: Iterable<string>): Array<{ start: number; path: string }> {
+  const out: Array<{ start: number; path: string }> = [];
   // Looked up as they are, the longest first: a path may have spaces and start with another one.
   const paths = [...picked].sort((a, b) => b.length - a.length);
+  let end = 0;
   for (const m of text.matchAll(/(?<!\S)@/g)) {
+    // Inside the path just found, which may hold " @" itself.
+    if (m.index < end) continue;
     const rest = text.slice(m.index + 1);
     const hit = paths.find((p) => rest.startsWith(p) && /^[.,;:!?)]*(?!\S)/.test(rest.slice(p.length)));
-    if (hit) out.add(hit);
+    if (!hit) continue;
+    out.push({ start: m.index, path: hit });
+    end = m.index + 1 + hit.length;
   }
-  return [...out];
+  return out;
+}
+
+/** The "@" mentions in a prompt that refer to entries the user picked from the list. */
+export function mentionedPaths(text: string, picked: ReadonlySet<string>): string[] {
+  return [...new Set(findMentions(text, picked).map((m) => m.path))];
+}
+
+/**
+ * The prompt as the model gets it: pi's file tools take a path as written, so a copied "@" would name another file.
+ * @param mentions What `mentionedPaths` found in the text.
+ */
+export function withPlainMentions(text: string, mentions: string[]): string {
+  let out = '';
+  let end = 0;
+  for (const { start, path } of findMentions(text, mentions)) {
+    // A path with spaces is quoted, as pi's own editor does.
+    out += text.slice(end, start) + (/\s/.test(path) ? `"${path}"` : path);
+    end = start + 1 + path.length;
+  }
+  return out + text.slice(end);
 }
 
 /** `{ name: '/compact', args: 'focus on tests' }`, or null when the text is not a command. */

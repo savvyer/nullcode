@@ -553,6 +553,18 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       click(await until(() => byText('.modal.confirm button', /^Удалить$/), 'the confirmation'), 'confirm');
       await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.length === before - 1 && !$$('.sess-list .sess-t').some((t) => text(t) === 'Renamed in e2e'), 'the session gone from disk and the sidebar');
       return true;`);
+    await page('a file picked from the "@" list goes to pi as a plain path, with its content attached', `
+      click(await until(() => $('.grp-h .grp-b[aria-label^="Новая сессия в"]'), 'the group + button'), 'the group + button');
+      await until(() => $('.col .empty') && text($('.c-below')).includes(${JSON.stringify(projectName)}), 'the draft in the project');
+      typeInto(prompt(), 'look at @READ');
+      await until(() => byText('.opt', /README\\.md/), () => 'README.md in the list; options: ' + $$('.opt').map(text).join(' | '));
+      press(prompt(), 'Enter');
+      await until(() => prompt().value === 'look at @README.md ', () => 'the mention in the composer: ' + JSON.stringify(prompt().value));
+      await send('look at @README.md please');
+      const sent = await until(async () => (await window.nullcode.call('sessions.list')).value.sessions.find((x) => /^look at/.test(x.title)), 'the session');
+      if (sent.title !== 'look at README.md please') throw new Error('pi got: ' + sent.title);
+      await until(() => idle() && /README\\.md/.test(text($('.col .att-row.in-msg'))), () => 'the attached file; chat: ' + $('.col').innerHTML.slice(0, 600));
+      return true;`);
     await page('Delete all sessions from the group menu empties the project', `
       click($('.grp-h .grp-b[aria-label^="Действия"]'), 'the group "…" button');
       click(await until(() => byText('.menu button', /Удалить все сессии/), 'Delete all sessions'), 'Delete all sessions');
