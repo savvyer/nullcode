@@ -1,27 +1,28 @@
 /*
  * Colors: OKLCH-derived, every pair `light-dark(light, dark)`, resolved by `color-scheme` from
  * prefers-color-scheme (main sets it from Settings → Theme through nativeTheme.themeSource; the
- * mock sets `color-scheme` itself). Neutrals keep the logo's hue (light 99°, dark 107°) at
- * near-zero chroma; the accent is the logo's lime (h 126°); unread is its triad (246°), err sits
- * near the other triad point (26°), warn is analogous (70–75°). Text pairs meet WCAG AA (4.5:1; --faint 3:1). Lime fails as text on light backgrounds (1.4:1), so --accent is a
- * fill under --accent-fg, and text, rings and thin marks use --accent-ink.
+ * mock sets `color-scheme` itself). Neutrals keep the logo's hue (h 77°) at near-zero chroma;
+ * the accent is the logo's amber. The states keep clear of it, since a running and a waiting dot sit
+ * side by side: warn is a burnt orange (40–46°), err a crimson (12°), ok a green (148°), unread a blue.
+ * Text pairs meet WCAG AA (4.5:1; --faint 3:1). Amber fails as text on light backgrounds (1.6:1), so
+ * --accent is a fill under --accent-fg, and text, rings and thin marks use --accent-ink.
  */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f8f7f2, #1a1a17); /* = PAGE_BG (src/shared/api.ts) */ --side: light-dark(#f0efe9, #141412); --surface: light-dark(#ffffff, #222220); --raised: light-dark(#fbfbf8, #282826);
-  --fg: light-dark(#1e1d17, #e8e8e5); /* = PAGE_FG */ --muted: light-dark(#65635d, #a5a5a2); --faint: light-dark(#86857f, #757572);
-  --line: light-dark(#e3e2db, #30302e); --line-strong: light-dark(#d4d3cc, #40403d);
-  --accent: #b8f041; --accent-fg: light-dark(#172104, #171b11); --accent-ink: light-dark(#516f03, #b2e648); --accent-soft: light-dark(#e4f6cb, #273215);
+  --bg: light-dark(#faf6f2, #1b1917); /* = PAGE_BG (src/shared/api.ts) */ --side: light-dark(#f2eee9, #151412); --surface: light-dark(#ffffff, #232220); --raised: light-dark(#fcfaf8, #292826);
+  --fg: light-dark(#201c17, #e9e7e5); /* = PAGE_FG */ --muted: light-dark(#66625d, #a6a4a2); --faint: light-dark(#88847f, #767472);
+  --line: light-dark(#e5e1db, #31302e); --line-strong: light-dark(#d6d2cc, #413f3d);
+  --accent: #ffb52e; --accent-fg: #2b1a00; --accent-ink: light-dark(#885c00, #ffbd4f); --accent-soft: light-dark(#feeac8, #402e11);
   --unread: light-dark(#0576bd, #66b2f2);
-  --ok: light-dark(#516f03, #a9d750); --ok-soft: light-dark(#e7f5d4, #262f16);
-  --warn: light-dark(#975f00, #ebb25f); --warn-soft: light-dark(#ffebd2, #372813);
-  --err: light-dark(#ba3533, #f07f76); --err-fg: light-dark(#ffffff, #221615); --err-soft: light-dark(#fee9e6, #3f221f);
+  --ok: light-dark(#1e7334, #7ad689); --ok-soft: light-dark(#e1f7e3, #1b311e);
+  --warn: light-dark(#bd3d00, #fa9767); --warn-soft: light-dark(#fee8db, #40261a);
+  --err: light-dark(#ba234c, #f47a8d); --err-fg: light-dark(#ffffff, #221615); --err-soft: light-dark(#fee6e9, #472027);
   /* The tooltip: dark on the light theme; on the dark one a step above --raised, since an inverted (white) tip glares there. */
-  --tip-bg: light-dark(#2a2924, #34342f); --tip-fg: light-dark(#f8f7f2, #e8e8e5); --tip-line: light-dark(transparent, #4a4a46);
-  --code: light-dark(#eeede6, #292927); --term-bg: light-dark(#1c1c1a, #10100e); --term-fg: light-dark(#e9e8e3, #e8e8e5);
+  --tip-bg: light-dark(#2b2824, #36332f); --tip-fg: light-dark(#faf6f2, #e9e7e5); --tip-line: light-dark(transparent, #4c4946);
+  --code: light-dark(#f0ece6, #2a2927); --term-bg: light-dark(#1d1c1a, #11100e); --term-fg: light-dark(#ebe7e3, #e9e7e5);
   /* Code in diffs. Each reads on --add and --del too. */
   --tk-com: light-dark(#6b6a63, #a09f98); --tk-str: light-dark(#3f6212, #b5cf8f); --tk-num: light-dark(#8a4b00, #e0b07a); --tk-kw: light-dark(#8424a8, #d09be8); --tk-type: light-dark(#0b6478, #7fc4d3); --tk-fn: light-dark(#1f56b0, #8fbcf5); --tk-prop: light-dark(#a02c2c, #ee9a96);
-  --add: light-dark(#e3f2ce, #26330e); --del: light-dark(#fee4e1, #47211e);
+  --add: light-dark(#d6f5d9, #19351e); --del: light-dark(#fde5e8, #4c1b24);
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --shadow: 0 10px 30px light-dark(rgba(30, 29, 23, .12), rgba(0, 0, 0, .45));
@@ -35,7 +36,7 @@
   --beat: .9s;
   /* Chevron of native selects (.sel): an image, which light-dark() cannot switch, so one gray
      (light --faint) that keeps 3:1 on both themes' --bg. */
-  --sel-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2386857f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --sel-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2388847f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.55 var(--font); overflow: hidden; }
