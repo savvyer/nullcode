@@ -61,7 +61,7 @@ const FETCH_PARAMS = {
   additionalProperties: false,
   required: ['urls'],
   properties: {
-    urls: { type: 'array', minItems: 1, maxItems: MAX_URLS, items: { type: 'string', minLength: 1, maxLength: MAX_URL }, description: `1 to ${MAX_URLS} public URLs; put all pages you need in one call.` },
+    urls: { type: 'array', minItems: 1, maxItems: MAX_URLS, items: { type: 'string', minLength: 1, maxLength: MAX_URL }, description: `Up to ${MAX_URLS} public URLs per call: read several pages in one call, not one call each.` },
     maxCharacters: { type: 'integer', minimum: 1, maximum: MAX_PAGE_CHARS, description: `Per page, at most ${MAX_PAGE_CHARS}; default ${DEFAULT_PAGE_CHARS}.` },
   },
 };
@@ -69,7 +69,7 @@ const FETCH_PARAMS = {
 /** The year is computed at load: pi's system prompt carries no date, and models assume their training year. */
 const searchText = (): string =>
   `Search the web. Each result has title, URL, date and excerpts, often enough to answer; use web_fetch only for full text. The current year is ${new Date().getFullYear()}: put it in queries about recent things.`;
-const FETCH_TEXT = 'Read web pages in full as Markdown. A remote service fetches them, so local, private-network and login-only pages are out of reach.';
+const FETCH_TEXT = 'Read web pages as Markdown, each up to maxCharacters. A remote service fetches them, so local, private-network and login-only pages are out of reach.';
 
 /** Whether a host is this machine or a private network: a name without a dot, a local suffix, or a non-public IP literal. */
 export function isLocalHost(hostname: string): boolean {

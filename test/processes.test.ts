@@ -172,7 +172,7 @@ test('a foreground command still running at its timeout goes on in the backgroun
   const snap = await moved;
   await until(() => requests.length > from + 1, 'the tool result');
   assert.equal(requests[from + 1]!.results.length, requests[from]!.results.length + 1);
-  assert.match(requests[from + 1]!.results.at(-1)!, new RegExp(`^begin\n\nStill running at its 1 s timeout, so it goes on in the background as ${snap.id}(?: \\(process group \\d+\\))?; its output goes to .*A message with its last output arrives when it ends`));
+  assert.match(requests[from + 1]!.results.at(-1)!, new RegExp(`^begin\n\nStill running at its 1 s timeout, so it goes on in the background as ${snap.id}(?: \\(process group \\d+\\))?; its output goes to .*Never wait for it with sleep or by reading the log`));
   assert.equal((await ended).exitCode, 4);
   await until(() => requests.some((r) => r.users.at(-1)?.includes(`<background_result id="${snap.id}"`) === true), 'the woken turn');
   assert.match(requests.findLast((r) => r.users.at(-1)?.includes(snap.id))!.users.at(-1)!, /exited with code 4\.\nLast output:\nbegin\nend\n/);

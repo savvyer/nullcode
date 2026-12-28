@@ -119,7 +119,7 @@ export const ACTION_DEFS: readonly ActionDef[] = [
     description: 'Replace responses to your tab\'s requests to test error, empty and slow states. add: matching requests get status, body and headers, or fail with abort, after delayMs; delayMs alone delays the real response; same pattern replaces. remove: pattern, or all. The user sees active mocks.',
     required: { action: ['add|remove|list'] },
     optional: {
-      pattern: ['URL glob such as */api/orders*', 'Matches the whole URL; * and ? are wildcards.'],
+      pattern: ['URL glob such as http://localhost:3000/api/*; remove takes the same one', 'Matches the whole URL; * and ? are wildcards.'],
       status: ['100..599', 'Default 200 with body.'],
       body: ['string'],
       contentType: ['string', 'Default: JSON if body starts with { or [, else text.'],

@@ -68,12 +68,12 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
-import editHints from './edit-hints.ts';
 import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
 import { createProcesses } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
 import repeats from './repeats.ts';
+import scriptErrors from './script-errors.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
@@ -284,8 +284,8 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
       }),
     },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
-    { name: 'nullcode-edit-hints', factory: editHints },
     { name: 'nullcode-repeats', factory: repeats },
+    { name: 'nullcode-script-errors', factory: scriptErrors },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-processes', factory: createProcesses({ subagent: id, rootId: () => env.rootId }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
@@ -541,7 +541,7 @@ const SPAWN_GUIDELINES = [
   'Use subagent for self-contained work that would otherwise fill your context: broad searches across the codebase, reading many files to answer one question, commands with long output, an independent review, or independent parts of a task that can run in parallel.',
   'Do not use subagent for a known file path, a specific symbol, or anything a few of your own tool calls settle; use the tools directly. Do not hand subagent the step your next action depends on, or the overall plan: decide those yourself.',
   'A subagent does not see this conversation. Write the subagent prompt as a complete brief: the goal and why it matters, what is already known or ruled out, file paths, constraints, whether it may edit files or should only research, how to check its work, and exactly what its final reply must contain.',
-  'Start independent subagents together, with several subagent calls in one message. Give subagents that edit files separate files, and tell each that others may be changing the project at the same time.',
+  'Start independent subagents together, in one codemode script with Promise.allSettled. Give subagents that edit files separate files, and tell each that others may be changing the project at the same time.',
   'subagent runs in the background by default: its final reply arrives later as a message. Do not poll, wait for it, guess its result, or redo its work; continue with work that does not overlap, or tell the user what is running and end your reply. Pass background: false only when your very next step needs the result.',
   'When the user adds information or changes the task of a subagent you started, pass it with subagent_send instead of starting a new subagent; a new one starts with no memory.',
   'The user does not see a subagent\'s reply: tell them what matters in it. The reply says what the subagent meant to do; check the files it changed before reporting work as done.',

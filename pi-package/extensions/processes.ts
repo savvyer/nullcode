@@ -294,13 +294,13 @@ interface Options {
   rootId(ctx: ExtensionContext): string;
 }
 
-const BACKGROUND_PARAM = 'Return at once and let it run: for servers, watchers, long tests or builds. A message with its last output arrives when it ends. Use this, not & or nohup.';
+const BACKGROUND_PARAM = 'Return at once; it runs on, after a codemode script too: for servers, long builds or tests. Its last output comes as a message when it ends. No & or nohup.';
 /** Seconds a foreground command gets when the call names no `timeout`. */
 const DEFAULT_TIMEOUT = 300;
 /** The same where the timeout ends the command: longer, since its work is lost. */
 const DEFAULT_END_TIMEOUT = 600;
-const TIMEOUT_PARAM = `Seconds, default ${DEFAULT_TIMEOUT}; a command still running then moves to the background (in a script it ends, default ${DEFAULT_END_TIMEOUT}).`;
-const SUBAGENT_TIMEOUT_PARAM = `Seconds; a command still running then moves to the background (in a script it ends). Without it the command ends after ${DEFAULT_END_TIMEOUT}.`;
+const TIMEOUT_PARAM = `Seconds to wait; estimate it per command (default ${DEFAULT_TIMEOUT}). One that needs longer goes on in the background. From a codemode script it is stopped instead (default ${DEFAULT_END_TIMEOUT}).`;
+const SUBAGENT_TIMEOUT_PARAM = `Seconds to wait; estimate it per command. One that needs longer goes on in the background. From a codemode script, or without a timeout (then ${DEFAULT_END_TIMEOUT}), it is stopped instead.`;
 /** pi's own bound of `timeout` (a Node timer's). */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -491,7 +491,7 @@ export function createProcesses(options: Options): ExtensionFactory {
         const s = p.snapshot;
         recordBackground(pi, { id: s.id, command: firstLine(command) });
         const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
-        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. A message with its last output arrives when it ends: do not poll, sleep or read the log just to wait for it. ${STOP_TOOL} with this id stops it.`;
+        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. Never wait for it with sleep or by reading the log. Do other work now if there is any, then end your reply and say what is still running: once it ends, a message with its last output comes and you go on from there. ${STOP_TOOL} with this id stops it.`;
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
         const { exit_code: _running, ...rest } = structured;
         return { ...appendText(result, note, true), details: withProcess(result.details, s), structuredContent: { ...rest, full_output_path: log, background_id: s.id } };
