@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { REPEATS, SAME_RESULTS } from '../pi-package/extensions/repeats.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 
 // Registered before `tempDir`, whose removal is also an `after` hook (see test/subagents.test.ts).
@@ -53,9 +53,7 @@ before(async () => {
 async function run(text: string): Promise<void> {
   requests = [];
   const { sessionId } = await harness.service.create(project);
-  const settled = harness.service.waitFor('pi.event', (e) => e.sessionId === sessionId && e.event.type === 'agent_settled', 30_000);
-  await harness.service.prompt(sessionId, text, []);
-  await settled;
+  await settledTurn(harness, sessionId, text);
   await harness.service.close(sessionId);
 }
 

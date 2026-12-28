@@ -8,7 +8,8 @@ import { messageText } from '../../src/shared/pi-types.ts';
 import { CODEMODE_TOOL } from '../../src/shared/tool-namespaces.ts';
 
 const MAX_ERRORS = 5;
-const MAX_ERROR_CHARS = 500;
+/** Each half holds what processes.ts says of a command that goes on, up to its output. */
+const MAX_ERROR_CHARS = 1600;
 
 /** Both ends of a long error: a failed command's begins with its output, and the reason comes last. */
 function clip(error: string): string {
@@ -17,13 +18,15 @@ function clip(error: string): string {
 }
 
 export default function scriptErrors(pi: ExtensionAPI): void {
-  /** Errors of the calls of each running script, by the script's call id. */
-  const failed = new Map<string, Set<string>>();
+  /** Errors of the calls of each running script, by the script's call id; each under the line it is shown as. */
+  const failed = new Map<string, Map<string, string>>();
 
   pi.on('tool_execution_end', (event) => {
-    if (event.parentToolCallId === undefined || !event.isError) return;
-    const errors = failed.get(event.parentToolCallId) ?? new Set<string>();
-    errors.add(`${event.toolName}: ${clip(messageText(event.result?.content).trim())}`);
+    // With a structured result the call resolved, as bash does for a command that failed: the script has it.
+    if (event.parentToolCallId === undefined || !event.isError || event.result?.structuredContent !== undefined) return;
+    const errors = failed.get(event.parentToolCallId) ?? new Map<string, string>();
+    const error = clip(messageText(event.result?.content).trim());
+    errors.set(`${event.toolName}: ${error}`, error);
     failed.set(event.parentToolCallId, errors);
   });
 
@@ -33,10 +36,10 @@ export default function scriptErrors(pi: ExtensionAPI): void {
     if (event.toolName !== CODEMODE_TOOL || !errors) return undefined;
     // A returned array or object is JSON, with quotes and backslashes escaped.
     const shown = messageText(event.content).replace(/\\(["\\])/g, '$1');
-    const hidden = [...errors].filter((error) => {
-      const lines = error.slice(error.indexOf(': ') + 2).split('\n');
+    const hidden = [...errors].filter(([, error]) => {
+      const lines = error.split('\n');
       return !shown.includes(lines[0]!) || !shown.includes(lines.at(-1)!);
-    });
+    }).map(([line]) => line);
     if (hidden.length === 0) return undefined;
     const more = hidden.length > MAX_ERRORS ? `\n(${hidden.length - MAX_ERRORS} more)` : '';
     return { content: [...event.content, { type: 'text', text: `\nTool calls that failed in this script and are not in its output (ignore the ones it was meant to handle):\n${hidden.slice(0, MAX_ERRORS).join('\n')}${more}` }] };

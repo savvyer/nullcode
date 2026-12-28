@@ -9,6 +9,7 @@
  */
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { messageText } from '../../src/shared/pi-types.ts';
+import { AUTO_NOTE } from '../../src/shared/prompt.ts';
 
 /** Every so many same failures in a row bring the note. */
 export const REPEATS = 3;
@@ -18,7 +19,6 @@ const REPEAT_MESSAGE = 'nc-repeat';
 /** pi's own line in a script's result, different each time. */
 const WALL_TIME = /^Wall time .*$/m;
 
-const NOTE = 'Automatic note, not from the user; do not mention it.';
 const ADVICE = 'Unless you are waiting for something to be ready, do not send it again unchanged: change the arguments or try another way; to wait, pause between the calls.';
 
 export default function repeats(pi: ExtensionAPI): void {
@@ -27,8 +27,7 @@ export default function repeats(pi: ExtensionAPI): void {
   let same = 0;
 
   pi.on('before_agent_start', () => {
-    failures = 0;
-    same = 0;
+    last = { call: '', result: '' };
   });
 
   pi.on('turn_end', (event) => {
@@ -36,16 +35,17 @@ export default function repeats(pi: ExtensionAPI): void {
     const results = new Map(event.toolResults.map((result) => [result.toolCallId, result]));
     let note: string | null = null;
     for (const block of event.message.content) {
-      const result = block.type === 'toolCall' ? results.get(block.id) : undefined;
-      if (block.type !== 'toolCall' || !result) continue;
+      if (block.type !== 'toolCall') continue;
+      const result = results.get(block.id);
+      if (!result) continue;
       const call = JSON.stringify([block.name, block.arguments]);
       const text = messageText(result.content).replace(WALL_TIME, '');
       const again = call === last.call;
       failures = !result.isError ? 0 : again ? failures + 1 : 1;
       same = again && text === last.result ? same + 1 : 1;
       last = { call, result: text };
-      if (failures > 0 && failures % REPEATS === 0) note = `${NOTE} You made the same ${block.name} call ${failures} times in a row, and each time it ended with an error or a non-zero exit code. Read its result. ${ADVICE}`;
-      else if (failures === 0 && same % SAME_RESULTS === 0) note = `${NOTE} You made the same ${block.name} call ${same} times in a row and got the same result each time: you already have it. ${ADVICE}`;
+      if (failures > 0 && failures % REPEATS === 0) note = `${AUTO_NOTE} You made the same ${block.name} call ${failures} times in a row, and each time it ended with an error or a non-zero exit code. Read its result. ${ADVICE}`;
+      else if (failures === 0 && same % SAME_RESULTS === 0) note = `${AUTO_NOTE} You made the same ${block.name} call ${same} times in a row and got the same result each time: you already have it. ${ADVICE}`;
     }
     return note ? { entries: [...event.entries, { type: 'custom_message', customType: REPEAT_MESSAGE, content: note, display: false }] } : undefined;
   });

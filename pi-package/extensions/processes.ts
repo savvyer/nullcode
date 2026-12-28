@@ -8,11 +8,9 @@
  *   abort signal of its own, waits `EARLY_MS` for the command to fail fast, and returns what it
  *   printed so far; the rest goes to its log.
  * - A foreground command still running at its `timeout` goes on the same way, as OpenCode's does,
- *   instead of being killed: its call returns as a background call would. Not in a codemode script,
- *   which needs the call's final result: there the timeout ends it, as in pi.
- * - pi has no default timeout, so a command that never ends would hold the turn for good. Ours has
- *   one, which moves the command to the background too, except in a script and in a subagent, whose
- *   run may be over before the command's end could reach it: there it ends the command.
+ *   instead of being killed: its call returns as a background call would. In a codemode script the
+ *   call fails instead: a script would take a result without an exit code for a finished command's.
+ * - pi has no default timeout, so a command that never ends would hold the turn for good. Ours has one.
  * - pi's operations do not tell the shell's pid: it is taken from Node's `child_process`
  *   diagnostics channel, in the async context of the call. On POSIX pi spawns the shell detached,
  *   so its pid is its process group, and a group that outlives the shell is what the command left running.
@@ -20,8 +18,9 @@
  *   processes stay with the pi process when it switches sessions (fork, clone) and end when it quits.
  *   Subagents load their own instance (subagents.ts) on the same list.
  * - Whoever started a process is told when it ends: the session with a message that starts a turn
- *   (wake.ts), a subagent while its run lasts. A stop by the user leaves a note that starts none;
- *   one by the agent needs none.
+ *   (wake.ts), a subagent while its run lasts, and that lasts as long as a command moved to the
+ *   background (`movedBy`, subagents.ts). A stop by the user leaves a note that starts none, except
+ *   in a subagent that waits for the command; one by the agent needs none.
  */
 import { createBashToolDefinition, createLocalBashOperations, type AgentToolResult, type BashOperations, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -35,6 +34,7 @@ import { processLogFile } from '../../src/main/session-paths.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { isRecord } from '../../src/shared/guards.ts';
+import { AUTO_NOTE } from '../../src/shared/prompt.ts';
 import {
   firstLine,
   GONE_MESSAGE,
@@ -57,6 +57,8 @@ import { tellSession, type WakeMessage } from './wake.ts';
 
 /** A background command that fails within this time returns its result like any `bash` call. */
 const EARLY_MS = 1500;
+/** How often a command past its timeout looks for room in the background. */
+const ROOM_POLL_MS = 1000;
 /** A process group still there this long after its shell exited was left running on purpose. */
 const LEFT_GRACE_MS = 300;
 const LEFT_POLL_MS = 1000;
@@ -65,6 +67,8 @@ const STOP_GRACE_MS = 1000;
 /** What of the end of a log the agent is told. */
 const TAIL_BYTES = 4096;
 const TAIL_LINES = 30;
+/** What a script's error shows of the output of a command that goes on. */
+const SCRIPT_TAIL_CHARS = 2000;
 const MAX_COMMAND = 2000;
 /** What a foreground command printed before its timeout that its log keeps, should it move to the background. */
 const PENDING_BYTES = 1024 ** 2;
@@ -79,6 +83,8 @@ interface Proc {
   /** Tells whoever started it how it ended; null when nobody is to be told, as when its call returned the result. */
   tell: ((message: WakeMessage, wake: boolean) => void) | null;
   ended: Promise<void>;
+  /** Moved to the background at its timeout: the agent wanted its result, unlike a server's. */
+  moved: boolean;
 }
 
 interface State {
@@ -111,6 +117,11 @@ function publish(): void {
 
 function running(): Proc[] {
   return [...state().procs.values()].filter((p) => p.snapshot.status === 'running');
+}
+
+/** Whether a command the subagent started since then outlasted its timeout and still runs. One of an earlier run reports to a session that is gone. */
+export function movedBy(subagent: string, since: number): boolean {
+  return running().some((p) => p.moved && p.snapshot.subagent === subagent && p.snapshot.startedAt >= since);
 }
 
 /** Records how a process ended, drops the oldest ended ones past `MAX_ENDED`, and reports the list. */
@@ -202,7 +213,7 @@ function settle(p: Proc, outcome: { exitCode: number | null } | { error: unknown
   p.fd = null;
   end(p, s.stoppedBy ? 'stopped' : 'exited');
   if (!p.tell || s.stoppedBy === 'agent' || s.stoppedBy === 'quit') return;
-  p.tell({ customType: RESULT_MESSAGE, content: resultText(p, left), display: true, details: { id: s.id, status: s.status, exitCode: s.exitCode, stoppedBy: s.stoppedBy, command: firstLine(s.command) } }, s.stoppedBy !== 'user');
+  p.tell({ customType: RESULT_MESSAGE, content: resultText(p, left), display: true, details: { id: s.id, status: s.status, exitCode: s.exitCode, stoppedBy: s.stoppedBy, command: firstLine(s.command) } }, s.stoppedBy !== 'user' || (p.moved && s.subagent !== null));
 }
 
 function write(p: Proc, data: Buffer): void {
@@ -255,7 +266,7 @@ function snapshotOf(id: string, command: string, kind: ProcessSnapshot['kind'], 
 /** Records a process group a foreground command left running. */
 function adopt(command: string, pid: number, toolCallId: string, subagent: string | null): ProcessSnapshot {
   const st = state();
-  const p: Proc = { snapshot: snapshotOf(newId(), command, 'left', toolCallId, subagent, null, pid), abort: null, fd: null, written: 0, tell: null, ended: Promise.resolve() };
+  const p: Proc = { snapshot: snapshotOf(newId(), command, 'left', toolCallId, subagent, null, pid), abort: null, fd: null, written: 0, tell: null, ended: Promise.resolve(), moved: false };
   st.procs.set(p.snapshot.id, p);
   st.poll ??= setInterval(pollLeft, LEFT_POLL_MS).unref();
   publish();
@@ -297,10 +308,15 @@ interface Options {
 const BACKGROUND_PARAM = 'Return at once; it runs on, after a codemode script too: for servers, long builds or tests. Its last output comes as a message when it ends. No & or nohup.';
 /** Seconds a foreground command gets when the call names no `timeout`. */
 const DEFAULT_TIMEOUT = 300;
-/** The same where the timeout ends the command: longer, since its work is lost. */
-const DEFAULT_END_TIMEOUT = 600;
-const TIMEOUT_PARAM = `Seconds to wait; estimate it per command (default ${DEFAULT_TIMEOUT}). One that needs longer goes on in the background. From a codemode script it is stopped instead (default ${DEFAULT_END_TIMEOUT}).`;
-const SUBAGENT_TIMEOUT_PARAM = `Seconds to wait; estimate it per command. One that needs longer goes on in the background. From a codemode script, or without a timeout (then ${DEFAULT_END_TIMEOUT}), it is stopped instead.`;
+/** The same in a script: longer, since the steps after the command are lost. */
+const DEFAULT_SCRIPT_TIMEOUT = 600;
+const TIMEOUT_PARAM = `Seconds to wait; estimate it per command (default ${DEFAULT_TIMEOUT}). A longer one goes on in the background; in a codemode script (default ${DEFAULT_SCRIPT_TIMEOUT}) its call then fails too.`;
+/** What the model does about a command that runs on. */
+const RUNS_ON = 'Never wait for it with sleep or by reading the log. Do other work now if there is any, then end your reply and say what is still running: once it ends, a message with its last output comes and you go on from there.';
+/** The same in a subagent, for a command moved at its timeout: its run goes on until that ends. */
+const SUBAGENT_MOVED = `${RUNS_ON} Your caller gets only your last reply, after the command ended: if it never ends by itself, stop it.`;
+/** In a subagent, for one started in the background: such a one, a server say, does not keep its run going. */
+const SUBAGENT_BACKGROUND = 'No message about it comes after your final reply: if you need its result, wait for it before you reply, checking the log with a sleep between.';
 /** pi's own bound of `timeout` (a Node timer's). */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -312,13 +328,12 @@ function timeoutMs(timeout: unknown): number | null {
 
 /**
  * What a call's `timeout` comes to: the seconds pi's tool gets, and after how many ms the command
- * moves to the background (null: it never does, and a timeout ends it).
+ * moves to the background (null: it starts there, or pi's tool refuses the timeout).
  */
-export function bashLimit(call: { timeout?: number | undefined; background: boolean; inScript: boolean; subagent: boolean }): { timeout: number | undefined; moveAt: number | null } {
+export function bashLimit(call: { timeout?: number | undefined; background: boolean; inScript: boolean }): { timeout: number | undefined; moveAt: number | null } {
   if (call.background) return { timeout: call.timeout, moveAt: null };
-  const ends = call.inScript || (call.subagent && call.timeout === undefined);
-  const timeout = call.timeout ?? (ends ? DEFAULT_END_TIMEOUT : DEFAULT_TIMEOUT);
-  return { timeout, moveAt: ends ? null : timeoutMs(timeout) };
+  const timeout = call.timeout ?? (call.inScript ? DEFAULT_SCRIPT_TIMEOUT : DEFAULT_TIMEOUT);
+  return { timeout, moveAt: timeoutMs(timeout) };
 }
 
 export function createProcesses(options: Options): ExtensionFactory {
@@ -336,7 +351,6 @@ export function createProcesses(options: Options): ExtensionFactory {
       }
     };
 
-    // A script awaits the call's result, and a command moved to the background would leave it none.
     const scriptCalls = new Set<string>();
     pi.on('tool_call', (event) => {
       if (event.toolName === 'bash' && event.parentToolCallId !== undefined) scriptCalls.add(event.toolCallId);
@@ -345,12 +359,13 @@ export function createProcesses(options: Options): ExtensionFactory {
     // Typed loosely: its details and structured result add to pi's.
     pi.registerTool({
       ...base,
-      parameters: { ...params, properties: { ...params.properties, timeout: { type: 'number', description: options.subagent ? SUBAGENT_TIMEOUT_PARAM : TIMEOUT_PARAM }, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
+      parameters: { ...params, properties: { ...params.properties, timeout: { type: 'number', description: TIMEOUT_PARAM }, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
       // A background call reports its id instead of an exit code.
       ...(outputSchema ? { outputSchema: { ...outputSchema, required: outputSchema.required?.filter((k) => k !== 'exit_code'), properties: { ...outputSchema.properties, background_id: { type: 'string', description: 'Set while the command runs in the background.' } } } as never } : {}),
       async execute(toolCallId: string, raw: unknown, signal: AbortSignal | undefined, onUpdate: BashArgs[3], ctx: BashArgs[4]) {
         const { command, timeout: asked, background = false } = raw as { command: string; timeout?: number; background?: boolean };
-        const { timeout, moveAt } = bashLimit({ timeout: asked, background, inScript: scriptCalls.delete(toolCallId), subagent: options.subagent !== null });
+        const inScript = scriptCalls.delete(toolCallId);
+        const { timeout, moveAt } = bashLimit({ timeout: asked, background, inScript });
         const settings = pi.getSettings();
         const local = createLocalBashOperations(settings.shellPath ? { shellPath: settings.shellPath } : undefined);
         // pi reads `shellPath` only from its operations, which these are.
@@ -390,7 +405,7 @@ export function createProcesses(options: Options): ExtensionFactory {
           return withLeft(await orLeft(createBashToolDefinition(ctx.cwd, { ...shell, operations }).execute(toolCallId, args, signal, onUpdate, ctx) as Promise<BashResult>));
         }
 
-        if (background && running().length >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} background commands are already running; stop one with ${STOP_TOOL} first.`);
+        if (background && running().length >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} background commands are already running. Wait until one ends, or stop one you no longer need with ${STOP_TOOL}.`);
         const id = newId();
         const log = processLogFile(sessionsDirFromEnv(), options.rootId(ctx), id);
         let started: Proc | null = null;
@@ -408,6 +423,7 @@ export function createProcesses(options: Options): ExtensionFactory {
               written: 0,
               tell,
               ended: new Promise((resolve) => { done = resolve; }),
+              moved: false,
             };
             // Most foreground commands end before their timeout: their output goes to a log only once they moved.
             let pending: Buffer[] | null = background ? null : [];
@@ -457,7 +473,13 @@ export function createProcesses(options: Options): ExtensionFactory {
               const abort = () => p.abort!.abort();
               signal?.addEventListener('abort', abort, { once: true });
               if (signal?.aborted) abort();
-              first = await Promise.race([outcome, delay(moveAt!, null, { ref: false })]);
+              // With no room in the background it stays in the foreground until there is some: ending it would lose its work.
+              for (let wait = moveAt!; ; wait = ROOM_POLL_MS) {
+                const timer = new AbortController();
+                first = await Promise.race([outcome, delay(wait, null, { ref: false, signal: timer.signal })]);
+                timer.abort();
+                if (first || running().length < MAX_RUNNING) break;
+              }
               signal?.removeEventListener('abort', abort);
             }
             early = false;
@@ -469,12 +491,7 @@ export function createProcesses(options: Options): ExtensionFactory {
               return first;
             }
             if (!background) {
-              if (running().length >= MAX_RUNNING) {
-                // No room in the background: it ends at its timeout, as pi's own tool would end it.
-                p.tell = null;
-                await stop(p, 'timeout');
-                throw new Error(`timeout:${o.timeout}`);
-              }
+              p.moved = true;
               p.fd = openLog();
               for (const chunk of pending!) write(p, chunk);
               pending = null;
@@ -490,8 +507,13 @@ export function createProcesses(options: Options): ExtensionFactory {
         if (!p) return withLeft(result);
         const s = p.snapshot;
         recordBackground(pi, { id: s.id, command: firstLine(command) });
+        const runsOn = !options.subagent ? RUNS_ON : background ? SUBAGENT_BACKGROUND : SUBAGENT_MOVED;
         const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
-        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. Never wait for it with sleep or by reading the log. Do other work now if there is any, then end your reply and say what is still running: once it ends, a message with its last output comes and you go on from there. ${STOP_TOOL} with this id stops it.`;
+        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. ${runsOn} ${STOP_TOOL} with this id stops it.`;
+        if (inScript && !background) {
+          const soFar = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('').trim();
+          throw new Error(`The command did not fail, do not start it again: still running at its ${timeout} s timeout, it goes on ${where}. ${runsOn} ${STOP_TOOL} with this id stops it.\nOutput so far:\n${soFar.slice(-SCRIPT_TAIL_CHARS)}`);
+        }
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
         const { exit_code: _running, ...rest } = structured;
         return { ...appendText(result, note, true), details: withProcess(result.details, s), structuredContent: { ...rest, full_output_path: log, background_id: s.id } };
@@ -578,7 +600,7 @@ function goneNote(ctx: ExtensionContext): GoneNote | null {
   const procs = state().procs;
   const lost = [...started].filter(([id]) => !ended.has(id) && !procs.has(id));
   if (lost.length === 0) return null;
-  const content = `Automatic note, not from the user; do not mention it. These background commands are no longer running (the app closed or the session stopped since): ${lost.map(([id, command]) => `${id} \`${command}\``).join(', ')}. Start them again if you still need them.`;
+  const content = `${AUTO_NOTE} These background commands are no longer running (the app closed or the session stopped since): ${lost.map(([id, command]) => `${id} \`${command}\``).join(', ')}. Start them again if you still need them.`;
   return { customType: GONE_MESSAGE, content, display: false, details: { ids: lost.map(([id]) => id) } };
 }
 

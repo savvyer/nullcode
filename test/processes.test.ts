@@ -12,12 +12,14 @@ import { isProcessLog, samePath } from '../src/main/fs-util.ts';
 import { incompleteTail, ProcessService, readLog } from '../src/main/processes.ts';
 import { processLogFile } from '../src/main/session-paths.ts';
 import { messageText } from '../src/shared/pi-types.ts';
-import { MAX_OUTPUT_READ, type ProcessSnapshot } from '../src/shared/processes.ts';
+import type { SubagentSnapshot } from '../src/shared/subagents.ts';
+import { SubagentService } from '../src/main/subagents.ts';
+import { MAX_OUTPUT_READ, MAX_RUNNING, type ProcessSnapshot } from '../src/shared/processes.ts';
 import { bashLimit, logTail } from '../pi-package/extensions/processes.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { CODEMODE_TOOL } from '../src/shared/tool-namespaces.ts';
-import { fakeModelsJson, scriptCalling, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
+import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -32,6 +34,7 @@ const requests: Array<{ first: string; users: string[]; tools: string[]; results
 let server: FakeServer;
 let harness: Harness;
 let processes: ProcessService;
+let subagents: SubagentService;
 let project = '';
 const POSIX = process.platform !== 'win32';
 
@@ -45,8 +48,19 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   const lastText = messageText(last?.content);
   const stopId = /^stop:((?:bg|sa)-[a-z0-9]+)$/.exec(lastText)?.[1];
   if (stopId) return out.call('background_stop', { id: stopId });
-  // A script's call keeps pi's timeout: the script needs the call's final result.
-  if (last?.role === 'user' && lastText === 'PR_SCRIPT') return out.call(CODEMODE_TOOL, { code: scriptCalling('bash', { command: 'echo inscript; sleep 5', timeout: 1 }) });
+  if (last?.role === 'user' && lastText.startsWith('PR_SCRIPT ')) return out.call(CODEMODE_TOOL, { code: lastText.slice(10) });
+  if (last?.role === 'user' && lastText.startsWith('PR_CHILD')) return out.call('subagent', { prompt: lastText.slice(3), background: false });
+  if (first.startsWith('CHILD') && results.length === 0) {
+    return out.call('bash', first === 'CHILDSERVER' ? { command: 'echo up; sleep 60', background: true } : { command: `echo begin; sleep ${first === 'CHILDLONG' || first === 'CHILDFAIL' ? 60 : 3}; echo RESULT`, timeout: 1 });
+  }
+  if (first === 'CHILDSERVER') return out.text('started');
+  if (first === 'CHILDFAIL' || lastText === 'CHILD fail') return out.finish('content_filter');
+  if (first === 'PR_FULL' && results.length === 0) {
+    // In one message, so they start at the same time: each call waits a moment for a command that fails at once.
+    out.chunk({ role: 'assistant', tool_calls: Array.from({ length: MAX_RUNNING }, (_, index) => ({ index, id: `call_full_${index}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'sleep 60', background: true }) } })) });
+    return out.finish('tool_calls');
+  }
+  if (first === 'PR_FULL' && results.length === MAX_RUNNING) return out.call('bash', { command: 'echo begin; sleep 3; echo end', timeout: 1 });
   if (last?.role !== 'user' || !users.at(-1)?.startsWith('PR_')) return out.text(lastText.includes('<background_result') ? `GOT ${lastText}` : 'ok');
   const command: Record<string, unknown> = {
     PR_BG: { command: 'echo start; sleep 2; echo done; exit 3', background: true },
@@ -69,6 +83,7 @@ before(async () => {
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => 'test-key' });
   await harness.settings.update({ defaultModel: 'opencode-go/nc-test', defaultEffort: 'off' });
   processes = new ProcessService(() => [harness.paths.sessionsDir], (id) => harness.service.processOf(id));
+  subagents = new SubagentService(() => [harness.paths.sessionsDir], (id) => harness.service.processOf(id), (id) => harness.service.ensure(id));
   project = path.join(tmp, 'project');
   await mkdir(project);
 });
@@ -80,12 +95,7 @@ function reported(sessionId: string, match: (p: ProcessSnapshot) => boolean): Pr
 
 const idle = (sessionId: string) => until(() => harness.service.status(sessionId) === 'idle', 'the turn to end');
 
-/** Sends a prompt and waits for the turn it starts to settle. */
-async function turn(sessionId: string, text: string): Promise<void> {
-  const settled = harness.service.waitFor('pi.event', (e) => e.sessionId === sessionId && e.event.type === 'agent_settled', 30_000);
-  await harness.service.prompt(sessionId, text, []);
-  await settled;
-}
+const turn = (sessionId: string, text: string) => settledTurn(harness, sessionId, text);
 
 const toolTexts = async (sessionId: string) => messagesOf((await harness.service.entries(sessionId)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content));
 
@@ -179,28 +189,136 @@ test('a foreground command still running at its timeout goes on in the backgroun
   await idle(sessionId);
 });
 
-test('a command that ends within its timeout is an ordinary one, and a script\'s call stops at its timeout', async () => {
+test('a command that ends within its timeout is an ordinary one', async () => {
   const before = (await processes.list(sessionId)).length;
   await turn(sessionId, 'PR_INTIME');
   assert.equal((await toolTexts(sessionId)).at(-1), 'in time\n');
-  await turn(sessionId, 'PR_SCRIPT');
-  assert.match((await toolTexts(sessionId)).at(-1)!, /inscript[\s\S]*Command timed out after 1 seconds/);
   const listed = await processes.list(sessionId);
-  assert.equal(listed.length, before, 'neither is listed');
-  assert.ok(!listed.some((p) => p.command.includes('inscript')));
+  assert.equal(listed.length, before, 'it is not listed');
   const logs = await readdir(path.dirname(processLogFile(harness.paths.sessionsDir, sessionId, 'bg-0000')));
-  assert.equal(logs.length, listed.filter((p) => p.kind === 'bash').length, 'no log is kept of either');
+  assert.equal(logs.length, listed.filter((p) => p.kind === 'bash').length, 'no log is kept of it');
 });
 
-test('a command without a timeout has one: it moves to the background, and ends where nothing could await it', () => {
-  const call = { background: false, inScript: false, subagent: false };
+test('a script\'s command past its timeout fails the call and goes on, and its end wakes the session', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const ended = reported(id, (p) => p.status === 'exited');
+  await harness.service.prompt(id, `PR_SCRIPT const r = await tools.bash({ command: 'echo inscript; sleep 3; echo built', timeout: 1 });
+    if (r.exit_code) return 'build failed'; return 'deploying';`, []);
+  assert.equal((await ended).exitCode, 0);
+  await until(() => requests.some((r) => r.first.includes('inscript') && r.users.at(-1)?.includes('<background_result')), 'the woken turn');
+  const text = (await toolTexts(id)).at(-1)!;
+  assert.match(text, /Script failed[^]*did not fail, do not start it again: still running at its 1 s timeout, it goes on in the background as bg-[^]*Output so far:\ninscript/);
+  assert.doesNotMatch(text, /\n(deploying|build failed)/);
+  assert.match(requests.findLast((r) => r.first.includes('inscript'))!.users.at(-1)!, /exited with code 0\.\nLast output:\ninscript\nbuilt/);
+  await idle(id);
+  await harness.service.close(id);
+});
+
+test('with Promise.allSettled the other calls of the script finish, and the model learns what goes on', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const running = reported(id, (p) => p.status === 'running');
+  await turn(id, "PR_SCRIPT return await Promise.allSettled([tools.bash({ command: 'seq 1 5000; sleep 60', timeout: 1 }), tools.bash({ command: 'sleep 2; echo quick' })])");
+  const { id: bg } = await running;
+  const text = (await toolTexts(id)).at(-1)!;
+  assert.match(text, /quick/);
+  assert.match(text, new RegExp(`not in its output[^]*do not start it again[^]*as ${bg}`));
+  assert.match(text, /Never wait for it with sleep or by reading the log\. [^]*you go on from there\. background_stop with this id stops it\.\nOutput so far:/, 'the whole instruction, although the output is long');
+  assert.equal((await processes.stop(id, bg)).status, 'stopped');
+  await harness.service.close(id);
+});
+
+/** The snapshots of the subagent a turn starts, as they are reported. */
+function childOf(id: string, match: (s: SubagentSnapshot) => boolean): Promise<SubagentSnapshot> {
+  return harness.service.waitFor('pi.event', (e) => e.sessionId === id && e.event.type === 'subagent' && match(e.event.snapshot), 30_000)
+    .then((e) => (e.event as { snapshot: SubagentSnapshot }).snapshot);
+}
+const childRequests = () => requests.filter((r) => r.first.startsWith('CHILD'));
+
+/** Starts a subagent and waits until it waits for its command, which it returns. */
+async function childWaits(id: string): Promise<ProcessSnapshot> {
+  const moved = reported(id, (p) => p.status === 'running' && p.subagent !== null);
+  await harness.service.prompt(id, 'PR_CHILDLONG', []);
+  const command = await moved;
+  const from = childRequests().length;
+  await until(() => childRequests().slice(from - 1).some((r) => r.results.length === 1), 'the reply that ends its turn');
+  await sleep(500);
+  return command;
+}
+
+test('a subagent works until its command that moved to the background ended, and its caller gets one reply, with the result', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  await turn(id, 'PR_CHILD');
+  const seen = childRequests().at(-1)!;
+  assert.match(seen.results[0]!, /Still running at its 1 s timeout, .* Your caller gets only your last reply/);
+  assert.match(seen.users.at(-1)!, /exited with code 0\.\nLast output:\nbegin\nRESULT/);
+  const text = (await toolTexts(id)).at(-1)!;
+  assert.match(text, /status="idle"[^]*GOT [^]*RESULT/);
+  assert.equal(text.split('<subagent_result').length, 2);
+  await harness.service.close(id);
+});
+
+test('a subagent that waits for a command can be stopped, written to, and told that the user stopped the command', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const first = await childWaits(id);
+  assert.equal(harness.service.status(id) === 'idle', false, 'it still works');
+  const stopped = childOf(id, (s) => s.status === 'stopped');
+  await subagents.stop(id, first.subagent!);
+  await stopped;
+  await idle(id);
+  assert.match((await toolTexts(id)).at(-1)!, /status="stopped"/);
+  const continued = childOf(id, (c) => c.id === first.subagent && c.status === 'idle');
+  await subagents.send(id, first.subagent!, 'CHILD again');
+  await continued;
+  assert.equal((await processes.stop(id, first.id)).status, 'stopped', 'the command of its earlier run did not keep it going');
+  await idle(id);
+
+  const second = await childWaits(id);
+  await Promise.all(['CHILD note', 'CHILD more'].map((text) => subagents.send(id, second.subagent!, text)));
+  await until(() => childRequests().some((r) => r.users.includes('CHILD note') && r.users.includes('CHILD more')), 'both messages to reach it');
+  assert.equal(harness.service.status(id) === 'idle', false, 'and it waits on');
+  await processes.stop(id, second.id);
+  await idle(id);
+  assert.match((await toolTexts(id)).at(-1)!, /GOT [^]*was stopped by the user/);
+  await harness.service.close(id);
+});
+
+test('a subagent whose model fails says so at once, although its command goes on', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const moved = reported(id, (p) => p.status === 'running' && p.subagent !== null);
+  await turn(id, 'PR_CHILDFAIL');
+  assert.match((await toolTexts(id)).at(-1)!, /status="error"/);
+  assert.equal((await processes.stop(id, (await moved).id)).status, 'stopped', 'it still ran');
+
+  const command = await childWaits(id);
+  await subagents.send(id, command.subagent!, 'CHILD fail');
+  await idle(id);
+  assert.match((await toolTexts(id)).at(-1)!, /status="error"/, 'also in a later turn');
+  await processes.stop(id, command.id);
+  await harness.service.close(id);
+});
+
+test('a server a subagent started in the background does not keep its run going', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  await turn(id, 'PR_CHILDSERVER');
+  assert.match((await toolTexts(id)).at(-1)!, /status="idle"[^]*started/);
+  assert.match(childRequests().at(-1)!.results[0]!, /No message about it comes after your final reply/);
+  await harness.service.close(id);
+});
+
+test('with no room in the background a command past its timeout runs to its end in the foreground', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  await turn(id, 'PR_FULL');
+  assert.equal((await toolTexts(id)).at(-1), 'begin\nend\n');
+  await harness.service.close(id);
+});
+
+test('a command without a timeout has one: it moves to the background', () => {
+  const call = { background: false, inScript: false };
   assert.deepEqual(bashLimit(call), { timeout: 300, moveAt: 300_000 });
-  assert.deepEqual(bashLimit({ ...call, inScript: true }), { timeout: 600, moveAt: null });
-  assert.deepEqual(bashLimit({ ...call, subagent: true }), { timeout: 600, moveAt: null });
+  assert.deepEqual(bashLimit({ ...call, inScript: true }), { timeout: 600, moveAt: 600_000 });
   assert.deepEqual(bashLimit({ ...call, background: true }), { timeout: undefined, moveAt: null }, 'a server may run for good');
   assert.deepEqual(bashLimit({ ...call, timeout: 900 }), { timeout: 900, moveAt: 900_000 });
-  assert.deepEqual(bashLimit({ ...call, subagent: true, timeout: 900 }), { timeout: 900, moveAt: 900_000 });
-  assert.deepEqual(bashLimit({ ...call, inScript: true, timeout: 900 }), { timeout: 900, moveAt: null });
+  assert.deepEqual(bashLimit({ ...call, inScript: true, timeout: 900 }), { timeout: 900, moveAt: 900_000 });
   assert.deepEqual(bashLimit({ ...call, timeout: -1 }), { timeout: -1, moveAt: null }, 'pi reports an invalid one');
 });
 
