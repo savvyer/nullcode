@@ -10,6 +10,9 @@
  * - A foreground command still running at its `timeout` goes on the same way, as OpenCode's does,
  *   instead of being killed: its call returns as a background call would. Not in a codemode script,
  *   which needs the call's final result: there the timeout ends it, as in pi.
+ * - pi has no default timeout, so a command that never ends would hold the turn for good. Ours has
+ *   one, which moves the command to the background too, except in a script and in a subagent, whose
+ *   run may be over before the command's end could reach it: there it ends the command.
  * - pi's operations do not tell the shell's pid: it is taken from Node's `child_process`
  *   diagnostics channel, in the async context of the call. On POSIX pi spawns the shell detached,
  *   so its pid is its process group, and a group that outlives the shell is what the command left running.
@@ -292,7 +295,12 @@ interface Options {
 }
 
 const BACKGROUND_PARAM = 'Return at once and let it run: for servers, watchers, long tests or builds. A message with its last output arrives when it ends. Use this, not & or nohup.';
-const TIMEOUT_PARAM = 'Seconds; a command still running then moves to the background (in a script it ends).';
+/** Seconds a foreground command gets when the call names no `timeout`. */
+const DEFAULT_TIMEOUT = 300;
+/** The same where the timeout ends the command: longer, since its work is lost. */
+const DEFAULT_END_TIMEOUT = 600;
+const TIMEOUT_PARAM = `Seconds, default ${DEFAULT_TIMEOUT}; a command still running then moves to the background (in a script it ends, default ${DEFAULT_END_TIMEOUT}).`;
+const SUBAGENT_TIMEOUT_PARAM = `Seconds; a command still running then moves to the background (in a script it ends). Without it the command ends after ${DEFAULT_END_TIMEOUT}.`;
 /** pi's own bound of `timeout` (a Node timer's). */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -300,6 +308,17 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 function timeoutMs(timeout: unknown): number | null {
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0 || timeout * 1000 > MAX_TIMEOUT_MS) return null;
   return timeout * 1000;
+}
+
+/**
+ * What a call's `timeout` comes to: the seconds pi's tool gets, and after how many ms the command
+ * moves to the background (null: it never does, and a timeout ends it).
+ */
+export function bashLimit(call: { timeout?: number | undefined; background: boolean; inScript: boolean; subagent: boolean }): { timeout: number | undefined; moveAt: number | null } {
+  if (call.background) return { timeout: call.timeout, moveAt: null };
+  const ends = call.inScript || (call.subagent && call.timeout === undefined);
+  const timeout = call.timeout ?? (ends ? DEFAULT_END_TIMEOUT : DEFAULT_TIMEOUT);
+  return { timeout, moveAt: ends ? null : timeoutMs(timeout) };
 }
 
 export function createProcesses(options: Options): ExtensionFactory {
@@ -326,11 +345,12 @@ export function createProcesses(options: Options): ExtensionFactory {
     // Typed loosely: its details and structured result add to pi's.
     pi.registerTool({
       ...base,
-      parameters: { ...params, properties: { ...params.properties, timeout: { type: 'number', description: TIMEOUT_PARAM }, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
+      parameters: { ...params, properties: { ...params.properties, timeout: { type: 'number', description: options.subagent ? SUBAGENT_TIMEOUT_PARAM : TIMEOUT_PARAM }, background: { type: 'boolean', description: BACKGROUND_PARAM } } } as never,
       // A background call reports its id instead of an exit code.
       ...(outputSchema ? { outputSchema: { ...outputSchema, required: outputSchema.required?.filter((k) => k !== 'exit_code'), properties: { ...outputSchema.properties, background_id: { type: 'string', description: 'Set while the command runs in the background.' } } } as never } : {}),
       async execute(toolCallId: string, raw: unknown, signal: AbortSignal | undefined, onUpdate: BashArgs[3], ctx: BashArgs[4]) {
-        const { command, timeout, background } = raw as { command: string; timeout?: number; background?: boolean };
+        const { command, timeout: asked, background = false } = raw as { command: string; timeout?: number; background?: boolean };
+        const { timeout, moveAt } = bashLimit({ timeout: asked, background, inScript: scriptCalls.delete(toolCallId), subagent: options.subagent !== null });
         const settings = pi.getSettings();
         const local = createLocalBashOperations(settings.shellPath ? { shellPath: settings.shellPath } : undefined);
         // pi reads `shellPath` only from its operations, which these are.
@@ -338,9 +358,6 @@ export function createProcesses(options: Options): ExtensionFactory {
         const st = state();
         const slot: { child?: ChildProcess } = {};
         const args = { command, ...(timeout !== undefined ? { timeout } : {}) };
-        const inScript = scriptCalls.delete(toolCallId);
-        /** A foreground command's timeout, at which it moves to the background. */
-        const moveAt = background || inScript ? null : timeoutMs(timeout);
 
         /** Lists what the command left running in its process group. */
         const adoptLeft = async (): Promise<ProcessSnapshot | null> => {

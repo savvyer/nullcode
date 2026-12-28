@@ -13,7 +13,7 @@ import { incompleteTail, ProcessService, readLog } from '../src/main/processes.t
 import { processLogFile } from '../src/main/session-paths.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { MAX_OUTPUT_READ, type ProcessSnapshot } from '../src/shared/processes.ts';
-import { logTail } from '../pi-package/extensions/processes.ts';
+import { bashLimit, logTail } from '../pi-package/extensions/processes.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { CODEMODE_TOOL } from '../src/shared/tool-namespaces.ts';
 import { fakeModelsJson, scriptCalling, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
@@ -190,6 +190,18 @@ test('a command that ends within its timeout is an ordinary one, and a script\'s
   assert.ok(!listed.some((p) => p.command.includes('inscript')));
   const logs = await readdir(path.dirname(processLogFile(harness.paths.sessionsDir, sessionId, 'bg-0000')));
   assert.equal(logs.length, listed.filter((p) => p.kind === 'bash').length, 'no log is kept of either');
+});
+
+test('a command without a timeout has one: it moves to the background, and ends where nothing could await it', () => {
+  const call = { background: false, inScript: false, subagent: false };
+  assert.deepEqual(bashLimit(call), { timeout: 300, moveAt: 300_000 });
+  assert.deepEqual(bashLimit({ ...call, inScript: true }), { timeout: 600, moveAt: null });
+  assert.deepEqual(bashLimit({ ...call, subagent: true }), { timeout: 600, moveAt: null });
+  assert.deepEqual(bashLimit({ ...call, background: true }), { timeout: undefined, moveAt: null }, 'a server may run for good');
+  assert.deepEqual(bashLimit({ ...call, timeout: 900 }), { timeout: 900, moveAt: 900_000 });
+  assert.deepEqual(bashLimit({ ...call, subagent: true, timeout: 900 }), { timeout: 900, moveAt: 900_000 });
+  assert.deepEqual(bashLimit({ ...call, inScript: true, timeout: 900 }), { timeout: 900, moveAt: null });
+  assert.deepEqual(bashLimit({ ...call, timeout: -1 }), { timeout: -1, moveAt: null }, 'pi reports an invalid one');
 });
 
 test('a process a command left running is listed, stopped with its group, and ends with its pi', { skip: !POSIX && 'process groups are POSIX' }, async () => {

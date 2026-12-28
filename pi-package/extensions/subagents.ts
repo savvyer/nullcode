@@ -68,10 +68,12 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
+import editHints from './edit-hints.ts';
 import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
 import { createProcesses } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
+import repeats from './repeats.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
@@ -282,6 +284,8 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
       }),
     },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
+    { name: 'nullcode-edit-hints', factory: editHints },
+    { name: 'nullcode-repeats', factory: repeats },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-processes', factory: createProcesses({ subagent: id, rootId: () => env.rootId }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
