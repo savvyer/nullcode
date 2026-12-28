@@ -10,7 +10,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ICON_DIR } from './build.mjs';
 
-/** icon-small.svg has thicker strokes for small sizes. */
+/** icon-small.svg lines its cells up with the pixels of small sizes. */
 const SMALL_MAX = 32;
 /** Apple's macOS icon grid: an 824 px body on a 1024 px canvas (what other apps' icns use). */
 const MAC_MARGIN = 100 / 1024;
