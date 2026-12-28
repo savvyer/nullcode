@@ -110,6 +110,9 @@ export function envSection(facts: EnvFacts): string {
  */
 export const DATE_MESSAGE = 'nc-date';
 
+/** Starts a message the app writes into the conversation, which the model gets in the user's role. */
+export const AUTO_NOTE = 'Automatic note, not from the user; do not mention it.';
+
 export function dateMessage(date: string): string {
-  return `Automatic note, not from the user; do not mention it. Today is ${date}.`;
+  return `${AUTO_NOTE} Today is ${date}.`;
 }

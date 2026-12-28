@@ -10,7 +10,7 @@ import { messageText } from '../src/shared/pi-types.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
-import { startHarness, type Harness } from './helpers/harness.ts';
+import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -47,9 +47,7 @@ before(async () => {
 const row = (id: string) => harness.service.list().find((s) => s.id === id);
 
 async function turn(id: string, text: string, move: { worktree?: boolean; sandbox?: boolean } = {}): Promise<void> {
-  const settled = harness.service.waitFor('pi.event', (p) => p.sessionId === id && p.event.type === 'agent_settled', 30_000);
-  await harness.service.prompt(id, text, [], move);
-  await settled;
+  await settledTurn(harness, id, text, move);
   await harness.index.refresh();
 }
 

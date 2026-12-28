@@ -34,6 +34,7 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, Ses
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ActivityTracker } from '../../src/shared/activity.ts';
 import { isSubagentFile } from '../../src/main/fs-util.ts';
 import { LLAMA_CPP, modelRef, parseModelRef } from '../../src/shared/api.ts';
@@ -69,9 +70,11 @@ import {
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
 import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
-import { createProcesses } from './processes.ts';
+import { createProcesses, movedBy } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
+import repeats from './repeats.ts';
+import scriptErrors from './script-errors.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
 import web from './web.ts';
@@ -79,6 +82,8 @@ import { tellSession, type WakeMessage } from './wake.ts';
 
 /** Snapshots of a running subagent are sent at most this often; status changes go out at once. */
 const SNAPSHOT_INTERVAL_MS = 150;
+/** How often a run that waits for its commands looks whether they ended. */
+const COMMANDS_POLL_MS = 200;
 /** Custom entry in a subagent's session file with its call options. */
 const CONFIG_ENTRY = 'nc-subagent';
 
@@ -127,6 +132,8 @@ interface Child {
   /** Final reply of the last run, clipped. */
   lastText: string;
   timer: ReturnType<typeof setTimeout> | null;
+  /** Ends the wait of a run for its commands (`commandsDone`). */
+  waiting: AbortController | null;
 }
 
 /**
@@ -213,7 +220,7 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     runStartedAt: init.startedAt,
     ...init,
   };
-  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null };
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null, waiting: null };
 }
 
 /** pi's SDK events carry the message so far instead of the fields its RPC mode adds (`PiEvent`). */
@@ -282,6 +289,8 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
       }),
     },
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
+    { name: 'nullcode-repeats', factory: repeats },
+    { name: 'nullcode-script-errors', factory: scriptErrors },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-processes', factory: createProcesses({ subagent: id, rootId: () => env.rootId }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
@@ -376,6 +385,32 @@ function ensureSession(child: Child): Promise<ChildSession> {
   return child.opening;
 }
 
+function throwModelError(session: ChildSession): void {
+  const last = session.messages.at(-1) as { role?: string; stopReason?: string; errorMessage?: string } | undefined;
+  if (last?.role === 'assistant' && last.stopReason === 'error') throw new Error(last.errorMessage ?? 'model error');
+}
+
+/**
+ * Waits while a command that outlasted its timeout runs: the end of one starts another turn in the
+ * session (processes.ts), so the caller gets one reply, with the result in it. A turn that failed
+ * ends the wait: the caller hears of it at once.
+ */
+async function commandsDone(child: Child, session: ChildSession): Promise<void> {
+  const s = child.snapshot;
+  const waiting = child.waiting = new AbortController();
+  try {
+    while (!waiting.signal.aborted && s.status === 'running' && !s.partial) {
+      if (!session.isStreaming) {
+        throwModelError(session);
+        if (!movedBy(s.id, s.runStartedAt)) break;
+      }
+      await delay(COMMANDS_POLL_MS, undefined, { signal: waiting.signal }).catch(() => {});
+    }
+  } finally {
+    if (child.waiting === waiting) child.waiting = null;
+  }
+}
+
 /**
  * Runs a subagent, settles its snapshot when the run ends and frees its session; a background
  * subagent then reports to its caller (a stopped one already did).
@@ -404,8 +439,7 @@ function startRun(child: Child, text: string): Promise<void> {
       // Stopped while its session was opening: nothing to run.
       if (s.status !== 'running') return finish();
       await session.prompt(text);
-      const last = session.messages.at(-1) as { role?: string; stopReason?: string; errorMessage?: string } | undefined;
-      if (last?.role === 'assistant' && last.stopReason === 'error') throw new Error(last.errorMessage ?? 'model error');
+      await commandsDone(child, session);
       child.lastText = lastAssistantText(session.messages);
       if (s.status === 'running') s.status = 'idle';
     } catch (error) {
@@ -457,6 +491,7 @@ function markStopped(child: Child): void {
 async function stopChild(child: Child): Promise<void> {
   if (child.snapshot.status !== 'running') return;
   markStopped(child);
+  child.waiting?.abort();
   // Its own subagents report to it, so they stop with it.
   for (const c of [...children.values()]) if (c.snapshot.parentId === child.snapshot.id) await stopChild(c);
   await child.session?.abort();
@@ -515,7 +550,10 @@ async function sendTo(id: string, message: string, ctx: ExtensionContext, dir: s
   if (!child) return { ok: false, code: 'not-found', message: `no subagent ${id}` };
   if (child.snapshot.status === 'running') {
     // A run that is still opening its file has its session a moment later.
-    await (await ensureSession(child)).steer(message);
+    const session = await ensureSession(child);
+    // While the run waits for a command there may be no turn to steer: `prompt` starts one or joins it.
+    if (child.waiting) void session.prompt(message, { streamingBehavior: 'steer' }).catch(() => {});
+    else await session.steer(message);
     return { ok: true, how: 'steered', child };
   }
   if (running() >= MAX_RUNNING_SUBAGENTS) return { ok: false, code: 'limit', message: `${MAX_RUNNING_SUBAGENTS} subagents are already running` };
@@ -537,7 +575,7 @@ const SPAWN_GUIDELINES = [
   'Use subagent for self-contained work that would otherwise fill your context: broad searches across the codebase, reading many files to answer one question, commands with long output, an independent review, or independent parts of a task that can run in parallel.',
   'Do not use subagent for a known file path, a specific symbol, or anything a few of your own tool calls settle; use the tools directly. Do not hand subagent the step your next action depends on, or the overall plan: decide those yourself.',
   'A subagent does not see this conversation. Write the subagent prompt as a complete brief: the goal and why it matters, what is already known or ruled out, file paths, constraints, whether it may edit files or should only research, how to check its work, and exactly what its final reply must contain.',
-  'Start independent subagents together, with several subagent calls in one message. Give subagents that edit files separate files, and tell each that others may be changing the project at the same time.',
+  'Start independent subagents together, in one codemode script with Promise.allSettled. Give subagents that edit files separate files, and tell each that others may be changing the project at the same time.',
   'subagent runs in the background by default: its final reply arrives later as a message. Do not poll, wait for it, guess its result, or redo its work; continue with work that does not overlap, or tell the user what is running and end your reply. Pass background: false only when your very next step needs the result.',
   'When the user adds information or changes the task of a subagent you started, pass it with subagent_send instead of starting a new subagent; a new one starts with no memory.',
   'The user does not see a subagent\'s reply: tell them what matters in it. The reply says what the subagent meant to do; check the files it changed before reporting work as done.',
@@ -738,6 +776,7 @@ export function createSubagents(level: Level): ExtensionFactory {
       for (const child of children.values()) {
         if (child.snapshot.status === 'running') {
           markStopped(child);
+          child.waiting?.abort();
           await child.session?.abort();
         }
         if (child.timer) clearTimeout(child.timer);

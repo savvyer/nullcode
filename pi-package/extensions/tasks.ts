@@ -97,7 +97,7 @@ const UPDATE_PARAMS = {
  */
 const CREATE_TEXT = 'Add tasks to the task list the user sees, shared with your subagents. Use it for work of three or more steps, not for one simple task. Add all known steps in one call. If every task is completed, the list starts over.';
 const CHILD_CREATE_TEXT = 'Add tasks to the task list of the agent that started you, which the user sees. Only when asked to.';
-const UPDATE_TEXT = 'Change one task. Set in_progress when you start it and completed as soon as it is done, both updates in one message. Keep one task of your own in_progress, delete tasks that no longer apply, and leave none in_progress when the work ends.';
+const UPDATE_TEXT = 'Change one task. Set in_progress when you start it and completed only once its work is done. When you go from one task to the next, make both updates in one codemode script. Keep one task of your own in_progress, delete tasks that no longer apply, and leave none in_progress when the work ends.';
 
 interface Options {
   listId(ctx: ExtensionContext): string;

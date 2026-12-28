@@ -32,7 +32,7 @@ export const NAMESPACES = {
 } as const satisfies Record<string, ToolNamespace>;
 
 /** In every session that declares codemode, whose scripts are the only way to the namespaces. */
-export const NAMESPACE_RULE = 'The tools of the namespaces in the codemode section are called only from codemode scripts, each by its own name: `await tools.<tool>(args)`, never `tools.<namespace>`. Before the first call of a namespace\'s tool, read their signatures and rules: `return await api("<namespace>")` returns them as text.';
+export const NAMESPACE_RULE = 'The namespaces in the codemode section hold more tools. Their arguments are not shown here: do not guess them. Before you use a namespace for the first time, send a script that is only `return await api("<namespace>")`; it returns the arguments and rules of its tools. Then call them from codemode scripts, each by its own name and with one object of named arguments: `await tools.<tool>({ name: value })`, never `tools.<namespace>`.';
 
 /** Always in a session that can run commands or read files. */
 export const OUTPUT_RULE = 'Keep bulk out of your context: never print a whole log, long command output or large file; filter it first (grep, head, tail, wc, jq, or a short script) and read only the part you need.';

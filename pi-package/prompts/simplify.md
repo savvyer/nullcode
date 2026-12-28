@@ -2,7 +2,7 @@
 description: Clean up the changed code without changing behavior
 argument-hint: "[target or focus]"
 ---
-Improve the quality of the changed code, then apply the fixes. Do not hunt for bugs: that is /code-review.
+Improve the quality of the changed code, then apply the fixes. Do not hunt for bugs: that is /code-review. If you come across one, do not fix it: name it in one line after the findings.
 
 ## Scope
 

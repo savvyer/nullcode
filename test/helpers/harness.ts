@@ -68,6 +68,13 @@ export function nodeLauncher(nodePath: string): PiLauncher {
   };
 }
 
+/** Sends a prompt and waits until the run it starts has settled. */
+export async function settledTurn({ service }: Harness, sessionId: string, text: string, move?: Parameters<SessionService['prompt']>[3]): Promise<void> {
+  const settled = service.waitFor('pi.event', (e) => e.sessionId === sessionId && e.event.type === 'agent_settled', 30_000);
+  await service.prompt(sessionId, text, [], move);
+  await settled;
+}
+
 /** Kills a session's pi process, as a crash would. */
 export async function killPi(harness: Harness, sessionId: string): Promise<void> {
   const crashed = harness.service.waitFor('pi.crashed', (p) => p.sessionId === sessionId);
