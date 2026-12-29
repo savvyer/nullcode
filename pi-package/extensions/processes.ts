@@ -618,7 +618,9 @@ function goneNote(ctx: ExtensionContext, subagent: string | null): GoneNote | nu
     }
   }
   const procs = state().procs;
-  const lost = [...started].filter(([id]) => !ended.has(id) && (subagent ? procs.get(id)?.snapshot.status !== 'running' : !procs.has(id)));
+  // One that is being stopped tells the run before, which is over.
+  const runs = (id: string) => { const s = procs.get(id)?.snapshot; return s?.status === 'running' && !s.stoppedBy; };
+  const lost = [...started].filter(([id]) => !ended.has(id) && (subagent ? !runs(id) : !procs.has(id)));
   if (lost.length === 0) return null;
   // After a crash nobody ended them. The id may by now be another process's, so none is stopped here.
   const left = lost.filter(([id, { pid }]) => !procs.has(id) && (pid === null || alive(POSIX ? -pid : pid)));

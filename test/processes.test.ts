@@ -50,6 +50,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
   if (stopId) return out.call('background_stop', { id: stopId });
   if (last?.role === 'user' && lastText.startsWith('PR_SCRIPT ')) return out.call(CODEMODE_TOOL, { code: lastText.slice(10) });
   if (last?.role === 'user' && lastText.startsWith('PR_CHILD')) return out.call('subagent', { prompt: lastText.slice(3), background: false });
+  if (first === 'CHILDSCRIPT' && results.length === 0) return out.call('bash', { command: 'echo up; sleep 60' });
   if (first.startsWith('CHILD') && results.length === 0) {
     return out.call('bash', first === 'CHILDSERVER' ? { command: 'echo up; sleep 60', background: true } : { command: `echo begin; sleep ${first === 'CHILDLONG' || first === 'CHILDFAIL' ? 60 : 3}; echo RESULT`, timeout: 1 });
   }
@@ -446,6 +447,20 @@ test('the agent reads that the user stopped its command, also one of a script', 
   await began;
   await harness.service.close(id);
   assert.doesNotMatch((await toolTexts(id)).at(-1)!, /The user stopped/, 'closing the app is not a stop of the command');
+});
+
+test('a subagent whose script failed meanwhile is not told that the user stopped it', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const works = childOf(id, (s) => s.activity?.kind === 'running');
+  const stopped = childOf(id, (s) => s.status === 'stopped' && s.endedAt !== null);
+  await harness.service.prompt(id, "PR_SCRIPT await Promise.all([tools.subagent({ prompt: 'CHILDSCRIPT', background: false }), tools.bash({ command: 'sleep 4' }).then(() => { throw new Error('sibling failed'); })])", []);
+  const { file } = await works;
+  await stopped;
+  await idle(id);
+  const said = async () => messagesOf((await subagents.entries(file!, 0)).entries).filter((m) => m.role === 'toolResult').map((m) => messageText(m.content)).join('\n');
+  await until(async () => (await said()).includes('aborted'), 'the result of its command');
+  assert.doesNotMatch(await said(), /The user stopped/);
+  await harness.service.close(id);
 });
 
 test('a message to a subagent that works is in its snapshot until it reads it', async () => {

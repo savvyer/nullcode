@@ -51,8 +51,9 @@ export function savedRun(entries: Entries, maxTurns: number | null): SavedRun {
       const m = entry.message;
       if (m.role === 'system') continue;
       if (m.role === 'user') {
-        // A failed or stopped run waits for nothing any more.
-        if (last?.stopReason === 'error' || last?.stopReason === 'aborted') waitsFor.clear();
+        // A failed or stopped run waits for nothing any more, nor does one that its turn limit cut off.
+        const cutOff = maxTurns !== null && turns >= maxTurns && (last === null || last.stopReason === 'toolUse');
+        if (cutOff || last?.stopReason === 'error' || last?.stopReason === 'aborted') waitsFor.clear();
         askedAt = timeOf(entry);
         turns = 0;
       } else if (m.role === 'toolResult') {
@@ -93,6 +94,8 @@ function resultAt(entries: Entries, id: string): number {
   return entry ? timeOf(entry) : 0;
 }
 
+const NO_BACKGROUND = /background['"]?\s*:\s*false/;
+
 /**
  * When the call that started the subagent returned its result (`background: false`); 0 when it did
  * not: the call returned the id only, or was cut off with its pi.
@@ -101,17 +104,22 @@ function returnedAt(entries: Entries, id: string, toolCallId: string, run: Saved
   // Some providers use a call id again: the result after the record is the one.
   const from = entries.findIndex((e) => backgroundRecord(e)?.id === id);
   let args: Record<string, unknown> | undefined;
+  let code = '';
   for (const [i, e] of entries.entries()) {
     if (e.type !== 'message') continue;
     if (e.message.role === 'assistant') {
-      for (const c of e.message.content) if (c.type === 'toolCall' && c.id === toolCallId) args = c.arguments;
+      for (const c of e.message.content) {
+        if (c.type !== 'toolCall') continue;
+        if (c.id === toolCallId) args = c.arguments;
+        else if (toolCallId.startsWith(`${c.id}/`)) code = String(c.arguments['code']);
+      }
     } else if (e.message.role === 'toolResult' && i > from && (e.message.toolCallId === toolCallId || toolCallId.startsWith(`${e.message.toolCallId}/`))) {
       const nested = e.message.nestedCalls?.calls.find((c) => c.id === toolCallId);
       // The script ended without the result. One that the user stopped says so instead: that is told.
       if (nested && e.message.isError && SCRIPT_ABORTED.test(messageText(e.message.content))) return 0;
       const given = nested ? nested.arguments : args;
-      // pi leaves long arguments out of a script's record: only a call that waited took as long as the run.
-      const waited = given ? given['background'] === false : (nested?.durationMs ?? 0) >= run.lastAt - run.askedAt;
+      // pi leaves long arguments out of a script's calls. Then the script tells whether any call waited, and one that did took as long as the run.
+      const waited = given ? given['background'] === false : NO_BACKGROUND.test(code) && (nested?.durationMs ?? 0) >= run.lastAt - run.askedAt;
       return waited ? timeOf(e) : 0;
     }
   }

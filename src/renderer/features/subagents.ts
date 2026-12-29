@@ -45,9 +45,14 @@ export function subagents(ctx: Context): void {
   const ask = (view: SessionView, status: SessionRunStatus) => {
     if (!isLive(view) || status === 'stopped' || status === 'starting' || asked.has(view.id)) return;
     asked.add(view.id);
+    const before = snaps(view).value;
     void call('subagents.list', { sessionId: view.id }).then((r) => {
-      // What is known already came with events, which may be newer.
-      if (r.ok) put(view, r.value.filter((x) => !snaps(view).value.has(x.id)));
+      // An event that came meanwhile may be newer. What an earlier pi told is kept while it still holds: it has the times, which a file does not give.
+      const news = (x: SubagentSnapshot) => {
+        const known = snaps(view).value.get(x.id);
+        return !known || (known === before.get(x.id) && known.status !== x.status);
+      };
+      if (r.ok) put(view, r.value.filter(news));
       else asked.delete(view.id);
     });
   };

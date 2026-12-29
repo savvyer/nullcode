@@ -821,7 +821,10 @@ export function createSubagents(level: Level): ExtensionFactory {
             return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply. ${STOP_TOOL} with this id stops it.`, { id, file: child.snapshot.file });
           }
           // Progress reaches the card through snapshots, not tool updates.
-          const abort = () => void stopChild(child, appClosed() ? null : level.depth > 0 ? (children.get(level.parentId!)?.stoppedBy ?? 'agent') : 'user');
+          const turn = ctx.signal;
+          // A script that fails or times out ends its calls too, and the user stopped nothing then: only the end of the whole turn is theirs.
+          const stopper = () => (!turn?.aborted ? 'agent' : level.depth > 0 ? (children.get(level.parentId!)?.stoppedBy ?? 'agent') : 'user');
+          const abort = () => void stopChild(child, appClosed() ? null : stopper());
           signal?.addEventListener('abort', abort, { once: true });
           try {
             await startRun(child, params.prompt);
