@@ -139,6 +139,7 @@ test('choosing a folder in the draft asks for its trust at once', async () => {
 });
 
 test('"Branch from here" pressed again while the branch is being made makes no second one', async () => {
+  const other = await sessions.startIn(null);
   const v = await sessions.startIn(null);
   handlers.set('sessions.fork', () => ({ ...opened(), prefill: null }));
   const release = hold('sessions.fork');
@@ -147,9 +148,11 @@ test('"Branch from here" pressed again while the branch is being made makes no s
   const forks = () => calls.filter(([name]) => name === 'sessions.fork').length;
   run(v, item);
   run(v, item);
+  assert.equal(forks(), 1);
+  run(other, item);
+  assert.equal(forks(), 2, 'another session does not wait for it');
   release();
   await until(() => sessions.activeId.value !== v.id, 'the branch');
-  assert.equal(forks(), 1);
   run(sessions.active.value, item);
-  assert.equal(forks(), 2, 'a later one is another branch');
+  assert.equal(forks(), 3, 'a later one is another branch');
 });

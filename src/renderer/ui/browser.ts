@@ -238,7 +238,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
     if (!url) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
     setGoing(url);
     setAddress(null);
-    apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
+    if (!apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }))) setGoing(null);
   };
   const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));

@@ -659,9 +659,8 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .toasts { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; max-width: min(640px, calc(100vw - 32px)); }
 .toast { background: var(--fg); color: var(--bg); border-radius: 9px; padding: 8px 14px; font-size: 13px; box-shadow: var(--shadow); pointer-events: auto; overflow-wrap: anywhere; }
 .toast .muted { color: color-mix(in srgb, var(--bg) 70%, transparent); }
-/* The page of the built-in browser is a native view over the window: where it fills it, toasts go over the bars above it. */
-.shell:has(.panel.max .br) .toasts { top: 8px; bottom: auto; }
-@media (max-width: 760px) { .shell:has(.br) .toasts { top: 8px; bottom: auto; } }
+/* The page of the built-in browser is a native view over the window, up to the whole of it: toasts go over the bars above it. */
+.shell:has(.br) .toasts { top: 8px; bottom: auto; }
 /* model picker */
 .mp { display: inline-flex; }
 .mp-lv { flex: none; color: var(--faint); }

@@ -5,7 +5,6 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.ts';
-import { until } from './helpers/until.ts';
 import { createBrowser, DESCRIPTION } from '../pi-package/extensions/browser.ts';
 import { ACTION_DEFS, help, usage } from '../src/shared/browser-actions.ts';
 import { DEFAULT_EMULATION, DEVICES, MAX_VIEWPORT, MIN_VIEWPORT, emulatedViewport, fitDevice, isBrowserReply, isBrowserRequest, isOpenableUrl, normalizeAddress, parseKey, urlPattern, BROWSER_ACTIONS, BROWSER_REPLY_COMMAND, BROWSER_CHANNEL } from '../src/shared/browser.ts';
@@ -504,7 +503,7 @@ test('a refused download is no page: navigate fails with its address and status,
     return { errorText: 'net::ERR_ABORTED', isDownload: true };
   };
   await assert.rejects(page.navigate('http://x.test/dl'), /^Error: http:\/\/x\.test\/files\/a\.bin \(HTTP 200\) is a download.*still shows the page it had/);
-  await until(() => downloads.length === 1, 'the download');
+  assert.equal(downloads.length, 1, 'announced by then: the next action does not report it');
   const link = page.click('e1', {});
   setTimeout(answer, 20);
   assert.match(await link, /a\.bin is a download/, 'a link to one');

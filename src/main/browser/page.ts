@@ -505,8 +505,12 @@ export class PageDriver {
         await this.#cdp.send('Page.navigateToHistoryEntry', { entryId: entry.id });
       } else {
         const r = await this.#cdp.send<{ errorText?: string; isDownload?: boolean }>('Page.navigate', { url: target });
-        // The address after redirects; the download itself is announced only after this answer.
-        if (r.isDownload) throw new Error(`${notDownloaded(this.#document()?.url ?? target, this.documentStatus())} The tab still shows the page it had.`);
+        // The download itself is announced only after this answer: waited for, so the next action does not take it for its own.
+        if (r.isDownload) {
+          await this.#next(this.#downloadWaiters, SETTLE_MS).promise;
+          // The address after redirects.
+          throw new Error(`${notDownloaded(this.#document()?.url ?? target, this.documentStatus())} The tab still shows the page it had.`);
+        }
         if (r.errorText && r.errorText !== 'net::ERR_ABORTED') throw new Error(`${target}: ${r.errorText}`);
       }
     } catch (error) {

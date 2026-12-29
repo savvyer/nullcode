@@ -32,10 +32,11 @@ function CopyAction({ it }: ItemProps): VNode {
 
 export function messageActions(ctx: Context): void {
   const sessions = ctx.need('sessions');
-  let forking = false;
+  /** Sessions whose branch is being made: their process may have to start first. */
+  const forking = new Set<SessionView>();
   async function fork(s: SessionView, it: Item) {
-    if (forking || !isLive(s) || (it.kind !== 'user' && it.kind !== 'text') || !it.entryId) return;
-    forking = true;
+    if (forking.has(s) || !isLive(s) || (it.kind !== 'user' && it.kind !== 'text') || !it.entryId) return;
+    forking.add(s);
     try {
       const r = await call('sessions.fork', { sessionId: s.id, entryId: it.entryId });
       if (!r.ok) {
@@ -46,7 +47,7 @@ export function messageActions(ctx: Context): void {
       await sessions.refresh();
       sessions.select(v.id);
     } finally {
-      forking = false;
+      forking.delete(s);
     }
   }
   ctx.register('ui.messageActions', 'fork', { order: 10, label: T('Ветка отсюда', 'Branch from here'), icon: IC.branch, kinds: ['user', 'text'], enabled: hasEntry, run: (s: SessionView, it: Item) => void fork(s, it) });
