@@ -171,7 +171,9 @@ export class SessionService extends Emitter<EventMap> {
       this.#onStatus(process);
     });
     deps.host.on('state', ({ process }) => {
-      if (process.state) this.emit('session.state', { sessionId: process.state.sessionId, state: process.state });
+      if (!process.state) return;
+      this.#keepUnsaved(process.state.sessionId);
+      this.emit('session.state', { sessionId: process.state.sessionId, state: process.state });
     });
     deps.host.on('crashed', ({ process, code, signal, stderr, working }) => {
       const sessionId = process.sessionId;
@@ -471,6 +473,7 @@ export class SessionService extends Emitter<EventMap> {
     // Until the messages queued meanwhile are sent.
     rec.prompting++;
     try {
+      unwrap(await proc.stopForCompaction());
       if (hold) await proc.backgroundResults('hold');
       unwrap(await proc.request('compact', instructions ? { customInstructions: instructions } : {}));
     } finally {
@@ -677,6 +680,12 @@ export class SessionService extends Emitter<EventMap> {
     const session = this.#unsavedSession(sessionId);
     // Deleted meanwhile.
     if (session) this.#unsent.set(sessionId, { content, session });
+  }
+
+  /** What was not sent in a session without a file is kept with what starts it again: its model, effort or name changed. */
+  #keepUnsaved(sessionId: string): void {
+    const kept = this.#unsent.entries.get(sessionId);
+    if (kept?.session) this.setUnsent(sessionId, kept.content);
   }
 
   #unsavedSession(sessionId: string): UnsavedSession | null {
@@ -889,6 +898,8 @@ export class SessionService extends Emitter<EventMap> {
     // Later: the caller's own requests go first.
     if (outdated) setImmediate(() => this.#restartIfPending(proc));
     this.armIdle();
+    // The state came before the record of the process.
+    if (proc.sessionId) this.#keepUnsaved(proc.sessionId);
     this.#onStatus(proc);
     return proc;
   }

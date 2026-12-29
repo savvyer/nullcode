@@ -5,6 +5,7 @@
  * goes back to the composer, as whenever pi ends with a queue.
  */
 import { batch, effect, untracked } from '@preact/signals';
+import type { ModelChoice } from '../shared/api.ts';
 import { call } from './bridge.ts';
 import { svc } from './ctx.ts';
 import { withPlainMentions } from './logic/completer.ts';
@@ -15,8 +16,9 @@ import { comments, commentTexts, drafts, restoreComments } from './ui/changes-co
 import { attachmentId } from './ui/composer.ts';
 
 interface Unsent extends WrittenMessage {
-  /** Of the empty chat, which has no session to tell it. */
+  /** Of the empty chat, which has no session to tell them. */
   project: string | null;
+  choice: ModelChoice;
   sent: SentMessage[];
   comments: ReviewComment[];
   /** Comments still being written. */
@@ -45,7 +47,7 @@ function unsentOf(v: SessionView): Unsent | null {
     commentDrafts: drafts(v).value.filter((d) => d.text.trim()).map(({ focus: _, ...d }) => d),
   };
   if (!text.trim() && [unsent.attachments, unsent.sent, unsent.comments, unsent.commentDrafts].every((list) => list.length === 0)) return null;
-  return { ...unsent, project: v.id === null ? v.project.value : null };
+  return { ...unsent, project: v.id === null ? v.project.value : null, choice: v.id === null ? v.choice.value : {} };
 }
 
 /** Gives a view what was left in it, and saves it from now on. Before `loadUnsent` it does nothing: who calls that keeps the views there are then. */
@@ -58,7 +60,10 @@ export function keepUnsent(v: SessionView): void {
   untracked(() => {
     if (was) {
       batch(() => {
-        if (v.id === null) v.project.value ??= was.project ?? null;
+        if (v.id === null) {
+          v.project.value ??= was.project ?? null;
+          v.choice.value = { ...was.choice, ...v.choice.value };
+        }
         putBack(v, [{ text: was.text ?? '', attachments: was.attachments ?? [], mentions: was.mentions ?? [] }]);
         v.sent.value = [...(was.sent ?? []), ...v.sent.value];
         restoreComments(v, was.comments ?? [], was.commentDrafts ?? []);

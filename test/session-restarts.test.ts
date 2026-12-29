@@ -1,6 +1,6 @@
 /** Restarts, moves and compactions of sessions against the real pi, at the moments they could lose something. */
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { FileService } from '../src/main/files.ts';
@@ -220,6 +220,24 @@ test('a message sent during /compact waits in the queue and is answered after it
   await settings.updateAgent(null);
 });
 
+test('/compact during a command leaves a queued message out of the stopped turn and answers it afterwards', async () => {
+  const { service, settings } = harness;
+  await settings.updateAgent({ keepRecentTokens: 10 });
+  const { sessionId } = await service.create(project);
+  await turn(sessionId, 'aaa '.repeat(200));
+  await turn(sessionId, 'bbb '.repeat(200));
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  assert.equal((await service.prompt(sessionId, 'waits', [])).disposition, 'queued');
+  await whileCompacting(sessionId, () => service.compact(sessionId), async () => {
+    assert.deepEqual(service.processOf(sessionId)!.queued, { steering: ['waits'], followUp: [] });
+  });
+  await until(async () => service.status(sessionId) === 'idle' && messagesOf((await service.entries(sessionId)).entries).at(-1)?.role === 'assistant' && asked.at(-1) === 'waits', 'the answer');
+  assert.deepEqual((await userEntries(sessionId)).map((e) => messageText(messagesOf([e])[0]!.content)).slice(2), ['COMMAND', 'waits']);
+  await settings.updateAgent(null);
+});
+
 test('a prompt waits for the compaction pi makes before it', async () => {
   const { service, settings } = harness;
   await settings.updateAgent({ compactionEnabled: false, keepRecentTokens: 10 });
@@ -263,6 +281,25 @@ test('stopping a command, or quitting during it, leaves a queued message unsent'
     await turn(sessionId, 'next');
     assert.deepEqual((await users()).toSorted(), ['COMMAND', 'next', 'waits']);
   }
+});
+
+test('queued messages with the same text keep their own pictures when the turn is stopped', async () => {
+  const { service } = harness;
+  const { sessionId } = await service.create(project);
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  const pictures = ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='];
+  for (const picture of pictures) {
+    // Pasted screenshots all have one name.
+    await writeFile(path.join(project, 'image.png'), Buffer.from(picture, 'base64'));
+    assert.equal((await service.prompt(sessionId, '', [{ kind: 'file', path: 'image.png' }])).disposition, 'queued');
+  }
+  await service.abort(sessionId);
+  await turn(sessionId, 'next');
+  const images = messagesOf((await service.entries(sessionId)).entries).flatMap((m) => (m.role === 'user' && Array.isArray(m.content) ? m.content : [])).flatMap((c) => (c.type === 'image' ? [c.data] : []));
+  assert.deepEqual(images, pictures);
+  await rm(path.join(project, 'image.png'));
 });
 
 test('a turn cut off by a crash is marked once when its session starts again', async () => {
@@ -334,12 +371,17 @@ test('what was not sent outlives the app, with a branch that has no file; it goe
   service.setUnsent(null, { text: 'new task' });
   service.setUnsent(parent, { text: 'draft' });
   service.setUnsent(branch, { text: 'first, edited' });
+  // After the text, which does not change again.
+  await service.setModel(branch, 'opencode-go/nc-picked');
+  await service.setEffort(branch, 'low');
+  await service.rename(branch, 'named');
   await harness.close();
   harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => key });
   await harness.index.refresh();
   await harness.service.loadUnsent();
   assert.deepEqual(harness.service.unsent(), { '': { text: 'new task' }, [parent]: { text: 'draft' }, [branch]: { text: 'first, edited' } });
   assert.deepEqual([row(branch)?.parentId, row(branch)?.persisted, row(empty)], [parent, false, undefined]);
+  assert.deepEqual([row(branch)?.model?.id, row(branch)?.thinkingLevel, row(branch)?.name], ['nc-picked', 'low', 'named']);
   assert.equal((await harness.service.open(branch)).entries.some((e) => e.type === 'message'), false);
   await turn(branch, 'first, edited');
   assert.equal(row(branch)?.persisted, true);

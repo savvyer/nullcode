@@ -84,7 +84,7 @@ async function queue(v: any, ...steering: string[]): Promise<void> {
 
 const comment = (id: number, text: string) => ({ id, path: 'x.ts', line: null, commit: null, text });
 left = {
-  '': { text: 'a new task', project: FOLDER },
+  '': { text: 'a new task', project: FOLDER, choice: { model: 'p/other', effort: 'low' } },
   quit: {
     text: 'typed', mentions: [], comments: [comment(7, 'why')], commentDrafts: [comment(8, 'half')],
     sent: [
@@ -94,7 +94,8 @@ left = {
   },
 };
 await sessions.init();
-const restoredDraft = [sessions.draft.draft.value, sessions.draft.project.value];
+const restoredDraft = [sessions.draft.draft.value, sessions.draft.project.value, sessions.draft.choice.value];
+const keptDraft = kept.get('');
 
 test.beforeEach(async () => {
   sessions.newDraft(null);
@@ -202,7 +203,8 @@ test('"Branch from here" pressed again while the branch is being made makes no s
 });
 
 test('what was not sent comes back after a restart, except a message the session got', async () => {
-  assert.deepEqual(restoredDraft, ['a new task', FOLDER]);
+  assert.deepEqual(restoredDraft, ['a new task', FOLDER, { model: 'p/other', effort: 'low' }]);
+  assert.deepEqual(keptDraft.choice, { model: 'p/other', effort: 'low' });
   const v = sessions.view('quit');
   assert.equal(v.draft.value, 'typed');
   assert.deepEqual([comments(v).value.map((c: any) => c.text), drafts(v).value.map((c: any) => c.text)], [['why'], ['half']]);
