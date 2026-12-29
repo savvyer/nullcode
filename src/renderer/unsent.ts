@@ -101,7 +101,9 @@ export function returnQueued(v: SessionView, items: readonly QueuedItem[]): void
   const sent = [...v.sent.value];
   const messages = items.map((item): WrittenMessage => {
     const same = sent.filter((m) => shownText(m) === item.text);
-    const message = same.find((m) => m.attachments.every((a) => item.chips.some((c) => (a.kind === 'chat' ? c.path === a.sessionId : c.name === a.name)))) ?? same[0];
+    const fitting = same.filter((m) => m.attachments.every((a) => item.chips.some((c) => (a.kind === 'chat' ? c.path === a.sessionId : c.name === a.name))));
+    // The most attachments: a message without any fits every item.
+    const message = fitting.toSorted((a, b) => b.attachments.length - a.attachments.length)[0] ?? same[0];
     if (!message) return { text: item.text, attachments: [], mentions: [] };
     sent.splice(sent.indexOf(message), 1);
     return message;
@@ -134,12 +136,13 @@ export function settleSent(v: SessionView, entries: readonly SessionEntry[], los
   };
   const waiting: SentMessage[] = [];
   const back: SentMessage[] = [];
-  for (const m of v.sent.value) {
+  // Of messages with the same text the model gets the older first: the newer ones wait.
+  for (const m of v.sent.value.toReversed()) {
     const text = shownText(m);
-    if (take(queued, (q) => q === text)) waiting.push(m);
+    if (take(queued, (q) => q === text)) waiting.unshift(m);
     // pi may add lines about resized pictures.
     else if (take(got, (g) => g.at >= m.at && (g.text === text || g.text.startsWith(`${text}\n\n`)))) discard(m.attachments);
-    else (lost ? back : waiting).push(m);
+    else (lost ? back : waiting).unshift(m);
   }
   batch(() => {
     v.sent.value = waiting;

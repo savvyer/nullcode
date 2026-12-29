@@ -491,6 +491,8 @@ export interface OpenedSession {
   leafId: string | null;
   /** Messages the model has not got yet, as `queue_update` gives them. */
   queued: PiQueue;
+  /** A message is on its way to pi: it may be in neither `entries` nor `queued`. */
+  prompting: boolean;
 }
 
 export interface CallMap {

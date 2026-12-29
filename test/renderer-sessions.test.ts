@@ -31,7 +31,7 @@ Object.assign(globalThis, {
 const opened = () => {
   const id = `s${++created}`;
   saved.push({ id, kind: 'nofolder', project: FOLDER, status: 'idle', persisted: false, modifiedAt: '' });
-  return { sessionId: id, state, entries: [], leafId: null, queued: { steering: [], followUp: [] } };
+  return { sessionId: id, state, entries: [], leafId: null, queued: { steering: [], followUp: [] }, prompting: false };
 };
 handlers.set('sessions.list', () => ({ sessions: [...saved], projects }));
 handlers.set('sessions.createNoFolder', opened);
@@ -212,4 +212,41 @@ test('a queued message is kept until the session has it, and comes back whole by
   assert.equal(kept.has(v.id), false);
   assert.deepEqual(calls.filter(([name]) => name === 'files.discardAttachment').map(([, arg]) => arg.token), ['t']);
   handlers.set('turn.prompt', () => ({ disposition: 'started' }));
+});
+
+test('of two queued messages with the same text, each keeps its own attachments', async () => {
+  handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
+  const v = await sessions.startIn(null);
+  const block = '<file name="a.txt">\nA\n</file>\n';
+  const queue = async (...steering: string[]) => {
+    emit('pi.event', { sessionId: v.id, event: { type: 'queue_update', steering, followUp: [] } });
+    await tick();
+  };
+  await agent.send(v, 'look', [], []);
+  await agent.send(v, 'look', [file], []);
+  await queue('look', `${block}look`);
+  await agent.dequeue(v, v.t.value.queued[1]);
+  assert.deepEqual(v.attachments.value.map((a: any) => a.token), ['t']);
+
+  v.draft.value = '';
+  v.attachments.value = [];
+  await agent.send(v, 'look', [file], []);
+  // The model got the first; the second still waits after a stop.
+  await queue(`${block}look`);
+  const entry = { id: 'e1', parentId: null, timestamp: '', type: 'message', message: { role: 'user', content: 'look', timestamp: Date.now() } };
+  handlers.set('sessions.entries', () => ({ entries: [entry], leafId: 'e1' }));
+  await sessions.rebuild(v);
+  assert.deepEqual(v.sent.value.map((m: any) => m.attachments.length), [1]);
+  handlers.set('turn.prompt', () => ({ disposition: 'started' }));
+});
+
+test('a message still on its way to pi does not come back to the composer of a window opened again', async () => {
+  const v = sessions.view('reopened');
+  v.sent.value = [{ text: 'on its way', attachments: [], mentions: [], at: 1000 }];
+  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'reopened', prompting: true }));
+  await sessions.reopen(v);
+  assert.deepEqual([v.draft.value, v.sent.value.length], ['', 1]);
+  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'reopened', prompting: false }));
+  await sessions.reopen(v);
+  assert.deepEqual([v.draft.value, v.sent.value.length], ['on its way', 0]);
 });

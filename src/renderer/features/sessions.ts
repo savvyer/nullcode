@@ -109,7 +109,7 @@ export function sessionLog(ctx: Context): void {
       v.loaded.value = true;
       v.status.value = opened.state.isStreaming ? 'streaming' : 'idle';
       if (options.prefill) v.draft.value = parseUserText(options.prefill).text;
-      settleSent(v, opened.entries, !opened.state.isStreaming);
+      settleSent(v, opened.entries, !opened.state.isStreaming && !opened.prompting);
     });
     void loadExtras(v);
     return v;

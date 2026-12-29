@@ -38,6 +38,7 @@ before(async () => {
     asked.push(summary ? null : last);
     if (summary && holdSummaries) await reply.hold();
     if (last === 'COMMAND') return reply.call('bash', { command: 'sleep 30' });
+    if (last === 'SHORT COMMAND') return reply.call('bash', { command: 'sleep 1' });
     if (last === 'BACKGROUND') return reply.call('bash', { command: 'echo start; sleep 2; echo done', background: true });
     reply.text(summary ? '## Goal\nsummary' : 'word '.repeat(50));
   });
@@ -278,6 +279,22 @@ test('a turn cut off by a crash is marked once when its session starts again', a
   assert.equal(await marks(sessionId), 1);
   await killPi(harness, sessionId);
   assert.equal(await marks(sessionId), 1);
+});
+
+test('a branch that ends inside a turn of its parent is not marked as cut off', async () => {
+  const { service } = harness;
+  const { sessionId: parent } = await service.create(project);
+  const running = service.waitFor('pi.event', (p) => p.sessionId === parent && p.event.type === 'tool_execution_start', 30_000);
+  const settled = service.waitFor('pi.event', (p) => p.sessionId === parent && p.event.type === 'agent_settled', 30_000);
+  await service.prompt(parent, 'SHORT COMMAND', []);
+  await running;
+  assert.equal((await service.prompt(parent, 'steered', [])).disposition, 'queued');
+  await settled;
+  const { sessionId: branch } = await service.fork(parent, (await userEntries(parent))[1]!.id);
+  await killPi(harness, branch);
+  const { entries } = await service.open(branch);
+  assert.equal(messagesOf(entries).at(-1)?.role, 'toolResult');
+  assert.equal(entries.some((e) => e.type === 'custom' && e['customType'] === INTERRUPTED_ENTRY), false);
 });
 
 test('uploads are given up only once pi has the prompt', async (t) => {

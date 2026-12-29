@@ -756,7 +756,7 @@ export class SessionService extends Emitter<EventMap> {
     const [stateResult, entriesResult] = await Promise.all([proc.refreshState(), proc.request('get_entries', {})]);
     const state = unwrap(stateResult);
     const { entries, leafId } = unwrap(entriesResult);
-    return { sessionId: state.sessionId, state, entries, leafId, queued: proc.queued };
+    return { sessionId: state.sessionId, state, entries, leafId, queued: proc.queued, prompting: (this.#procs.get(proc)?.prompting ?? 0) > 0 };
   }
 
   #model(choice: ModelChoice): LaunchModel {
