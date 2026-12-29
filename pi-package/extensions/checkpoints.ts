@@ -8,7 +8,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -142,6 +142,26 @@ async function storeBlob(root: string, store: string, data: Buffer): Promise<str
   return hash;
 }
 
+/**
+ * A branch starts with the records of the session it was made from. Their old content gets a place
+ * in the branch's own folder too, so that a revert there does not depend on that session, which may be deleted.
+ */
+async function adoptBlobs(root: string, own: string, records: readonly CheckpointRecord[]): Promise<void> {
+  for (const record of records) {
+    const from = record.store === own ? null : blobPath(root, record);
+    if (!from) continue;
+    const to = blobFile(root, own, record.before!);
+    try {
+      await mkdir(path.dirname(to), { recursive: true });
+      await link(from, to);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      // Not every file system has hard links. Nothing to copy: the other session is already gone.
+      await readFile(from).then((data) => storeBlob(root, own, data)).catch(() => {});
+    }
+  }
+}
+
 function relPath(file: string, cwd: string): string {
   const rel = path.relative(cwd, file);
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return file;
@@ -198,9 +218,8 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   if (!request.force && changedByOthers(undone, current)) return failure('conflict', `${target.relPath} was also changed by others since the checkpoint`);
   try {
     if (target.existed && target.before) {
-      const blob = blobPath(root, target);
+      const blob = blobPath(root, { ...target, store: ctx.sessionManager.getSessionId() });
       if (!blob) return failure('io', 'malformed checkpoint record');
-      // A branch keeps records of changes made before it branched; their blobs go with the session that made them.
       const data = await readFile(blob).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
         throw new Error(target.store === ctx.sessionManager.getSessionId() ? 'the old content is missing' : 'the old content was deleted with the session it was branched from');
@@ -229,6 +248,10 @@ export function createCheckpoints(storeOf: (ctx: ExtensionContext) => string): (
 function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => string): void {
   const root = process.env[SESSIONS_DIR_ENV];
   const pending = new Map<string, Pending[]>();
+
+  pi.on('session_start', async (_event, ctx) => {
+    if (root) await adoptBlobs(root, storeOf(ctx), listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd));
+  });
 
   pi.on('tool_call', async (event, ctx) => {
     if (!root || (event.toolName !== 'write' && event.toolName !== 'edit')) return;

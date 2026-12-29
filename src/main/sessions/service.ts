@@ -346,7 +346,7 @@ export class SessionService extends Emitter<EventMap> {
     const { sandbox, worktrees } = this.#d.places.of(sessionsDir);
     const ownDir = cwd && isNoFolder(this.#d.paths, cwd) && (!sandbox || samePath(sandbox.project, this.#d.paths.noFolderDir)) ? cwd : null;
     const worktree = cwd ? (worktrees.of(cwd)?.root ?? null) : null;
-    // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
+    // Tasks, subagents and checkpoints.
     await rm(sessionDataDir(sessionsDir, sessionId), { recursive: true, force: true });
     // Directly in it: a container names the file, and a folder in between may be its link to elsewhere.
     if (!file || !samePath(path.dirname(file), sessionsDir)) return { file: null, ownDir, worktree };

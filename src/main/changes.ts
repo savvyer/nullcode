@@ -347,7 +347,7 @@ export class ChangesService {
   }
 
   async #before(sessionId: string, cp: CheckpointInfo): Promise<Content> {
-    // The blobs of a branch go with the session it was made from.
+    // A branch of nullcode 0.12 and older may have lost its blobs with the session it was made from.
     const before = cp.skipped ? null : await this.#d.checkpoints.content(sessionId, cp.id).catch(() => null);
     if (!before) return noText('no-snapshot');
     if (!before.existed) return ABSENT;
