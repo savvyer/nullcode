@@ -11,6 +11,7 @@ import type { AppError } from '../../shared/errors.ts';
 import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
+import { failedMcpServers } from '../../shared/mcp.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
@@ -326,6 +327,9 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let compacted = false;
   /** The items of a failed reply, while only another try may follow it. */
   let failed: { from: number; to: number } | null = null;
+  /** The effort now, and at the last message. */
+  let effort: unknown = null;
+  let told: unknown = null;
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
     if (message?.role === 'toolResult') {
@@ -340,6 +344,14 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       }
       items[at] = join.joined;
       continue;
+    }
+    if (message) told = effort;
+    else if (entry.type === 'thinking_level_change') {
+      effort = entry['thinkingLevel'];
+      // A changed model writes the default effort before the chosen one is set again: only what is new for the next message counts.
+      const last = items.at(-1);
+      if (last?.kind === 'notice' && last.code === 'effort-change') items.pop();
+      if (effort === told) continue;
     }
     if (message?.role === 'assistant') {
       // What came after it, a compaction for one, stays.
@@ -462,6 +474,15 @@ class Fold {
     const kept = this.items.splice(at).filter((i) => isLocal(i) || i.kind === 'custom');
     this.items.push(...kept);
     this.changed = true;
+  }
+  dropMcpNotices(): void {
+    for (let at = this.items.length - 1; at >= 0; at--) {
+      const i = this.items[at]!;
+      if (i.kind !== 'notice' || i.code !== 'ext-notify' || failedMcpServers(String(i.data['message'])).length === 0) continue;
+      this.items.splice(at, 1);
+      if (at < this.t.replyAt) this.set('replyAt', this.t.replyAt - 1);
+      this.changed = true;
+    }
   }
   nextId(): string {
     this.set('seq', this.t.seq + 1);
@@ -745,6 +766,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const req = event;
       if (req.method === 'notify') {
         const tone = req.notifyType === 'error' ? 'error' : req.notifyType === 'warning' ? 'warning' : 'info';
+        // Every pi that starts reports them again: the last word counts.
+        if (failedMcpServers(req.message ?? '').length > 0) f.dropMcpNotices();
         f.add((id) => ({ kind: 'notice', id, code: 'ext-notify', tone, data: { message: req.message ?? '' } }));
       } else if (req.method === 'select' || req.method === 'confirm' || req.method === 'input' || req.method === 'editor') {
         f.add((id) => ({ kind: 'ext-ui', id, request: req, answer: null }));

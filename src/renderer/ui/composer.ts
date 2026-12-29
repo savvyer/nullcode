@@ -284,8 +284,11 @@ export function LostModel({ s }: ComposerSlotProps): VNode | null {
   if (!lost) return null;
   const name = (ref: string) => app.model(ref)?.name ?? parseModelRef(ref).id;
   const now = agent.effectiveModel(s);
-  return html`<div class="note warning lost-model" role="status"><span>${L(`Модель ${name(lost)} больше недоступна.`, `The model ${name(lost)} is no longer available.`)} ${now !== lost && app.keyFor(parseModelRef(now).provider)
-    ? L(`Дальше отвечает ${name(now)}.`, `${name(now)} answers from now on.`)
+  const { provider } = parseModelRef(now);
+  // With its provider: another one may have a model of the same name.
+  const stand = `${name(now)} (${providerLabel(app.catalog.value, provider)})`;
+  return html`<div class="note warning lost-model" role="status"><span>${L(`Модель ${name(lost)} больше недоступна.`, `The model ${name(lost)} is no longer available.`)} ${now !== lost && app.keyFor(provider)
+    ? L(`Дальше отвечает ${stand}.`, `${stand} answers from now on.`)
     : L('Выберите другую.', 'Pick another one.')}</span></div>`;
 }
 
@@ -373,7 +376,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
             n += 1;
             const i = n;
             return html`<${OptionRow} key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} on=${i === Math.min(active, flat.length - 1)} cls=${m.ref === cur ? 'cur' : ''}
-              label=${m.name} hint=${fmtK(m.contextWindow)} mono onClick=${() => choose(m.ref)}>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<//>`;
+              label=${m.name} hint=${fmtK(m.contextWindow)} mono onClick=${() => choose(m.ref)}>${g.key !== m.provider && html`<span class="mp-from">${providerLabel(catalog, m.provider)}</span>`}${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<//>`;
           })}`)}
         ${flat.length === 0 && html`<div class="mp-empty">${keyed?.size ? L('Ничего не найдено', 'Nothing found') : L('Нет подключённых провайдеров: добавьте ключ в настройках', 'No connected providers: add a key in Settings')}</div>`}
       </div>
