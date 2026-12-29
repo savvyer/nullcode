@@ -673,6 +673,8 @@ export interface EventMap {
   /** A session's browser changed; `agentOpened`: the agent opened a tab (the panel may open itself). */
   'browser.state': { sessionId: string; state: BrowserState; agentOpened: boolean };
   'browser.picked': { sessionId: string; element: PickedElement };
+  /** A page's download, which the browser refused. */
+  'browser.download': { sessionId: string; tabId: string; file: string };
 }
 
 export type EventName = keyof EventMap;

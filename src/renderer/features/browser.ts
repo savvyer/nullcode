@@ -2,12 +2,12 @@ import { signal } from '@preact/signals';
 import { EMPTY_BROWSER_STATE, type BrowserState } from '../../shared/browser.ts';
 import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
-import { T } from '../i18n.ts';
+import { L, T } from '../i18n.ts';
 import { isLive } from '../types.ts';
 import { agentLabel, BrowserPanel, BrowserSettings, closePage, openPage, selectPage, tabTitle } from '../ui/browser.ts';
 import { attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/kit/index.ts';
-import { announceTab, showPanel } from '../ui/panels.ts';
+import { announceTab, isShown, showPanel } from '../ui/panels.ts';
 import { toast } from '../ui/state.ts';
 import type { Context } from '../kernel.ts';
 
@@ -25,6 +25,11 @@ export function browser(ctx: Context): void {
   onEvent('browser.picked', ({ sessionId, element }) => {
     const view = sessions.view(sessionId);
     view.attachments.value = [...view.attachments.value, { id: attachmentId(), kind: 'element', token: element.token, name: element.label, url: element.url }];
+  });
+  // Only where the user looks: the agent hears of its own downloads itself.
+  onEvent('browser.download', ({ sessionId, tabId, file }) => {
+    const view = sessions.active.value;
+    if (view.id === sessionId && states(view).value.activeTabId === tabId && isShown(view, 'browser')) toast(L(`Встроенный браузер не скачивает файлы: ${file}`, `The built-in browser does not download files: ${file}`));
   });
   // Tabs that exist from before this view (a reloaded window) come from the main process.
   ctx.on('session/activated', ({ view }) => {

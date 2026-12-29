@@ -93,6 +93,7 @@ type Picked = PickedInfo & { sessionId: string; url: string };
 export interface BrowserEvents {
   state: { sessionId: string; state: BrowserState; agentOpened: boolean };
   picked: { sessionId: string; element: PickedElement };
+  download: { sessionId: string; tabId: string; file: string };
 }
 
 export interface BrowserServiceOptions {
@@ -197,6 +198,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
     page.onPick = (nodeId) => {
       const sid = owner();
       if (sid) void this.#onPick(sid, tab, nodeId).catch((error: unknown) => console.error(`nullcode: picking failed: ${errorMessage(error)}`));
+    };
+    page.onDownload = (file) => {
+      const sid = owner();
+      if (sid) this.emit('download', { sessionId: sid, tabId: id, file });
     };
     wc.setWindowOpenHandler(({ url: target }) => {
       const sid = owner();
