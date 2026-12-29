@@ -466,6 +466,27 @@ test('a finished subagent hears on its next run that the user stopped its own on
   await harness.service.delete([sessionId]);
 });
 
+test('after a restart a subagent whose own one the user stopped still counts as finished', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const grand = snapshot(sessionId, (s) => s.depth === 2 && s.activity?.kind === 'running');
+  const child = snapshot(sessionId, (s) => s.depth === 1 && s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_CUTNEST stop', []);
+  const [{ id: grandId }, { id: childId }] = await Promise.all([grand, child]);
+  await until(() => requests.some((r) => r.who === 'session' && r.users[0]?.startsWith('SA_CUTNEST stop') && r.users.some((u) => u.includes('child waits'))) && !harness.service.processOf(sessionId)!.streaming, 'the first reply in the session');
+  await subagents.stop(sessionId, grandId);
+  await harness.service.close(sessionId);
+
+  await settledTurn(harness, sessionId, 'any news?');
+  assert.equal((await subagents.list(sessionId)).find((s) => s.id === childId)?.status, 'idle');
+  assert.ok(!requests.at(-1)!.users.some((u) => u.includes('Interrupted')), requests.at(-1)!.users.join('\n'));
+  const before = requests.length;
+  await subagents.send(sessionId, childId, 'CONTINUE stop');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.ok(requests.slice(before).find((r) => r.who === 'child')!.users.some((u) => u.includes(grandId) && u.includes('The user stopped it')));
+  await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
+  await harness.service.delete([sessionId]);
+});
+
 test('stopping the session\'s turn stops a subagent it waits for', async () => {
   const opened = await harness.service.create(project);
   const running = snapshot(opened.sessionId, (s) => s.status === 'running' && !s.background);

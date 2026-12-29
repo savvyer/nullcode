@@ -466,6 +466,7 @@ function startRun(child: Child, text: string): Promise<void> {
     s.queued = [];
     s.endedAt = Date.now();
     if (s.status === 'idle' || s.status === 'error') recordRun(child, { status: s.status, partial: s.partial, error: s.error });
+    else if (child.stoppedBy) recordRun(child, { status: 'stopped', stoppedBy: child.stoppedBy });
     release(child);
     publish(child, true);
     if (s.status !== 'stopped' && s.background) void notifyOwner(child, true);
@@ -565,6 +566,7 @@ function loadSaved(id: string, dir: string, env: ChildEnv, file?: string): { chi
   child.lastText = lastAssistantText(messages);
   const run = savedRun(sessionManager.getEntries());
   Object.assign(child.snapshot, { status: run.status, partial: run.partial, error: run.error });
+  child.stoppedBy = run.stoppedBy;
   child.loaded = sessionManager;
   children.set(id, child);
   return { child, run };
@@ -586,7 +588,7 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
 /**
  * Finds again the subagents a transcript started, and theirs, and holds the results that did not
  * reach their caller.
- * @returns When the last untold one wrote its last message, ms since epoch; 0 when all were told.
+ * @returns When the last untold one that was not stopped on purpose wrote its last message, ms since epoch; 0 for none.
  */
 function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: string | null, dir: string, env: ChildEnv): number {
   let untoldAt = 0;
@@ -608,7 +610,8 @@ function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: st
     }
     if (!untold(entries, id, child.config.toolCallId, run, samePath(folder, dir))) continue;
     held.push({ parentId, result: resultMessage(child) });
-    untoldAt = Math.max(untoldAt, run.lastAt);
+    // One stopped on purpose wakes nobody: its caller was not to go on with it.
+    if (!run.stoppedBy) untoldAt = Math.max(untoldAt, run.lastAt);
   }
   return untoldAt;
 }

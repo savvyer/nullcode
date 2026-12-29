@@ -13,15 +13,17 @@ type Entries = ReturnType<ExtensionContext['sessionManager']['getEntries']>;
 
 const timeOf = (entry: { timestamp: string }): number => Date.parse(entry.timestamp);
 
-/** Custom entry in a subagent's file: a run began, or ended by itself. */
+/** Custom entry in a subagent's file: a run began, ended by itself, or was stopped. One that ended with its pi has only the first. */
 export const RUN_ENTRY = 'nc-subagent-run';
 
-export type RunRecord = { status: 'running' } | { status: 'idle' | 'error'; partial: boolean; error: string | null };
+export type RunRecord = { status: 'running' } | { status: 'stopped'; stoppedBy: 'user' | 'agent' } | { status: 'idle' | 'error'; partial: boolean; error: string | null };
 
 export interface SavedRun {
   status: 'idle' | 'error' | 'stopped';
   partial: boolean;
   error: string | null;
+  /** Null also for a run that ended with its pi. */
+  stoppedBy: 'user' | 'agent' | null;
   /** ms since epoch: the last message to it, and the last message of all. */
   askedAt: number;
   lastAt: number;
@@ -31,7 +33,7 @@ export interface SavedRun {
 export function savedRun(entries: Entries): SavedRun {
   const asked = entries.findLast((e) => e.type === 'message' && e.message.role === 'user');
   const last = entries.findLast((e) => (e.type === 'message' && e.message.role !== 'system') || (e.type === 'custom_message' && e.display));
-  const run: SavedRun = { status: 'stopped', partial: false, error: null, askedAt: asked ? timeOf(asked) : 0, lastAt: last ? timeOf(last) : 0 };
+  const run: SavedRun = { status: 'stopped', partial: false, error: null, stoppedBy: null, askedAt: asked ? timeOf(asked) : 0, lastAt: last ? timeOf(last) : 0 };
   const record = entries.findLast((e) => e.type === 'custom' && e.customType === RUN_ENTRY);
   if (record?.type === 'custom') {
     const data = record.data as RunRecord;
