@@ -47,6 +47,8 @@ function ServerRow({ server, fresh, onChange }: { server: McpServerInfo; fresh: 
     const r = await call('mcp.check', { name: server.name });
     setStatus(r.ok ? r.value : null);
     setError(r.ok ? null : r.error);
+    // It works again: the chat tells of its next failure.
+    if (r.ok && r.value.state === 'connected') toldMcp.value = toldMcp.value.split(',').filter((name) => name !== server.name).join(',');
   }
   // A server that was just added or turned on tells at once whether it works.
   useEffect(() => {

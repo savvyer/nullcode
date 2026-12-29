@@ -32,6 +32,7 @@ import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
 import { connectedModel } from '../catalog/connected.ts';
+import { supportedLevels } from '../catalog/map.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
@@ -499,14 +500,15 @@ export class SessionService extends Emitter<EventMap> {
   }
 
   /**
-   * The effort of a session for another model or a restart. pi clamps the level of a model without
-   * thinking to off, which nobody chose: the one it had before counts, so that a model with levels
-   * (another one, or llama.cpp's once it is loaded) does not start switched off.
+   * The effort of a session for another model or a restart. pi clamps a level the model lacks (to off
+   * without thinking), which nobody chose: the one asked for counts, so that a model that has it
+   * (another one, or llama.cpp's once it is loaded) gets it.
    */
   #effort(proc: PiProcess, { spec }: ProcRecord): ThinkingLevel {
     const { state } = proc;
-    if (state?.model && !state.model.reasoning) return spec.model.level === 'off' ? this.#d.settings.get().defaultEffort : spec.model.level;
-    return state?.thinkingLevel ?? spec.model.level;
+    const { level } = spec.model;
+    // An extension may have set another one the model has.
+    return state?.model && supportedLevels(state.model).includes(level) ? state.thinkingLevel : level;
   }
 
   async state(sessionId: string): Promise<PiState> {
@@ -909,7 +911,9 @@ export class SessionService extends Emitter<EventMap> {
         return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session, this.#d.places.of(parked.sessionDir), parked.name));
       }
       const settings = this.#d.settings.get();
-      const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
+      // Off in the file of a model without thinking is pi's, not the user's.
+      const clamped = saved!.model && this.#d.catalog.find(modelRef(saved!.model.provider, saved!.model.id))?.reasoning === false;
+      const model = this.#runnable(saved!.model, (clamped ? null : saved!.thinkingLevel) ?? settings.defaultEffort);
       return this.#spawn(this.#spec(saved!.cwd, model, { file: saved!.file }, this.#d.places.of(path.dirname(saved!.file))));
     })();
     this.emit('session.status', { sessionId, status: 'starting' });

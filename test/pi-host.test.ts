@@ -542,7 +542,7 @@ test('a changed model keeps the chosen effort, also past a model without levels'
   const before = await readFile(models, 'utf8');
   const three = JSON.parse(fakeModelsJson(server.url, { reasoning: true }));
   const list = three.providers['opencode-go'].models;
-  list.push({ ...list[0], id: 'nc-second' }, { ...JSON.parse(before).providers['opencode-go'].models[0], id: 'nc-plain' });
+  list.push({ ...list[0], id: 'nc-second' }, { ...JSON.parse(before).providers['opencode-go'].models[0], id: 'nc-plain' }, { ...list[0], id: 'nc-max', thinkingLevelMap: { off: 'none', minimal: null, low: null, medium: null, high: null, max: 'max' } });
   await writeFile(models, JSON.stringify(three));
   await settings.update({ defaultEffort: 'high' });
   const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test' });
@@ -565,6 +565,15 @@ test('a changed model keeps the chosen effort, also past a model without levels'
     assert.deepEqual([branch.state.model?.id, branch.state.thinkingLevel], ['nc-second', 'low'], 'a branch goes on with what was picked');
     await service.delete([branch.sessionId]);
   }
+  const through = async (...ids: string[]) => {
+    const out: string[] = [];
+    for (const id of ids) out.push((await service.setModel(sessionId, `opencode-go/${id}`)).thinkingLevel);
+    return out;
+  };
+  assert.deepEqual(await through('nc-max', 'nc-second'), ['max', 'low'], 'a level only the model in between has is not taken along');
+  await service.setModel(sessionId, 'opencode-go/nc-max');
+  await service.setEffort(sessionId, 'off');
+  assert.deepEqual(await through('nc-plain', 'nc-max'), ['off', 'off'], 'off that was chosen stays');
   await writeFile(models, before);
   await service.restartAll();
   await service.delete([sessionId]);

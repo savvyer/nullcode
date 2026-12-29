@@ -47,7 +47,7 @@ CTX.provide('app', {
   settings: { value: { defaultModel: 'p/m', defaultEffort: 'high' } },
   setSettings: (patch: unknown) => assert.fail(`a session changed the settings: ${JSON.stringify(patch)}`),
   keyFor: (provider: string) => connected.has(provider),
-  model: (ref: string) => (connected.has(ref.split('/')[0]!) ? { ref } : undefined),
+  model: (ref: string) => (connected.has(ref.split('/')[0]!) && ref !== 'p/unlisted' ? { ref } : undefined),
 });
 for (const feature of [sessionLog, agentLoop, projectTrust]) feature(CTX);
 const sessions = CTX.need('sessions');
@@ -178,6 +178,33 @@ test('an empty session moved to another folder keeps its picked model; a session
   assert.deepEqual(createdWith(), [{}]);
 });
 
+test('a model and an effort picked while pi starts are the new session\'s, before its first message', async () => {
+  handlers.set('turn.setModel', ({ model }) => running(model.slice(2)));
+  handlers.set('turn.setEffort', () => running('late'));
+  await agent.setModel(sessions.draft, 'p/other');
+  const release = hold('sessions.createNoFolder');
+  const sent = agent.send(sessions.draft, 'hi', [], []);
+  await agent.setModel(sessions.draft, 'p/late');
+  await agent.setEffort(sessions.draft, 'low');
+  release();
+  assert.equal(await sent, true);
+  const turns = calls.filter(([name]) => ['turn.setModel', 'turn.setEffort', 'turn.prompt'].includes(name));
+  assert.deepEqual(turns.map(([name, arg]) => [name, arg.model ?? arg.level ?? arg.text]), [['turn.setModel', 'p/late'], ['turn.setEffort', 'low'], ['turn.prompt', 'hi']]);
+  assert.equal(agent.effectiveModel(sessions.active.value), 'p/late');
+  assert.deepEqual(sessions.draft.choice.value, {}, 'the next new session has the defaults');
+
+  sessions.newDraft(null);
+  const releaseNext = hold('sessions.createNoFolder');
+  const next = agent.send(sessions.draft, 'hi', [], []);
+  sessions.newDraft(null);
+  await agent.setModel(sessions.draft, 'p/other');
+  calls.length = 0;
+  releaseNext();
+  assert.equal(await next, true);
+  assert.equal(calls.some(([name]) => name === 'turn.setModel'), false, 'picked for another new session');
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/other');
+});
+
 test('a session that could not start keeps the picked model', async () => {
   const answer = handlers.get('sessions.createNoFolder')!;
   handlers.set('sessions.createNoFolder', () => { throw new Error('no'); });
@@ -196,6 +223,15 @@ test('a session whose model is gone says so until another one is picked', async 
   assert.equal(agent.lostModel(v), null);
   connected.delete('gone');
   assert.equal(agent.lostModel(v), null, 'it still runs on it');
+  v.status.value = 'stopped';
+  assert.equal(agent.lostModel(v), 'gone/x', 'its pi stopped when idle and cannot start on it again');
+  assert.equal(await agent.send(v, 'hi', [], []), false);
+  assert.equal(v.t.value.items.at(-1).error.code, 'model-not-found');
+  v.state.value = running('unlisted');
+  v.choice.value = { model: 'p/unlisted' };
+  assert.equal(await agent.send(v, 'hi', [], []), true, 'its provider is there: the main process decides');
+  v.choice.value = { model: 'gone/x' };
+  v.status.value = 'idle';
   v.state.value = running('m');
   assert.equal(agent.lostModel(v), 'gone/x');
   await agent.setModel(v, 'p/m');

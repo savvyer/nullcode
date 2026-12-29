@@ -284,7 +284,8 @@ export function sessionLog(ctx: Context): void {
     async startIn(project) {
       const from = active.value;
       const at = selections;
-      const choice = isBlank(from) ? from.choice.value : {};
+      const blank = isBlank(from);
+      const choice = blank ? from.choice.value : {};
       const r = project ? await call('sessions.create', { projectPath: project, ...choice }) : await call('sessions.createNoFolder', choice);
       if (!r.ok) {
         svc.fail(from, r.error);
@@ -295,7 +296,8 @@ export function sessionLog(ctx: Context): void {
       // Used up: the next new session starts from the defaults again.
       if (from.choice.value === choice) from.choice.value = {};
       await refresh();
-      if (selections === at) {
+      const stayed = selections === at;
+      if (stayed) {
         batch(() => {
           // What was typed for the empty chat, also while pi started, belongs to its session.
           if (isBlank(from)) {
@@ -308,6 +310,14 @@ export function sessionLog(ctx: Context): void {
         });
       }
       ctx.emit('session/started', { view: v });
+      if (blank && stayed) {
+        // Picked while pi started: also for this session, not for the next new one.
+        const { model, effort } = from.choice.value;
+        from.choice.value = {};
+        const agent = ctx.need('agent');
+        if (model && model !== choice.model) await agent.setModel(v, model);
+        if (effort && effort !== choice.effort) await agent.setEffort(v, effort);
+      }
       return v;
     },
     adopt,

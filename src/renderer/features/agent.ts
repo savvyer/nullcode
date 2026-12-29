@@ -39,10 +39,11 @@ export function agentLoop(ctx: Context): void {
   /** To the view's session, or to a new one for the draft. */
   async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     // Without a key the prompt would only fail in pi: show the key card without starting a session.
-    const { provider } = parseModelRef(agent.effectiveModel(view));
-    const lost = isLive(view) ? null : agent.lostModel(view);
+    const model = agent.effectiveModel(view);
+    const { provider } = parseModelRef(model);
+    const lost = agent.lostModel(view) === model;
     if (lost || !app.keyFor(provider)) {
-      sessions.fail(view, lost ? { code: 'model-not-found', message: lost } : { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
+      sessions.fail(view, lost ? { code: 'model-not-found', message: model } : { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
       restore(view, text, attachments);
       return false;
     }
@@ -85,8 +86,10 @@ export function agentLoop(ctx: Context): void {
       const saved = sessions.summary(v.id)?.model;
       const own = v.choice.value.model ?? (saved && modelRef(saved.provider, saved.id));
       if (!own || (app.model(own) && app.keyFor(parseModelRef(own).provider))) return null;
-      // A session that still runs on it lost nothing yet.
-      return isLive(v) && (!v.state.value || agent.effectiveModel(v) === own) ? null : own;
+      // A session that still runs on it lost nothing yet. While its provider is there, a stopped one may
+      // start on it again: the main process also knows models the list lacks.
+      const runs = v.status.value !== 'stopped' || app.keyFor(parseModelRef(own).provider);
+      return isLive(v) && (!v.state.value || (agent.effectiveModel(v) === own && runs)) ? null : own;
     },
     send: deliver,
     async setQueueMode(v, item, mode) {
