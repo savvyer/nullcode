@@ -161,8 +161,11 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
 /** Told before sessions are deleted whose worktrees have work that is nowhere else. */
 function lossText({ files, commits, unknown }: WorktreeLoss): string {
   const lost = [files && L('незакоммиченные файлы', 'uncommitted files'), commits && L('коммиты, которых нет в других ветках', 'commits that no other branch has')].filter(Boolean).join(L(' и ', ' and '));
-  if (lost) return L(` Вместе с worktree удалятся ${lost}.`, ` The worktree will be deleted too, with ${lost}.`);
-  return unknown ? L(' Worktree тоже удалится, а проверить, есть ли в нём незакоммиченные файлы и коммиты, не удалось.', ' The worktree will be deleted too; it could not be checked for uncommitted files and commits.') : '';
+  const known = lost && L(` Вместе с worktree удалятся ${lost}.`, ` The worktree will be deleted too, with ${lost}.`);
+  if (!unknown) return known;
+  return known + (known
+    ? L(' Не все worktree удалось проверить: в них тоже могут быть незакоммиченные файлы и коммиты.', ' Not every worktree could be checked: others may have uncommitted files and commits too.')
+    : L(' Worktree тоже удалится, а проверить, есть ли в нём незакоммиченные файлы и коммиты, не удалось.', ' The worktree will be deleted too; it could not be checked for uncommitted files and commits.'));
 }
 
 function Sidebar(): VNode {
@@ -180,8 +183,12 @@ function Sidebar(): VNode {
     else n.add(id);
     sig.value = n;
   };
+  const asking = useRef<string[] | null>(null);
   const removeSessions = async (ids: string[], title: string, text: string) => {
+    asking.current = ids;
     const r = await call('sessions.worktreeLoss', { sessionIds: ids });
+    // git may take long, a container's most of all: a question asked meanwhile must not turn into this one under the pointer.
+    if (asking.current !== ids || confirmAsk.value) return;
     const loss = lossText(r.ok ? r.value : { files: false, commits: false, unknown: true });
     confirmAsk.value = { title, text: `${text}${loss} ${L('Это нельзя отменить.', 'This cannot be undone.')}`, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
   };

@@ -206,6 +206,21 @@ test('the store knows what goes for good with a worktree: uncommitted files, and
   assert.deepEqual(await loss(ref), nothing);
 });
 
+test('uncommitted work in a submodule goes with a worktree too, also when git status is set to leave it out', async () => {
+  const inner = await makeRepo(path.join(tmp, 'loss-inner'));
+  const repo = await makeRepo(path.join(tmp, 'loss-outer'));
+  gitSync(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', inner, 'inner');
+  gitSync(repo, 'commit', '-q', '-m', 'submodule');
+  const store = new WorktreeStore(path.join(tmp, 'loss-submodule-worktrees'));
+  const root = await store.add(repo, repo, 'one-a1b2c3', 'main');
+  const ref = store.of(root)!;
+  gitSync(root, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+  gitSync(repo, 'config', 'diff.ignoreSubmodules', 'dirty');
+  assert.equal((await store.loss(ref, [ref])).files, false);
+  await writeFile(path.join(root, 'inner', 'new.txt'), 'x\n');
+  assert.deepEqual(await store.loss(ref, [ref]), { files: true, commits: false, unknown: false });
+});
+
 test('a record does not shadow its worktree when Node resolves the folder, as `electron .` does', async () => {
   const repo = await makeRepo(path.join(tmp, 'shadow'));
   const dir = path.join(tmp, 'shadow-worktrees');

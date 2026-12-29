@@ -212,7 +212,8 @@ export class WorktreeStore {
       const { run, registered } = await this.#repository(ref);
       const inside = (args: string[]) => (this.#sandbox ? this.#sandbox.git(ref.root, args) : git(ref.root, args, READ_ENV));
       const [status, commits] = await Promise.all([
-        registered ? inside([...READ_FLAGS, 'status', '--porcelain', '--untracked-files=normal']) : '',
+        // In full, whatever the user or the repository has `git status` leave out.
+        registered ? inside([...READ_FLAGS, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']) : '',
         // The agent may have deleted its branch, or left it for no branch at all.
         (registered ? inside : run)(['rev-list', '--ignore-missing', '--max-count=1', ...(registered ? ['HEAD'] : []), `refs/heads/${ref.branch}`,
           '--not', ...going.map((g) => `--exclude=${g.branch}`), '--branches', '--tags', '--remotes', '--']),

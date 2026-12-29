@@ -45,6 +45,16 @@ test('a diff has renamed, new, nested and odd files, whatever git is set to', as
   assert.deepEqual(files[4]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
 });
 
+test('a submodule taken out of git but left on disk is listed once', async () => {
+  const repo = await makeRepo(path.join(tmp, 'submodule'));
+  const inner = await makeRepo(path.join(repo, 'inner'));
+  gitSync(repo, 'update-index', '--add', '--cacheinfo', `160000,${gitSync(inner, 'rev-parse', 'HEAD').trim()},inner`);
+  gitSync(repo, 'commit', '-q', '-m', 'submodule');
+  gitSync(repo, 'rm', '-q', '--cached', 'inner');
+  const { files } = await serviceIn(repo).list('s', 'uncommitted');
+  assert.deepEqual(files.map((f) => [f.id, f.file, f.status, f.note]), [['inner', inner, 'added', 'repository']]);
+});
+
 test('uncommitted changes, another branch and single commits', async () => {
   const repo = await makeRepo(path.join(tmp, 'refs'));
   gitSync(repo, 'checkout', '-q', '-b', 'feat/a');

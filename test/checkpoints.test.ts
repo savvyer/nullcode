@@ -1,11 +1,12 @@
 /** The checkpoints extension on a stub of pi; its commands and records against the real pi are in test/pi-host.test.ts. */
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createCheckpoints, toolFile, windowsShellPath } from '../pi-package/extensions/checkpoints.ts';
 import { CHECKPOINT_ENTRY, LIST_COMMAND, MAX_SNAPSHOT_BYTES, REVERT_COMMAND, REVERT_ENTRY, type CheckpointInfo, type CheckpointRecord } from '../src/shared/checkpoints.ts';
+import { blobFile } from '../src/main/session-paths.ts';
 import { encodeArg } from '../src/shared/extension-rpc.ts';
 import { SESSIONS_DIR_ENV } from '../src/shared/session-data.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -76,7 +77,7 @@ async function session() {
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
   } as never);
   let answer = '';
-  const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => entries, getSessionId: () => 'session' }, ui: { notify: (text: string) => { answer = text; } } };
+  const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => entries, getSessionId: () => 'session', getHeader: () => null }, ui: { notify: (text: string) => { answer = text; } } };
   const nonce = '0123456789abcdef0123456789abcdef';
   const ask = async (command: string, arg?: unknown) => {
     await commands.get(command)!([nonce, ...(arg ? [encodeArg(arg)] : [])].join(' '), ctx);
@@ -91,7 +92,7 @@ async function session() {
       await handlers.get('tool_result')!(events[i], ctx);
     }
   };
-  return { cwd, entries, ask, calls };
+  return { cwd, entries, ask, calls, start: () => handlers.get('session_start')!({}, ctx) };
 }
 
 test('a revert to a checkpoint undoes every later change of the file at once', async () => {
@@ -164,4 +165,17 @@ test('a write records how many lines it changed, which its call does not tell', 
   await calls(['edit', 'edit', () => writeFile(file, 'a\n')]);
   await calls(['binary', 'write', () => writeFile(file, Buffer.from([0, 1]))]);
   assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => c.lines), [{ added: 2, removed: 0 }, { added: 2, removed: 1 }, undefined, undefined]);
+});
+
+test('a branch takes old content from any session that stored it', async () => {
+  const { cwd, entries, calls, start } = await session();
+  await writeFile(path.join(cwd, 'a.txt'), 'zero');
+  await calls(['1', 'write', () => writeFile(path.join(cwd, 'a.txt'), '1')]);
+  const { before } = entries[0]!.data as CheckpointRecord;
+  const root = path.join(cwd, 'sessions');
+  await rename(path.join(root, 'session'), path.join(root, 'kept'));
+  // The one deleted since is the last to have stored it.
+  entries.splice(0, 1, ...['kept', 'deleted'].map((store) => ({ ...entries[0]!, data: { ...(entries[0]!.data as CheckpointRecord), store } })));
+  await start();
+  assert.equal(await readFile(blobFile(root, 'session', before!), 'utf8'), 'zero');
 });

@@ -296,11 +296,14 @@ export class ChangesService {
   async #untracked(repo: Repository): Promise<FileChange[]> {
     const out: FileChange[] = [];
     let bytes = 0;
-    for (const name of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
-      if (!name) continue;
-      const abs = path.join(repo.root, name);
+    for (const listed of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
+      if (!listed) continue;
       // A folder with a repository of its own ends with `/`; git shows nothing of what is in it.
-      const content = name.endsWith('/') ? noText('repository') : bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
+      const nested = listed.endsWith('/');
+      // Without it, as a diff names a submodule: `git rm --cached` makes one deleted and untracked at once.
+      const name = nested ? listed.slice(0, -1) : listed;
+      const abs = path.join(repo.root, name);
+      const content = nested ? noText('repository') : bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
       // Deleted since it was listed.
       if (!exists(content)) continue;
       bytes += content.text?.length ?? 0;

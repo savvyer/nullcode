@@ -152,14 +152,16 @@ async function storeBlob(root: string, store: string, data: Buffer): Promise<str
  * @param parentFile The session file of that session. One that made a change itself may be further up and gone.
  */
 async function adoptBlobs(root: string, own: string, parentFile: string | undefined, records: readonly CheckpointRecord[]): Promise<void> {
-  const foreign = new Map(records.flatMap((r) => (r.store !== own && r.before ? [[r.before, r.store]] : [])));
+  // Several sessions may have stored the same content, and any of them may be gone.
+  const foreign = new Map<string, Set<string>>();
+  for (const { store, before } of records) if (store !== own && before) foreign.set(before, (foreign.get(before) ?? new Set()).add(store));
   if (foreign.size === 0) return;
   // `<timestamp>_<id>.jsonl`.
   const parent = parentFile && path.basename(parentFile, '.jsonl').replace(/^[^_]*_/, '');
   await mkdir(blobsDir(root, own), { recursive: true });
-  for (const [hash, store] of foreign) {
+  for (const [hash, stores] of foreign) {
     const to = blobPath(root, own, hash);
-    for (const from of [parent, store].map((id) => id && blobPath(root, id, hash))) {
+    for (const from of [parent, ...stores].map((id) => id && blobPath(root, id, hash))) {
       if (!from || !to) continue;
       try {
         await link(from, to).catch(async (error: NodeJS.ErrnoException) => {
