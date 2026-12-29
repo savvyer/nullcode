@@ -105,7 +105,9 @@ export function FileDiff({ s, f, drawn, below, noted, onComment, loadText, onSta
     const whole = f.status === 'added' || f.status === 'deleted';
     const known = more(s).value.get(f.id);
     const length = known?.f === f ? known.text.length : null;
-    return html`<div class="df" onKeyDown=${onGutterKey}>${hunks.map((rows, i) => {
+    // Every row is a grid of its own, so all are told the width of the longest number.
+    const last = drawn.hunks.at(-1);
+    return html`<div class="df" style=${{ '--digits': last ? String(endOf(last) - 1).length : 0 }} onKeyDown=${onGutterKey}>${hunks.map((rows, i) => {
       const h = drawn.hunks[i]!;
       const next = drawn.hunks[i + 1];
       const before = drawn.hunks[i - 1];

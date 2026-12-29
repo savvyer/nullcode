@@ -389,8 +389,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .df { width: max-content; min-width: 100%; font: 12.5px/20px var(--mono); white-space: pre; tab-size: 4; padding: 4px 0; }
 .chg-b.wrap .df { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .df-h.cut { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed var(--line-strong); }
-.df-l { display: grid; grid-template-columns: 22px 42px max-content; }
-.chg-b.wrap .df-l { grid-template-columns: 22px 42px minmax(0, 1fr); }
+.df-l { --no-w: max(42px, calc(var(--digits) * 1ch + 10px)); display: grid; grid-template-columns: 22px var(--no-w) max-content; }
+.chg-b.wrap .df-l { grid-template-columns: 22px var(--no-w) minmax(0, 1fr); }
 /* The bar at the left edge: what kind of change this is. */
 .df-e { position: sticky; left: 0; z-index: 1; border-left: 4px solid transparent; background: var(--raised); }
 .df-l.mod .df-e { border-left-color: var(--warn); } .df-l.add:not(.mod) .df-e { border-left-color: var(--ok); } .df-l.del:not(.mod) .df-e { border-left-color: var(--err); }
