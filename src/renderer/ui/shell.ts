@@ -12,7 +12,7 @@ import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
 import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
-import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
+import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { hiddenTool, Steps } from './steps.ts';
@@ -144,12 +144,11 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     done();
     if (save && name && name !== title) void sessions.rename(id, name);
   };
+  useEscape(() => finish(false));
   return html`<input class="sess-rename" ref=${ref} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
     onKeyDown=${(e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Enter') finish(true);
-      else if (e.key === 'Escape') finish(false);
-      else return;
+      if (e.isComposing || e.key !== 'Enter') return;
+      finish(true);
       e.preventDefault();
       e.stopPropagation();
     }}
@@ -165,6 +164,8 @@ function Sidebar(): VNode {
   const seen = svc('seen');
   const groups = tree.value;
   const now = Date.now();
+  const closeOver = () => { sidebarOpen.value = false; };
+  useEscape(closeOver, sidebarOpen.value);
   const toggle = (sig: typeof collapsed, id: string) => {
     const n = new Set(sig.value);
     if (n.has(id)) n.delete(id);

@@ -17,7 +17,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
+import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle, useEscape } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
 import { comboLabel, toast } from './state.ts';
@@ -148,6 +148,7 @@ export function BrowserSettings(): VNode {
 function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabState; em: Emulation; close: () => void }): VNode {
   const [w, setW] = useState(String(em.width));
   const [h, setH] = useState(String(em.height));
+  useEscape(close);
   const submit = async (ev: Event) => {
     ev.preventDefault();
     const width = Math.round(Number(w)), height = Math.round(Number(h));
@@ -225,6 +226,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   };
   const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
+  useEscape(pick, st.picking);
   const more = (e: MouseEvent) => openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
     { label: T('Инструменты разработчика', 'Developer tools'), icon: IC.term, run: () => void call('browser.devtools', { sessionId: view.id, tabId: tab.id }) },

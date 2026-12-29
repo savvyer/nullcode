@@ -13,10 +13,11 @@ function useLatest(fn: () => void): () => void {
 /** What Esc closes, the topmost last: a confirmation over Settings closes alone. */
 const layers: Array<() => void> = [];
 
-/** Esc closes a popover or dialog before any other Esc handler (capture phase). */
-export function useEscape(close: () => void): void {
+/** While `on`, Esc closes this layer before any other Esc handler (capture phase); one of them stops the agent. */
+export function useEscape(close: () => void, on = true): void {
   const latest = useLatest(close);
   useLayoutEffect(() => {
+    if (!on) return;
     const onKey = (e: KeyboardEvent) => {
       // Esc also cancels an input method's composition.
       if (e.key !== 'Escape' || e.isComposing || layers.at(-1) !== latest) return;
@@ -30,7 +31,7 @@ export function useEscape(close: () => void): void {
       layers.splice(layers.indexOf(latest), 1);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, []);
+  }, [on]);
 }
 
 /** A surface placed again keeps no side of its previous placement. */
