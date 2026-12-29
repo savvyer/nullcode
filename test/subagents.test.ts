@@ -402,6 +402,34 @@ test('a finished subagent continues, tracked, when its own background subagent r
   const continued = requests.findLast((r) => r.who === 'child' && r.users[0] === 'CHILD_NESTBG' && r.users.some((u) => u.includes('<subagent_result')))!;
   assert.ok(continued.tools.includes(CODEMODE_TOOL), continued.tools.join(','));
   assert.ok(namespaces(continued.system)?.includes('subagents'), continued.system);
+
+  await harness.service.close(opened.sessionId);
+  await harness.service.ensure(opened.sessionId);
+  assert.deepEqual((await subagents.list(opened.sessionId)).map((s) => s.status), ['idle', 'idle'], 'after a restart both are done still');
+  const before = requests.length;
+  await subagents.send(opened.sessionId, child.id, 'CONTINUE after the restart');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.equal(requests.slice(before).find((r) => r.who === 'child')!.users.filter((u) => u.includes('<subagent_result')).length, 1, 'the reply of its own one is not told again');
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+});
+
+test('a subagent a script waited for when the app closed is reported as interrupted; not one that the user stopped with the script', async () => {
+  for (const byUser of [false, true]) {
+    const { sessionId } = await harness.service.create(project);
+    const running = snapshot(sessionId, (s) => s.status === 'running');
+    await harness.service.prompt(sessionId, 'SA_SYNC cut', []);
+    const { id } = await running;
+    await until(() => server.held === 1, 'the held subagent');
+    if (byUser) {
+      await harness.service.abort(sessionId);
+      await until(() => harness.service.status(sessionId) === 'idle', 'the aborted turn');
+    }
+    await harness.service.close(sessionId);
+    server.release();
+    await settledTurn(harness, sessionId, 'any news?');
+    assert.equal(requests.at(-1)!.users.join('\n').includes(`id="${id}" status="stopped">\nInterrupted`), !byUser);
+    await harness.service.delete([sessionId]);
+  }
 });
 
 test('a finished subagent whose own one was cut off counts as interrupted, and each hears of its own', async () => {

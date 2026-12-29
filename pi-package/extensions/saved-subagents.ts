@@ -9,6 +9,7 @@ import { messageText } from '../../src/shared/pi-types.ts';
 import { GONE_MESSAGE, MOVED_COMMAND, RESULT_MESSAGE as COMMAND_RESULT } from '../../src/shared/processes.ts';
 import { RESULT_MESSAGE, SUBAGENT_TOOL } from '../../src/shared/subagents.ts';
 import { backgroundRecord } from './background.ts';
+import { SCRIPT_ABORTED } from './user-stop.ts';
 
 type Entries = ReturnType<ExtensionContext['sessionManager']['getEntries']>;
 
@@ -81,9 +82,14 @@ export function startedSubagents(entries: Entries): Map<string, string | undefin
   return started;
 }
 
+/** How the text of a subagent's result begins. */
+export const resultStart = (id: string): string => `<subagent_result id="${id}"`;
+
 /** When the caller's transcript last got a result of the subagent as a message; 0 for never. */
 function resultAt(entries: Entries, id: string): number {
-  const entry = entries.findLast((e) => e.type === 'custom_message' && e.customType === RESULT_MESSAGE && isRecord(e.details) && e.details['id'] === id);
+  const entry = entries.findLast((e) => (e.type === 'custom_message' && e.customType === RESULT_MESSAGE && isRecord(e.details) && e.details['id'] === id)
+    // A finished subagent continues with the result of its own one as its prompt.
+    || (e.type === 'message' && e.message.role === 'user' && messageText(e.message.content).startsWith(resultStart(id))));
   return entry ? timeOf(entry) : 0;
 }
 
@@ -101,6 +107,8 @@ function returnedAt(entries: Entries, id: string, toolCallId: string, run: Saved
       for (const c of e.message.content) if (c.type === 'toolCall' && c.id === toolCallId) args = c.arguments;
     } else if (e.message.role === 'toolResult' && i > from && (e.message.toolCallId === toolCallId || toolCallId.startsWith(`${e.message.toolCallId}/`))) {
       const nested = e.message.nestedCalls?.calls.find((c) => c.id === toolCallId);
+      // The script ended without the result. One that the user stopped says so instead: that is told.
+      if (nested && e.message.isError && SCRIPT_ABORTED.test(messageText(e.message.content))) return 0;
       const given = nested ? nested.arguments : args;
       // pi leaves long arguments out of a script's record: only a call that waited took as long as the run.
       const waited = given ? given['background'] === false : (nested?.durationMs ?? 0) >= run.lastAt - run.askedAt;
