@@ -5,13 +5,12 @@
  * goes back to the composer, as whenever pi ends with a queue.
  */
 import { batch, effect, untracked } from '@preact/signals';
-import type { SessionEntry, UserMessage } from '../shared/pi-types.ts';
-import { messageText } from '../shared/pi-types.ts';
+import { messageText, type SessionEntry, type UserMessage } from '../shared/pi-types.ts';
 import { call } from './bridge.ts';
 import { svc } from './ctx.ts';
 import { withPlainMentions } from './logic/completer.ts';
 import type { ReviewComment } from './logic/review.ts';
-import { parseUserText, withQueued, type QueuedItem } from './logic/transcript.ts';
+import { entryTime, parseUserText, withQueued, type QueuedItem } from './logic/transcript.ts';
 import type { ComposerAttachment, SentMessage, SessionView, WrittenMessage } from './types.ts';
 import { comments, commentTexts, drafts, restoreComments } from './ui/changes-comments.ts';
 import { attachmentId } from './ui/composer.ts';
@@ -54,8 +53,8 @@ function unsentOf(v: SessionView): Unsent | null {
 export function keepUnsent(v: SessionView): void {
   if (!left || kept.has(v)) return;
   kept.add(v);
-  const { [v.id ?? '']: was, ...others } = left;
-  left = others;
+  const was = left[v.id ?? ''];
+  delete left[v.id ?? ''];
   // Views are made inside a computed, which must not depend on what they hold.
   untracked(() => {
     if (was) {
@@ -122,26 +121,28 @@ export function settleSent(v: SessionView, entries: readonly SessionEntry[], los
   // One on its way is in neither place yet.
   if (v.sent.value.length === 0 || v.sending.value) return;
   const queued = v.t.value.queued.map((q) => q.text);
+  const since = Math.min(...v.sent.value.map((m) => m.at));
   const got = entries.flatMap((e) => {
-    const message = e.type === 'message' ? (e as { message: UserMessage }).message : null;
-    return message?.role === 'user' ? [{ text: parseUserText(messageText(message.content)).text, at: message.timestamp ?? Date.parse(e.timestamp) }] : [];
+    const message = e.type === 'message' ? (e as Extract<SessionEntry, { type: 'message' }>).message : null;
+    const at = message?.role === 'user' ? entryTime(e, message) ?? 0 : 0;
+    return at >= since ? [{ text: parseUserText(messageText((message as UserMessage).content)).text, at }] : [];
   });
   const take = <T>(list: T[], is: (x: T) => boolean): boolean => {
     const at = list.findIndex(is);
     if (at >= 0) list.splice(at, 1);
     return at >= 0;
   };
-  const kept: SentMessage[] = [];
+  const waiting: SentMessage[] = [];
   const back: SentMessage[] = [];
   for (const m of v.sent.value) {
     const text = shownText(m);
-    if (take(queued, (q) => q === text)) kept.push(m);
+    if (take(queued, (q) => q === text)) waiting.push(m);
     // pi may add lines about resized pictures.
     else if (take(got, (g) => g.at >= m.at && (g.text === text || g.text.startsWith(`${text}\n\n`)))) discard(m.attachments);
-    else (lost ? back : kept).push(m);
+    else (lost ? back : waiting).push(m);
   }
   batch(() => {
-    v.sent.value = kept;
+    v.sent.value = waiting;
     if (back.length > 0) putBack(v, back);
   });
 }

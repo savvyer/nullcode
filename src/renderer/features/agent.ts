@@ -1,4 +1,4 @@
-import { modelRef, parseModelRef, type PromptAttachment } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type CallResult, type PromptAttachment } from '../../shared/api.ts';
 import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
 import { withPlainMentions } from '../logic/completer.ts';
@@ -59,7 +59,7 @@ export function agentLoop(ctx: Context): void {
       return disposition !== null;
     });
   }
-  async function prompt(v: LiveView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<'started' | 'queued' | 'handled' | null> {
+  async function prompt(v: LiveView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<CallResult<'turn.prompt'>['disposition'] | null> {
     const list: PromptAttachment[] = [
       ...attachments.map((a): PromptAttachment => (a.kind === 'upload' ? { kind: 'upload', token: a.token } : a.kind === 'element' ? { kind: 'element', token: a.token } : { kind: 'chat', sessionId: a.sessionId })),
       ...mentions.map((path): PromptAttachment => ({ kind: 'file', path })),

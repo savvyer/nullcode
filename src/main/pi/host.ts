@@ -241,7 +241,7 @@ export class PiProcess {
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
     if (!apply(this.#queued)) return ok({ changed: false, failure: null });
     this.#requeueing = true;
-    this.#aborted = false;
+    this.#aborted = meanwhile === 'abort';
     const running = this.streaming || meanwhile === 'go-on';
     try {
       // `clear_queue` also drops the results of subagents and processes, and does not name them.
@@ -249,7 +249,6 @@ export class PiProcess {
       if (!held.ok) return held;
       const taken = await this.request('clear_queue', {});
       const aborted = meanwhile === 'abort' ? await this.request('abort', {}) : null;
-      if (aborted) this.#aborted = true;
       const released = await this.backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
       // pi may have delivered the message since the window asked.
