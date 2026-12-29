@@ -233,6 +233,7 @@ function trackActivity(child: Child, event: SdkEvent): void {
     const call = update.partial?.content[update.contentIndex] as { name?: string; arguments?: unknown } | undefined;
     if (call && child.tracker.calling(call.name ?? '', call.arguments, Date.now())) showActivity(child);
   } else if (child.tracker.apply(event as unknown as PiEvent, Date.now())) showActivity(child);
+    queued: [],
 }
 
 function showActivity(child: Child): void {
@@ -277,6 +278,10 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     if (!model) throw new Error(`unknown model ${config.model}; use provider/id`);
   }
   const factories: InlineExtension[] = [
+    case 'queue_update':
+      s.queued = [...event['steering'] as string[], ...event['followUp'] as string[]];
+      publish(child, true);
+      break;
     { name: 'nullcode-runtime-env', factory: runtimeEnv },
     // pi's llama.cpp provider is built in, which a subagent does not load: it takes its caller's.
     { name: 'nullcode-llama', factory: (pi) => { const provider = env.registry.getProvider(LLAMA_CPP); if (provider) pi.registerProvider(provider); } },
@@ -449,6 +454,7 @@ function startRun(child: Child, text: string): Promise<void> {
       }
     }
     finish();
+    s.queued = [];
   })();
 }
 

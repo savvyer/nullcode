@@ -9,12 +9,12 @@ import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { segments } from '../logic/steps.ts';
-import { fromEntries, toolItem, withQueued, type CustomItem, type ToolItem } from '../logic/transcript.ts';
+import { fromEntries, queuedItems, toolItem, withQueued, type CustomItem, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Doing, Elapsed, Working } from './activity.ts';
 import { I, IC, IconButton, useAutoGrow, useStickToBottom } from './kit/index.ts';
 import { Markdown } from './md.ts';
-import { str } from './items.ts';
+import { QUEUED_STEER, str, UserItemView } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { hiddenTool, Steps } from './steps.ts';
 import { showPanel } from './panels.ts';
@@ -153,7 +153,7 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
   };
   // Reads on from the last offset when the subagent went on to something else (its file then has what it finished); at most every 300 ms.
   const now = snap?.activity;
-  const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}` : '';
+  const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}:${snap.queued.length}` : '';
   const current = loaded?.file === file ? loaded : null;
   const latest = useRef(current);
   latest.current = current;
@@ -195,6 +195,7 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
   const at = last?.kind === 'steps' ? last : null;
   const steps = doing && (at || showLive) ? html`<${Steps} key=${at?.key ?? `steps:${parts.filter((p) => p.kind === 'steps').length}`} items=${[...(at?.items ?? []), ...(showLive ? [live] : [])]} s=${s} live=${doing} />` : null;
   // A subagent can always be continued: its pi session is opened again from its file.
+  const queued = queuedItems({ steering: snap?.queued ?? [], followUp: [] });
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
     const message = text.trim();
@@ -214,7 +215,8 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
-    <div class="sub-p-items">${steps && at ? rows.slice(0, -1) : rows}${steps ?? (doing && html`<${Working}>${doing}<//>`)}</div>
+    <div class="sub-p-items">${steps && at ? rows.slice(0, -1) : rows}${steps ?? (doing && html`<${Working}>${doing}<//>`)}
+      ${queued.map((it) => html`<div class="queued" key=${it.id}><${UserItemView} it=${it} s=${s} /><div class="queued-m">${QUEUED_STEER()}</div></div>`)}</div>
     ${canWrite && html`<div class="sub-p-in"><div class="composer">
       <div class="c-line">
         <textarea rows="1" ref=${ta} aria-label=${L('Сообщение субагенту', 'Message to the subagent')} value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}
