@@ -181,10 +181,10 @@ export class SessionService extends Emitter<EventMap> {
       this.emit('sessions.changed', {});
     });
     deps.settings.on('changed', ({ parts }) => {
-      // Trust and Agent values are launch flags or settings pi reads at startup; the defaults only
-      // matter for pi's own new sessions, so running sessions keep their --model.
+      // Trust and Agent values are launch flags or settings pi reads at startup; the default model
+      // only matters for pi's own new sessions, so running sessions keep their --model.
       if (parts.includes('agent') || parts.includes('trust')) this.#reconfigure();
-      else if (parts.includes('defaultModel') || parts.includes('defaultEffort')) void this.syncPiSettings().catch((error: unknown) => console.error(`nullcode: pi settings sync failed: ${errorMessage(error)}`));
+      else if (parts.includes('defaultModel')) void this.syncPiSettings().catch((error: unknown) => console.error(`nullcode: pi settings sync failed: ${errorMessage(error)}`));
       if (parts.includes('idleStopMinutes')) this.armIdle();
     });
     deps.secrets.on('changed', () => this.#reconfigure());
@@ -365,6 +365,8 @@ export class SessionService extends Emitter<EventMap> {
   async fork(sessionId: string, entryId: string): Promise<OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string }> {
     const proc = await this.#ensure(sessionId);
     requireIdle(proc, 'branching');
+    const before = proc.state;
+    const level = this.#effort(proc, this.#record(proc));
     const { entries, leafId } = unwrap(await proc.request('get_entries', {}));
     const plan = planFork(entries, leafId, entryId);
     if (plan.mode === 'error') throw new AppFailure(plan.error.code, plan.error.message);
@@ -378,7 +380,12 @@ export class SessionService extends Emitter<EventMap> {
       if (result.cancelled) throw new AppFailure('cancelled', 'an extension cancelled the clone');
     }
     // No event announces the switch: read the new session id.
-    const next = unwrap(await proc.refreshState());
+    let next = unwrap(await proc.refreshState());
+    // pi starts a branch on the model and effort of the process's start, not on those picked since.
+    if (before?.model && (next.model?.provider !== before.model.provider || next.model.id !== before.model.id || next.thinkingLevel !== before.thinkingLevel)) {
+      const switched = await this.#switchModel(proc, { provider: before.model.provider, id: before.model.id, level });
+      if (switched.ok) next = switched.value;
+    }
     this.#forkParents.set(next.sessionId, sessionId);
     if (next.sessionId !== sessionId) {
       this.emit('session.replaced', { previousId: sessionId, sessionId: next.sessionId, reason: plan.mode });
@@ -463,13 +470,8 @@ export class SessionService extends Emitter<EventMap> {
     const rec = this.#record(proc);
     const level = this.#effort(proc, rec);
     if (this.#d.secrets.hasKey(info.provider)) {
-      const result = await proc.request('set_model', { provider: info.provider, modelId: info.id });
-      if (result.ok) {
-        rec.spec.model = { provider: info.provider, id: info.id, level };
-        // pi puts a changed model at the default effort of the process's start.
-        unwrap(await proc.request('set_thinking_level', { level }));
-        return unwrap(await proc.refreshState());
-      }
+      const result = await this.#switchModel(proc, { provider: info.provider, id: info.id, level });
+      if (result.ok) return result.value;
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
@@ -485,6 +487,15 @@ export class SessionService extends Emitter<EventMap> {
     const { spec } = this.#record(proc);
     spec.model = { ...spec.model, level };
     return unwrap(await proc.refreshState());
+  }
+
+  async #switchModel(proc: PiProcess, model: LaunchModel): Promise<Result<PiState>> {
+    const result = await proc.request('set_model', { provider: model.provider, modelId: model.id });
+    if (!result.ok) return result;
+    this.#record(proc).spec.model = model;
+    // pi keeps its own level, which a model without levels had put at off.
+    unwrap(await proc.request('set_thinking_level', { level: model.level }));
+    return proc.refreshState();
   }
 
   /**

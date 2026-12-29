@@ -149,8 +149,8 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
 
 test('pi settings writer merges managed keys and keeps the rest', async () => {
   const file = path.join(tmp, 'pi-settings.json');
-  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old', codemode: { mode: 'only' } }));
-  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false }, null);
+  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old', defaultThinkingLevel: 'high', codemode: { mode: 'only' } }));
+  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3' }, { ...AGENT_DEFAULTS, retryEnabled: false }, null);
   assert.equal(await writePiSettings(file, patch), true);
   const written = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(written.followUpMode, 'all');
@@ -159,16 +159,16 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(written.shellPath, undefined);
   assert.equal(written.defaultProvider, 'opencode-go');
   assert.equal(written.defaultModel, 'glm-5.3');
-  assert.equal(written.defaultThinkingLevel, 'low');
+  assert.equal('defaultThinkingLevel' in written, false, 'removed: a changed model would fall back to it');
   assert.equal(written.enableAnalytics, false);
   assert.deepEqual(written.codemode, { mode: 'on' }, 'an older codemode only is undone');
   assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');
-  const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code', defaultEffort: 'low' }, AGENT_DEFAULTS, null);
+  const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code' }, AGENT_DEFAULTS, null);
   assert.equal(routed['defaultProvider'], 'openrouter');
   assert.equal(routed['defaultModel'], 'moonshotai/kimi-k2.7-code');
-  const win = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
+  const win = piSettingsPatch({ defaultModel: 'x' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
   assert.equal(win['shellPath'], 'C:\\Program Files\\Git\\bin\\bash.exe');
-  const custom = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');
+  const custom = piSettingsPatch({ defaultModel: 'x' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');
   assert.equal(custom['shellPath'], 'D:\\bash.exe');
 });
 

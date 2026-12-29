@@ -38,16 +38,11 @@ export function agentLoop(ctx: Context): void {
   });
   /** To the view's session, or to a new one for the draft. */
   async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
-    const lost = isLive(view) ? null : agent.lostModel(view);
-    if (lost) {
-      sessions.fail(view, { code: 'model-not-found', message: lost });
-      restore(view, text, attachments);
-      return false;
-    }
     // Without a key the prompt would only fail in pi: show the key card without starting a session.
     const { provider } = parseModelRef(agent.effectiveModel(view));
-    if (!app.keyFor(provider)) {
-      sessions.fail(view, { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
+    const lost = isLive(view) ? null : agent.lostModel(view);
+    if (lost || !app.keyFor(provider)) {
+      sessions.fail(view, lost ? { code: 'model-not-found', message: lost } : { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
       restore(view, text, attachments);
       return false;
     }
@@ -116,27 +111,21 @@ export function agentLoop(ctx: Context): void {
       if (!r.ok) toast(r.error);
     },
     async setModel(v, ref) {
-      if (!isLive(v)) {
-        v.choice.value = { ...v.choice.value, model: ref };
-        return;
-      }
-      const r = await call('turn.setModel', { sessionId: v.id, model: ref });
-      if (r.ok) {
+      if (isLive(v)) {
+        const r = await call('turn.setModel', { sessionId: v.id, model: ref });
+        void sessions.refreshStats(v);
+        if (!r.ok) return sessions.fail(v, r.error);
         v.state.value = r.value;
-        v.choice.value = { ...v.choice.value, model: ref };
-      } else sessions.fail(v, r.error);
-      void sessions.refreshStats(v);
+      }
+      v.choice.value = { ...v.choice.value, model: ref };
     },
     async setEffort(v, level) {
-      if (!isLive(v)) {
-        v.choice.value = { ...v.choice.value, effort: level };
-        return;
-      }
-      const r = await call('turn.setEffort', { sessionId: v.id, level });
-      if (r.ok) {
+      if (isLive(v)) {
+        const r = await call('turn.setEffort', { sessionId: v.id, level });
+        if (!r.ok) return sessions.fail(v, r.error);
         v.state.value = r.value;
-        v.choice.value = { ...v.choice.value, effort: level };
-      } else sessions.fail(v, r.error);
+      }
+      v.choice.value = { ...v.choice.value, effort: level };
     },
     async respondUi(v, requestId, answer) {
       const r = await call('turn.respondUi', { sessionId: v.id, id: requestId, ...answer });

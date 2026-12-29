@@ -547,12 +547,24 @@ test('a changed model keeps the chosen effort, also past a model without levels'
   await settings.update({ defaultEffort: 'high' });
   const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test' });
   await service.setEffort(sessionId, 'low');
+  const settled = waitForEvent(sessionId, 'agent_settled');
+  await service.prompt(sessionId, 'hello', []);
+  await settled;
   const levels: string[] = [];
   for (const id of ['nc-second', 'nc-plain', 'nc-test']) levels.push((await service.setModel(sessionId, `opencode-go/${id}`)).thinkingLevel);
   assert.deepEqual(levels, ['low', 'off', 'low']);
   await service.setModel(sessionId, 'opencode-go/nc-plain');
   await service.restartAll();
   assert.equal((await service.setModel(sessionId, 'opencode-go/nc-second')).thinkingLevel, 'low', 'a restart between them changes nothing');
+  const { entries } = await service.entries(sessionId);
+  assert.deepEqual(entries.flatMap((e) => (e.type === 'thinking_level_change' ? [e['thinkingLevel']] : [])).slice(0, 4), ['high', 'low', 'off', 'low'], 'and no level nobody chose');
+  const [asked, reply] = entries.filter((e) => e.type === 'message' && ['user', 'assistant'].includes(messagesOf([e])[0]!.role));
+  await index.refresh();
+  for (const entry of [reply!, asked!]) {
+    const branch = await service.fork(sessionId, entry.id);
+    assert.deepEqual([branch.state.model?.id, branch.state.thinkingLevel], ['nc-second', 'low'], 'a branch goes on with what was picked');
+    await service.delete([branch.sessionId]);
+  }
   await writeFile(models, before);
   await service.restartAll();
   await service.delete([sessionId]);

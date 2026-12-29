@@ -542,17 +542,13 @@ test('a refused setting says what it must be, without the name of an argument', 
   assert.equal(refusedValue({ code: 'github-login', message: '' }), null);
 });
 
-test('a changed model with its effort set back leaves no line about the effort', () => {
+test('a model or an effort set again to what it was leaves no line', () => {
   const user = (id: string) => ({ type: 'message', id, message: { role: 'user', content: 'hi' } });
   const level = (id: string, thinkingLevel: string) => ({ type: 'thinking_level_change', id, thinkingLevel });
-  const model = (id: string) => ({ type: 'model_change', id, provider: 'p', modelId: id });
-  const lines = (...list: Array<{ id: string }>) => {
-    const entries = list.map((e, i) => ({ ...e, parentId: list[i - 1]?.id ?? null, timestamp: '2026-12-16T17:33:00.000Z' })) as unknown as SessionEntry[];
-    return fromEntries(entries, entries.at(-1)!.id).items.flatMap((i) => (i.kind === 'notice' ? [i.data['model'] ?? i.data['level']] : []));
-  };
-  assert.deepEqual(lines(level('a', 'low'), user('b'), model('m'), level('c', 'high'), level('d', 'low'), user('e')), ['m']);
-  assert.deepEqual(lines(level('a', 'low'), user('b'), model('m'), level('c', 'high'), user('e'), level('f', 'low')), ['m', 'high', 'low']);
-  assert.deepEqual(lines(level('a', 'low'), user('b'), level('c', 'high'), level('d', 'max')), ['max']);
+  const model = (id: string, modelId: string) => ({ type: 'model_change', id, provider: 'p', modelId });
+  const entries = [model('a', 'm'), level('b', 'low'), user('c'), model('d', 'm'), level('e', 'low'), user('f'), model('g', 'n'), level('h', 'high')]
+    .map((e, i, all) => ({ ...e, parentId: all[i - 1]?.id ?? null, timestamp: '2026-12-16T17:33:00.000Z' })) as unknown as SessionEntry[];
+  assert.deepEqual(fromEntries(entries, 'h').items.flatMap((i) => (i.kind === 'notice' ? [i.data['model'] ?? i.data['level']] : [])), ['n', 'high']);
 });
 
 test('the chat keeps one line about MCP servers that do not work', () => {

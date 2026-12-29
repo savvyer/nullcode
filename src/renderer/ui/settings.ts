@@ -88,17 +88,19 @@ type AgentState = { values: AgentSettings; defaults: AgentSettings };
 export function AgentSettingsSection(): VNode {
   const app = svc('app');
   const [st, setSt] = useState<AgentState | null>(null);
-  const [error, setError] = useState<AppError | null>(null);
-  /** Name of the field whose value was refused, as the page shows it. */
-  const [refused, setRefused] = useState<string | undefined>();
+  /** `title`: the field whose value was refused, as the page names it. */
+  const [failed, setFailed] = useState<{ error: AppError; title?: string } | null>(null);
   const [modelsBusy, setModelsBusy] = useState(false);
-  useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setSt(r.value) : setError(r.error))); }, []);
+  useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setSt(r.value) : setFailed({ error: r.error }))); }, []);
   const set = async (patch: Partial<AgentSettings>, label?: string) => {
     const r = await call('agentSettings.set', patch);
-    const why = r.ok || !label ? null : refusedValue(r.error);
-    if (r.ok) setSt(r.value);
-    setRefused(why ? label : undefined);
-    setError(r.ok ? null : why ? { ...r.error, message: tx(why) } : r.error);
+    if (r.ok) {
+      setSt(r.value);
+      setFailed(null);
+      return;
+    }
+    const why = label ? refusedValue(r.error) : null;
+    setFailed(why ? { error: { ...r.error, message: tx(why) }, title: label! } : { error: r.error });
   };
   const num = (key: 'keepRecentTokens' | 'reserveTokens' | 'maxRetries' | 'baseDelayMs' | 'subagentDepth', id: string, label: string, rest: { hint?: string; setting?: string; step?: number; max?: number }) => {
     const { step, max, ...field } = rest;
@@ -107,8 +109,7 @@ export function AgentSettingsSection(): VNode {
   const reset = async () => {
     const r = await call('agentSettings.reset');
     if (r.ok) setSt(r.value);
-    setRefused(undefined);
-    setError(r.ok ? null : r.error);
+    setFailed(r.ok ? null : { error: r.error });
   };
   const settings = app.settings.value;
   const catalog = app.catalog.value;
@@ -133,14 +134,14 @@ export function AgentSettingsSection(): VNode {
         <select id="def-model" class="sel" value=${defaultRef} onChange=${(e: Event) => void app.setSettings({ defaultModel: (e.target as HTMLSelectElement).value })}>
           ${!offered && html`<option value=${defaultRef} disabled>${`${defModel?.name ?? parseModelRef(defaultRef).id} — ${L('провайдер не подключён', 'provider not connected')}`}</option>`}
           ${groups.map((g) => html`<optgroup label=${g.name}>${g.models.map((m) => html`<option value=${m.ref}>${m.name}</option>`)}</optgroup>`)}</select><//>
-      <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultThinkingLevel">
+      <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultEffort">
         <select id="def-effort" class="sel" disabled=${levels.length <= 1} value=${clampLevel(levels, settings?.defaultEffort ?? 'medium')} onChange=${(e: Event) => void app.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
           ${levels.map((l) => html`<option value=${l}>${tx(EFFORT_LABEL[l])}</option>`)}</select><//>
       <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${goCount} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
-        <${Button} small icon=${IC.refresh} disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setError(e); }}>${L('Обновить', 'Refresh')}<//></div>
+        <${Button} small icon=${IC.refresh} disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setFailed({ error: e }); }}>${L('Обновить', 'Refresh')}<//></div>
       ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
     </section>
-    <${InlineError} error=${error} title=${refused} />
+    <${InlineError} error=${failed?.error ?? null} title=${failed?.title} />
     ${p && html`
     <section class="set-sec">
       <h4 class="set-h">${L('Сжатие контекста', 'Context compaction')}</h4>
