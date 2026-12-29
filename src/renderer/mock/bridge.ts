@@ -593,6 +593,8 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const s = need(sessionId);
     return ok({ entries: s?.entries ?? [], leafId: s?.leafId ?? null });
   },
+  'unsent.load': () => ok({}),
+  'unsent.save': () => ok(null),
   'turn.prompt': ({ sessionId, text, attachments, worktree, sandbox }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');

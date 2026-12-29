@@ -33,6 +33,8 @@ export const CALL_NAMES = [
   'sessions.fork',
   'sessions.entries',
   'sessions.saved',
+  'unsent.load',
+  'unsent.save',
   'turn.prompt',
   'turn.setQueueMode',
   'turn.dequeue',

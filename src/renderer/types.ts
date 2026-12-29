@@ -20,6 +20,12 @@ export type ComposerAttachment =
   /** An element picked in the built-in browser; `url` is its page. */
   | { id: string; kind: 'element'; token: string; name: string; url: string };
 
+/** A message as it was written in the composer; `mentions`: the picked paths in its text. */
+export interface WrittenMessage { text: string; attachments: ComposerAttachment[]; mentions: string[] }
+
+/** A message given to pi; `at`: when, epoch ms. */
+export interface SentMessage extends WrittenMessage { at: number }
+
 /**
  * Renderer state of one session (or of the draft: the empty chat before a session exists).
  * Features keep their own per-view state with `viewState` (src/renderer/ctx.ts).
@@ -39,6 +45,8 @@ export interface SessionView {
   tracker: ActivityTracker;
   /** A message is on its way to pi (which may have to start first). */
   sending: Signal<boolean>;
+  /** Messages given to pi that the session may not have yet (src/renderer/unsent.ts). */
+  sent: Signal<SentMessage[]>;
   /** A message the user sent, shown until pi has it. */
   outgoing: Signal<UserItem | null>;
   /** pi runs a turn or a compaction, or the transcript still folds a turn; notifies only when it flips. */
@@ -133,7 +141,7 @@ export interface FavoritesService {
 export interface AgentService {
   send(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean>;
   setQueueMode(view: LiveView, item: QueuedItem, mode: QueueMode): Promise<void>;
-  /** Takes a queued message out into the composer, which also cancels it; its attachments are dropped. False when it failed (shown as a toast) or the model already got it. */
+  /** Takes a queued message out into the composer, as it was written, which also cancels it. False when it failed (shown as a toast) or the model already got it. */
   dequeue(view: LiveView, item: QueuedItem): Promise<boolean>;
   abort(view: LiveView): Promise<void>;
   setModel(view: SessionView, ref: string): Promise<void>;

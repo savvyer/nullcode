@@ -13,8 +13,9 @@ import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, withQueued, type EntryLog } from '../logic/transcript.ts';
+import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
+import { discard, keepUnsent, loadUnsent, returnQueued, settleSent } from '../unsent.ts';
 import { sidebarOpen, toast, toldMcp } from '../ui/state.ts';
 
 /** Views besides the active one that keep their entries and transcript in memory. */
@@ -38,6 +39,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     activity,
     tracker: new ActivityTracker(),
     sending: signal(false),
+    sent: signal([]),
     outgoing,
     busy: computed(() => status.value === 'streaming' || t.value.streaming || activity.value?.kind === 'compacting'),
     firstText: computed(() => {
@@ -78,6 +80,7 @@ export function sessionLog(ctx: Context): void {
       v = makeView(id, s ? (s.kind === 'nofolder' ? null : s.project) : null) as LiveView;
       if (s) v.status.value = s.status;
       views.set(id, v);
+      keepUnsent(v);
     }
     return v;
   };
@@ -106,6 +109,7 @@ export function sessionLog(ctx: Context): void {
       v.loaded.value = true;
       v.status.value = opened.state.isStreaming ? 'streaming' : 'idle';
       if (options.prefill) v.draft.value = parseUserText(options.prefill).text;
+      settleSent(v, opened.entries, !opened.state.isStreaming);
     });
     void loadExtras(v);
     return v;
@@ -124,7 +128,10 @@ export function sessionLog(ctx: Context): void {
         v.loadError.value = r.error;
         // Its chat can be read all the same.
         const saved = await call('sessions.saved', { sessionId: id });
-        if (saved.ok) v.t.value = fromEntries(saved.value.entries, saved.value.leafId);
+        if (saved.ok) {
+          v.t.value = fromEntries(saved.value.entries, saved.value.leafId);
+          settleSent(v, saved.value.entries, true);
+        }
         return;
       }
       const stale = r.value.state.isStreaming && over.turn;
@@ -156,7 +163,7 @@ export function sessionLog(ctx: Context): void {
         if (!v) continue;
         views.delete(id);
         queues.delete(v);
-        for (const a of v.attachments.value) if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
+        discard([...v.attachments.value, ...v.sent.value.flatMap((m) => m.attachments)]);
         const at = recent.indexOf(v);
         if (at >= 0) recent.splice(at, 1);
       }
@@ -170,7 +177,7 @@ export function sessionLog(ctx: Context): void {
 
   /** Stops and forgets a session that never got a message (pi writes no file for it). */
   function dropIfEmpty(v: SessionView) {
-    if (!isLive(v) || !byId.value.has(v.id) || !isBlank(v) || v.draft.value.trim() || v.attachments.value.length > 0) return;
+    if (!isLive(v) || !byId.value.has(v.id) || !isBlank(v) || v.draft.value.trim() || v.attachments.value.length > 0 || v.sent.value.length > 0) return;
     void call('sessions.close', { sessionId: v.id });
     forget([v.id]);
   }
@@ -245,7 +252,8 @@ export function sessionLog(ctx: Context): void {
     refresh,
     async init() {
       // The draft starts without a folder; a group's + or New session opens it in a folder.
-      await Promise.all([app.load(), refresh()]);
+      await Promise.all([app.load(), refresh(), loadUnsent()]);
+      for (const v of [draft, ...views.values()]) keepUnsent(v);
     },
     async newSession() {
       const r = await call('projects.pick');
@@ -317,6 +325,7 @@ export function sessionLog(ctx: Context): void {
       batch(() => {
         v.t.value = fromEntries(log.entries, log.leafId, v.t.value);
         ctx.emit('items/rebuilt', { view: v, log });
+        settleSent(v, log.entries, false);
       });
     },
     async refreshStats(v) {
@@ -346,10 +355,10 @@ export function sessionLog(ctx: Context): void {
     ctx.emit('items/added', { view: v, before, at: queue[0]![1] });
   };
   /** pi's queue dies with its process: what it held goes back to the composer. */
-  const returnQueued = (v: LiveView) => {
+  const emptyQueue = (v: LiveView) => {
     const { queued } = v.t.value;
     if (queued.length === 0) return;
-    v.draft.value = withQueued(queued.map((i) => i.text), v.draft.value);
+    returnQueued(v, queued);
     v.t.value = { ...v.t.value, queued: [] };
   };
   const flush = () => {
@@ -408,7 +417,7 @@ export function sessionLog(ctx: Context): void {
     if (v && (status === 'stopped' || status === 'starting')) {
       // A process stopped on purpose ends what it did without an event.
       flushNow(v);
-      returnQueued(v);
+      emptyQueue(v);
       v.tracker.reset();
       v.activity.value = null;
     }
@@ -438,7 +447,7 @@ export function sessionLog(ctx: Context): void {
     flushNow(v);
     // An idle session loses nothing: its pi starts again with the next message.
     const idle = !working && !v.busy.value && !v.sending.value && v.t.value.queued.length === 0;
-    returnQueued(v);
+    emptyQueue(v);
     v.status.value = 'stopped';
     if (idle) return;
     // Settle the transcript: unfinished tool calls show as interrupted.

@@ -49,6 +49,7 @@ import type { McpLaunchServer } from '../../shared/mcp.ts';
 import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
 import { readEntries } from './parse.ts';
 import type { SessionIndex } from './session-index.ts';
+import { UnsentStore, type UnsavedSession } from './unsent.ts';
 
 export interface SessionServiceDeps {
   host: PiHost;
@@ -66,7 +67,7 @@ export interface SessionServiceDeps {
   /** Commands of a folder without a session (src/main/pi/commands.ts). */
   listCommands: CommandLister;
   /** Data paths in realpath form (backend.ts), as pi reports cwds and session files. */
-  paths: NoFolderPaths & Pick<DataPaths, 'branchesFile'>;
+  paths: NoFolderPaths & Pick<DataPaths, 'branchesFile' | 'unsentFile'>;
   places: Places;
   /** Containers of sandboxed sessions, and the token their `gh` and git get when the user allows it. */
   sandbox: Pick<SandboxService, 'prepare' | 'reset' | 'githubToken'>;
@@ -152,6 +153,7 @@ export class SessionService extends Emitter<EventMap> {
   #forkParents = new Map<string, string>();
   /** What the branches file holds. */
   #savedBranches = '{}';
+  readonly #unsent: UnsentStore;
   #sweeping: Promise<void> | null = null;
   /** Restarts after a settings, key or model list change; session calls wait for it. */
   #reconfiguring: Promise<void> = Promise.resolve();
@@ -162,6 +164,7 @@ export class SessionService extends Emitter<EventMap> {
     super();
     this.#d = deps;
     this.#clock = deps.clock ?? realClock;
+    this.#unsent = new UnsentStore(deps.paths.unsentFile);
     deps.host.on('event', ({ process, event }) => this.#onEvent(process, event));
     deps.host.on('status', ({ process }) => {
       // An expected exit (close, idle stop, restart, quit) ends the record; a crash parks it below.
@@ -277,6 +280,7 @@ export class SessionService extends Emitter<EventMap> {
 
   async close(sessionId: string): Promise<void> {
     this.#parked.delete(sessionId);
+    this.#unsent.set(sessionId, null);
     const proc = this.processOf(sessionId);
     if (proc) await this.#d.host.stop(proc);
   }
@@ -299,6 +303,7 @@ export class SessionService extends Emitter<EventMap> {
     const files = results.flatMap((r) => (r.file ? [r.file] : []));
     // An unsaved session has no file, so no index change announces that it is gone.
     const changed = await this.#d.index.refresh(files.length ? files : undefined);
+    for (const id of sessionIds) this.#unsent.set(id, null);
     const gone = new Set(sessionIds);
     const remaining = this.list().filter((s) => !gone.has(s.id));
     // Such a folder goes with its last session: branches share it.
@@ -415,8 +420,8 @@ export class SessionService extends Emitter<EventMap> {
         ...(this.#d.elements ? { element: (token: string) => this.#d.elements!.takeElement(token) } : {}),
       });
       const sent = unwrap(await proc.prompt(message, images));
-      // Only now: a prompt that failed is sent again with the same attachments.
-      taken();
+      // Only now: a prompt that failed is sent again with the same attachments, and so is a queued one that is edited.
+      if (sent.disposition !== 'queued') taken();
       return sent;
     } finally {
       rec.prompting--;
@@ -559,6 +564,7 @@ export class SessionService extends Emitter<EventMap> {
     this.#cancelIdleTimer?.();
     this.#cancelIdleTimer = null;
     await this.#d.host.stopAll();
+    await this.#unsent.written();
   }
 
   /**
@@ -599,7 +605,42 @@ export class SessionService extends Emitter<EventMap> {
     this.#savedBranches = JSON.stringify(saved);
   }
 
-  /** Only branches with a file: the others end with the app. */
+  /** Reads what was not sent before the app ended, and offers its sessions again that have no file: they would be gone with it. */
+  async loadUnsent(): Promise<void> {
+    await this.#unsent.load();
+    for (const [id, { session }] of this.#unsent.entries) {
+      if (id === '' || this.#d.index.get(id)) continue;
+      if (!session) {
+        this.#unsent.set(id, null);
+        continue;
+      }
+      this.#parked.set(id, this.#spec(session.cwd, session.model, { id }, this.#d.places.of(session.sessionDir), session.name ?? undefined));
+      if (session.parent) this.#forkParents.set(id, session.parent);
+    }
+  }
+
+  unsent(): Record<string, Record<string, unknown>> {
+    return Object.fromEntries([...this.#unsent.entries].map(([id, { content }]) => [id, content]));
+  }
+
+  /** @param sessionId null for the empty chat. */
+  setUnsent(sessionId: string | null, content: Record<string, unknown> | null): void {
+    if (sessionId === null || !content || this.#d.index.get(sessionId)) {
+      this.#unsent.set(sessionId ?? '', content && { content, session: null });
+      return;
+    }
+    const session = this.#unsavedSession(sessionId);
+    // Deleted meanwhile.
+    if (session) this.#unsent.set(sessionId, { content, session });
+  }
+
+  #unsavedSession(sessionId: string): UnsavedSession | null {
+    const running = [...this.#procs].find(([proc]) => proc.sessionId === sessionId);
+    const spec = running ? this.#resumeSpec(...running) : this.#parked.get(sessionId);
+    return spec ? { cwd: spec.cwd, sessionDir: spec.sessionDir, model: spec.model, name: spec.name ?? null, parent: this.#forkParents.get(sessionId) ?? null } : null;
+  }
+
+  /** Only branches with a file: `loadUnsent` knows the others that are kept. */
   async #saveBranches(): Promise<void> {
     const text = JSON.stringify(Object.fromEntries([...this.#forkParents].filter(([id]) => this.#d.index.get(id))));
     if (text === this.#savedBranches) return;

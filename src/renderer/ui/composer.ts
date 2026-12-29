@@ -10,6 +10,7 @@ import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
 import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
+import { discard } from '../unsent.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
 import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
@@ -215,8 +216,7 @@ export function Composer({ s }: ViewProps): VNode {
   let section: string | undefined;
   const removeAtt = (a: ComposerAttachment) => {
     s.attachments.value = s.attachments.value.filter((x) => x !== a);
-    if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
-    if (a.kind === 'element') void call('browser.discardElement', { token: a.token });
+    discard([a]);
   };
   const empty = !val.trim() && atts.length === 0;
   return html`<div class="composer-wrap">${slots('above').map(slot)}<div class=${'composer' + (dropping ? ' dropping' : '')}>
