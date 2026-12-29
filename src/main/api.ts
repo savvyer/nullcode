@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import { CHANGE_SCOPES } from '../shared/changes.ts';
@@ -30,6 +30,7 @@ import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
 import type { ModelCatalog } from './catalog/catalog.ts';
+import { connectedModel } from './catalog/connected.ts';
 import { absPath, AGENT_FIELDS, arrayOf, bool, bytes, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 export interface ApiDeps {
@@ -145,10 +146,16 @@ export function createHandlers(d: ApiDeps): Handlers {
   const changeKey = async (provider: string, key: string | undefined) => {
     if (key) await d.secrets.set(provider, key);
   };
-  /** Drops a removed provider's key, and the default model when it was one of its models. */
-  const forgetProvider = async (provider: string) => {
+  /** Removes an added provider with its key, and gives way to another default model when it was one of its models. */
+  const removeProvider = async (provider: string, remove: () => Promise<CatalogState>) => {
+    // First: the removal restarts the provider's sessions on the default model.
+    if (parseModelRef(d.settings.get().defaultModel).provider === provider) {
+      const defaultModel = connectedModel(DEFAULT_MODEL, d.catalog.state.models, (p) => p !== provider && d.secrets.hasKey(p));
+      await d.settings.update({ defaultModel });
+    }
+    const catalog = await remove();
     await d.secrets.remove(provider);
-    if (parseModelRef(d.settings.get().defaultModel).provider === provider) await d.settings.update({ defaultModel: DEFAULT_MODEL });
+    return { catalog, secrets: await d.secrets.status(), settings: d.settings.get() };
   };
 
   return {
@@ -236,11 +243,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     }),
     'llama.refresh': on(none, () => d.catalog.refreshLlama()),
     'llama.load': on(obj({ id: str({ min: 1, max: 256 }) }), (a) => d.catalog.loadLlama(a.id)),
-    'llama.remove': on(none, async () => {
-      const catalog = await d.catalog.removeLlama();
-      await forgetProvider(LLAMA_CPP);
-      return { catalog, secrets: await d.secrets.status() };
-    }),
+    'llama.remove': on(none, () => removeProvider(LLAMA_CPP, () => d.catalog.removeLlama())),
     'compatible.save': on(obj({ id: optional(compatibleId), name: str({ min: 1, max: 64, trim: true }), baseUrl, ...providerKey }), async ({ id, key, ...rest }) => {
       const prepared = d.catalog.prepareCompatible(rest, id);
       await changeKey(prepared.id, key);
@@ -248,11 +251,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     }),
     // The settings' content is checked by the catalog (src/main/catalog/added.ts `cleanSettings`).
     'compatible.settings': on(obj({ id: compatibleId, settings: jsonObject(MAX_SETTINGS_BYTES) }), (a) => d.catalog.setCompatibleSettings(a.id, a.settings)),
-    'compatible.remove': on(obj({ id: compatibleId }), async ({ id }) => {
-      const catalog = await d.catalog.removeCompatible(id);
-      await forgetProvider(id);
-      return { catalog, secrets: await d.secrets.status() };
-    }),
+    'compatible.remove': on(obj({ id: compatibleId }), ({ id }) => removeProvider(id, () => d.catalog.removeCompatible(id))),
 
     'secrets.status': on(none, () => d.secrets.status()),
     'secrets.set': on(obj({ provider: str({ max: 64 }), key: str({ min: 1, max: 512, trim: true }) }), async (a) => {

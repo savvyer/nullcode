@@ -31,6 +31,7 @@ import { AppFailure, errorMessage, type AppError, type Result } from '../../shar
 import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
+import { connectedModel } from '../catalog/connected.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
@@ -61,7 +62,7 @@ export interface SessionServiceDeps {
   /** MCP servers of Settings → MCP for pi's environment; `changed` restarts pi processes. */
   mcp: Pick<McpStore, 'launchServers' | 'on'>;
   /** Model lookup for validation; `modelsJsonChanged` restarts pi processes. */
-  catalog: Pick<ModelCatalog, 'find' | 'on'>;
+  catalog: Pick<ModelCatalog, 'find' | 'on' | 'state'>;
   gitBash: () => GitBashStatus;
   /** Commands of a folder without a session (src/main/pi/commands.ts). */
   listCommands: CommandLister;
@@ -459,14 +460,20 @@ export class SessionService extends Emitter<EventMap> {
     const info = this.#d.catalog.find(ref);
     if (!info) throw new AppFailure('not-found', `unknown model ${ref}`);
     const proc = await this.#ensure(sessionId);
+    const rec = this.#record(proc);
+    const level = this.#effort(proc, rec);
     if (this.#d.secrets.hasKey(info.provider)) {
       const result = await proc.request('set_model', { provider: info.provider, modelId: info.id });
-      if (result.ok) return unwrap(await proc.refreshState());
+      if (result.ok) {
+        rec.spec.model = { provider: info.provider, id: info.id, level };
+        // pi puts a changed model at the default effort of the process's start.
+        unwrap(await proc.request('set_thinking_level', { level }));
+        return unwrap(await proc.refreshState());
+      }
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
     if (proc.held) throw new AppFailure('busy', 'stop the background tasks before switching to this model: it needs a restart of the agent');
-    const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
     const next = await this.#restart(proc, { model: { provider: info.provider, id: info.id, level } });
     return next.state!;
   }
@@ -475,7 +482,20 @@ export class SessionService extends Emitter<EventMap> {
   async setEffort(sessionId: string, level: ThinkingLevel): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
     unwrap(await proc.request('set_thinking_level', { level }));
+    const { spec } = this.#record(proc);
+    spec.model = { ...spec.model, level };
     return unwrap(await proc.refreshState());
+  }
+
+  /**
+   * The effort of a session for another model or a restart. pi clamps the level of a model without
+   * thinking to off, which nobody chose: the one it had before counts, so that a model with levels
+   * (another one, or llama.cpp's once it is loaded) does not start switched off.
+   */
+  #effort(proc: PiProcess, { spec }: ProcRecord): ThinkingLevel {
+    const { state } = proc;
+    if (state?.model && !state.model.reasoning) return spec.model.level === 'off' ? this.#d.settings.get().defaultEffort : spec.model.level;
+    return state?.thinkingLevel ?? spec.model.level;
   }
 
   async state(sessionId: string): Promise<PiState> {
@@ -828,22 +848,20 @@ export class SessionService extends Emitter<EventMap> {
   /**
    * The model a session runs on when it starts again: its own while it is still available (nullcode
    * offers the provider, the provider has a key and its list has the model), else the default model
-   * from the settings (an old chat, a removed key). Never another model of the user's choosing.
+   * from the settings (an old chat, a removed key), or a connected one when that cannot answer either.
    */
   #runnable(model: { provider: string; id: string } | null | undefined, level: ThinkingLevel): LaunchModel {
     if (model && this.#d.secrets.hasKey(model.provider) && this.#d.catalog.find(modelRef(model.provider, model.id))) {
       return { provider: model.provider, id: model.id, level };
     }
-    return { ...parseModelRef(this.#d.settings.get().defaultModel), level };
+    const { catalog, secrets, settings } = this.#d;
+    return { ...parseModelRef(connectedModel(settings.get().defaultModel, catalog.state.models, (p) => secrets.hasKey(p))), level };
   }
 
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): SessionSpec {
     const state = proc.state;
-    // pi clamps the level of a model without thinking to off, which nobody chose: a restart that
-    // brings the model its levels (llama.cpp's appear once it is loaded) must not switch them off.
-    const level = state?.model && !state.model.reasoning ? this.#d.settings.get().defaultEffort : state?.thinkingLevel ?? rec.spec.model.level;
-    const model = this.#runnable(state?.model ?? rec.spec.model, level);
+    const model = this.#runnable(state?.model ?? rec.spec.model, this.#effort(proc, rec));
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session, name: state?.sessionName };
   }

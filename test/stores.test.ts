@@ -3,11 +3,12 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { createHandlers, dispatch } from '../src/main/api.ts';
 import { resolvePiEntry } from '../src/main/paths.ts';
 import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
-import { AGENT_DEFAULTS, KEY_OWNERS } from '../src/shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_MODEL, KEY_OWNERS } from '../src/shared/api.ts';
 import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -189,4 +190,38 @@ test('projects: picked folders are kept as their realpath, before session folder
   assert.equal(new ProjectRegistry(store, { list: () => [] }, { projectOf: (p) => p }).list().length, 0, 'a new run forgets picked folders');
   await store.setTrust(stored, true);
   assert.equal(store.trustOf(await realpath(link)), 'trusted', 'trust matches the folder pi runs in');
+});
+
+test('removing a provider moves a default of its own to a connected model, before the removal is announced', async () => {
+  const store = new AppSettingsStore(path.join(tmp, 'removal.json'), 'en');
+  const keys = new Set<string>();
+  let models = ['custom-aaaaaaaa/a', 'custom-bbbbbbbb/b'];
+  const atRemoval: string[] = [];
+  const catalog = {
+    get state() { return { models: models.map((ref) => ({ ref, provider: ref.split('/')[0] })) }; },
+    removeCompatible: async (id: string) => {
+      atRemoval.push(store.get().defaultModel);
+      models = models.filter((ref) => !ref.startsWith(id));
+      return catalog.state;
+    },
+  };
+  const secrets = { remove: async () => {}, status: async () => ({}), hasKey: (p: string) => p.startsWith('custom-') || keys.has(p) };
+  const handlers = createHandlers({ settings: store, catalog, secrets } as never);
+  const remove = async (id: string) => {
+    const r = await dispatch(handlers['compatible.remove'], { id });
+    assert.ok(r.ok);
+    assert.equal(r.value.settings.defaultModel, store.get().defaultModel, 'the window learns the new default');
+    return store.get().defaultModel;
+  };
+  await store.update({ defaultModel: 'custom-aaaaaaaa/a' });
+  assert.equal(await remove('custom-bbbbbbbb'), 'custom-aaaaaaaa/a', 'another provider\'s removal leaves it');
+  models.push('custom-bbbbbbbb/b');
+  assert.equal(await remove('custom-aaaaaaaa'), 'custom-bbbbbbbb/b');
+  keys.add('openrouter');
+  assert.match(await remove('custom-bbbbbbbb'), /^openrouter\//);
+  models = ['custom-aaaaaaaa/a'];
+  keys.clear();
+  await store.update({ defaultModel: 'custom-aaaaaaaa/a' });
+  assert.equal(await remove('custom-aaaaaaaa'), DEFAULT_MODEL, 'nothing is connected');
+  assert.deepEqual(atRemoval.slice(0, 2), ['custom-aaaaaaaa/a', 'custom-bbbbbbbb/b'], 'its sessions restart on the new default');
 });

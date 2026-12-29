@@ -686,7 +686,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'llama.remove': () => {
     keys.delete(LLAMA_CPP);
     catalog = withAdded({ ...catalog, llama: null });
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'compatible.save': async ({ id, key, ...input }) => {
     await sleep(400);
@@ -712,7 +712,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'compatible.remove': ({ id }) => {
     keys.delete(id);
     catalog = withAdded({ ...catalog, compatible: catalog.compatible.filter((p) => p.id !== id) });
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'secrets.status': () => ok(secretsStatus()),
   'secrets.set': async ({ provider, key: value }) => {

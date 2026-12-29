@@ -549,13 +549,14 @@ export interface CallMap {
   'llama.refresh': { arg: undefined; result: CatalogState };
   /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list. */
   'llama.load': { arg: { id: string }; result: CatalogState };
-  /** Disconnects llama.cpp and drops its key. */
-  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Disconnects llama.cpp and drops its key; the default model changes when it was one of its models. */
+  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
   'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
   /** Replaces a provider's hand-set model settings (checked like pi's model config). */
   'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
-  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** As `llama.remove`. */
+  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };
   'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };
