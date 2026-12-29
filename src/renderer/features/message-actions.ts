@@ -32,16 +32,22 @@ function CopyAction({ it }: ItemProps): VNode {
 
 export function messageActions(ctx: Context): void {
   const sessions = ctx.need('sessions');
+  let forking = false;
   async function fork(s: SessionView, it: Item) {
-    if (!isLive(s) || (it.kind !== 'user' && it.kind !== 'text') || !it.entryId) return;
-    const r = await call('sessions.fork', { sessionId: s.id, entryId: it.entryId });
-    if (!r.ok) {
-      toast(r.error);
-      return;
+    if (forking || !isLive(s) || (it.kind !== 'user' && it.kind !== 'text') || !it.entryId) return;
+    forking = true;
+    try {
+      const r = await call('sessions.fork', { sessionId: s.id, entryId: it.entryId });
+      if (!r.ok) {
+        toast(r.error);
+        return;
+      }
+      const v = sessions.adopt(r.value, { project: s.project.value, prev: withoutLocal(s.t.value), prefill: r.value.prefill });
+      await sessions.refresh();
+      sessions.select(v.id);
+    } finally {
+      forking = false;
     }
-    const v = sessions.adopt(r.value, { project: s.project.value, prev: withoutLocal(s.t.value), prefill: r.value.prefill });
-    await sessions.refresh();
-    sessions.select(v.id);
   }
   ctx.register('ui.messageActions', 'fork', { order: 10, label: T('Ветка отсюда', 'Branch from here'), icon: IC.branch, kinds: ['user', 'text'], enabled: hasEntry, run: (s: SessionView, it: Item) => void fork(s, it) });
 

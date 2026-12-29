@@ -21,10 +21,11 @@ import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOp
 /** The actions under a message; while the agent works only their place, so the chat does not move when that flips (re-renders alone then). */
 function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode {
   if (s.busy.value) return html`<div class="msg-acts"></div>`;
+  // Not the second press of a double click: the first may have opened a branch, whose chat has the same button in the same place.
   return html`<div class="msg-acts">
     ${acts.map(([k, a]) => (a.component
       ? html`<${a.component} key=${k} it=${it} s=${s} />`
-      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${tx(a.label)}<//>`))}
+      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${(e: MouseEvent) => { if (e.detail < 2) a.run?.(s, it); }}>${tx(a.label)}<//>`))}
   </div>`;
 }
 
