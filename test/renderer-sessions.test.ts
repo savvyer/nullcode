@@ -73,6 +73,14 @@ for (const feature of [sessionLog, agentLoop, projectTrust, attachments, message
 const sessions = CTX.need('sessions');
 const agent = CTX.need('agent');
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+const user = (id: string, content: string, timestamp: number, parentId: string | null = null) => ({ id, parentId, timestamp: '', type: 'message', message: { role: 'user', content, timestamp } });
+/** The chip of an attached file in the text pi gets. */
+const block = '<file name="a.txt">\nA\n</file>\n';
+/** pi's queue changes. */
+async function queue(v: any, ...steering: string[]): Promise<void> {
+  emit('pi.event', { sessionId: v.id, event: { type: 'queue_update', steering, followUp: [] } });
+  await tick();
+}
 
 const comment = (id: number, text: string) => ({ id, path: 'x.ts', line: null, commit: null, text });
 left = {
@@ -198,8 +206,7 @@ test('what was not sent comes back after a restart, except a message the session
   const v = sessions.view('quit');
   assert.equal(v.draft.value, 'typed');
   assert.deepEqual([comments(v).value.map((c: any) => c.text), drafts(v).value.map((c: any) => c.text)], [['why'], ['half']]);
-  const user = (id: string, content: string, timestamp: number) => ({ id, parentId: null, timestamp: '', type: 'message', message: { role: 'user', content, timestamp } });
-  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'quit', entries: [user('e0', 'read "docs/a b.md"', 500), user('e1', 'delivered', 2000)], leafId: 'e1' }));
+  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'quit', entries: [user('e0', 'read "docs/a b.md"', 500), user('e1', 'delivered', 2000, 'e0')], leafId: 'e1' }));
   sessions.select('quit');
   await tick();
   assert.equal(v.draft.value, 'read @docs/a b.md\n\ntyped');
@@ -218,28 +225,22 @@ test('a queued message is kept until the session has it, and comes back whole by
   handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
   const v = await sessions.startIn(null);
   CTX.need('attachments').pick(v, 'a.md');
-  const queue = async (...steering: string[]) => {
-    emit('pi.event', { sessionId: v.id, event: { type: 'queue_update', steering, followUp: [] } });
-    await tick();
-  };
-  const block = '<file name="a.txt">\nA\n</file>\n';
   await agent.send(v, 'look at @a.md', [file], ['a.md']);
   await agent.send(v, 'look at @a.md', [], ['a.md']);
-  await queue(`${block}look at a.md`, 'look at a.md');
+  await queue(v, `${block}look at a.md`, 'look at a.md');
   assert.deepEqual(kept.get(v.id).sent.map((m: any) => m.text), ['look at @a.md', 'look at @a.md']);
 
   await agent.dequeue(v, v.t.value.queued[1]);
   assert.deepEqual([v.draft.value, v.attachments.value], ['look at @a.md', []], 'of two alike the one that was taken');
   v.draft.value = '';
-  await queue(`${block}look at a.md`);
+  await queue(v, `${block}look at a.md`);
   emit('session.status', { sessionId: v.id, status: 'stopped' });
   assert.deepEqual([v.draft.value, v.attachments.value.map((a: any) => a.token), v.sent.value], ['look at @a.md', ['t'], []]);
 
   v.draft.value = '';
   v.attachments.value = [];
   await agent.send(v, 'go on', [file], []);
-  const entry = { id: 'e1', parentId: null, timestamp: '', type: 'message', message: { role: 'user', content: `${block}go on`, timestamp: Date.now() } };
-  handlers.set('sessions.entries', () => ({ entries: [entry], leafId: 'e1' }));
+  handlers.set('sessions.entries', () => ({ entries: [user('e1', `${block}go on`, Date.now())], leafId: 'e1' }));
   calls.length = 0;
   await sessions.rebuild(v);
   assert.equal(kept.has(v.id), false);
@@ -250,14 +251,9 @@ test('a queued message is kept until the session has it, and comes back whole by
 test('of two queued messages with the same text, each keeps its own attachments', async () => {
   handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
   const v = await sessions.startIn(null);
-  const block = '<file name="a.txt">\nA\n</file>\n';
-  const queue = async (...steering: string[]) => {
-    emit('pi.event', { sessionId: v.id, event: { type: 'queue_update', steering, followUp: [] } });
-    await tick();
-  };
   await agent.send(v, 'look', [], []);
   await agent.send(v, 'look', [file], []);
-  await queue('look', `${block}look`);
+  await queue(v, 'look', `${block}look`);
   await agent.dequeue(v, v.t.value.queued[1]);
   assert.deepEqual(v.attachments.value.map((a: any) => a.token), ['t']);
 
@@ -265,9 +261,8 @@ test('of two queued messages with the same text, each keeps its own attachments'
   v.attachments.value = [];
   await agent.send(v, 'look', [file], []);
   // The model got the first; the second still waits after a stop.
-  await queue(`${block}look`);
-  const entry = { id: 'e1', parentId: null, timestamp: '', type: 'message', message: { role: 'user', content: 'look', timestamp: Date.now() } };
-  handlers.set('sessions.entries', () => ({ entries: [entry], leafId: 'e1' }));
+  await queue(v, `${block}look`);
+  handlers.set('sessions.entries', () => ({ entries: [user('e1', 'look', Date.now())], leafId: 'e1' }));
   await sessions.rebuild(v);
   assert.deepEqual(v.sent.value.map((m: any) => m.attachments.length), [1]);
   handlers.set('turn.prompt', () => ({ disposition: 'started' }));

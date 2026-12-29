@@ -5,12 +5,11 @@
  * goes back to the composer, as whenever pi ends with a queue.
  */
 import { batch, effect, untracked } from '@preact/signals';
-import { messageText, type SessionEntry, type UserMessage } from '../shared/pi-types.ts';
 import { call } from './bridge.ts';
 import { svc } from './ctx.ts';
 import { withPlainMentions } from './logic/completer.ts';
 import type { ReviewComment } from './logic/review.ts';
-import { entryTime, parseUserText, withQueued, type QueuedItem } from './logic/transcript.ts';
+import { parseUserText, withQueued, type QueuedItem } from './logic/transcript.ts';
 import type { ComposerAttachment, SentMessage, SessionView, WrittenMessage } from './types.ts';
 import { comments, commentTexts, drafts, restoreComments } from './ui/changes-comments.ts';
 import { attachmentId } from './ui/composer.ts';
@@ -116,19 +115,15 @@ export function returnQueued(v: SessionView, items: readonly QueuedItem[]): void
 
 /**
  * Forgets the sent messages the session has got, and leaves those that wait in pi's queue. The
- * file decides and not the events: the window may have been closed, or the app crashed, in between.
+ * file, from which the transcript was just built, decides and not the events: the window may have been closed, or the app crashed, in between.
  * @param lost pi does nothing more with the others: back to the composer.
  */
-export function settleSent(v: SessionView, entries: readonly SessionEntry[], lost: boolean): void {
+export function settleSent(v: SessionView, lost: boolean): void {
   // One on its way is in neither place yet.
   if (v.sent.value.length === 0 || v.sending.value) return;
   const queued = v.t.value.queued.map((q) => q.text);
   const since = Math.min(...v.sent.value.map((m) => m.at));
-  const got = entries.flatMap((e) => {
-    const message = e.type === 'message' ? (e as Extract<SessionEntry, { type: 'message' }>).message : null;
-    const at = message?.role === 'user' ? entryTime(e, message) ?? 0 : 0;
-    return at >= since ? [{ text: parseUserText(messageText((message as UserMessage).content)).text, at }] : [];
-  });
+  const got = v.t.value.items.flatMap((i) => (i.kind === 'user' && i.entryId && i.at && i.at >= since ? [{ text: i.text, at: i.at }] : []));
   const take = <T>(list: T[], is: (x: T) => boolean): boolean => {
     const at = list.findIndex(is);
     if (at >= 0) list.splice(at, 1);

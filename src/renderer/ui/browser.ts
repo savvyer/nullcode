@@ -17,7 +17,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, Toggle, useEscape } from './kit/index.ts';
+import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, refocus, Toggle, useEscape } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
 import { comboLabel, toast } from './state.ts';
@@ -101,9 +101,6 @@ function usePageArea(el: { current: HTMLElement | null }): { rect: Rect | null; 
   }, [el.current]);
   return { rect, covered };
 }
-
-/** The bar and the size form take each other's place, and the focused control goes away with it. */
-const focusBar = (control: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.br-bar ${control}`)?.focus());
 
 function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emulation, onCustom: () => void): void {
   const set = (patch: Partial<Emulation>) => void call('browser.emulate', { sessionId: view.id, tabId: tab.id, emulation: { ...em, ...patch } }).then((r) => apply(view, r));
@@ -244,10 +241,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
   useEscape(pick, st.picking);
   const closeCustom = () => {
-    // Esc closes the form from the composer too, where the focus stays.
-    const inside = document.activeElement?.closest('.br-bar');
     setCustom(false);
-    if (inside) focusBar('.br-device');
+    refocus('.br-bar .br-device');
   };
   const more = (e: MouseEvent) => openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
@@ -275,7 +270,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
         data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => {
           setCustom(true);
-          focusBar('.br-num');
+          refocus('.br-bar .br-num');
         })} />
       <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${comboLabel('mod+shift+s')})`, `Pick an element for the message (${comboLabel('mod+shift+s')})`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />

@@ -77,7 +77,7 @@ import { createProcesses, movedBy, runningOf, stopMoved } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
 import repeats from './repeats.ts';
-import { resultStart, savedRun, startedSubagents, untold, untoldWithoutFile, type SavedRun } from './saved-subagents.ts';
+import { resultStart, RUN_ENTRY, savedRun, startedSubagents, untold, type RunRecord, type SavedRun } from './saved-subagents.ts';
 import scriptErrors from './script-errors.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
@@ -141,8 +141,6 @@ interface Child {
   waiting: AbortController | null;
   /** Who stopped the last run; null also for one that ended with its pi. */
   stoppedBy: 'user' | 'agent' | null;
-  /** Its caller has yet to hear how its last run ended: it did not run then, or its pi was gone. */
-  untold: boolean;
 }
 
 /**
@@ -150,7 +148,7 @@ interface Child {
  * nested instances of this extension are created by this module, so they share it.
  */
 const children = new Map<string, Child>();
-/** Results for the next run of a caller that `Child.untold` cannot keep: the subagent has no file any more, or runs again. */
+/** Results for the next run of a caller that did not run when they came, or whose pi was gone. */
 let held: Array<{ parentId: string | null; result: WakeMessage }> = [];
 /** Subagent calls past the limit check that have not registered their child yet (sibling calls run in parallel). */
 let starting = 0;
@@ -211,8 +209,6 @@ function resultText(child: Child): string {
 
 const message = (id: string, status: SubagentSnapshot['status'], content: string): WakeMessage => ({ customType: RESULT_MESSAGE, content, display: true, details: { id, status } });
 const resultMessage = (child: Child): WakeMessage => message(child.snapshot.id, child.snapshot.status, resultText(child));
-/** For a subagent whose file is gone. */
-const lostMessage = (id: string): WakeMessage => message(id, 'stopped', `${resultStart(id)} status="stopped">\nIt no longer runs, and its transcript is gone, so how it ended is not known and it cannot be continued. Start a new one if you still need its result.\n</subagent_result>`);
 
 function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
   if (!usage) return;
@@ -242,7 +238,7 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     runStartedAt: init.startedAt,
     ...init,
   };
-  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null, waiting: null, stoppedBy: null, untold: false };
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null, waiting: null, stoppedBy: null };
 }
 
 /** pi's SDK events carry the message so far instead of the fields its RPC mode adds (`PiEvent`). */
@@ -417,6 +413,15 @@ function throwModelError(session: ChildSession): void {
   if (last?.role === 'assistant' && last.stopReason === 'error') throw new Error(last.errorMessage ?? 'model error');
 }
 
+/** Writes to the subagent's file what `savedRun` reads after a restart. */
+function recordRun(child: Child, run: RunRecord): void {
+  try {
+    child.session?.sessionManager.appendCustomEntry(RUN_ENTRY, run);
+  } catch {
+    // A full disk: the run must still end and be reported.
+  }
+}
+
 /**
  * Waits while a command that outlasted its timeout runs: the end of one starts another turn in the
  * session (processes.ts), so the caller gets one reply, with the result in it. A turn that failed
@@ -450,7 +455,8 @@ function startRun(child: Child, text: string): Promise<void> {
   s.endedAt = null;
   s.runStartedAt = Date.now();
   child.stoppedBy = null;
-  child.untold = false;
+  // Its new reply says more than the note that it was stopped.
+  held = held.filter(({ result: { details } }) => details.id !== s.id || details.status !== 'stopped');
   child.tracker.reset();
   s.activity = null;
   child.runTurns = 0;
@@ -459,6 +465,7 @@ function startRun(child: Child, text: string): Promise<void> {
     s.activity = null;
     s.queued = [];
     s.endedAt = Date.now();
+    if (s.status === 'idle' || s.status === 'error') recordRun(child, { status: s.status, partial: s.partial, error: s.error });
     release(child);
     publish(child, true);
     if (s.status !== 'stopped' && s.background) void notifyOwner(child, true);
@@ -468,6 +475,7 @@ function startRun(child: Child, text: string): Promise<void> {
       const session = await ensureSession(child);
       // Stopped while its session was opening: nothing to run.
       if (s.status !== 'running') return finish();
+      recordRun(child, { status: 'running' });
       await session.prompt(text);
       await commandsDone(child, session);
       child.lastText = lastAssistantText(session.messages);
@@ -484,12 +492,6 @@ function startRun(child: Child, text: string): Promise<void> {
 
 /** A new run of a finished or stopped subagent; it reports back, since nobody waits on a tool call for it. */
 function continueRun(child: Child, text: string): void {
-  // The reply of the run before would be lost behind the new one's.
-  if (child.untold && child.snapshot.status !== 'stopped') {
-    const { parentId } = child.snapshot;
-    if (parentId && children.get(parentId)?.snapshot.status !== 'running') held.push({ parentId, result: resultMessage(child) });
-    else void notifyOwner(child, false);
-  }
   child.snapshot.background = true;
   void startRun(child, text);
 }
@@ -513,7 +515,7 @@ async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   // A finished parent continues through `startRun`, so its run is tracked and its own reply goes
   // on up. A stopped parent stays stopped, and a note wakes nobody: its next run begins with them.
   if (wake && parent.snapshot.status !== 'stopped') continueRun(parent, resultText(child));
-  else child.untold = true;
+  else held.push({ parentId: s.parentId, result });
 }
 
 function markStopped(child: Child): void {
@@ -561,7 +563,7 @@ function loadSaved(id: string, dir: string, env: ChildEnv, file?: string): { chi
     addUsage(child.snapshot, m.usage as Usage);
   }
   child.lastText = lastAssistantText(messages);
-  const run = savedRun(sessionManager.getEntries(), child.config.maxTurns ?? null);
+  const run = savedRun(sessionManager.getEntries());
   Object.assign(child.snapshot, { status: run.status, partial: run.partial, error: run.error });
   child.loaded = sessionManager;
   children.set(id, child);
@@ -582,8 +584,8 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
 }
 
 /**
- * Finds again the subagents a transcript started, and theirs, and marks those whose caller was not
- * told how they ended.
+ * Finds again the subagents a transcript started, and theirs, and holds the results that did not
+ * reach their caller.
  * @returns When the last untold one wrote its last message, ms since epoch; 0 when all were told.
  */
 function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: string | null, dir: string, env: ChildEnv): number {
@@ -592,10 +594,7 @@ function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: st
     if (children.has(id)) continue;
     // The record's file first: a search reads the head of every file in the folder.
     const found = (file ? loadSaved(id, dir, env, file) : null) ?? (file && samePath(path.dirname(file), dir) ? null : loadSaved(id, dir, env));
-    if (!found) {
-      if (untoldWithoutFile(entries, id)) held.push({ parentId, result: lostMessage(id) });
-      continue;
-    }
+    if (!found) continue;
     const { child, run } = found;
     const own = child.loaded!.getEntries();
     // Read again when it is continued: a session may have many.
@@ -607,8 +606,9 @@ function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: st
       if (child.snapshot.status === 'idle') child.snapshot.status = 'stopped';
       run.lastAt = Math.max(run.lastAt, below);
     }
-    child.untold = untold(entries, id, child.config.toolCallId, run, samePath(folder, dir));
-    if (child.untold) untoldAt = Math.max(untoldAt, run.lastAt);
+    if (!untold(entries, id, child.config.toolCallId, run, samePath(folder, dir))) continue;
+    held.push({ parentId, result: resultMessage(child) });
+    untoldAt = Math.max(untoldAt, run.lastAt);
   }
   return untoldAt;
 }
@@ -780,14 +780,8 @@ export function createSubagents(level: Level): ExtensionFactory {
 
     // Notes sent while a run starts stand before its message, and start none themselves.
     pi.on('before_agent_start', () => {
-      const note = (m: WakeMessage) => pi.sendMessage(m, { triggerTurn: false });
-      for (const h of held) if (h.parentId === level.parentId) note(h.result);
+      for (const h of held) if (h.parentId === level.parentId) pi.sendMessage(h.result, { triggerTurn: false });
       held = held.filter((h) => h.parentId !== level.parentId);
-      for (const child of children.values()) {
-        if (!child.untold || child.snapshot.parentId !== level.parentId) continue;
-        child.untold = false;
-        note(resultMessage(child));
-      }
     });
 
     if (canSpawn) {
@@ -815,7 +809,7 @@ export function createSubagents(level: Level): ExtensionFactory {
             starting--;
           }
           const { id } = child.snapshot;
-          recordBackground(pi, { id, file: child.snapshot.file });
+          recordBackground(pi, { id, file: child.snapshot.file, background: child.snapshot.background });
           if (child.snapshot.background) {
             void startRun(child, params.prompt);
             return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply. ${STOP_TOOL} with this id stops it.`, { id, file: child.snapshot.file });

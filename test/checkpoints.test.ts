@@ -164,7 +164,7 @@ test('a write records how many lines it changed, which its call does not tell', 
   await calls(['over', 'write', () => writeFile(file, 'a\nB\nc\n')]);
   await calls(['edit', 'edit', () => writeFile(file, 'a\n')]);
   await calls(['binary', 'write', () => writeFile(file, Buffer.from([0, 1]))]);
-  assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => c.lines), [{ added: 2, removed: 0 }, { added: 2, removed: 1 }, undefined, undefined]);
+  assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => c.lines), [{ add: 2, del: 0 }, { add: 2, del: 1 }, undefined, undefined]);
 });
 
 test('a branch takes old content from any session that stored it', async () => {

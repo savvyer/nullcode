@@ -8,7 +8,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,23 +152,22 @@ async function storeBlob(root: string, store: string, data: Buffer): Promise<str
  * @param parentFile The session file of that session. One that made a change itself may be further up and gone.
  */
 async function adoptBlobs(root: string, own: string, parentFile: string | undefined, records: readonly CheckpointRecord[]): Promise<void> {
-  // Several sessions may have stored the same content, and any of them may be gone.
-  const foreign = new Map<string, Set<string>>();
-  for (const { store, before } of records) if (store !== own && before) foreign.set(before, (foreign.get(before) ?? new Set()).add(store));
-  if (foreign.size === 0) return;
+  const foreign = records.filter((r) => r.store !== own && r.before);
+  if (foreign.length === 0) return;
   // `<timestamp>_<id>.jsonl`.
   const parent = parentFile && path.basename(parentFile, '.jsonl').replace(/^[^_]*_/, '');
-  await mkdir(blobsDir(root, own), { recursive: true });
-  for (const [hash, stores] of foreign) {
-    const to = blobPath(root, own, hash);
-    for (const from of [parent, ...stores].map((id) => id && blobPath(root, id, hash))) {
-      if (!from || !to) continue;
+  const dir = blobsDir(root, own);
+  await mkdir(dir, { recursive: true });
+  const have = new Set(await readdir(dir));
+  for (const { store, before } of foreign) {
+    for (const id of [parent, store]) {
+      const from = id && blobPath(root, id, before);
+      const to = blobPath(root, own, before);
+      if (!from || !to || have.has(before!)) continue;
       try {
-        await link(from, to).catch(async (error: NodeJS.ErrnoException) => {
-          // Not every file system has hard links.
-          if (error.code !== 'EEXIST') await storeBlob(root, own, await readFile(from));
-        });
-        break;
+        // Not every file system has hard links.
+        await link(from, to).catch(async () => { await storeBlob(root, own, await readFile(from)); });
+        have.add(before!);
       } catch {
         // Gone with its session.
       }
@@ -323,8 +322,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
       if (snap.parentToolCallId) record.parentToolCallId = snap.parentToolCallId;
       if (snap.skipped) record.skipped = snap.skipped;
       if (snap.tool === 'write' && !snap.skipped && !snap.binary && now.kind === 'file' && !isBinary(now.data)) {
-        const { add, del } = diffStats(lineDiff(snap.data?.toString('utf8') ?? null, now.data.toString('utf8'), true));
-        record.lines = { added: add, removed: del };
+        record.lines = diffStats(lineDiff(snap.data?.toString('utf8') ?? null, now.data.toString('utf8'), true));
       }
       pi.appendEntry(CHECKPOINT_ENTRY, record);
       created.push({ id: record.id, path: record.path, existed: record.existed, size: record.size, binary: record.binary, ...(record.lines ? { lines: record.lines } : {}), ...(record.skipped ? { skipped: record.skipped } : {}) });

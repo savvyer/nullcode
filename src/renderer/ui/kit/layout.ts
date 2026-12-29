@@ -31,6 +31,11 @@ export function useAutoGrow(ref: { current: HTMLTextAreaElement | null }, inputs
   }, [ref.current]);
 }
 
+/** The focused control is gone with what it was for: the focus goes here instead. */
+export function refocus(selector: string): void {
+  requestAnimationFrame(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>(selector)?.focus(); });
+}
+
 /** Scrolls a `useStickToBottom` element to show `child` at its top; it follows the growth again once the user is at the end. */
 export function showInStuck(el: HTMLElement, child: Element): void {
   child.scrollIntoView({ block: 'start' });

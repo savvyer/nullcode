@@ -229,7 +229,7 @@ export function contextTokens(t: Pick<Transcript, 'streaming' | 'live' | 'ctx'>,
 const thinkKey = (message: AssistantMessage, index: number) => (message.timestamp !== undefined ? `${message.timestamp}:${index}` : null);
 
 /** When an entry's message was made: its own time, as the live events report it, else the time pi saved it. */
-export function entryTime(entry: SessionEntry, message: UserMessage | AssistantMessage): number | null {
+function entryTime(entry: SessionEntry, message: UserMessage | AssistantMessage): number | null {
   const at = message.timestamp ?? Date.parse(entry.timestamp);
   return Number.isFinite(at) ? at : null;
 }

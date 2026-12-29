@@ -15,7 +15,7 @@ import { CommentBox, CommentCard, comments, drafts, writeComment } from './chang
 import { FindBar, finding, toggleFind } from './changes-find.ts';
 import { DrawnLines, drawnFiles, FileDiff } from './diff.ts';
 import { DiffStat, ErrorCard } from './items.ts';
-import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, SearchList } from './kit/index.ts';
+import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, refocus, SearchList } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { closePanel, comboLabel, composer, copyOrToast, coversChat, MOD, panelMax, persist, toast } from './state.ts';
 
@@ -53,10 +53,7 @@ const SCOPE = {
 
 const filesText = (n: number): string => L(ruCount(n, 'файл', 'файла', 'файлов'), `${n} ${n === 1 ? 'file' : 'files'}`);
 
-/** The pressed button is gone with what it was for. */
-function toBar(): void {
-  requestAnimationFrame(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('.chg-bar button')?.focus(); });
-}
+const toBar = () => refocus('.chg-bar button');
 
 /** Puts files back to what they were before the agent's first edit, after asking. */
 function revert(s: LiveView, files: FileChange[]): void {

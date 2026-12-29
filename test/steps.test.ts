@@ -72,7 +72,7 @@ test('calls a script makes stay in its item, live and after the rebuild', () => 
 
 test('after a restart a script\'s write still has the lines it changed, from its checkpoint', () => {
   const at = { timestamp: '2026-12-16T17:33:00.000Z' };
-  const lines = { added: 3, removed: 1 };
+  const lines = { add: 3, del: 1 };
   const entries = [
     { ...at, type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'codemode', arguments: {} }], stopReason: 'toolUse' } },
     { ...at, type: 'custom', id: 'b', parentId: 'a', customType: 'nc-checkpoint', data: { toolCallId: 'c/1', lines } },

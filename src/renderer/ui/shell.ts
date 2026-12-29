@@ -255,10 +255,11 @@ function Sidebar(): VNode {
   const group = (g: TreeGroup) => {
     const name = g.kind === 'nofolder' ? L('Без папки', 'No folder') : baseOf(g.key);
     const project = g.kind === 'nofolder' ? null : g.key;
-    const marks = new Set(g.hidden.map(markOf));
+    const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
+    // Collapsed, it still shows the active session.
+    const marks = new Set(g.open ? [] : ids.filter((id) => id !== activeId).map(markOf));
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
-      const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
       void removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
         ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays.`)
         : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk.`));

@@ -284,11 +284,7 @@ test('a collapsed group keeps only the active session, as a leaf', () => {
   assert.equal(buildTree(sessions, 'c', new Set(), new Set(['/p/other']))[1]!.open, true);
 });
 
-test('a collapsed group shows the marks of the sessions it hides', () => {
-  const sessions = [session('a', null, 60), session('b', 'a', 50), session('c', 'b', 40), session('x', null, 5, '/p/other')];
-  const hidden = (active: string | null, shut: string[]) => buildTree(sessions, active, new Set(), new Set(shut)).map((g) => g.hidden);
-  assert.deepEqual(hidden('b', ['/p/app', '/p/other']), [['x'], ['a', 'c']], 'the active session is shown');
-  assert.deepEqual(hidden(null, ['/p/app']), [[], ['a', 'b', 'c']]);
+test('the dot of a session: work, a start, a new reply', () => {
   assert.deepEqual([sessionMark('streaming', true), sessionMark('starting', false), sessionMark('background', true), sessionMark('background', false), sessionMark('idle', false)], ['running', 'waiting', 'unread', 'running', '']);
 });
 

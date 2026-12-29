@@ -11,7 +11,7 @@ import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
-import { foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
+import { diffStats, foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem, writtenLines } from '../logic/transcript.ts';
@@ -117,14 +117,13 @@ function editDiff(t: ToolItem): DiffLine[] | null {
 }
 
 /** Lines a finished edit or write changed. */
-export function diffStat(t: ToolItem): { added: number; removed: number } {
-  if (t.name === 'write') return writtenLines(t) ?? { added: 0, removed: 0 };
-  const lines = t.status === 'done' && t.name === 'edit' ? editDiff(t) : null;
-  return { added: lines?.filter((l) => l.kind === 'add').length ?? 0, removed: lines?.filter((l) => l.kind === 'del').length ?? 0 };
+export function diffStat(t: ToolItem): { add: number; del: number } {
+  if (t.name === 'write') return writtenLines(t) ?? { add: 0, del: 0 };
+  return diffStats((t.status === 'done' && t.name === 'edit' && editDiff(t)) || []);
 }
 
-export function DiffStat({ added, removed }: { added: number; removed: number }): VNode | null {
-  return added + removed === 0 ? null : html`<span class="diff-n"><span class="plus">+${added}</span> <span class="minus">−${removed}</span></span>`;
+export function DiffStat({ add, del }: { add: number; del: number }): VNode | null {
+  return add + del === 0 ? null : html`<span class="diff-n"><span class="plus">+${add}</span> <span class="minus">−${del}</span></span>`;
 }
 
 function argsText(args: Record<string, unknown>): string {
@@ -203,12 +202,12 @@ export function ToolItemView({ it, alone = false }: ItemProps & StepProps): VNod
   const hasBody = !!(v.lines?.length || body);
   // While the model writes the call (pending) or it runs, its body grows at the bottom.
   const pre = useStickToBottom(t.status === 'pending' || t.status === 'running');
-  const { added, removed } = diffStat(t);
+  const { add, del } = diffStat(t);
   return html`<div class=${'step tool ' + t.status}>
     <button class="step-h" aria-expanded=${open} disabled=${!hasBody && t.images.length === 0} onClick=${() => setOpen(!open)}>
       <span class=${'step-n' + (t.status === 'running' || t.status === 'pending' ? ' shim' : '')}>${v.label}</span>
       <code class="step-t" data-tip=${v.target}>${v.target}</code>
-      <${DiffStat} added=${added} removed=${removed} />
+      <${DiffStat} add=${add} del=${del} />
       <span class="step-d">${toolState(t)}</span>
       ${(hasBody || t.images.length > 0) && html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}
     </button>

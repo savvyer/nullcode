@@ -7,9 +7,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { savedRun, untold, untoldWithoutFile } from '../pi-package/extensions/saved-subagents.ts';
+import { savedRun, untold } from '../pi-package/extensions/saved-subagents.ts';
 import { SubagentService } from '../src/main/subagents.ts';
-import { GOES_ON } from '../src/shared/processes.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
 import { CODEMODE_TOOL, OUTPUT_RULE } from '../src/shared/tool-namespaces.ts';
@@ -59,8 +58,6 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     else if (last?.role === 'user' && lastText.startsWith('STOP ')) out.call('background_stop', { id: lastText.slice(5) });
     else if (last?.role === 'user' && lastText.startsWith('SA_SYNC')) out.call('subagent', { prompt: 'CHILD_HOLD sync', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_RO')) out.call('subagent', { prompt: 'CHILD_RO look', tools: ['read', 'grep'], background: false });
-    // pi leaves arguments this long out of the record of a script's calls.
-    else if (last?.role === 'user' && lastText.startsWith('SA_BRIEF')) out.call('subagent', { prompt: `CHILD_RO ${'long '.repeat(2000)}`, background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_BADMODEL')) out.call('subagent', { prompt: 'CHILD_WT never', worktree: true, model: 'nowhere/none' });
     else if (last?.role === 'user' && lastText.startsWith('SA_WT')) out.call('subagent', { prompt: 'CHILD_WT write a file', description: 'wt edit', worktree: true, background: false });
     else if (last?.role === 'user' && lastText.startsWith('UPDATE')) out.call('subagent_send', { id: started, message: lastText });
@@ -312,22 +309,11 @@ test('a reply the caller did not get before its pi ended reaches it once, with t
   await harness.service.delete([sessionId]);
 });
 
-test('a cut-off subagent whose file is gone cannot be continued; one the user stopped is not reported again', async () => {
+test('a subagent the user stopped is not reported again after a restart', async () => {
   const { sessionId } = await harness.service.create(project);
   const started = snapshot(sessionId, (s) => s.status === 'running');
-  await harness.service.prompt(sessionId, 'SA_BG cut', []);
-  const { id, file } = await started;
-  await until(() => server.held === 1 && harness.service.status(sessionId) === 'background', 'the held subagent');
-  await killPi(harness, sessionId);
-  server.release();
-  await rm(file!);
-  const before = requests.length;
-  await settledTurn(harness, sessionId, 'any news?');
-  assert.match(results(before)[0]!, new RegExp(`id="${id}" status="stopped">\\nIt no longer runs, .*cannot be continued`));
-
-  const second = snapshot(sessionId, (s) => s.status === 'running');
   await harness.service.prompt(sessionId, 'SA_STOPME go', []);
-  const stopme = await second;
+  const stopme = await started;
   await until(() => server.held === 1 && harness.service.status(sessionId) === 'background', 'the held subagent');
   await subagents.stop(sessionId, stopme.id);
   server.release();
@@ -335,46 +321,30 @@ test('a cut-off subagent whose file is gone cannot be continued; one the user st
   assert.match(requests.at(-1)!.users.join('\n'), new RegExp(`id="${stopme.id}" status="stopped">\\nThe user stopped it before it finished\\.`));
   await killPi(harness, sessionId);
   await settledTurn(harness, sessionId, 'once more');
-  assert.equal(requests.at(-1)!.users.filter((u) => u.includes('<subagent_result')).length, 2, 'each told once');
+  assert.equal(requests.at(-1)!.users.filter((u) => u.includes('<subagent_result')).length, 1, 'told once');
   await harness.service.delete([sessionId]);
 });
 
-test('after a restart a reply that the call itself returned is not told again, however long the brief', async () => {
+test('after a restart a reply that the call itself returned is not told again', async () => {
   const { sessionId } = await harness.service.create(project);
   await settledTurn(harness, sessionId, 'SA_RO go');
-  await settledTurn(harness, sessionId, 'SA_BRIEF go');
   await killPi(harness, sessionId);
   await settledTurn(harness, sessionId, 'any news?');
   const listed = await subagents.list(sessionId);
-  assert.deepEqual(listed.map((s) => s.status), ['idle', 'idle']);
-  await rm(listed[0]!.file!);
-  await killPi(harness, sessionId);
-  await settledTurn(harness, sessionId, 'and without the file?');
+  assert.deepEqual(listed.map((s) => s.status), ['idle']);
   assert.ok(!requests.at(-1)!.users.some((u) => u.includes('<subagent_result')), requests.at(-1)!.users.join('\n'));
   await harness.service.delete([sessionId]);
 });
 
-test('what a saved transcript tells of a subagent: whether its call waited, and what a run cut off at its turn limit left', () => {
+test('sessions of earlier versions: the last reply tells how a run ended, and a call that may have waited counts as told', () => {
   type Entries = Parameters<typeof savedRun>[0];
   const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
-  const message = (s: number, m: object) => ({ type: 'message', id: `m${s}`, parentId: null, timestamp: at(s), message: m });
-  const custom = (s: number, data: object) => ({ type: 'custom', customType: 'nc-background', id: `c${s}`, parentId: null, timestamp: at(s), data });
-  // Killed before the first reply: nothing follows the prompt.
-  const cut = savedRun([message(2, { role: 'user', content: 'go' })] as unknown as Entries, null);
-  assert.equal(cut.status, 'stopped');
-  // The arguments were too long for pi's record of the script's calls.
-  const caller = (background: boolean) => [message(0, { role: 'assistant', content: [{ type: 'toolCall', id: 'x', name: CODEMODE_TOOL, arguments: { code: `await tools.subagent({ prompt, background: ${background} })` } }] }), custom(1, { id: 'sa-1', file: 'f' }), message(3, { role: 'toolResult', toolCallId: 'x', toolName: CODEMODE_TOOL, content: [], isError: false, nestedCalls: { complete: false, calls: [{ id: 'x/1', name: 'subagent', status: 'ok', durationMs: 40 }] } })] as unknown as Entries;
-  assert.equal(untold(caller(true), 'sa-1', 'x/1', cut, true), true, 'it only got the id');
-  assert.equal(untold(caller(false), 'sa-1', 'x/1', cut, true), false, 'it waited');
-  assert.equal(untoldWithoutFile(caller(true), 'sa-1'), true);
+  const message = (s: number, m: object) => ({ type: 'message', timestamp: at(s), message: m });
+  const file = (stopReason: string) => savedRun([message(2, { role: 'user', content: 'go' }), message(4, { role: 'assistant', content: [], stopReason })] as unknown as Entries);
+  assert.deepEqual(['stop', 'error', 'aborted', 'toolUse'].map((r) => file(r).status), ['idle', 'error', 'stopped', 'stopped']);
 
-  const limited = [
-    message(1, { role: 'user', content: 'go' }), message(2, { role: 'assistant', content: [], stopReason: 'toolUse' }), custom(3, { id: 'bg-abcd', command: 'sleep 60' }),
-    message(4, { role: 'toolResult', toolCallId: 'y', toolName: 'bash', isError: false, content: [{ type: 'text', text: `it ${GOES_ON} bg-abcd` }] }),
-  ];
-  assert.equal(savedRun(limited as unknown as Entries, 1).partial, true);
-  const next = [...limited, message(5, { role: 'user', content: 'more' }), message(6, { role: 'assistant', content: [], stopReason: 'stop' })];
-  assert.equal(savedRun(next as unknown as Entries, 1).status, 'idle', 'the next run did not wait for the command');
+  const caller = (background?: boolean) => [{ type: 'custom', customType: 'nc-background', timestamp: at(1), data: { id: 'sa-1', file: 'f', background } }, message(3, { role: 'toolResult', toolCallId: 'x', content: [], isError: false })] as unknown as Entries;
+  assert.deepEqual([undefined, false, true].map((b) => untold(caller(b), 'sa-1', 'x/1', file('stop'), true)), [false, false, true]);
 });
 
 test('a running subagent blocks branching, and an Agent settings change waits for it before restarting pi', async () => {

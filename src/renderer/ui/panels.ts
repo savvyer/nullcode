@@ -7,7 +7,7 @@ import { reg, sorted, viewState } from '../ctx.ts';
 import { L, tx } from '../i18n.ts';
 import { inOpeningOrder } from '../logic/tab-order.ts';
 import type { PanelDef, PanelTab, SessionView, ViewProps } from '../types.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, Resizer } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, refocus, Resizer } from './kit/index.ts';
 import { closePanel, openPanel, PANEL_W, panel, panelMax, panelOpen, panelW } from './state.ts';
 
 interface OpenTab { key: string; id: string; p: PanelDef; t: PanelTab }
@@ -84,8 +84,7 @@ function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: Ses
   useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on, panelMax.value]);
   // A closed tab takes the focus with it: the tab now shown gets it, or the list of tools.
   useLayoutEffect(() => () => {
-    if (!ref.current?.contains(document.activeElement)) return;
-    requestAnimationFrame(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('.ptab.on .ptab-b, .p-list button:not(:disabled)')?.focus(); });
+    if (ref.current?.contains(document.activeElement)) refocus('.ptab.on .ptab-b, .p-list button:not(:disabled)');
   }, []);
   const title = tx(t.title);
   const close = L('Закрыть вкладку', 'Close tab');

@@ -40,7 +40,7 @@ export interface CheckpointRecord {
   /** The session that made the change: its blob dir got `before` first. */
   store: string;
   /** Of a `write`: the lines it changed. Its call and result do not tell them; those of an `edit` do. */
-  lines?: { added: number; removed: number };
+  lines?: { add: number; del: number };
   /** Why no snapshot was stored; such checkpoints cannot be reverted. */
   skipped?: 'too-large' | 'not-a-file' | 'unreadable';
   /** ISO time of the change. */

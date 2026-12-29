@@ -37,7 +37,6 @@ import { isRecord } from '../../src/shared/guards.ts';
 import { AUTO_NOTE } from '../../src/shared/prompt.ts';
 import {
   firstLine,
-  GOES_ON,
   GONE_MESSAGE,
   isStopTool,
   MAX_ENDED,
@@ -530,10 +529,10 @@ export function createProcesses(options: Options): ExtensionFactory {
         recordBackground(pi, { id: s.id, command: firstLine(command), ...(slot.child?.pid !== undefined ? { pid: slot.child.pid } : {}) });
         const runsOn = !options.subagent ? RUNS_ON : background ? SUBAGENT_BACKGROUND : SUBAGENT_MOVED;
         const where = `${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
-        const note = `${background ? `Still running in the background as ${where}` : `Still running at its ${timeout} s timeout, so it ${GOES_ON} ${where}`}. ${runsOn} ${STOP_TOOL} with this id stops it.`;
+        const note = `${background ? `Still running in the background as ${where}` : `Still running at its ${timeout} s timeout, so it goes on in the background as ${where}`}. ${runsOn} ${STOP_TOOL} with this id stops it.`;
         if (inScript && !background) {
           const soFar = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('').trim();
-          throw new Error(`The command did not fail, do not start it again: still running at its ${timeout} s timeout, it ${GOES_ON} ${where}. ${runsOn} ${STOP_TOOL} with this id stops it.\nOutput so far:\n${soFar.slice(-SCRIPT_TAIL_CHARS)}`);
+          throw new Error(`The command did not fail, do not start it again: still running at its ${timeout} s timeout, it goes on in the background as ${where}. ${runsOn} ${STOP_TOOL} with this id stops it.\nOutput so far:\n${soFar.slice(-SCRIPT_TAIL_CHARS)}`);
         }
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
         const { exit_code: _running, ...rest } = structured;

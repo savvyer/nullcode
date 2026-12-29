@@ -110,7 +110,7 @@ export function sessionLog(ctx: Context): void {
       v.loaded.value = true;
       v.status.value = opened.state.isStreaming ? 'streaming' : 'idle';
       if (options.prefill) v.draft.value = parseUserText(options.prefill).text;
-      settleSent(v, opened.entries, !opened.state.isStreaming && !opened.prompting);
+      settleSent(v, !opened.state.isStreaming && !opened.prompting);
     });
     void loadExtras(v);
     return v;
@@ -131,7 +131,7 @@ export function sessionLog(ctx: Context): void {
         const saved = await call('sessions.saved', { sessionId: id });
         if (saved.ok) {
           v.t.value = fromEntries(saved.value.entries, saved.value.leafId);
-          settleSent(v, saved.value.entries, true);
+          settleSent(v, true);
         }
         return;
       }
@@ -342,7 +342,7 @@ export function sessionLog(ctx: Context): void {
       batch(() => {
         v.t.value = fromEntries(log.entries, log.leafId, v.t.value);
         ctx.emit('items/rebuilt', { view: v, log });
-        settleSent(v, log.entries, false);
+        settleSent(v, false);
       });
     },
     async refreshStats(v) {

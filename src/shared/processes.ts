@@ -27,10 +27,6 @@ export const RESULT_MESSAGE = 'nc-process-result';
 /** The hidden note about processes the session started that ended while the app was closed. */
 export const GONE_MESSAGE = 'nc-processes-gone';
 
-/** Said to the agent of a command that moved to the background at its timeout, before the id. A saved transcript is searched for it (`MOVED_COMMAND`). */
-export const GOES_ON = 'goes on in the background as';
-export const MOVED_COMMAND = new RegExp(`${GOES_ON} (bg-[a-z0-9]+)`, 'g');
-
 export const PROCESS_ID = /^bg-[a-z0-9]{4,16}$/;
 /** Running at once in one pi process. */
 export const MAX_RUNNING = 20;
