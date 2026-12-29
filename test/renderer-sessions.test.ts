@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { until } from './helpers/until.ts';
 
 const FOLDER = path.resolve('project');
 const state = { isStreaming: false, isCompacting: false, model: null };
@@ -40,10 +41,15 @@ const { CTX } = await load('ctx.ts');
 const { sessionLog } = await load('features/sessions.ts');
 const { agentLoop } = await load('features/agent.ts');
 const { projectTrust } = await load('features/project-trust.ts');
+const { messageActions } = await load('features/message-actions.ts');
 const { trustAsk } = await load('ui/modals.ts');
 
+// The clock of the messages would keep the test running.
+const every = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms: number) => every(fn, ms).unref()) as typeof setInterval;
+
 CTX.provide('app', { settings: { value: { defaultModel: 'p/m' } }, keyFor: () => true });
-for (const feature of [sessionLog, agentLoop, projectTrust]) feature(CTX);
+for (const feature of [sessionLog, agentLoop, projectTrust, messageActions]) feature(CTX);
 const sessions = CTX.need('sessions');
 const agent = CTX.need('agent');
 
@@ -130,4 +136,20 @@ test('choosing a folder in the draft asks for its trust at once', async () => {
   assert.equal(trustAsk.value, null, 'the folder is not known yet');
   await sessions.refresh();
   assert.equal(trustAsk.value?.path, FOLDER);
+});
+
+test('"Branch from here" pressed again while the branch is being made makes no second one', async () => {
+  const v = await sessions.startIn(null);
+  handlers.set('sessions.fork', () => ({ ...opened(), prefill: null }));
+  const release = hold('sessions.fork');
+  const { run } = CTX.registry('ui.messageActions').get('fork');
+  const item = { kind: 'text', entryId: 'e1' };
+  const forks = () => calls.filter(([name]) => name === 'sessions.fork').length;
+  run(v, item);
+  run(v, item);
+  release();
+  await until(() => sessions.activeId.value !== v.id, 'the branch');
+  assert.equal(forks(), 1);
+  run(sessions.active.value, item);
+  assert.equal(forks(), 2, 'a later one is another branch');
 });

@@ -17,7 +17,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle, useEscape } from './kit/index.ts';
+import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, Toggle, useEscape } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
 import { comboLabel, toast } from './state.ts';
@@ -167,11 +167,14 @@ function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabS
 function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st: BrowserState }): VNode | null {
   const d = st.dialog;
   const [text, setText] = useState(d?.defaultPrompt ?? '');
+  /** The message's button while the whole text is open. */
+  const [full, setFull] = useState<HTMLElement | null>(null);
   if (!d) return null;
   const asks = d.origin ? L(`${d.origin} спрашивает: `, `${d.origin} says: `) : L('Страница спрашивает: ', 'The page says: ');
   const answer = (accept: boolean) => void call('browser.dialog', { sessionId: view.id, tabId: tab.id, accept, ...(d.type === 'prompt' && accept ? { text } : {}) }).then((r) => apply(view, r));
   return html`<div class="br-bar br-alt br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
-    <${I} d=${IC.warn} /><span class="br-msg" data-tip=${asks + d.message}>${asks}<b>${d.message}</b></span>
+    <${I} d=${IC.warn} /><button class="br-msg" aria-haspopup="dialog" data-tip=${L('Показать весь текст', 'Show the whole text')} onClick=${(e: MouseEvent) => setFull(full ? null : (e.currentTarget as HTMLElement))}>${asks}<b>${d.message}</b></button>
+    ${full && html`<${Popover} opener=${full} role="dialog" label=${L('Текст диалога', 'Dialog text')} cls="br-full" onClose=${() => setFull(null)}>${asks}<b>${d.message}</b><//>`}
     ${d.type === 'prompt' && html`<input class="br-input" value=${text} aria-label=${L('Ответ', 'Answer')} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
     <${Button} small kind="primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}<//>
     ${d.type !== 'alert' && html`<${Button} small onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}<//>`}

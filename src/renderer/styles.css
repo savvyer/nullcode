@@ -689,7 +689,8 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-addr input:focus { outline: none; border-color: var(--faint); background: var(--surface); }
 .br-device { max-width: 150px; }
 .br-device.set { border-color: var(--accent-ink); }
-.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.br-full { display: block; max-width: min(480px, calc(100vw - 16px)); padding: 10px 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .br-input { flex: 1; min-width: 100px; background: var(--surface); font-size: 12.5px; }
 .br-num { width: 70px; padding: 0 6px; background: var(--surface); }
 @keyframes br-fade { 50% { opacity: .35; } }

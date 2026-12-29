@@ -18,7 +18,7 @@ import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript, withoutLocal } from '../src/renderer/logic/transcript.ts';
-import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
+import { buildTree, chainOf, crumbs, sessionMark, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerHit } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, linePaths, withModel, withoutModel } from '../src/renderer/logic/json.ts';
@@ -263,6 +263,14 @@ test('a collapsed group keeps only the active session, as a leaf', () => {
   assert.deepEqual(groups.map((g) => [g.key, g.open, flat(g.nodes)]), [['/p/other', false, []], ['/p/app', false, ['c@0']]]);
   assert.deepEqual(flat(buildTree(sessions, 'a', new Set(), shut)[1]!.nodes), ['a@0'], 'a root with branches shows no toggle or count');
   assert.equal(buildTree(sessions, 'c', new Set(), new Set(['/p/other']))[1]!.open, true);
+});
+
+test('a collapsed group shows the marks of the sessions it hides', () => {
+  const sessions = [session('a', null, 60), session('b', 'a', 50), session('c', 'b', 40), session('x', null, 5, '/p/other')];
+  const hidden = (active: string | null, shut: string[]) => buildTree(sessions, active, new Set(), new Set(shut)).map((g) => g.hidden);
+  assert.deepEqual(hidden('b', ['/p/app', '/p/other']), [['x'], ['a', 'c']], 'the active session is shown');
+  assert.deepEqual(hidden(null, ['/p/app']), [[], ['a', 'b', 'c']]);
+  assert.deepEqual([sessionMark('streaming', true), sessionMark('starting', false), sessionMark('background', true), sessionMark('background', false), sessionMark('idle', false)], ['running', 'waiting', 'unread', 'running', '']);
 });
 
 test('breadcrumbs collapse the middle beyond four entries', () => {
