@@ -10,7 +10,8 @@ import { messageText } from '../src/shared/pi-types.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
-import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
+import { INTERRUPTED_ENTRY } from '../src/shared/session-data.ts';
+import { killPi, settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -36,6 +37,7 @@ before(async () => {
     const summary = req.tools.length === 0;
     asked.push(summary ? null : last);
     if (summary && holdSummaries) await reply.hold();
+    if (last === 'COMMAND') return reply.call('bash', { command: 'sleep 30' });
     if (last === 'BACKGROUND') return reply.call('bash', { command: 'echo start; sleep 2; echo done', background: true });
     reply.text(summary ? '## Goal\nsummary' : 'word '.repeat(50));
   });
@@ -188,6 +190,35 @@ test('/compact refuses branching, and holds back the results of background work'
   assert.equal(asked.slice(mark).filter((text) => text?.includes('<background_result')).length, 1);
 });
 
+test('a message sent during /compact waits in the queue and is answered after it, unless the user stops the compaction', async () => {
+  const { service, settings } = harness;
+  await settings.updateAgent({ keepRecentTokens: 10 });
+  for (const stopped of [false, true]) {
+    const { sessionId } = await service.create(project);
+    await turn(sessionId, 'aaa '.repeat(200));
+    await turn(sessionId, 'bbb '.repeat(200));
+    const proc = service.processOf(sessionId)!;
+    const mark = asked.length;
+    const compacted = whileCompacting(sessionId, () => service.compact(sessionId), async () => {
+      for (const text of ['meanwhile', 'and more']) assert.equal((await service.prompt(sessionId, text, [])).disposition, 'queued');
+      assert.deepEqual(proc.queued, { steering: ['meanwhile', 'and more'], followUp: [] });
+      if (stopped) await service.abort(sessionId);
+    });
+    if (stopped) await assert.rejects(compacted, /cancelled/);
+    else await compacted;
+    if (stopped) {
+      await until(() => service.status(sessionId) === 'idle', 'the stopped session');
+      assert.deepEqual(proc.queued, { steering: ['meanwhile', 'and more'], followUp: [] }, 'they go with the next message, as after a stopped turn');
+      assert.equal(asked.slice(mark).filter((text) => text !== null).length, 0);
+      await turn(sessionId, 'next');
+    }
+    await until(async () => service.status(sessionId) === 'idle' && proc.queued.steering.length === 0 && messagesOf((await service.entries(sessionId)).entries).at(-1)?.role === 'assistant', 'the answer');
+    const users = messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user').map((m) => messageText(m.content));
+    assert.deepEqual(users.slice(2).toSorted(), stopped ? ['and more', 'meanwhile', 'next'] : ['and more', 'meanwhile']);
+  }
+  await settings.updateAgent(null);
+});
+
 test('a prompt waits for the compaction pi makes before it', async () => {
   const { service, settings } = harness;
   await settings.updateAgent({ compactionEnabled: false, keepRecentTokens: 10 });
@@ -208,6 +239,45 @@ test('a prompt waits for the compaction pi makes before it', async () => {
   const users = messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user');
   assert.equal(messageText(users.at(-1)!.content), 'third');
   await settings.updateAgent(null);
+});
+
+test('stopping a command, or quitting during it, leaves a queued message unsent', async () => {
+  const { service, host } = harness;
+  for (const quit of [false, true]) {
+    const { sessionId } = await service.create(project);
+    const users = async () => messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user').map((m) => messageText(m.content));
+    const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+    await service.prompt(sessionId, 'COMMAND', []);
+    await running;
+    assert.equal((await service.prompt(sessionId, 'waits', [])).disposition, 'queued');
+    const proc = service.processOf(sessionId)!;
+    if (quit) await host.stop(proc);
+    else await service.abort(sessionId);
+    assert.deepEqual(proc.queued, { steering: ['waits'], followUp: [] });
+    await harness.index.refresh();
+    assert.deepEqual(await users(), ['COMMAND']);
+    const last = messagesOf((await service.entries(sessionId)).entries).at(-1) as { stopReason?: string };
+    assert.equal(last.stopReason, 'aborted');
+    if (quit) continue;
+    await turn(sessionId, 'next');
+    assert.deepEqual((await users()).toSorted(), ['COMMAND', 'next', 'waits']);
+  }
+});
+
+test('a turn cut off by a crash is marked once when its session starts again', async () => {
+  const { service } = harness;
+  const marks = async (id: string) => (await service.open(id)).entries.filter((e) => e.type === 'custom' && e['customType'] === INTERRUPTED_ENTRY).length;
+  const { sessionId } = await service.create(project);
+  await turn(sessionId, 'hello');
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 0, 'an answered turn is whole');
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 1);
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 1);
 });
 
 test('uploads are given up only once pi has the prompt', async (t) => {

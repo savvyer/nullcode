@@ -446,11 +446,16 @@ export class SessionService extends Emitter<EventMap> {
     // The result of background work would start a turn on the history that is being replaced. Not when a turn
     // runs: a result already in pi's queue would be sent twice.
     const hold = !proc.streaming;
-    if (hold) await proc.backgroundResults('hold');
+    const rec = this.#record(proc);
+    // Until the messages queued meanwhile are sent.
+    rec.prompting++;
     try {
+      if (hold) await proc.backgroundResults('hold');
       unwrap(await proc.request('compact', instructions ? { customInstructions: instructions } : {}));
     } finally {
-      if (hold) await proc.backgroundResults('wake');
+      if (!(await proc.sendAfterCompaction()) && hold) await proc.backgroundResults('wake');
+      rec.prompting--;
+      this.#restartIfPending(proc);
     }
   }
 
