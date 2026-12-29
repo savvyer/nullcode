@@ -40,9 +40,9 @@ test('a diff has renamed, new, nested and odd files, whatever git is set to', as
   await mkdir(path.join(repo, 'nested'));
   gitSync(path.join(repo, 'nested'), 'init', '-q');
   const { files } = await serviceIn(path.join(repo, 'sub')).list('s', 'uncommitted');
-  assert.deepEqual(brief(files), [['../blob.bin', 'added', 0, 0], ['../new file.txt', 'added', 2, 0], [`../${odd}`, 'renamed', 0, 0], ['a.txt', 'modified', 3, 1]]);
-  assert.deepEqual([files[0]!.note, files[2]!.oldPath, files[3]!.file], ['binary', '../AGENTS.md', path.join(repo, 'sub', 'a.txt')]);
-  assert.deepEqual(files[3]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
+  assert.deepEqual(brief(files), [['../blob.bin', 'added', 0, 0], ['../nested', 'added', 0, 0], ['../new file.txt', 'added', 2, 0], [`../${odd}`, 'renamed', 0, 0], ['a.txt', 'modified', 3, 1]]);
+  assert.deepEqual([files[0]!.note, files[1]!.note, files[3]!.oldPath, files[4]!.file], ['binary', 'repository', '../AGENTS.md', path.join(repo, 'sub', 'a.txt')]);
+  assert.deepEqual(files[4]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
 });
 
 test('uncommitted changes, another branch and single commits', async () => {

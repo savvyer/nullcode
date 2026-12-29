@@ -298,10 +298,10 @@ export class ChangesService {
     const out: FileChange[] = [];
     let bytes = 0;
     for (const name of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
-      // A folder with a repository of its own ends with `/`; git shows nothing of what is in it.
-      if (!name || name.endsWith('/')) continue;
+      if (!name) continue;
       const abs = path.join(repo.root, name);
-      const content = bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
+      // A folder with a repository of its own ends with `/`; git shows nothing of what is in it.
+      const content = name.endsWith('/') ? noText('repository') : bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
       // Deleted since it was listed.
       if (!exists(content)) continue;
       bytes += content.text?.length ?? 0;
