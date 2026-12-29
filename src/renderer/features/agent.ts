@@ -85,11 +85,16 @@ export function agentLoop(ctx: Context): void {
     lostModel(v) {
       const saved = sessions.summary(v.id)?.model;
       const own = v.choice.value.model ?? (saved && modelRef(saved.provider, saved.id));
-      if (!own || (app.model(own) && app.keyFor(parseModelRef(own).provider))) return null;
-      // A session that still runs on it lost nothing yet. While its provider is there, a stopped one may
-      // start on it again: the main process also knows models the list lacks.
-      const runs = v.status.value !== 'stopped' || app.keyFor(parseModelRef(own).provider);
-      return isLive(v) && (!v.state.value || (agent.effectiveModel(v) === own && runs)) ? null : own;
+      const isLost = (ref: string) => {
+        if (app.model(ref) && app.keyFor(parseModelRef(ref).provider)) return false;
+        // A session that still runs on it lost nothing yet. While its provider is there, a stopped one may
+        // start on it again: the main process also knows models the list lacks.
+        const runs = v.status.value !== 'stopped' || app.keyFor(parseModelRef(ref).provider);
+        return !(isLive(v) && (!v.state.value || (agent.effectiveModel(v) === ref && runs)));
+      };
+      if (!own || !isLost(own)) return null;
+      // The one that stood in for it may be gone too: the user knows that one as the last.
+      return v.t.value.answeredBy.findLast(isLost) ?? own;
     },
     send: deliver,
     async setQueueMode(v, item, mode) {
@@ -119,6 +124,7 @@ export function agentLoop(ctx: Context): void {
         void sessions.refreshStats(v);
         if (!r.ok) return sessions.fail(v, r.error);
         v.state.value = r.value;
+        v.t.value = { ...v.t.value, answeredBy: [] };
       }
       v.choice.value = { ...v.choice.value, model: ref };
     },

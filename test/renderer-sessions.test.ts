@@ -345,6 +345,41 @@ test('a session whose model is gone says so until another one is picked', async 
   assert.equal(agent.lostModel(old), 'gone/x');
 });
 
+test('a session whose stand-in model is gone too names the one that answered last', async () => {
+  const answer = (id: string, parentId: string, provider: string) => ({ id, parentId, timestamp: '', type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], provider, model: 'x', stopReason: 'stop' } });
+  const picked = { id: 'm1', parentId: null, timestamp: '', type: 'model_change', provider: 'gone', modelId: 'x' };
+  const entries: any[] = [picked, answer('a1', 'm1', 'gone'), answer('a2', 'a1', 'next')];
+  const v = await sessions.startIn(null);
+  handlers.set('sessions.entries', () => ({ entries, leafId: entries.at(-1).id }));
+  await sessions.rebuild(v);
+  saved.find((s) => s.id === v.id).model = { provider: 'gone', id: 'x' };
+  await sessions.refresh();
+  v.state.value = running('m');
+  assert.equal(agent.lostModel(v), 'next/x');
+  connected.add('next');
+  v.state.value = { ...running('m'), model: { provider: 'next', id: 'x' } };
+  assert.equal(agent.lostModel(v), 'gone/x', 'the stand-in is there');
+  connected.delete('next');
+  assert.equal(agent.lostModel(v), 'gone/x', 'it still runs on it');
+
+  connected.add('third');
+  entries.push(answer('a3', 'a2', 'third'));
+  await sessions.rebuild(v);
+  v.state.value = { ...running('m'), model: { provider: 'third', id: 'x' } };
+  assert.equal(agent.lostModel(v), 'next/x', 'another one answered since');
+
+  // Picked after the last answer.
+  connected.add('late');
+  handlers.set('turn.setModel', () => running('m'));
+  await agent.setModel(v, 'late/x');
+  connected.delete('late');
+  assert.equal(agent.lostModel(v), 'late/x');
+  entries.push({ ...picked, id: 'm2', parentId: 'a3', provider: 'late' });
+  await sessions.rebuild(v);
+  assert.equal(agent.lostModel(v), 'late/x');
+  handlers.delete('sessions.entries');
+});
+
 test('a background result that the session\'s entries brought before its event stands in the chat once', async () => {
   const v = await sessions.startIn(null);
   const result = (timestamp: number, id = 'sa-1') => ({ role: 'custom', customType: 'nc-subagent-result', content: 'done', display: true, details: { id }, timestamp });

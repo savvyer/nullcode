@@ -6,6 +6,7 @@
  * Items carry codes and data, not localized strings.
  */
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
+import { modelRef } from '../../shared/api.ts';
 import { blockAttr, splitBlocks } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { CHECKPOINT_ENTRY, type CheckpointRecord } from '../../shared/checkpoints.ts';
@@ -98,6 +99,8 @@ export interface Transcript {
   compactedTo: Record<string, number>;
   /** The last answered request, to notice one whose cache was lost; null at the start and after a compaction. */
   request: AnsweredRequest | null;
+  /** The models that answered since one was picked, the last one last: others than the picked one stood in for it. */
+  answeredBy: readonly string[];
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
   thinkDur: Record<string, number>;
   /** Messages the model has not got yet, in delivery order; each becomes an item when it does. */
@@ -106,7 +109,7 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: {}, request: null, thinkDur: {}, queued: [], seq: 0 };
+  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: {}, request: null, answeredBy: [], thinkDur: {}, queued: [], seq: 0 };
 }
 
 /** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
@@ -261,6 +264,12 @@ function nextRequest(prev: AnsweredRequest | null, message: AssistantMessage): {
   return { request: { tokens, cached }, reread: prev && cached && lostCache(prev.tokens, tokens, hit) ? Math.min(prev.tokens, tokens) - hit : null };
 }
 
+function withAnswerer(models: readonly string[], m: AssistantMessage): readonly string[] {
+  if (m.stopReason === 'error' || !m.provider || !m.model) return models;
+  const ref = modelRef(m.provider, m.model);
+  return models.at(-1) === ref ? models : [...models.filter((x) => x !== ref), ref];
+}
+
 const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice', id, code: 'cache-lost', tone: 'info', data: { tokens } });
 /** By the saved message, so a rebuild gives the same notice. */
 const cacheNotices = new WeakMap<AssistantMessage, NoticeItem>();
@@ -334,6 +343,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   const checkpoints = new Map<string, unknown>();
   let sawUser = false;
   let request: AnsweredRequest | null = null;
+  let answeredBy: readonly string[] = [];
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
   /** The items of a failed reply, while only another try may follow it. */
@@ -364,6 +374,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     }
     // A branch sets again what its parent had: an entry that changes nothing is no news.
     if (entry.type === 'model_change') {
+      answeredBy = [];
       const next = `${entry['provider']}/${entry['modelId']}`;
       if (next === model) continue;
       model = next;
@@ -393,6 +404,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     }
     if (message?.role !== 'assistant') continue;
     lastAssistant = message;
+    answeredBy = withAnswerer(answeredBy, message);
     const next = nextRequest(request, message);
     request = next.request;
     if (next.reread !== null) {
@@ -425,6 +437,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     ctx,
     compactedTo,
     request,
+    answeredBy,
     thinkDur,
     queued: prev?.queued ?? [],
     seq: prev?.seq ?? 0,
@@ -721,6 +734,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       }
       const { request, reread } = nextRequest(f.t.request, message);
       f.set('request', request);
+      f.set('answeredBy', withAnswerer(f.t.answeredBy, message));
       if (reread !== null) f.add((id) => cacheNotice(id, reread));
       return;
     }
