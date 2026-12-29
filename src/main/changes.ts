@@ -307,7 +307,7 @@ export class ChangesService {
       bytes += content.text?.length ?? 0;
       out.push(withHunks({
         id: name, path: relative(repo.folder.cwd, abs), file: abs, oldPath: null, status: 'added', note: content.note, checkpoint: null,
-      }, content.text === null ? [] : toHunks(lineDiff(null, content.text))));
+      }, content.text === null ? [] : toHunks(lineDiff(null, content.text, true))));
     }
     return out;
   }
@@ -338,7 +338,7 @@ export class ChangesService {
     const [now, old] = await Promise.all([currentText(file, folder.confined, true), this.#before(sessionId, cp)]);
     if (!cp.existed && !exists(now)) return null;
     const note = old.note ?? now.note;
-    const hunks = note ? [] : toHunks(lineDiff(old.text, now.text));
+    const hunks = note ? [] : toHunks(lineDiff(old.text, now.text, true));
     if (!note && cp.existed && exists(now) && hunks.length === 0) return null;
     return withHunks({
       id: cp.path, path: relative(folder.cwd, file), file, oldPath: null, status: !cp.existed ? 'added' : exists(now) ? 'modified' : 'deleted',

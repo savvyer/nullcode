@@ -406,6 +406,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .df-n:focus-visible { outline-offset: -2px; }
 .df-t { padding-right: 12px; }
 .df-t .mark { border-radius: 2px; color: var(--fg); background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.df-eol { margin-left: 12px; color: var(--muted); font-family: var(--font); user-select: none; }
 .df-l.del .df-t .mark { background: color-mix(in srgb, var(--err) 28%, transparent); }
 .tk-com { color: var(--tk-com); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); } .tk-kw { color: var(--tk-kw); }
 .tk-type { color: var(--tk-type); } .tk-fn { color: var(--tk-fn); } .tk-prop { color: var(--tk-prop); }
