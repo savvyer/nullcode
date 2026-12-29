@@ -17,6 +17,7 @@
       "./extensions/browser.js",
       "./extensions/mcp.js",
       "./extensions/wake.js",
+      "./extensions/interrupted.js",
       "./extensions/commands.js",
       "./extensions/prompt.js"
     ],

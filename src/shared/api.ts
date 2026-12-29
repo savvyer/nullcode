@@ -148,6 +148,8 @@ export const COMPATIBLE_ID = /^custom-[0-9a-f]{8}$/;
 export const MAX_COMPATIBLE_PROVIDERS = 64;
 /** Largest `CompatibleSettings`, as JSON. */
 export const MAX_SETTINGS_BYTES = 256 * 1024;
+/** Largest content of `unsent.save` as JSON: several messages of the longest `turn.prompt` takes. */
+export const MAX_UNSENT_BYTES = 16 * 1024 * 1024;
 /** In pi's agent dir. */
 export const ADDED_PROVIDERS_FILE = 'nullcode-providers.json';
 
@@ -489,6 +491,8 @@ export interface OpenedSession {
   leafId: string | null;
   /** Messages the model has not got yet, as `queue_update` gives them. */
   queued: PiQueue;
+  /** A message is on its way to pi: it may be in neither `entries` nor `queued`. */
+  prompting: boolean;
 }
 
 export interface CallMap {
@@ -516,6 +520,11 @@ export interface CallMap {
   'sessions.entries': { arg: { sessionId: string; since?: string }; result: { entries: SessionEntry[]; leafId: string | null } };
   /** The saved entries of a session that cannot start, read from its file. */
   'sessions.saved': { arg: { sessionId: string }; result: { entries: SessionEntry[]; leafId: string | null } };
+
+  /** What the user wrote and did not send, by session id, '' for the empty chat (src/renderer/unsent.ts). */
+  'unsent.load': { arg: undefined; result: Record<string, Record<string, unknown>> };
+  /** `sessionId` null: the empty chat; `content` null: nothing is left. A deleted session's is dropped. */
+  'unsent.save': { arg: { sessionId: string | null; content: Record<string, unknown> | null }; result: null };
 
   /**
    * Sends a prompt; while pi streams it is queued as a steer. `worktree` is the

@@ -218,7 +218,9 @@ export function CompactionItemView({ it }: ItemProps): VNode {
   const c = it as CompactionItem;
   const [open, setOpen] = useState(false);
   const auto = c.reason === 'threshold' || c.reason === 'overflow';
-  const sizes = c.tokensBefore !== null ? `: ${fmtK(c.tokensBefore)}${c.tokensAfter !== null ? ` → ${fmtK(c.tokensAfter)}` : ''} ${L('токенов', 'tokens')}` : '';
+  // The size after it is known only where the compaction was seen live.
+  const sizes = c.tokensBefore === null ? '' : c.tokensAfter === null ? L(`: было ${fmtK(c.tokensBefore)} токенов`, ` from ${fmtK(c.tokensBefore)} tokens`)
+    : `: ${fmtK(c.tokensBefore)} → ${fmtK(c.tokensAfter)} ${L('токенов', 'tokens')}`;
   return html`<div>
     <div class="compact"><span class="rule"></span>
       <button aria-expanded=${open} onClick=${() => setOpen(!open)}>${auto ? L('Автосжатие', 'Auto-compacted') : L('Контекст сжат', 'Context compacted')}${sizes} <${I} d=${IC.chev} cls=${open ? 'rot' : ''} /></button>

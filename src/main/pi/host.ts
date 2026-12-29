@@ -104,6 +104,8 @@ export class PiProcess {
   #requeueing = false;
   /** The user stopped the turn while the queue was being moved. */
   #aborted = false;
+  /** Messages were queued during a `/compact`, after which nothing makes pi go on with them. */
+  #queuedInCompaction = false;
   readonly #onQueue: (proc: PiProcess) => void;
 
   constructor(options: StartOptions, child: PiChild, onState: (proc: PiProcess) => void, onQueue: (proc: PiProcess) => void) {
@@ -177,18 +179,50 @@ export class PiProcess {
 
   /** A user's message: it starts a turn, or steers the running one. pi may compact before it answers. */
   async prompt(message: string, images: ImageContent[]): Promise<Result<PiCommandMap['prompt']['res']>> {
-    const result = await this.request('prompt', { message, streamingBehavior: 'steer', ...(images.length > 0 ? { images } : {}) }, DEFAULT_TIMEOUTS_MS.compact);
+    const fields = { message, ...(images.length > 0 ? { images } : {}) };
+    let result = await this.request('prompt', { ...fields, streamingBehavior: 'steer' }, DEFAULT_TIMEOUTS_MS.compact);
+    const compaction = !result.ok && result.error.code === 'busy';
+    if (compaction) {
+      // pi refuses a prompt during a `/compact`, but queues one as in a turn.
+      this.#queuedInCompaction = true;
+      result = await this.request('steer', fields);
+    }
     if (result.ok && result.value.disposition === 'queued' && images.length > 0) {
       this.#queuedImages.set(withoutCommands(message), images);
       // The model may have got it before pi's answer was read.
       if (!this.#requeueing) this.#dropImages();
     }
+    // The compaction may have ended before pi had the message.
+    if (compaction && !this.compacting) await this.sendAfterCompaction();
     return result;
   }
 
-  abort(): Promise<Result<undefined>> {
+  /** Starts a turn with the messages queued during a `/compact` that is over; false when there are none, or the user stopped it. */
+  async sendAfterCompaction(): Promise<boolean> {
+    if (!this.#queuedInCompaction) return false;
+    this.#queuedInCompaction = false;
+    return (await this.#requeue((queue) => queue, 'go-on')).ok;
+  }
+
+  async abort(): Promise<Result<undefined>> {
     this.#aborted = true;
+    this.#queuedInCompaction = false;
+    // After a command it stops, pi would still take the steering messages into the session, where nobody answers them.
+    if (this.streaming && this.#queued.steering.length > 0) {
+      const r = await this.#requeue((queue) => queue, 'abort');
+      if (r.ok) return r.value.failure ? { ok: false, error: r.value.failure } : ok(undefined);
+    }
     return this.request('abort', {});
+  }
+
+  /** Before pi ends in a turn: takes out what waits, for the same reason as `abort`. The window keeps it. */
+  async emptyQueue(timeoutMs: number): Promise<void> {
+    if (!this.streaming || this.#queued.steering.length === 0) return;
+    this.#requeueing = true;
+    const taken = await this.request('clear_queue', {}, timeoutMs);
+    if (!taken.ok) return;
+    this.#queued = taken.value;
+    this.#onQueue(this);
   }
 
   /** Holds the results of background work back, or lets them go on (src/shared/wake.ts). */
@@ -199,26 +233,28 @@ export class PiProcess {
   /**
    * pi cannot change one queued message, so the whole queue is taken out and sent again. `changed`: `apply` changed pi's queue;
    * `failure`: a message could not be sent again, which happens only after the queue was changed.
+   * @param meanwhile `abort`: stop the turn while the queue is out; `go-on`: start a turn with the queue.
    */
-  async #requeue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<{ changed: boolean; failure: AppError | null }>> {
+  async #requeue(apply: (queue: PiQueue) => PiQueue | null, meanwhile?: 'abort' | 'go-on'): Promise<Result<{ changed: boolean; failure: AppError | null }>> {
     if (this.#requeueing) return fail('busy', 'another queued message is being moved');
     // Before a compaction inside a turn pi has already taken the messages it delivers after it, but still lists them.
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
     if (!apply(this.#queued)) return ok({ changed: false, failure: null });
     this.#requeueing = true;
-    this.#aborted = false;
-    const running = this.streaming;
+    this.#aborted = meanwhile === 'abort';
+    const running = this.streaming || meanwhile === 'go-on';
     try {
       // `clear_queue` also drops the results of subagents and processes, and does not name them.
       const held = await this.backgroundResults('hold');
       if (!held.ok) return held;
       const taken = await this.request('clear_queue', {});
+      const aborted = meanwhile === 'abort' ? await this.request('abort', {}) : null;
       const released = await this.backgroundResults(running && !this.#aborted ? 'wake' : 'note');
       if (!taken.ok) return taken;
       // pi may have delivered the message since the window asked.
       const changed = apply(taken.value);
       const queue = changed ?? taken.value;
-      let failure = released.ok ? null : released.error;
+      let failure = aborted?.ok === false ? aborted.error : released.ok ? null : released.error;
       // One at a time: pi reads the next command before it has queued the last.
       for (const [streamingBehavior, type, messages] of [['steer', 'steer', queue.steering], ['followUp', 'follow_up', queue.followUp]] as const) {
         for (const message of messages) {
@@ -370,6 +406,7 @@ export class PiHost extends Emitter<HostEvents> {
       this.#processes.delete(proc);
       return;
     }
+    await proc.emptyQueue(this.#stopGraceMs);
     proc.child.stdin.end();
     const grace = () => delay(this.#stopGraceMs, 'timeout' as const, { ref: false });
     if ((await Promise.race([proc.exited, grace()])) === 'timeout') {

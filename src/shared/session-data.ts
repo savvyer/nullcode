@@ -22,3 +22,6 @@ export const WORKTREES_DIR_ENV = 'NULLCODE_WORKTREES_DIR';
 
 /** A session id as a folder name: never `.`, `..` or a path. */
 export const SESSION_DIR_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+
+/** The `custom` entry that marks a turn a crash cut off (pi-package/extensions/interrupted.ts). */
+export const INTERRUPTED_ENTRY = 'nc-interrupted';
