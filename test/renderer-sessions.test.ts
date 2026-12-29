@@ -42,7 +42,13 @@ const { agentLoop } = await load('features/agent.ts');
 const { projectTrust } = await load('features/project-trust.ts');
 const { trustAsk } = await load('ui/modals.ts');
 
-CTX.provide('app', { settings: { value: { defaultModel: 'p/m' } }, keyFor: () => true });
+const connected = new Set(['p']);
+CTX.provide('app', {
+  settings: { value: { defaultModel: 'p/m', defaultEffort: 'high' } },
+  setSettings: (patch: unknown) => assert.fail(`a session changed the settings: ${JSON.stringify(patch)}`),
+  keyFor: (provider: string) => connected.has(provider),
+  model: (ref: string) => (connected.has(ref.split('/')[0]!) ? { ref } : undefined),
+});
 for (const feature of [sessionLog, agentLoop, projectTrust]) feature(CTX);
 const sessions = CTX.need('sessions');
 const agent = CTX.need('agent');
@@ -50,6 +56,7 @@ const agent = CTX.need('agent');
 test.beforeEach(async () => {
   sessions.newDraft(null);
   sessions.draft.draft.value = '';
+  sessions.draft.choice.value = {};
   saved.length = 0;
   await sessions.refresh();
   calls.length = 0;
@@ -130,4 +137,81 @@ test('choosing a folder in the draft asks for its trust at once', async () => {
   assert.equal(trustAsk.value, null, 'the folder is not known yet');
   await sessions.refresh();
   assert.equal(trustAsk.value?.path, FOLDER);
+});
+
+const createdWith = () => calls.filter(([name]) => name.startsWith('sessions.create')).map(([, arg]) => arg);
+const running = (id: string) => ({ ...state, model: { provider: 'p', id }, thinkingLevel: 'high' });
+
+test('a model and an effort picked before the first message start that session only', async () => {
+  await agent.setModel(sessions.draft, 'p/other');
+  await agent.setEffort(sessions.draft, 'low');
+  const other = await sessions.startIn(FOLDER);
+  assert.deepEqual(createdWith(), [{ projectPath: FOLDER, model: 'p/other', effort: 'low' }]);
+  other.draft.value = 'unsent';
+  // Away before the first message and back: the empty chat keeps what is picked in it.
+  sessions.newDraft(null);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/m', 'the next new session has the default');
+  await agent.setModel(sessions.draft, 'p/third');
+  sessions.select(other.id);
+  sessions.newDraft(null);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/third');
+  calls.length = 0;
+  await agent.send(sessions.draft, 'hi', [], []);
+  sessions.newDraft(null);
+  await agent.send(sessions.draft, 'hi', [], []);
+  assert.deepEqual(createdWith(), [{ model: 'p/third' }, {}]);
+});
+
+test('an empty session moved to another folder keeps its picked model; a session with messages hands on nothing', async () => {
+  handlers.set('turn.setModel', ({ model }) => running(model.slice(2)));
+  handlers.set('turn.setEffort', () => running('other'));
+  const v = await sessions.startIn(null);
+  await agent.setModel(v, 'p/other');
+  await agent.setEffort(v, 'low');
+  calls.length = 0;
+  const moved = await sessions.startIn(FOLDER);
+  assert.deepEqual(createdWith(), [{ projectPath: FOLDER, model: 'p/other', effort: 'low' }]);
+  saved.find((s) => s.id === moved.id).persisted = true;
+  await sessions.refresh();
+  calls.length = 0;
+  await sessions.startIn(null);
+  assert.deepEqual(createdWith(), [{}]);
+});
+
+test('a session that could not start keeps the picked model', async () => {
+  const answer = handlers.get('sessions.createNoFolder')!;
+  handlers.set('sessions.createNoFolder', () => { throw new Error('no'); });
+  await agent.setModel(sessions.draft, 'p/other');
+  assert.equal(await agent.send(sessions.draft, 'hi', [], []), false);
+  handlers.set('sessions.createNoFolder', answer);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/other');
+});
+
+test('a session whose model is gone says so until another one is picked', async () => {
+  connected.add('gone');
+  handlers.set('turn.setModel', ({ model }) => ({ ...running('m'), model: { provider: model.split('/')[0], id: model.split('/')[1] } }));
+  const v = await sessions.startIn(null);
+  await agent.setModel(v, 'gone/x');
+  await agent.setModel(sessions.draft, 'gone/x');
+  assert.equal(agent.lostModel(v), null);
+  connected.delete('gone');
+  assert.equal(agent.lostModel(v), null, 'it still runs on it');
+  v.state.value = running('m');
+  assert.equal(agent.lostModel(v), 'gone/x');
+  await agent.setModel(v, 'p/m');
+  assert.equal(agent.lostModel(v), null);
+
+  assert.equal(agent.lostModel(sessions.draft), 'gone/x');
+  calls.length = 0;
+  sessions.newDraft(null);
+  assert.equal(await agent.send(sessions.draft, 'hi', [], []), false);
+  assert.deepEqual([createdWith(), sessions.draft.t.value.items.at(-1).error.code, sessions.draft.draft.value], [[], 'model-not-found', 'hi']);
+
+  // A saved session: its file names the model.
+  const old = await sessions.startIn(null);
+  saved.find((s) => s.id === old.id).model = { provider: 'gone', id: 'x' };
+  await sessions.refresh();
+  assert.equal(agent.lostModel(old), null, 'not known before pi runs');
+  old.state.value = running('m');
+  assert.equal(agent.lostModel(old), 'gone/x');
 });

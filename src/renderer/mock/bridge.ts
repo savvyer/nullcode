@@ -8,7 +8,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -463,11 +463,11 @@ async function replay(s: MockSession, text: string): Promise<void> {
   void replay(s, next);
 }
 
-function create(cwd: string, kind: 'project' | 'nofolder'): MockSession {
+function create(cwd: string, kind: 'project' | 'nofolder', choice: ModelChoice): MockSession {
   const s = addSession({ title: '', cwd, kind, minutesAgo: 0 });
   s.summary = { ...s.summary, persisted: false, firstMessage: null, status: 'idle' };
-  s.model = settings.defaultModel;
-  s.level = settings.defaultEffort;
+  s.model = choice.model ?? settings.defaultModel;
+  s.level = choice.effort ?? settings.defaultEffort;
   return s;
 }
 
@@ -540,13 +540,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (s.summary.status === 'stopped') setStatus(s, 'idle');
     return ok(opened(s));
   },
-  'sessions.create': async ({ projectPath }) => {
+  'sessions.create': async ({ projectPath, ...choice }) => {
     await sleep(200);
-    return ok(opened(create(projectPath, 'project')));
+    return ok(opened(create(projectPath, 'project', choice)));
   },
-  'sessions.createNoFolder': async () => {
+  'sessions.createNoFolder': async (choice) => {
     await sleep(200);
-    return ok(opened(create(`/home/demo/.nullcode/nofolder/${uuid().slice(-8)}`, 'nofolder')));
+    return ok(opened(create(`/home/demo/.nullcode/nofolder/${uuid().slice(-8)}`, 'nofolder', choice)));
   },
   'sessions.close': ({ sessionId }) => {
     const s = need(sessionId);

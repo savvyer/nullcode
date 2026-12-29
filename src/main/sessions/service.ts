@@ -25,7 +25,7 @@ import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
 import { type DataPaths, inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
-import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type ModelChoice, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -96,9 +96,6 @@ const realClock: Clock = {
 
 /** Internal slash commands of our extensions; hidden from the UI. */
 const INTERNAL_COMMAND = /^nc-/;
-
-/** Model and effort of a new session; unset fields come from the settings. */
-interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
 /** A session without a file has its name only in its process, so a new one is told it. */
 interface SessionSpec extends LaunchSpec { name?: string | undefined }

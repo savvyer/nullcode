@@ -49,6 +49,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     draft: signal(''),
     attachments: signal([]),
     project: signal(project),
+    choice: signal({}),
   };
 }
 
@@ -283,12 +284,16 @@ export function sessionLog(ctx: Context): void {
     async startIn(project) {
       const from = active.value;
       const at = selections;
-      const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createNoFolder', {});
+      const choice = isBlank(from) ? from.choice.value : {};
+      const r = project ? await call('sessions.create', { projectPath: project, ...choice }) : await call('sessions.createNoFolder', choice);
       if (!r.ok) {
         svc.fail(from, r.error);
         return null;
       }
       const v = adopt(r.value, { project });
+      v.choice.value = choice;
+      // Used up: the next new session starts from the defaults again.
+      if (from.choice.value === choice) from.choice.value = {};
       await refresh();
       if (selections === at) {
         batch(() => {

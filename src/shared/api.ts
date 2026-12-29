@@ -236,6 +236,9 @@ export const DEFAULT_MODEL = modelRef(OPENCODE_GO, PROVIDERS[0]!.defaultModel);
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
 
+/** Model (`modelRef`) and effort of a new session; unset fields come from the settings. */
+export interface ModelChoice { model?: string; effort?: ThinkingLevel }
+
 export const LANGUAGES = ['ru', 'en'] as const;
 export type Language = (typeof LANGUAGES)[number];
 
@@ -504,8 +507,8 @@ export interface CallMap {
   'sessions.list': { arg: undefined; result: { sessions: SessionSummary[]; projects: ProjectInfo[] } };
   'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
   'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
-  'sessions.create': { arg: { projectPath: string; model?: string; effort?: ThinkingLevel }; result: OpenedSession };
-  'sessions.createNoFolder': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.create': { arg: { projectPath: string } & ModelChoice; result: OpenedSession };
+  'sessions.createNoFolder': { arg: ModelChoice; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
   /** Stops the sessions and deletes their files (and the own folder of a session without a project folder) for good. */
