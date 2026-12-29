@@ -174,10 +174,11 @@ function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st
   const [full, setFull] = useState<HTMLElement | null>(null);
   if (!d) return null;
   const asks = d.origin ? L(`${d.origin} спрашивает: `, `${d.origin} says: `) : L('Страница спрашивает: ', 'The page says: ');
+  const message = () => html`${asks}<b>${d.message}</b>`;
   const answer = (accept: boolean) => void call('browser.dialog', { sessionId: view.id, tabId: tab.id, accept, ...(d.type === 'prompt' && accept ? { text } : {}) }).then((r) => apply(view, r));
   return html`<div class="br-bar br-alt br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
-    <${I} d=${IC.warn} /><button class="br-msg" aria-haspopup="dialog" data-tip=${L('Показать весь текст', 'Show the whole text')} onClick=${(e: MouseEvent) => setFull(full ? null : (e.currentTarget as HTMLElement))}>${asks}<b>${d.message}</b></button>
-    ${full && html`<${Popover} opener=${full} role="dialog" label=${L('Текст диалога', 'Dialog text')} cls="br-full" onClose=${() => setFull(null)}>${asks}<b>${d.message}</b><//>`}
+    <${I} d=${IC.warn} /><button class="br-msg" aria-haspopup="dialog" data-tip=${L('Показать весь текст', 'Show the whole text')} onClick=${(e: MouseEvent) => setFull(full ? null : (e.currentTarget as HTMLElement))}>${message()}</button>
+    ${full && html`<${Popover} opener=${full} role="dialog" label=${L('Текст диалога', 'Dialog text')} cls="br-full" onClose=${() => setFull(null)}>${message()}<//>`}
     ${d.type === 'prompt' && html`<input class="br-input" value=${text} aria-label=${L('Ответ', 'Answer')} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
     <${Button} small kind="primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}<//>
     ${d.type !== 'alert' && html`<${Button} small onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}<//>`}

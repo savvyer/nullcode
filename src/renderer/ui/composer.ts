@@ -12,7 +12,7 @@ import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/m
 import { contextTokens } from '../logic/transcript.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
-import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useEscape, useFitRow } from './kit/index.ts';
+import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useFitRow } from './kit/index.ts';
 import { composer, toast } from './state.ts';
 
 let attSeq = 0;
@@ -54,7 +54,6 @@ export function Composer({ s }: ViewProps): VNode {
   }, [tok?.token, tok?.start, s, triggerKey, s.commands.value]);
 
   const pop = found && tok && found.token === tok.token && found.start === tok.start && tok.token !== dismissed ? found : null;
-  useEscape(() => setDismissed(pop!.token), pop !== null);
   /** Nothing left to complete: Enter sends. A picked file is also noted by `after`. */
   const typed = (x: Completion) => !x.pick && !x.after && x.insert?.trim() === pop?.token;
   useEffect(() => setSel(Math.max(0, pop?.list.findIndex(typed) ?? 0)), [pop?.token]);
@@ -189,6 +188,12 @@ export function Composer({ s }: ViewProps): VNode {
     if (item && (e.key === 'Tab' || (e.key === 'Enter' && !typed(item))) && !e.shiftKey) {
       e.preventDefault();
       choose(item);
+      return;
+    }
+    if (pop && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(pop.token);
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey) {

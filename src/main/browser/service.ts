@@ -228,7 +228,7 @@ export class BrowserService extends Emitter<BrowserEvents> {
     };
     wc.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => { if (isMainFrame && !isSameDocument && tab.failed) fail(null); });
     // Also once it opened: a load that follows at once starts before the failure of the last one is reported.
-    wc.on('did-navigate', () => { if (tab.failed) fail(null); });
+    wc.on('did-navigate', () => { tab.failed = null; });
     wc.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // A load that was stopped or went on elsewhere is no failure.
       if (isMainFrame && code !== ERR_ABORTED) fail(description || String(code));

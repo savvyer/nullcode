@@ -252,8 +252,10 @@ export class PageDriver {
   /** `#mocks` patterns, compiled once. */
   #mockPatterns: RegExp[] = [];
   #picking = false;
-  /** A download refused since the last action began, for the action to report. */
+  /** A download refused since the last action began, for `#settle` to report. */
   #download = '';
+  /** The last document request before that action. */
+  #before: RequestEntry | undefined;
   #downloadWaiters = new Set<() => void>();
   /** Called when something the panel shows changed (dialog, mocks, picking). */
   onChange: () => void = () => {};
@@ -491,7 +493,7 @@ export class PageDriver {
    * @returns A note when the page did not finish loading in time.
    */
   async navigate(target: string): Promise<string> {
-    this.#begin();
+    this.#noDialog();
     const load = this.#nextLoad(LOAD_TIMEOUT_MS);
     try {
       if (target === 'reload') await this.#cdp.send('Page.reload');
@@ -524,7 +526,7 @@ export class PageDriver {
 
   async snapshot(): Promise<string> {
     // A page that waits for a dialog cannot answer.
-    this.#begin();
+    this.#noDialog();
     const { nodes } = await this.#cdp.send<{ nodes: AxNode[] }>('Accessibility.getFullAXTree');
     return formatSnapshot(nodes);
   }
@@ -568,7 +570,7 @@ export class PageDriver {
   }
 
   async evaluate(expression: string): Promise<string> {
-    this.#begin();
+    this.#noDialog();
     const r = await this.#raceDialog(this.#run(expression));
     if (r === 'dialog') return this.#settle(r);
     if (r.exceptionDetails) throw new Error(`the expression threw:${fromPage(clip(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'error', MAX_EVAL_CHARS))}`);
@@ -592,9 +594,7 @@ export class PageDriver {
     }
   }
 
-  /** Every action on the page starts here: not under an open dialog, and with no download of an earlier one to report. */
-  #begin(): void {
-    this.#download = '';
+  #noDialog(): void {
     if (this.#dialog) throw new Error(`the page shows a ${this.#dialog.type} dialog; answer it with the dialog action first. Its message:${fromPage(this.#dialog.message)}`);
   }
 
@@ -612,6 +612,12 @@ export class PageDriver {
     }
   }
 
+  /** Before an action that ends in `#settle`. */
+  #begin(): void {
+    this.#download = '';
+    this.#before = this.#document();
+  }
+
   /** After an action: waits for a navigation it started, and reports a dialog it opened or a download it began. */
   async #settle(result: unknown): Promise<string> {
     if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog; answer it with the dialog action. Its message:${fromPage(this.#dialog?.message ?? '')}`;
@@ -623,7 +629,8 @@ export class PageDriver {
       if (busy) await more.promise;
       more.cancel();
       // An answer that opened no page: a download is announced a moment later.
-      if (this.#document()?.failure && !this.#download) await this.#next(this.#downloadWaiters, SETTLE_MS).promise;
+      const last = this.#document();
+      if (last?.failure && last !== this.#before && !this.#download) await this.#next(this.#downloadWaiters, SETTLE_MS).promise;
     }
     return this.#download && notDownloaded(this.#download);
   }
@@ -679,13 +686,14 @@ export class PageDriver {
 
   /** `click` and `hover`. */
   async click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<string> {
+    this.#begin();
     const { note, result } = await this.#click(ref, options);
     return [note, await this.#settle(result)].filter(Boolean).join('\n');
   }
 
   /** A click or hover without `#settle`: its covered-element note, and `'dialog'` if it opened one. */
   async #click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<{ note: string; result: unknown }> {
-    this.#begin();
+    this.#noDialog();
     const { x, y, covered } = await this.#point(ref);
     const at = { x: x * this.#inputScale, y: y * this.#inputScale };
     let result: unknown;
@@ -714,12 +722,13 @@ export class PageDriver {
   }
 
   async type(ref: string, text: string, clear: boolean, submit: boolean): Promise<string> {
+    this.#begin();
     return this.#settle(await this.#type(ref, text, clear, submit));
   }
 
   /** Typing without `#settle`: `'dialog'` if it opened one. */
   async #type(ref: string, text: string, clear: boolean, submit: boolean): Promise<unknown> {
-    this.#begin();
+    this.#noDialog();
     const { backendNodeId, objectId } = await this.#object(ref, true);
     await this.#cdp.send('DOM.focus', { backendNodeId }).catch(() => {
       throw new Error(`element ${ref} cannot take focus`);
@@ -743,10 +752,11 @@ export class PageDriver {
    * the next one fail with "element is gone".
    */
   async fill(fields: Array<{ ref: string; value: string }>): Promise<string> {
+    this.#begin();
     const notes: string[] = [];
     let result: unknown = null;
     for (const f of fields) {
-      this.#begin();
+      this.#noDialog();
       const { objectId } = await this.#object(f.ref);
       const kind = await this.#call<string>(objectId, "function () { return this.tagName === 'SELECT' ? 'select' : this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio') ? this.type : 'text'; }");
       if (kind === 'select') await this.select(f.ref, [f.value]);
@@ -769,7 +779,7 @@ export class PageDriver {
   }
 
   async select(ref: string, values: string[]): Promise<string> {
-    this.#begin();
+    this.#noDialog();
     const { objectId } = await this.#object(ref);
     const picked = await this.#call<string[]>(objectId, `function (values) {
       if (this.tagName !== 'SELECT') throw new Error('not a <select>');
@@ -795,6 +805,7 @@ export class PageDriver {
   }
 
   async press(combo: string): Promise<string> {
+    this.#noDialog();
     this.#begin();
     return this.#settle(await this.#raceDialog(this.#key(combo)));
   }
@@ -832,7 +843,7 @@ export class PageDriver {
 
   /** `wait` with a timeout alone. */
   async pause(ms: number): Promise<string> {
-    this.#begin();
+    this.#noDialog();
     const stop = new AbortController();
     try {
       const r = await this.#raceDialog(delay(ms, undefined, { signal: stop.signal }));
@@ -846,7 +857,7 @@ export class PageDriver {
     const until = Date.now() + options.timeoutMs;
     const goneRef = options.gone && isRef(options.gone) ? options.gone : null;
     for (;;) {
-      this.#begin();
+      this.#noDialog();
       // Searched in the page: the body's text stays there.
       const expression = `(() => { const b = document.body ? document.body.innerText : ''; return [${JSON.stringify(options.text ?? '')}, ${JSON.stringify(goneRef ? '' : options.gone ?? '')}].map((t) => !!t && b.includes(t)); })()`;
       const read = await this.#raceDialog(this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression, returnByValue: true }));
@@ -865,7 +876,7 @@ export class PageDriver {
   }
 
   async screenshot(options: { ref?: string; fullPage?: boolean }): Promise<{ data: Buffer; mimeType: string; note: string }> {
-    this.#begin();
+    this.#noDialog();
     // A ref is of the document it was read in: on the page that loaded it may name another element.
     return this.#steady(() => this.#shoot(options), options.ref ? 1 : PICTURE_ATTEMPTS);
   }
