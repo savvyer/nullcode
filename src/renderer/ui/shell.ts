@@ -144,11 +144,16 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     done();
     if (save && name && name !== title) void sessions.rename(id, name);
   };
-  useEscape(() => finish(false));
+  const finishByKey = (save: boolean) => {
+    const row = ref.current?.closest('.sess-row');
+    finish(save);
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>('.sess')?.focus());
+  };
+  useEscape(() => finishByKey(false));
   return html`<input class="sess-rename" ref=${ref} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
     onKeyDown=${(e: KeyboardEvent) => {
       if (e.isComposing || e.key !== 'Enter') return;
-      finish(true);
+      finishByKey(true);
       e.preventDefault();
       e.stopPropagation();
     }}
