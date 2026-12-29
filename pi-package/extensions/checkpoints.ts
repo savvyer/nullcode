@@ -28,6 +28,7 @@ import {
   type RevertReply,
   type RevertRequest,
 } from '../../src/shared/checkpoints.ts';
+import { diffStats, lineDiff } from '../../src/shared/diff.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { SESSIONS_DIR_ENV } from '../../src/shared/session-data.ts';
@@ -42,6 +43,8 @@ interface Pending {
   before: string | null;
   size: number;
   binary: boolean;
+  /** Old content of a file a `write` replaces. */
+  data?: Buffer;
   store: string;
   skipped?: CheckpointRecord['skipped'];
   /** For a skipped one, `stampOf` before the call. */
@@ -93,7 +96,9 @@ function sha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-async function readState(file: string): Promise<{ kind: 'missing' } | { kind: 'file'; data: Buffer } | { kind: 'skipped'; reason: NonNullable<CheckpointRecord['skipped']>; size: number }> {
+type FileState = { kind: 'missing' } | { kind: 'file'; data: Buffer } | { kind: 'skipped'; reason: NonNullable<CheckpointRecord['skipped']>; size: number };
+
+async function readState(file: string): Promise<FileState> {
   let info;
   try {
     info = await stat(file);
@@ -121,9 +126,8 @@ async function stampOf(file: string): Promise<string | null> {
   }
 }
 
-/** Hash of the current content, null when the file is missing, undefined when it cannot be read. */
-async function currentHash(file: string): Promise<string | null | undefined> {
-  const state = await readState(file);
+/** Hash of the content, null when the file is missing, undefined when it cannot be read. */
+function hashOf(state: FileState): string | null | undefined {
   if (state.kind === 'missing') return null;
   if (state.kind === 'file') return sha256(state.data);
   return undefined;
@@ -213,7 +217,7 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   if (!target) return failure('not-found', `no revertible checkpoint ${request.checkpointId}`);
   const undone = list.slice(at).filter((cp) => !cp.reverted && samePath(cp.path, target.path));
   if (target.skipped || (target.existed && !target.before)) return failure('not-revertible', `no snapshot was stored for ${target.relPath} (${target.skipped ?? 'missing'})`);
-  const current = await currentHash(target.path);
+  const current = hashOf(await readState(target.path));
   if (current === undefined) return failure('io', `cannot read ${target.relPath}`);
   if (!request.force && changedByOthers(undone, current)) return failure('conflict', `${target.relPath} was also changed by others since the checkpoint`);
   try {
@@ -264,6 +268,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (event.parentToolCallId) snapshot.parentToolCallId = event.parentToolCallId;
     if (state.kind === 'file') {
       snapshot.size = state.data.length;
+      if (snapshot.tool === 'write') snapshot.data = state.data;
       snapshot.binary = isBinary(state.data);
       try {
         snapshot.before = await storeBlob(root, store, state.data);
@@ -285,9 +290,10 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     const list = pending.get(event.toolCallId);
     if (!list) return;
     pending.delete(event.toolCallId);
-    const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'skipped'>> = [];
+    const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'lines' | 'skipped'>> = [];
     for (const snap of list) {
-      const after = await currentHash(snap.path);
+      const now = await readState(snap.path);
+      const after = hashOf(now);
       const unchanged = snap.skipped ? await stampOf(snap.path) === snap.stamp : after === snap.before;
       if (unchanged) continue;
       const record: CheckpointRecord = {
@@ -306,8 +312,12 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
       };
       if (snap.parentToolCallId) record.parentToolCallId = snap.parentToolCallId;
       if (snap.skipped) record.skipped = snap.skipped;
+      if (snap.tool === 'write' && !snap.skipped && !snap.binary && now.kind === 'file' && !isBinary(now.data)) {
+        const { add, del } = diffStats(lineDiff(snap.data?.toString('utf8') ?? null, now.data.toString('utf8'), true));
+        record.lines = { added: add, removed: del };
+      }
       pi.appendEntry(CHECKPOINT_ENTRY, record);
-      created.push({ id: record.id, path: record.path, existed: record.existed, size: record.size, binary: record.binary, ...(record.skipped ? { skipped: record.skipped } : {}) });
+      created.push({ id: record.id, path: record.path, existed: record.existed, size: record.size, binary: record.binary, ...(record.lines ? { lines: record.lines } : {}), ...(record.skipped ? { skipped: record.skipped } : {}) });
     }
     if (created.length === 0) return;
     const details = event.details && typeof event.details === 'object' ? (event.details as Record<string, unknown>) : {};

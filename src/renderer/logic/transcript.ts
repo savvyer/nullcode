@@ -8,6 +8,7 @@
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
 import { blockAttr, splitBlocks } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
+import { CHECKPOINT_ENTRY, type CheckpointRecord } from '../../shared/checkpoints.ts';
 import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
@@ -176,11 +177,17 @@ export const toolItem = (toolCallId: string, name: string, args: Record<string, 
   nested: [],
 });
 
-function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
+/** The lines a finished `write` changed, as the checkpoints extension counted them; null for other calls and in sessions of nullcode 0.12 and older. */
+export function writtenLines(t: ToolItem): CheckpointRecord['lines'] | null {
+  return (t.details as { checkpoint?: Pick<CheckpointRecord, 'lines'> } | undefined)?.checkpoint?.lines ?? null;
+}
+
+/** @param checkpoints By call id: saved entries have no details of a script's calls. */
+function withResult(item: ToolItem, result: ToolResultMessage, checkpoints?: ReadonlyMap<string, unknown>): ToolItem {
   const nested = result.nestedCalls?.calls.map((c): ToolItem => {
     const seen = item.nested.find((n) => n.toolCallId === c.id);
     const status = c.status === 'ok' ? 'done' : c.status === 'error' ? 'error' : 'cancelled';
-    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '' }), status, durationMs: c.durationMs ?? null };
+    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '', ...(checkpoints?.has(c.id) ? { details: { checkpoint: checkpoints.get(c.id) } } : {}) }), status, durationMs: c.durationMs ?? null };
   });
   return { ...item, ...(nested ? { nested } : {}), status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
@@ -319,6 +326,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   const thinkDur = prev?.thinkDur ?? {};
   const items: Item[] = [];
   const tools = new Map<string, number>();
+  const checkpoints = new Map<string, unknown>();
   let sawUser = false;
   let request: AnsweredRequest | null = null;
   let lastAssistant: AssistantMessage | null = null;
@@ -328,6 +336,10 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let failed: { from: number; to: number } | null = null;
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
+    if (entry.type === 'custom' && 'customType' in entry && entry.customType === CHECKPOINT_ENTRY) {
+      const record = entry.data as CheckpointRecord;
+      checkpoints.set(record.toolCallId, record);
+    }
     if (message?.role === 'toolResult') {
       const at = tools.get(message.toolCallId);
       if (at === undefined) continue;
@@ -336,7 +348,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (!join || join.call !== call) {
         // What the script's calls returned is not in the entries, but was seen live.
         const live = message.nestedCalls ? prev?.items.findLast((i): i is ToolItem => i.kind === 'tool' && i.toolCallId === message.toolCallId) : undefined;
-        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message) }));
+        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message, checkpoints) }));
       }
       items[at] = join.joined;
       continue;

@@ -155,3 +155,13 @@ test('a revert asks before it erases what others wrote between two edits, and on
     await calls(['2', 'write', to(file, '2')]);
   }, null), 'reverted', 'a file the agent made');
 });
+
+test('a write records how many lines it changed, which its call does not tell', async () => {
+  const { cwd, ask, calls } = await session();
+  const file = path.join(cwd, 'a.txt');
+  await calls(['new', 'write', () => writeFile(file, 'a\nb\n')]);
+  await calls(['over', 'write', () => writeFile(file, 'a\nB\nc\n')]);
+  await calls(['edit', 'edit', () => writeFile(file, 'a\n')]);
+  await calls(['binary', 'write', () => writeFile(file, Buffer.from([0, 1]))]);
+  assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => c.lines), [{ added: 2, removed: 0 }, { added: 2, removed: 1 }, undefined, undefined]);
+});
