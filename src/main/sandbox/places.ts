@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import type { WorktreeLoss } from '../../shared/api.ts';
 import { AppFailure } from '../../shared/errors.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { isPathInside, pathKey, samePath, writeFileAtomic } from '../fs-util.ts';
@@ -159,6 +160,10 @@ export class Places {
 
   allWorktrees(): WorktreeRef[] {
     return this.all().flatMap((p) => p.worktrees.all());
+  }
+
+  worktreeLoss(ref: WorktreeRef, going: readonly WorktreeRef[]): Promise<WorktreeLoss> {
+    return this.#worktreesOf(ref.root).loss(ref, going);
   }
 
   removeWorktree(ref: WorktreeRef): Promise<void> {

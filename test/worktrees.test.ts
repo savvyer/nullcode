@@ -160,6 +160,52 @@ test('the store makes worktrees in its own folder from the default branch, maps 
   assert.equal(existsSync(path.join(dir, 'orphan-4d5e6f.worktree')), false);
 });
 
+test('the store knows what goes for good with a worktree: uncommitted files, and commits no other branch has', async () => {
+  const repo = await makeRepo(path.join(tmp, 'loss'));
+  const store = new WorktreeStore(path.join(tmp, 'loss-worktrees'));
+  const make = async (name: string, base: string) => {
+    const root = await store.add(repo, repo, name, base);
+    return { root, ref: store.of(root)! };
+  };
+  const loss = (...refs: WorktreeRef[]) => store.loss(refs[0]!, refs);
+  const nothing = { files: false, commits: false, unknown: false };
+  const { root, ref } = await make('one-a1b2c3', 'main');
+  assert.deepEqual(await loss(ref), nothing);
+  await writeFile(path.join(root, '.git-ignored'), 'x\n');
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), '.git-ignored\n');
+  assert.deepEqual(await loss(ref), nothing, 'ignored files are not work');
+  await writeFile(path.join(root, 'new.txt'), 'x\n');
+  gitSync(repo, 'config', 'status.showUntrackedFiles', 'no');
+  assert.deepEqual(await loss(ref), { ...nothing, files: true }, 'whatever git status is set to');
+  gitSync(root, 'add', '.');
+  gitSync(root, 'commit', '-q', '-m', 'work');
+  assert.deepEqual(await loss(ref), { ...nothing, commits: true });
+
+  const second = await make('two-a1b2c3', ref.branch);
+  assert.deepEqual(await loss(ref), nothing, 'the other worktree has the commit too');
+  assert.deepEqual(await loss(ref, second.ref), { ...nothing, commits: true }, 'unless it goes as well');
+  await store.remove(second.ref);
+  gitSync(repo, 'update-ref', 'refs/remotes/origin/pushed', ref.branch);
+  assert.deepEqual(await loss(ref), nothing, 'pushed');
+  gitSync(repo, 'update-ref', '-d', 'refs/remotes/origin/pushed');
+  gitSync(repo, 'merge', '-q', '--ff-only', ref.branch);
+  assert.deepEqual(await loss(ref), nothing, 'merged');
+
+  // The agent left its branch: one it made stays, commits on none go.
+  gitSync(root, 'switch', '-q', '-c', 'feat/own');
+  gitSync(root, 'branch', '-q', '-D', ref.branch);
+  gitSync(root, 'commit', '-q', '--allow-empty', '-m', 'on its own branch');
+  assert.deepEqual(await loss(ref), nothing);
+  gitSync(root, 'switch', '-q', '--detach');
+  gitSync(root, 'commit', '-q', '--allow-empty', '-m', 'on none');
+  assert.deepEqual(await loss(ref), { ...nothing, commits: true });
+
+  await rm(path.join(root, '.git'));
+  assert.deepEqual(await loss(ref), { ...nothing, unknown: true }, 'no worktree for git any more');
+  await rm(root, { recursive: true });
+  assert.deepEqual(await loss(ref), nothing);
+});
+
 test('a record does not shadow its worktree when Node resolves the folder, as `electron .` does', async () => {
   const repo = await makeRepo(path.join(tmp, 'shadow'));
   const dir = path.join(tmp, 'shadow-worktrees');

@@ -187,6 +187,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       d.browser.closeSessions(a.sessionIds);
       return null;
     }),
+    'sessions.worktreeLoss': on(obj({ sessionIds: arrayOf(sessionId, 10_000) }), async (a) => d.sessions.worktreeLoss(a.sessionIds)),
     'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 

@@ -13,7 +13,7 @@ import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
-import type { SessionSummary } from '../shared/api.ts';
+import type { SessionSummary, WorktreeLoss } from '../shared/api.ts';
 import { WORKTREE_BRANCH_PREFIX, worktreeName, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
 import { hostPath } from './sandbox/guest-path.ts';
 import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
@@ -202,7 +202,28 @@ export class WorktreeStore {
     if (failed.length > 0) console.error(`nullcode: removing worktree ${ref.root}: ${failed.join('; ')}`);
   }
 
-  /** git for removing a worktree, and whether its folder is still one of the repository's worktrees. */
+  /**
+   * What `remove` would destroy: uncommitted files, and commits that no branch or tag which stays has.
+   * @param going The worktrees removed together, whose branches go too.
+   */
+  async loss(ref: WorktreeRef, going: readonly WorktreeRef[]): Promise<WorktreeLoss> {
+    const there = existsSync(ref.root);
+    try {
+      const { run, registered } = await this.#repository(ref);
+      const inside = (args: string[]) => (this.#sandbox?.git ?? git)(ref.root, args);
+      const [status, commits] = await Promise.all([
+        registered ? inside(['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=normal']) : '',
+        // The agent may have deleted its branch, or left it for no branch at all.
+        (registered ? inside : run)(['rev-list', '--ignore-missing', '--max-count=1', ...(registered ? ['HEAD'] : []), `refs/heads/${ref.branch}`,
+          '--not', ...going.map((g) => `--exclude=${g.branch}`), '--branches', '--tags', '--remotes', '--']),
+      ]);
+      return { files: status.trim() !== '', commits: commits.trim() !== '', unknown: there && !registered };
+    } catch {
+      return { files: false, commits: false, unknown: there };
+    }
+  }
+
+  /** git for a worktree's repository, and whether its folder is still one of the repository's worktrees. */
   async #repository(ref: WorktreeRef): Promise<{ run: (args: string[]) => Promise<string>; registered: boolean }> {
     const sandbox = this.#sandbox;
     const there = existsSync(ref.root);

@@ -277,6 +277,16 @@ export interface UpdateCheck {
   assets: string[];
 }
 
+/** What deleting worktrees destroys for good. */
+export interface WorktreeLoss {
+  /** Uncommitted files. */
+  files: boolean;
+  /** Commits no other branch has. */
+  commits: boolean;
+  /** git could not tell. */
+  unknown: boolean;
+}
+
 /** `background`: no turn runs, but a subagent works or the user's `/compact` does. */
 export type SessionRunStatus = 'stopped' | 'starting' | 'idle' | 'streaming' | 'background';
 
@@ -510,6 +520,8 @@ export interface CallMap {
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
   /** Stops the sessions and deletes their files (and the own folder of a session without a project folder) for good. */
   'sessions.delete': { arg: { sessionIds: string[] }; result: null };
+  /** What deleting the sessions would destroy in the worktrees that go with them. */
+  'sessions.worktreeLoss': { arg: { sessionIds: string[] }; result: WorktreeLoss };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */

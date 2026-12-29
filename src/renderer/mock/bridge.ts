@@ -565,6 +565,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     emit('sessions.changed', {});
     return ok(null);
   },
+  'sessions.worktreeLoss': () => ok({ files: false, commits: false, unknown: false }),
   'sessions.fork': async ({ sessionId, entryId: target }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');

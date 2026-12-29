@@ -663,6 +663,11 @@ test('worktrees: the first prompt moves a session into its own worktree only whe
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(otherDir)}`), '');
   // One with uncommitted work goes too, with its branch: deleting the session gives the work up.
   await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
+  const branch = (await service.fork(asked, (await service.entries(asked)).leafId!)).sessionId;
+  await index.refresh();
+  assert.equal((await service.worktreeLoss([asked])).files, false, 'its branch keeps the worktree');
+  assert.deepEqual(await service.worktreeLoss([asked, branch]), { files: true, commits: false, unknown: false });
+  await service.delete([branch]);
   await service.delete([asked]);
   assert.equal(existsSync(saved.cwd), false, 'a worktree with changes is removed');
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(saved.cwd)}`), '');
