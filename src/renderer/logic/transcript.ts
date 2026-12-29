@@ -12,6 +12,7 @@ import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
 import { isRecord } from '../../shared/guards.ts';
+import { INTERRUPTED_ENTRY } from '../../shared/session-data.ts';
 import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
@@ -91,8 +92,8 @@ export interface Transcript {
    * estimate). See `contextTokens`.
    */
   ctx: number | null;
-  /** Estimated context after the latest compaction seen live, kept across rebuilds (entries do not store it). */
-  compactedTo: number | null;
+  /** Estimated context after each compaction seen live, by its summary, kept across rebuilds (entries do not store it). */
+  compactedTo: Record<string, number>;
   /** The last answered request, to notice one whose cache was lost; null at the start and after a compaction. */
   request: AnsweredRequest | null;
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
@@ -103,7 +104,7 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
+  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: {}, request: null, thinkDur: {}, queued: [], seq: 0 };
 }
 
 /** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
@@ -269,9 +270,9 @@ function endItems(message: AssistantMessage, id: string): Item[] {
 
 /**
  * Items an entry produced in an earlier rebuild, with what they depended on besides the entry:
- * whether a user message came before it, and the thinking durations it looked up.
+ * whether a user message came before it, and what it looked up: thinking durations, the size after a compaction.
  */
-interface BuiltEntry { sawUser: boolean; durations: Array<number | undefined>; items: Item[] }
+interface BuiltEntry { sawUser: boolean; lookups: Array<number | undefined>; items: Item[] }
 const builtEntries = new WeakMap<SessionEntry, BuiltEntry>();
 /** Tool items joined with a result, by result message: reused while the call item is the same object. */
 const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: ToolItem }>();
@@ -279,23 +280,25 @@ const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: Too
 const openTools: Record<'cancelled' | 'running', WeakMap<ToolItem, ToolItem>> = { cancelled: new WeakMap(), running: new WeakMap() };
 
 /** Items of one entry (empty for entries the transcript skips and for tool results). */
-function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>): Item[] {
+function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>, compactedTo: Record<string, number>): Item[] {
   const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
-  const durations: Array<number | undefined> = [];
+  const compaction = entry.type === 'compaction' ? (entry as Extract<SessionEntry, { type: 'compaction' }>) : null;
+  const lookups: Array<number | undefined> = compaction ? [compactedTo[compaction.summary]] : [];
   if (message?.role === 'assistant') {
     message.content.forEach((b, i) => {
       const key = b.type === 'thinking' ? thinkKey(message, i) : null;
-      if (b.type === 'thinking') durations.push(key !== null ? thinkDur[key] : undefined);
+      if (b.type === 'thinking') lookups.push(key !== null ? thinkDur[key] : undefined);
     });
   }
   const known = builtEntries.get(entry);
-  if (known && known.sawUser === sawUser && known.durations.length === durations.length && known.durations.every((d, i) => d === durations[i])) return known.items;
+  if (known && known.sawUser === sawUser && known.lookups.length === lookups.length && known.lookups.every((n, i) => n === lookups[i])) return known.items;
   let items: Item[] = [];
   if (message?.role === 'user') items = [userItem(`e:${entry.id}`, entry.id, message, entryTime(entry, message))];
   else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, entryTime(entry, message), thinkDur), ...endItems(message, `e:${entry.id}:end`)];
-  else if (entry.type === 'compaction') {
-    const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
-    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '' }];
+  else if (compaction) {
+    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: compaction.tokensBefore ?? null, tokensAfter: lookups[0] ?? null, summary: compaction.summary ?? '' }];
+  } else if (entry.type === 'custom' && entry['customType'] === INTERRUPTED_ENTRY) {
+    items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'aborted', tone: 'info', data: {} }];
   } else if (entry.type === 'custom_message') {
     const c = entry as Extract<SessionEntry, { type: 'custom_message' }>;
     if (c.display) items = [{ kind: 'custom', id: `e:${entry.id}`, customType: c.customType, text: messageText(c.content), details: c.details }];
@@ -304,7 +307,7 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   } else if (sawUser && entry.type === 'thinking_level_change') {
     items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'effort-change', tone: 'info', data: { level: String((entry as Extract<SessionEntry, { type: 'thinking_level_change' }>).thinkingLevel) } }];
   }
-  builtEntries.set(entry, { sawUser, durations, items });
+  builtEntries.set(entry, { sawUser, lookups, items });
   return items;
 }
 
@@ -312,18 +315,18 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
  * Builds the transcript of a saved session. Entries built before (the same objects, as
  * `appendEntries` keeps them) give back their previous item objects, so a rebuild after a turn
  * creates items only for new entries and for tool calls whose result arrived.
- * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimate).
+ * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimates).
  * @param working The agent is in the middle of a turn: the calls of its last message without a result still run.
  */
 export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript, working = false): Transcript {
   const thinkDur = prev?.thinkDur ?? {};
+  const compactedTo = prev?.compactedTo ?? {};
   const items: Item[] = [];
   const tools = new Map<string, number>();
   let sawUser = false;
   let request: AnsweredRequest | null = null;
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
-  let compacted = false;
   /** The items of a failed reply, while only another try may follow it. */
   let failed: { from: number; to: number } | null = null;
   for (const entry of activeBranch(entries, leafId)) {
@@ -346,16 +349,12 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
       failed = message.stopReason === 'error' ? { from: items.length, to: items.length } : null;
       const tokens = contextOf(message);
-      if (tokens !== null) {
-        ctx = tokens;
-        compacted = false;
-      }
+      if (tokens !== null) ctx = tokens;
     } else if (entry.type === 'compaction') {
       request = null;
-      ctx = null;
-      compacted = true;
+      ctx = compactedTo[(entry as Extract<SessionEntry, { type: 'compaction' }>).summary] ?? null;
     }
-    for (const item of entryItems(entry, sawUser, thinkDur)) {
+    for (const item of entryItems(entry, sawUser, thinkDur, compactedTo)) {
       if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
       items.push(item);
       // The result of a background task begins a turn, as a message of the user's does.
@@ -386,7 +385,6 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     items[at] = shown;
   }
   if (prev) keepLocal(items, prev.items);
-  const compactedTo = prev?.compactedTo ?? null;
   return {
     items,
     blocks: null,
@@ -395,7 +393,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     messageTs: null,
     streaming: working,
     live: null,
-    ctx: compacted ? compactedTo : ctx,
+    ctx,
     compactedTo,
     request,
     thinkDur,
@@ -726,7 +724,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         const after = typeof result.estimatedTokensAfter === 'number' ? result.estimatedTokensAfter : null;
         f.set('request', null);
         f.set('ctx', after);
-        f.set('compactedTo', after);
+        if (after !== null) f.set('compactedTo', { ...f.t.compactedTo, [result.summary ?? '']: after });
         f.add((id) => ({ kind: 'compaction', id, reason: event.reason, tokensBefore: result.tokensBefore ?? null, tokensAfter: after, summary: result.summary ?? '' }));
         return;
       }

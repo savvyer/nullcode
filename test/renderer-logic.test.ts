@@ -89,6 +89,14 @@ test('context meter: never drops to a partial streaming count; newer requests an
     { type: 'compaction', id: 'a0000003', parentId: 'a0000002', timestamp: '', summary: 'S', firstKeptEntryId: 'a0000002', tokensBefore: 9600 } as SessionEntry,
   ];
   assert.equal(fromEntries(compacted, 'a0000003', t).ctx, 1700, 'a rebuild keeps the live compaction estimate');
+  const after = (u: Transcript) => u.items.flatMap((i) => (i.kind === 'compaction' ? [i.tokensAfter] : []));
+  const next: SessionEntry[] = [...compacted, { type: 'compaction', id: 'a0000004', parentId: 'a0000003', timestamp: '', summary: 'S2', firstKeptEntryId: 'a0000002', tokensBefore: 5000 } as SessionEntry];
+  const rebuilt = fromEntries(compacted, 'a0000003', t);
+  assert.deepEqual(after(rebuilt), [1700], 'and its line');
+  assert.equal(fromEntries(compacted, 'a0000003', rebuilt).items[2], rebuilt.items[2]);
+  const second = applyEvent(rebuilt, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, result: { summary: 'S2', tokensBefore: 5000, estimatedTokensAfter: 900 } }, 0);
+  assert.deepEqual(after(fromEntries(next, 'a0000004', second)), [1700, 900]);
+  assert.equal(fromEntries(next, 'a0000004', rebuilt).ctx, null, 'an estimate is only for its own compaction');
   assert.equal(fromEntries(compacted, 'a0000003').ctx, null, 'opened later: unknown until the next response');
   assert.equal(fromEntries(compacted, 'a0000002').ctx, 9600);
 });
@@ -213,6 +221,16 @@ test('abort cancels running tools; provider errors, retries and compaction becom
   t = applyEvent(emptyTranscript(), { type: 'compaction_start', reason: 'manual' }, 0);
   t = applyEvent(t, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, errorMessage: 'Compaction failed: Nothing to compact' }, 0);
   assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['compaction-failed']);
+});
+
+test('a turn a crash cut off is marked where it ended, also after later messages', () => {
+  const at = { timestamp: '2026-11-28T12:00:00.000Z' };
+  const entries = [
+    { ...at, id: 'a', parentId: null, type: 'message', message: { role: 'user', content: 'one' } },
+    { ...at, id: 'b', parentId: 'a', type: 'custom', customType: 'nc-interrupted' },
+    { ...at, id: 'c', parentId: 'b', type: 'message', message: { role: 'user', content: 'two' } },
+  ] as SessionEntry[];
+  assert.deepEqual(fromEntries(entries, 'c').items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['user', 'aborted', 'user']);
 });
 
 test('extension dialogs become items and record answers; notify becomes a notice', () => {
