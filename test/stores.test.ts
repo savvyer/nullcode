@@ -8,7 +8,7 @@ import { resolvePiEntry } from '../src/main/paths.ts';
 import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
-import { AGENT_DEFAULTS, DEFAULT_MODEL, KEY_OWNERS } from '../src/shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_MODEL, KEY_OWNERS, modelRef, PROVIDERS } from '../src/shared/api.ts';
 import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -224,4 +224,35 @@ test('removing a provider moves a default of its own to a connected model, befor
   await store.update({ defaultModel: 'custom-aaaaaaaa/a' });
   assert.equal(await remove('custom-aaaaaaaa'), DEFAULT_MODEL, 'nothing is connected');
   assert.deepEqual(atRemoval.slice(0, 2), ['custom-aaaaaaaa/a', 'custom-bbbbbbbb/b'], 'its sessions restart on the new default');
+});
+
+test('connecting a provider moves a default whose own provider is not connected to a model of the new one', async () => {
+  const store = new AppSettingsStore(path.join(tmp, 'connecting.json'), 'en');
+  const keys = new Set<string>();
+  const models: Array<{ ref: string; provider: string }> = [];
+  const catalog = {
+    get state() { return { models }; },
+    prepareCompatible: (input: object, id = 'custom-aaaaaaaa') => ({ id, input }),
+    saveCompatible: async (provider: string) => { models.push({ ref: `${provider}/a`, provider }); return catalog.state; },
+  };
+  const secrets = { set: async (p: string) => { keys.add(p); }, status: async () => ({}), hasKey: (p: string) => p.startsWith('custom-') || keys.has(p) };
+  const handlers = createHandlers({ settings: store, catalog, secrets } as never);
+  const connect = async (provider: string) => {
+    const r = await dispatch(handlers['secrets.set'], { provider, key: 'k' });
+    assert.ok(r.ok);
+    assert.equal(r.value.settings.defaultModel, store.get().defaultModel, 'the window learns the new default');
+    return store.get().defaultModel;
+  };
+  const of = (id: string) => modelRef(id, PROVIDERS.find((p) => p.id === id)!.defaultModel);
+  assert.equal(store.get().defaultModel, DEFAULT_MODEL);
+  assert.equal(await connect('openrouter'), of('openrouter'));
+  assert.equal(await connect(PROVIDERS[0]!.id), of('openrouter'), 'a default that is connected stays');
+  keys.delete('openrouter');
+  assert.equal(await connect('anthropic'), of('anthropic'), 'the one just connected, not another');
+
+  await store.update({ defaultModel: DEFAULT_MODEL });
+  keys.clear();
+  const added = await dispatch(handlers['compatible.save'], { name: 'Mine', baseUrl: 'http://127.0.0.1:1/v1' });
+  assert.ok(added.ok);
+  assert.equal(added.value.settings.defaultModel, 'custom-aaaaaaaa/a');
 });

@@ -684,7 +684,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (key) keys.set(LLAMA_CPP, { last4: keyTail(key), savedAt: new Date().toISOString() });
     catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
     emit('catalog.updated', catalog);
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'llama.remove': () => {
     keys.delete(LLAMA_CPP);
@@ -700,11 +700,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     // The mock server answers only an address with "fail" in it with an error.
     const failed = input.baseUrl.includes('fail');
     if (!failed) listed.set(pid, COMPATIBLE_LIST);
-    const settings = catalog.compatible.find((p) => p.id === id)?.settings ?? {};
-    const entry = { id: pid, ...clean.value, settings, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
+    const entry = { id: pid, ...clean.value, settings: catalog.compatible.find((p) => p.id === id)?.settings ?? {}, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
     catalog = withAdded({ ...catalog, compatible: id ? catalog.compatible.map((p) => (p.id === id ? entry : p)) : [...catalog.compatible, entry] });
     emit('catalog.updated', catalog);
-    return ok({ id: pid, catalog, secrets: secretsStatus() });
+    return ok({ id: pid, catalog, secrets: secretsStatus(), settings });
   },
   'compatible.settings': ({ id, settings }) => {
     const clean = checked(() => cleanSettings(settings));
@@ -721,7 +720,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'secrets.set': async ({ provider, key: value }) => {
     await sleep(200);
     keys.set(provider, { last4: keyTail(value), savedAt: new Date().toISOString() });
-    return ok(secretsStatus());
+    return ok({ secrets: secretsStatus(), settings });
   },
   'secrets.remove': ({ provider }) => {
     keys.delete(provider);

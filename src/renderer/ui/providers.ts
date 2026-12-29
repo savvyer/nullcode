@@ -20,11 +20,11 @@ import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { settingsFocus } from './state.ts';
 
-function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus; settings?: AppSettings }): void {
+function applyResult(r: { catalog?: CatalogState; secrets: SecretsStatus; settings: AppSettings }): void {
   const app = svc('app');
-  app.catalog.value = r.catalog;
+  if (r.catalog) app.catalog.value = r.catalog;
   app.secrets.value = r.secrets;
-  if (r.settings) app.settings.value = r.settings;
+  app.settings.value = r.settings;
 }
 
 const askRemove = (title: string, text: string, run: () => Promise<unknown>): void => {
@@ -241,7 +241,7 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
       setError(r.error);
       return;
     }
-    app.secrets.value = r.value;
+    applyResult(r.value);
     setError(null);
     setVal('');
     setEditing(false);

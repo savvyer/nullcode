@@ -146,6 +146,14 @@ export function createHandlers(d: ApiDeps): Handlers {
   const changeKey = async (provider: string, key: string | undefined) => {
     if (key) await d.secrets.set(provider, key);
   };
+  /** After a provider was connected: a default model whose own provider is not makes way for one of its models. */
+  const connected = async (provider: string) => {
+    const current = d.settings.get().defaultModel;
+    if (!d.secrets.hasKey(parseModelRef(current).provider)) {
+      await d.settings.update({ defaultModel: connectedModel(current, d.catalog.state.models, (p) => p === provider) });
+    }
+    return { secrets: await d.secrets.status(), settings: d.settings.get() };
+  };
   /** Removes an added provider with its key, and gives way to another default model when it was one of its models. */
   const removeProvider = async (provider: string, remove: () => Promise<CatalogState>) => {
     // First: the removal restarts the provider's sessions on the default model.
@@ -246,7 +254,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'llama.save': on(obj({ baseUrl, ...providerKey }), async (a) => {
       const input = d.catalog.prepareLlama({ baseUrl: a.baseUrl });
       await changeKey(LLAMA_CPP, a.key);
-      return { catalog: await d.catalog.saveLlama(input), secrets: await d.secrets.status() };
+      return { catalog: await d.catalog.saveLlama(input), ...await connected(LLAMA_CPP) };
     }),
     'llama.refresh': on(none, () => d.catalog.refreshLlama()),
     'llama.load': on(obj({ id: str({ min: 1, max: 256 }) }), (a) => d.catalog.loadLlama(a.id)),
@@ -254,7 +262,7 @@ export function createHandlers(d: ApiDeps): Handlers {
     'compatible.save': on(obj({ id: optional(compatibleId), name: str({ min: 1, max: 64, trim: true }), baseUrl, ...providerKey }), async ({ id, key, ...rest }) => {
       const prepared = d.catalog.prepareCompatible(rest, id);
       await changeKey(prepared.id, key);
-      return { id: prepared.id, catalog: await d.catalog.saveCompatible(prepared.id, prepared.input), secrets: await d.secrets.status() };
+      return { id: prepared.id, catalog: await d.catalog.saveCompatible(prepared.id, prepared.input), ...await connected(prepared.id) };
     }),
     // The settings' content is checked by the catalog (src/main/catalog/added.ts `cleanSettings`).
     'compatible.settings': on(obj({ id: compatibleId, settings: jsonObject(MAX_SETTINGS_BYTES) }), (a) => d.catalog.setCompatibleSettings(a.id, a.settings)),
@@ -265,7 +273,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       // Added providers get their keys with `llama.save` and `compatible.save`.
       if (isAddedProvider(a.provider)) throw new AppFailure('not-found', `unknown provider ${a.provider}`);
       await d.secrets.set(a.provider, a.key);
-      return d.secrets.status();
+      return connected(a.provider);
     }),
     'secrets.remove': on(obj({ provider: str({ max: 64 }) }), async (a) => {
       await d.secrets.remove(a.provider);

@@ -565,7 +565,7 @@ export interface CallMap {
   'models.list': { arg: undefined; result: CatalogState };
   'models.refresh': { arg: undefined; result: CatalogState };
   /** Connects llama.cpp or changes its address (and `key`, when given), then fetches its model list. */
-  'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Fetches llama.cpp's list alone, as pi's `/model` does each time it opens. */
   'llama.refresh': { arg: undefined; result: CatalogState };
   /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list. */
@@ -573,14 +573,15 @@ export interface CallMap {
   /** Disconnects llama.cpp and drops its key; the default model changes when it was one of its models. */
   'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
-  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
+  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Replaces a provider's hand-set model settings (checked like pi's model config). */
   'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
   /** As `llama.remove`. */
   'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };
-  'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };
+  /** Connecting a provider, here and by `llama.save` and `compatible.save`, changes the default model when that one's provider is not connected. */
+  'secrets.set': { arg: { provider: string; key: string }; result: { secrets: SecretsStatus; settings: AppSettings } };
   'secrets.remove': { arg: { provider: string }; result: SecretsStatus };
 
   'mcp.list': { arg: undefined; result: McpServerInfo[] };
