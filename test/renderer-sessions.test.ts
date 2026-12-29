@@ -234,6 +234,9 @@ test('a session whose model is gone says so until another one is picked', async 
   v.status.value = 'idle';
   v.state.value = running('m');
   assert.equal(agent.lostModel(v), 'gone/x');
+  const answers = await sessions.startIn(FOLDER);
+  assert.equal(createdWith().at(-1).model, 'p/m', 'moved to another folder, it keeps the model that answers');
+  assert.equal(agent.lostModel(answers), null);
   await agent.setModel(v, 'p/m');
   assert.equal(agent.lostModel(v), null);
 

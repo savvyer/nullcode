@@ -484,18 +484,23 @@ export class SessionService extends Emitter<EventMap> {
   /** pi clamps the level to the model. */
   async setEffort(sessionId: string, level: ThinkingLevel): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
-    unwrap(await proc.request('set_thinking_level', { level }));
     const { spec } = this.#record(proc);
+    // Before pi answers: a model switch under way must not put the old one back.
     spec.model = { ...spec.model, level };
+    unwrap(await proc.request('set_thinking_level', { level }));
     return unwrap(await proc.refreshState());
   }
 
   async #switchModel(proc: PiProcess, model: LaunchModel): Promise<Result<PiState>> {
+    const { spec } = this.#record(proc);
+    const asked = spec.model.level;
     const result = await proc.request('set_model', { provider: model.provider, modelId: model.id });
     if (!result.ok) return result;
-    this.#record(proc).spec.model = model;
+    // An effort picked meanwhile is newer than the one to keep.
+    const level = spec.model.level === asked ? model.level : spec.model.level;
+    spec.model = { ...model, level };
     // pi keeps its own level, which a model without levels had put at off.
-    unwrap(await proc.request('set_thinking_level', { level: model.level }));
+    unwrap(await proc.request('set_thinking_level', { level }));
     return proc.refreshState();
   }
 
@@ -912,7 +917,7 @@ export class SessionService extends Emitter<EventMap> {
       }
       const settings = this.#d.settings.get();
       // Off in the file of a model without thinking is pi's, not the user's.
-      const clamped = saved!.model && this.#d.catalog.find(modelRef(saved!.model.provider, saved!.model.id))?.reasoning === false;
+      const clamped = saved!.thinkingLevel === 'off' && saved!.model && this.#d.catalog.find(modelRef(saved!.model.provider, saved!.model.id))?.reasoning === false;
       const model = this.#runnable(saved!.model, (clamped ? null : saved!.thinkingLevel) ?? settings.defaultEffort);
       return this.#spawn(this.#spec(saved!.cwd, model, { file: saved!.file }, this.#d.places.of(path.dirname(saved!.file))));
     })();

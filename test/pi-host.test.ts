@@ -574,6 +574,10 @@ test('a changed model keeps the chosen effort, also past a model without levels'
   await service.setModel(sessionId, 'opencode-go/nc-max');
   await service.setEffort(sessionId, 'off');
   assert.deepEqual(await through('nc-plain', 'nc-max'), ['off', 'off'], 'off that was chosen stays');
+  await service.setModel(sessionId, 'opencode-go/nc-second');
+  await service.setEffort(sessionId, 'low');
+  await Promise.all([service.setModel(sessionId, 'opencode-go/nc-test'), service.setEffort(sessionId, 'high')]);
+  assert.equal((await service.state(sessionId)).thinkingLevel, 'high', 'an effort picked while the model changes stays');
   await writeFile(models, before);
   await service.restartAll();
   await service.delete([sessionId]);

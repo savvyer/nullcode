@@ -285,7 +285,10 @@ export function sessionLog(ctx: Context): void {
       const from = active.value;
       const at = selections;
       const blank = isBlank(from);
-      const choice = blank ? from.choice.value : {};
+      const picked = blank ? from.choice.value : {};
+      // A session whose model is gone moves on the one that answers instead.
+      const agent = ctx.need('agent');
+      const choice = isLive(from) && picked.model && agent.lostModel(from) ? { ...picked, model: agent.effectiveModel(from) } : picked;
       const r = project ? await call('sessions.create', { projectPath: project, ...choice }) : await call('sessions.createNoFolder', choice);
       if (!r.ok) {
         svc.fail(from, r.error);
@@ -294,7 +297,7 @@ export function sessionLog(ctx: Context): void {
       const v = adopt(r.value, { project });
       v.choice.value = choice;
       // Used up: the next new session starts from the defaults again.
-      if (from.choice.value === choice) from.choice.value = {};
+      if (from.choice.value === picked) from.choice.value = {};
       await refresh();
       const stayed = selections === at;
       if (stayed) {
@@ -314,9 +317,8 @@ export function sessionLog(ctx: Context): void {
         // Picked while pi started: also for this session, not for the next new one.
         const { model, effort } = from.choice.value;
         from.choice.value = {};
-        const agent = ctx.need('agent');
-        if (model && model !== choice.model) await agent.setModel(v, model);
-        if (effort && effort !== choice.effort) await agent.setEffort(v, effort);
+        if (model && model !== picked.model) await agent.setModel(v, model);
+        if (effort && effort !== picked.effort) await agent.setEffort(v, effort);
       }
       return v;
     },
