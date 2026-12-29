@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { buildPiArgs, worktreePrompt } from '../src/main/pi/launch.ts';
 import { gitInfo, renameLegacyRecords, unusedWorktrees, WorktreeStore, type WorktreeRef } from '../src/main/worktrees.ts';
+import { AppFailure } from '../src/shared/errors.ts';
 import { canWorktree, worktreeName, type GitInfo } from '../src/shared/worktrees.ts';
 import { GIT_ENV, gitSync, makeRepo } from './helpers/git.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -204,6 +205,8 @@ test('the store knows what goes for good with a worktree: uncommitted files, and
   assert.deepEqual(await loss(ref), { ...nothing, unknown: true }, 'no worktree for git any more');
   await rm(root, { recursive: true });
   assert.deepEqual(await loss(ref), nothing);
+  const stopped = new WorktreeStore(path.join(tmp, 'loss-worktrees'), { project: repo, git: () => Promise.reject(new AppFailure('docker-unavailable', 'stopped')) });
+  assert.deepEqual(await stopped.loss(ref, [ref]), { ...nothing, unknown: true }, 'the branch goes once the sandbox runs again');
 });
 
 test('uncommitted work in a submodule goes with a worktree too, also when git status is set to leave it out', async () => {

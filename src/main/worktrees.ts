@@ -219,8 +219,9 @@ export class WorktreeStore {
           '--not', ...going.map((g) => `--exclude=${g.branch}`), '--branches', '--tags', '--remotes', '--']),
       ]);
       return { files: status.trim() !== '', commits: commits.trim() !== '', unknown: there && !registered };
-    } catch {
-      return { files: false, commits: false, unknown: there };
+    } catch (error) {
+      // A sandbox that cannot run now: `remove` takes the branch at a later start, also of a folder that is gone.
+      return { files: false, commits: false, unknown: there || error instanceof AppFailure };
     }
   }
 
