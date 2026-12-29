@@ -15,7 +15,7 @@ import { activeBranch } from '../../shared/fork.ts';
 import { failedMcpServers } from '../../shared/mcp.ts';
 import { isRecord } from '../../shared/guards.ts';
 import { INTERRUPTED_ENTRY } from '../../shared/session-data.ts';
-import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type CustomMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
@@ -456,6 +456,16 @@ export function appendEntries(log: EntryLog, delta: EntryLog): EntryLog {
   if (delta.entries.length === 0) return { entries: log.entries, leafId: delta.leafId };
   const known = new Set(log.entries.map((e) => e.id));
   return { entries: [...log.entries, ...delta.entries.filter((e) => !known.has(e.id))], leafId: delta.leafId };
+}
+
+/** Whether the entries already have an extension's message. pi stamps the message first, so an older entry is another message of the same task. */
+export function hasMessage(log: EntryLog | null, message: CustomMessage): boolean {
+  const idOf = (details: unknown) => (isRecord(details) ? details['id'] : undefined);
+  return log?.entries.some((entry) => {
+    if (entry.type !== 'custom_message') return false;
+    const e = entry as Extract<SessionEntry, { type: 'custom_message' }>;
+    return e.customType === message.customType && idOf(e.details) === idOf(message.details) && Date.parse(e.timestamp) >= (message.timestamp ?? Infinity);
+  }) ?? false;
 }
 
 /** Id to pass as `since`; null when the log is empty (fetch everything). */

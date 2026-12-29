@@ -13,7 +13,7 @@ import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
+import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, hasMessage, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
 import { discard, returnQueued, settleSent } from '../queued.ts';
 import { sidebarOpen, toast, toldMcp } from '../ui/state.ts';
@@ -396,12 +396,15 @@ export function sessionLog(ctx: Context): void {
       if (servers && servers === toldMcp.value) return;
       if (servers) toldMcp.value = servers;
     }
-    const queue = queues.get(v) ?? [];
-    queue.push([event, Date.now()]);
-    queues.set(v, queue);
-    if (!flushScheduled) {
-      flushScheduled = true;
-      nextFrame(flush);
+    // The answer to a call may overtake an event sent before it: a rebuild then has shown the message already.
+    if (!(event.type === 'message_end' && event.message.role === 'custom' && hasMessage(v.log, event.message))) {
+      const queue = queues.get(v) ?? [];
+      queue.push([event, Date.now()]);
+      queues.set(v, queue);
+      if (!flushScheduled) {
+        flushScheduled = true;
+        nextFrame(flush);
+      }
     }
     if (event.type === 'agent_start') v.status.value = 'streaming';
     else if (event.type === 'agent_settled') {

@@ -344,3 +344,23 @@ test('a session whose model is gone says so until another one is picked', async 
   old.state.value = running('m');
   assert.equal(agent.lostModel(old), 'gone/x');
 });
+
+test('a background result that the session\'s entries brought before its event stands in the chat once', async () => {
+  const v = await sessions.startIn(null);
+  const result = (timestamp: number, id = 'sa-1') => ({ role: 'custom', customType: 'nc-subagent-result', content: 'done', display: true, details: { id }, timestamp });
+  const event = async (message: unknown) => {
+    emit('pi.event', { sessionId: v.id, event: { type: 'message_end', message } });
+    await tick();
+  };
+  const { role: _, timestamp: __, ...fields } = result(1000);
+  handlers.set('sessions.entries', () => ({ entries: [{ ...fields, id: 'c1', parentId: null, type: 'custom_message', timestamp: new Date(1001).toISOString() }], leafId: 'c1' }));
+  await sessions.rebuild(v);
+  handlers.delete('sessions.entries');
+  const shown = () => v.t.value.items.filter((i: any) => i.kind === 'custom').length;
+  await event(result(1000));
+  assert.equal(shown(), 1);
+  await event(result(1000, 'sa-2'));
+  assert.equal(shown(), 2, 'another subagent');
+  await event(result(2000));
+  assert.equal(shown(), 3, 'the same subagent answered again');
+});
