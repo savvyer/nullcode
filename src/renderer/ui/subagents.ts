@@ -9,12 +9,12 @@ import { svc, viewState } from '../ctx.ts';
 import { L, locale } from '../i18n.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
 import { segments } from '../logic/steps.ts';
-import { fromEntries, toolItem, withQueued, type CustomItem, type ToolItem } from '../logic/transcript.ts';
+import { fromEntries, queuedItems, toolItem, withQueued, type CustomItem, type ToolItem } from '../logic/transcript.ts';
 import { isLive, type ItemProps, type LiveView, type SessionView, type ViewProps } from '../types.ts';
 import { Doing, Elapsed, Working } from './activity.ts';
 import { I, IC, IconButton, useAutoGrow, useStickToBottom } from './kit/index.ts';
 import { Markdown } from './md.ts';
-import { str } from './items.ts';
+import { QUEUED_STEER, str, UserItemView } from './items.ts';
 import { ItemBody } from './shell.ts';
 import { hiddenTool, Steps } from './steps.ts';
 import { showPanel } from './panels.ts';
@@ -32,7 +32,7 @@ export function showSubagent(s: SessionView, o: OpenSubagent): void {
 }
 
 /** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
-interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
+interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending' | 'unknown'; snap: SubagentSnapshot | null }
 
 export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   pending: () => L('запускается', 'starting'),
@@ -40,6 +40,7 @@ export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   idle: () => L('готово', 'done'),
   error: () => L('ошибка', 'failed'),
   stopped: () => L('остановлен', 'stopped'),
+  unknown: () => '',
 };
 
 /**
@@ -52,11 +53,18 @@ function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, Sub
   return useMemo(() => computed(() => match(subs.of(s).value)), [subs, s, key]).value;
 }
 
+/** Without a snapshot (pi starts, or the file is gone) the call is all there is: one that did not wait knows of no end. */
+function callStatus({ status, args }: ToolItem): CardData['status'] {
+  if (status === 'error') return 'error';
+  if (status === 'cancelled') return 'stopped';
+  if (status !== 'done') return 'pending';
+  return args['background'] === false ? 'idle' : 'unknown';
+}
+
 function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
   const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
   const args = t.args as { description?: unknown; prompt?: unknown };
-  // Without a snapshot (pi stopped, or an older session) the tool call is all there is.
-  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status === 'done' ? 'idle' : 'pending');
+  const status = snap?.status ?? callStatus(t);
   return {
     id: snap?.id ?? (str(details.id) || null),
     file: snap?.file ?? (str(details.file) || null),
@@ -69,7 +77,7 @@ function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
 function usageText(s: SubagentSnapshot): string {
   const parts = [[s.model, s.thinking].filter(Boolean).join(':'), L(`ходов: ${s.turns}`, `${s.turns} turn${s.turns === 1 ? '' : 's'}`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
   if (s.usage.cost > 0) parts.push(`$${s.usage.cost.toFixed(s.usage.cost < 0.1 ? 4 : 2)}`);
-  if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.startedAt, locale.value));
+  if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.runStartedAt, locale.value));
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -153,7 +161,7 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
   };
   // Reads on from the last offset when the subagent went on to something else (its file then has what it finished); at most every 300 ms.
   const now = snap?.activity;
-  const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}` : '';
+  const progress = snap ? `${snap.status}:${snap.turns}:${now?.kind}:${now?.tool}:${now?.count}:${now?.since}:${snap.queued.length}` : '';
   const current = loaded?.file === file ? loaded : null;
   const latest = useRef(current);
   latest.current = current;
@@ -194,6 +202,7 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
   const last = parts.at(-1);
   const at = last?.kind === 'steps' ? last : null;
   const steps = doing && (at || showLive) ? html`<${Steps} key=${at?.key ?? `steps:${parts.filter((p) => p.kind === 'steps').length}`} items=${[...(at?.items ?? []), ...(showLive ? [live] : [])]} s=${s} live=${doing} />` : null;
+  const queued = queuedItems({ steering: snap?.queued ?? [], followUp: [] });
   // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
@@ -214,7 +223,8 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
     </div>
     ${error && html`<div class="p-note warn">${error}</div>`}
     ${!file && html`<div class="p-note">${L('Переписка появится после первого ответа модели.', 'The transcript appears after the first model reply.')}</div>`}
-    <div class="sub-p-items">${steps && at ? rows.slice(0, -1) : rows}${steps ?? (doing && html`<${Working}>${doing}<//>`)}</div>
+    <div class="sub-p-items">${steps && at ? rows.slice(0, -1) : rows}${steps ?? (doing && html`<${Working}>${doing}<//>`)}
+      ${queued.map((it) => html`<div class="queued" key=${it.id}><${UserItemView} it=${it} s=${s} /><div class="queued-m">${QUEUED_STEER()}</div></div>`)}</div>
     ${canWrite && html`<div class="sub-p-in"><div class="composer">
       <div class="c-line">
         <textarea rows="1" ref=${ta} aria-label=${L('Сообщение субагенту', 'Message to the subagent')} value=${text} placeholder=${running ? L('Сообщение субагенту: он прочитает его после текущего шага', 'A message to the subagent: it reads it after its current step') : L('Продолжить работу субагента: он помнит всю свою переписку', 'Continue the subagent\'s work: it remembers its whole transcript')}

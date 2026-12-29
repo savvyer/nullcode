@@ -14,7 +14,9 @@
  *   `subagents/` of the top-level session's data folder (src/shared/session-data.ts). Its call
  *   options are stored in it (a `nc-subagent` custom entry), its pi session is freed when a run
  *   ends, and writing to it later, after a restart too, finds the file (`SessionManager.findById`)
- *   and opens it with the same options.
+ *   and opens it with the same options. A new pi process finds the subagents of its session again
+ *   from their files (`restore`), and with the next message its model gets what it was not told: a
+ *   reply, or that a run was cut off. None is continued by itself.
  * - The two tools are reached from codemode scripts (src/shared/tool-namespaces.ts), in subagents too;
  *   `background_stop` is declared wherever `bash` is or subagents can be started.
  * - Nesting: a subagent at depth d gets these tools only while d < the depth setting
@@ -33,10 +35,11 @@
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ActivityTracker } from '../../src/shared/activity.ts';
-import { isSubagentFile } from '../../src/main/fs-util.ts';
+import { isSubagentFile, samePath } from '../../src/main/fs-util.ts';
 import { LLAMA_CPP, modelRef, parseModelRef } from '../../src/shared/api.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, eventMessage, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
@@ -69,14 +72,16 @@ import {
   type SubagentSnapshot,
 } from '../../src/shared/subagents.ts';
 import { createCheckpoints } from './checkpoints.ts';
-import { backgroundRecord, recordBackground, setBackgroundKind } from './background.ts';
-import { createProcesses, movedBy } from './processes.ts';
+import { recordBackground, setBackgroundKind } from './background.ts';
+import { createProcesses, movedBy, runningOf, stopMoved } from './processes.ts';
 import { createProgress } from './progress.ts';
 import { createPrompt } from './prompt.ts';
 import repeats from './repeats.ts';
+import { resultStart, savedRun, startedSubagents, untold, untoldWithoutFile, type SavedRun } from './saved-subagents.ts';
 import scriptErrors from './script-errors.ts';
 import runtimeEnv from './runtime-env.ts';
 import { createTasksExtension } from './tasks.ts';
+import { appClosed, createUserStop } from './user-stop.ts';
 import web from './web.ts';
 import { tellSession, type WakeMessage } from './wake.ts';
 
@@ -134,6 +139,10 @@ interface Child {
   timer: ReturnType<typeof setTimeout> | null;
   /** Ends the wait of a run for its commands (`commandsDone`). */
   waiting: AbortController | null;
+  /** Who stopped the last run; null also for one that ended with its pi. */
+  stoppedBy: 'user' | 'agent' | null;
+  /** Its caller has yet to hear how its last run ended: it did not run then, or its pi was gone. */
+  untold: boolean;
 }
 
 /**
@@ -141,6 +150,8 @@ interface Child {
  * nested instances of this extension are created by this module, so they share it.
  */
 const children = new Map<string, Child>();
+/** Results for the next run of a caller that `Child.untold` cannot keep: the subagent has no file any more, or runs again. */
+let held: Array<{ parentId: string | null; result: WakeMessage }> = [];
 /** Subagent calls past the limit check that have not registered their child yet (sibling calls run in parallel). */
 let starting = 0;
 /** Counts `session_shutdown`s: a subagent created across one is not kept. */
@@ -186,12 +197,22 @@ function textResult<T>(text: string, details: T): AgentToolResult<T> {
 /** What the caller's model reads back about a run. */
 function resultText(child: Child): string {
   const s = child.snapshot;
-  const head = `<subagent_result id="${s.id}" status="${s.status}"${s.partial ? ' partial="true"' : ''}>`;
-  const body = s.status === 'error' ? `Error: ${s.error ?? 'unknown'}` : s.status === 'stopped' ? 'Stopped before it finished.' : child.lastText;
+  const head = `${resultStart(s.id)} status="${s.status}"${s.partial ? ' partial="true"' : ''}>`;
+  const stopped = child.stoppedBy === 'user' ? 'The user stopped it before it finished.'
+    : child.stoppedBy === 'agent' ? 'Stopped before it finished.'
+      : `Interrupted before it finished: the app closed or its process ended. ${SUBAGENT_SEND_TOOL} with this id continues it.`;
+  const body = s.status === 'error' ? `Error: ${s.error ?? 'unknown'}` : s.status === 'stopped' ? stopped : child.lastText;
   const branch = branchOf(child.config);
   const where = branch ? `\n[Its commits are on the branch ${branch}: merge it to use them.]` : '';
-  return `${head}\n${body}${where}\n</subagent_result>`;
+  const commands = runningOf(s.id);
+  const still = commands.length > 0 ? `\n[It left commands running in the background: ${commands.join(', ')}. You are not told when they end; ${STOP_TOOL} with the id stops one.]` : '';
+  return `${head}\n${body}${where}${still}\n</subagent_result>`;
 }
+
+const message = (id: string, status: SubagentSnapshot['status'], content: string): WakeMessage => ({ customType: RESULT_MESSAGE, content, display: true, details: { id, status } });
+const resultMessage = (child: Child): WakeMessage => message(child.snapshot.id, child.snapshot.status, resultText(child));
+/** For a subagent whose file is gone. */
+const lostMessage = (id: string): WakeMessage => message(id, 'stopped', `${resultStart(id)} status="stopped">\nIt no longer runs, and its transcript is gone, so how it ended is not known and it cannot be continued. Start a new one if you still need its result.\n</subagent_result>`);
 
 function addUsage(s: SubagentSnapshot, usage: Usage | undefined): void {
   if (!usage) return;
@@ -215,12 +236,13 @@ function newChild(id: string, config: ChildConfig, env: ChildEnv, init: Pick<Sub
     turns: 0,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
     activity: null,
+    queued: [],
     endedAt: null,
     error: null,
     runStartedAt: init.startedAt,
     ...init,
   };
-  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null, waiting: null };
+  return { snapshot, config, env, session: null, loaded: null, opening: null, unsubscribe: null, tracker: new ActivityTracker(), runTurns: 0, lastText: '', timer: null, waiting: null, stoppedBy: null, untold: false };
 }
 
 /** pi's SDK events carry the message so far instead of the fields its RPC mode adds (`PiEvent`). */
@@ -259,6 +281,10 @@ function onChildEvent(child: Child, event: { type: string; [key: string]: unknow
       publish(child);
       break;
     }
+    case 'queue_update':
+      s.queued = [...event['steering'] as string[], ...event['followUp'] as string[]];
+      publish(child, true);
+      break;
     default:
       break;
   }
@@ -291,6 +317,7 @@ async function openSession(id: string, config: ChildConfig, env: ChildEnv, sessi
     { name: 'nullcode-checkpoints', factory: createCheckpoints(() => env.rootId) },
     { name: 'nullcode-repeats', factory: repeats },
     { name: 'nullcode-script-errors', factory: scriptErrors },
+    { name: 'nullcode-user-stop', factory: createUserStop(() => children.get(id)?.stoppedBy === 'user') },
     { name: 'nullcode-tasks', factory: createTasksExtension({ listId: () => env.rootId, top: false }) },
     { name: 'nullcode-processes', factory: createProcesses({ subagent: id, rootId: () => env.rootId }) },
     { name: 'nullcode-subagents', factory: createSubagents({ depth: config.depth, parentId: id, dir: sessionManager.getSessionDir(), rootId: env.rootId }) },
@@ -422,12 +449,15 @@ function startRun(child: Child, text: string): Promise<void> {
   s.error = null;
   s.endedAt = null;
   s.runStartedAt = Date.now();
+  child.stoppedBy = null;
+  child.untold = false;
   child.tracker.reset();
   s.activity = null;
   child.runTurns = 0;
   publish(child, true);
   const finish = () => {
     s.activity = null;
+    s.queued = [];
     s.endedAt = Date.now();
     release(child);
     publish(child, true);
@@ -454,6 +484,12 @@ function startRun(child: Child, text: string): Promise<void> {
 
 /** A new run of a finished or stopped subagent; it reports back, since nobody waits on a tool call for it. */
 function continueRun(child: Child, text: string): void {
+  // The reply of the run before would be lost behind the new one's.
+  if (child.untold && child.snapshot.status !== 'stopped') {
+    const { parentId } = child.snapshot;
+    if (parentId && children.get(parentId)?.snapshot.status !== 'running') held.push({ parentId, result: resultMessage(child) });
+    else void notifyOwner(child, false);
+  }
   child.snapshot.background = true;
   void startRun(child, text);
 }
@@ -465,18 +501,19 @@ function continueRun(child: Child, text: string): void {
  */
 async function notifyOwner(child: Child, wake: boolean): Promise<void> {
   const s = child.snapshot;
-  const message: WakeMessage = { customType: RESULT_MESSAGE, content: resultText(child), display: true, details: { id: s.id, status: s.status } };
-  if (!s.parentId) return tellSession(message, wake);
+  const result = resultMessage(child);
+  if (!s.parentId) return tellSession(result, wake);
   const parent = children.get(s.parentId) ?? (s.file ? loadChild(s.parentId, path.dirname(s.file), child.env) : null);
   if (!parent) return;
   if (parent.snapshot.status === 'running') {
     // A parent run that is still opening its file has its session a moment later.
-    await (await ensureSession(parent)).sendCustomMessage(message, { deliverAs: 'followUp', triggerTurn: wake });
+    await (await ensureSession(parent)).sendCustomMessage(result, { deliverAs: 'followUp', triggerTurn: wake });
     return;
   }
   // A finished parent continues through `startRun`, so its run is tracked and its own reply goes
-  // on up. A stopped parent stays stopped, and a note that should not wake anyone is dropped.
+  // on up. A stopped parent stays stopped, and a note wakes nobody: its next run begins with them.
   if (wake && parent.snapshot.status !== 'stopped') continueRun(parent, resultText(child));
+  else child.untold = true;
 }
 
 function markStopped(child: Child): void {
@@ -488,19 +525,24 @@ function markStopped(child: Child): void {
 }
 
 /** Stops a subagent's current run; it can be continued later. */
-async function stopChild(child: Child): Promise<void> {
+async function stopChild(child: Child, by: 'user' | 'agent' | null): Promise<void> {
   if (child.snapshot.status !== 'running') return;
+  const run = child.snapshot.runStartedAt;
+  child.stoppedBy = by;
   markStopped(child);
   child.waiting?.abort();
-  // Its own subagents report to it, so they stop with it.
-  for (const c of [...children.values()]) if (c.snapshot.parentId === child.snapshot.id) await stopChild(c);
-  await child.session?.abort();
-  if (child.snapshot.background) void notifyOwner(child, false);
+  // Before its run settles, whose result names the commands that go on.
+  const commands = stopMoved(child.snapshot.id, by ?? 'quit');
+  // Its own subagents report to it, so they stop with it. All at once: a command may take its time to end, and until its abort a turn goes on.
+  const below = [...children.values()].filter((c) => c.snapshot.parentId === child.snapshot.id).map((c) => stopChild(c, by));
+  await Promise.all([child.session?.abort(), commands, ...below]);
+  // Continued meanwhile: the new run reports.
+  if (child.snapshot.background && child.snapshot.runStartedAt === run) void notifyOwner(child, false);
 }
 
-function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child | null {
+function loadSaved(id: string, dir: string, env: ChildEnv, file?: string): { child: Child; run: SavedRun } | null {
   const found = file ?? SessionManager.findById(env.cwd, id, dir);
-  if (!found || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
+  if (!found || !existsSync(found) || !isSubagentFile(sessionsDirFromEnv(), found)) return null;
   let sessionManager: SessionManager;
   try {
     sessionManager = SessionManager.open(found, path.dirname(found));
@@ -511,7 +553,7 @@ function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child
   const data = stored?.type === 'custom' && isRecord(stored.data) ? stored.data : null;
   if (!data || sessionManager.getSessionId() !== id) return null;
   const header = sessionManager.getHeader();
-  const child = newChild(id, data as unknown as ChildConfig, env, { file: found, status: 'idle', background: true, startedAt: Date.parse(header?.timestamp ?? '') || Date.now() });
+  const child = newChild(id, data as unknown as ChildConfig, env, { file: found, status: 'stopped', background: true, startedAt: Date.parse(header?.timestamp ?? '') || Date.now() });
   const messages = sessionManager.buildSessionContext().messages;
   for (const m of messages) {
     if (m.role !== 'assistant') continue;
@@ -519,10 +561,14 @@ function loadChild(id: string, dir: string, env: ChildEnv, file?: string): Child
     addUsage(child.snapshot, m.usage as Usage);
   }
   child.lastText = lastAssistantText(messages);
+  const run = savedRun(sessionManager.getEntries(), child.config.maxTurns ?? null);
+  Object.assign(child.snapshot, { status: run.status, partial: run.partial, error: run.error });
   child.loaded = sessionManager;
   children.set(id, child);
-  return child;
+  return { child, run };
 }
+
+const loadChild = (...args: Parameters<typeof loadSaved>): Child | null => loadSaved(...args)?.child ?? null;
 
 /**
  * Finds a subagent the caller started: in memory, or from its file, by id in the caller's
@@ -532,16 +578,39 @@ function findChild(id: string, ctx: ExtensionContext, dir: string, rootId: strin
   const known = children.get(id);
   if (known) return known;
   const env = envOf(ctx, rootId);
-  return loadChild(id, dir, env) ?? loadChild(id, dir, env, fileOf(id, ctx));
+  return loadChild(id, dir, env) ?? loadChild(id, dir, env, startedSubagents(ctx.sessionManager.getEntries()).get(id));
 }
 
-/** The session file of a subagent, from the caller's record of it or, in sessions of earlier versions, its `subagent` tool result. */
-function fileOf(id: string, ctx: ExtensionContext): string | undefined {
-  for (const e of ctx.sessionManager.getEntries()) {
-    const details = backgroundRecord(e) ?? (e.type === 'message' && e.message.role === 'toolResult' && e.message.toolName === SUBAGENT_TOOL ? e.message.details : undefined);
-    if (isRecord(details) && details['id'] === id && typeof details['file'] === 'string') return details['file'];
+/**
+ * Finds again the subagents a transcript started, and theirs, and marks those whose caller was not
+ * told how they ended.
+ * @returns When the last untold one wrote its last message, ms since epoch; 0 when all were told.
+ */
+function restore(entries: ReturnType<SessionManager['getEntries']>, parentId: string | null, dir: string, env: ChildEnv): number {
+  let untoldAt = 0;
+  for (const [id, file] of startedSubagents(entries)) {
+    if (children.has(id)) continue;
+    // The record's file first: a search reads the head of every file in the folder.
+    const found = (file ? loadSaved(id, dir, env, file) : null) ?? (file && samePath(path.dirname(file), dir) ? null : loadSaved(id, dir, env));
+    if (!found) {
+      if (untoldWithoutFile(entries, id)) held.push({ parentId, result: lostMessage(id) });
+      continue;
+    }
+    const { child, run } = found;
+    const own = child.loaded!.getEntries();
+    // Read again when it is continued: a session may have many.
+    child.loaded = null;
+    const folder = path.dirname(child.snapshot.file!);
+    const below = restore(own, id, folder, env);
+    if (below > 0) {
+      // It was to go on with the reply of its own subagent.
+      if (child.snapshot.status === 'idle') child.snapshot.status = 'stopped';
+      run.lastAt = Math.max(run.lastAt, below);
+    }
+    child.untold = untold(entries, id, child.config.toolCallId, run, samePath(folder, dir));
+    if (child.untold) untoldAt = Math.max(untoldAt, run.lastAt);
   }
-  return undefined;
+  return untoldAt;
 }
 
 /** Writes to a subagent: into its running turn, or as a new run of a finished or stopped one. */
@@ -709,6 +778,18 @@ export function createSubagents(level: Level): ExtensionFactory {
       return child;
     }
 
+    // Notes sent while a run starts stand before its message, and start none themselves.
+    pi.on('before_agent_start', () => {
+      const note = (m: WakeMessage) => pi.sendMessage(m, { triggerTurn: false });
+      for (const h of held) if (h.parentId === level.parentId) note(h.result);
+      held = held.filter((h) => h.parentId !== level.parentId);
+      for (const child of children.values()) {
+        if (!child.untold || child.snapshot.parentId !== level.parentId) continue;
+        child.untold = false;
+        note(resultMessage(child));
+      }
+    });
+
     if (canSpawn) {
       pi.registerTool({
         name: SUBAGENT_TOOL,
@@ -740,7 +821,10 @@ export function createSubagents(level: Level): ExtensionFactory {
             return textResult(`Started subagent ${id} in the background. Its final reply will arrive as a message. Do not poll, wait for it, guess its result, or redo its work: continue with work that does not overlap, or tell the user what is running and end your reply. ${STOP_TOOL} with this id stops it.`, { id, file: child.snapshot.file });
           }
           // Progress reaches the card through snapshots, not tool updates.
-          const abort = () => void stopChild(child);
+          const turn = ctx.signal;
+          // A script that fails or times out ends its calls too, and the user stopped nothing then: only the end of the whole turn is theirs.
+          const stopper = () => (!turn?.aborted ? 'agent' : level.depth > 0 ? (children.get(level.parentId!)?.stoppedBy ?? 'agent') : 'user');
+          const abort = () => void stopChild(child, appClosed() ? null : stopper());
           signal?.addEventListener('abort', abort, { once: true });
           try {
             await startRun(child, params.prompt);
@@ -783,6 +867,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         release(child);
       }
       children.clear();
+      held = [];
       // Runs that end after this would notify through the ended session's context.
       publishNotify = null;
     });
@@ -794,13 +879,15 @@ export function createSubagents(level: Level): ExtensionFactory {
       async stop(id) {
         const child = children.get(id);
         if (child?.snapshot.status !== 'running') return null;
-        await stopChild(child);
+        await stopChild(child, 'agent');
         return { text: `Stopped subagent ${id}. It can be continued later with subagent_send.` };
       },
       running: () => [...children.values()].filter((c) => c.snapshot.status === 'running').map((c) => `${c.snapshot.id} (${c.snapshot.description})`),
     });
     pi.on('session_start', (_event, ctx) => {
       publishNotify = (message) => ctx.ui.notify(message, 'info');
+      // The main process asks for them (`LIST_COMMAND`): what is sent while pi starts reaches no session yet.
+      restore(ctx.sessionManager.getBranch(), null, dirOf(ctx), envOf(ctx, rootOf(ctx)));
     });
 
     const reply = (ctx: ExtensionContext, nonce: string, value: { ok: true } | ListReply | ActionReply) => ctx.ui.notify(replyMessage(nonce, value), 'info');
@@ -822,7 +909,7 @@ export function createSubagents(level: Level): ExtensionFactory {
         if (!NONCE.test(nonce)) return;
         const child = SUBAGENT_ID.test(id) ? children.get(id) : undefined;
         if (!child) return reply(ctx, nonce, { ok: false, code: 'not-found', message: `subagent ${id} is not running` });
-        await stopChild(child);
+        await stopChild(child, 'user');
         reply(ctx, nonce, { ok: true, snapshot: child.snapshot });
       },
     });

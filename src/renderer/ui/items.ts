@@ -41,6 +41,8 @@ export function UserItemView({ it }: ItemProps): VNode {
     ${u.text}</div></div>`;
 }
 
+export const QUEUED_STEER = () => L('В очереди: после текущего шага', 'Queued: after the current step');
+
 function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   const agent = svc('agent');
   const [moving, run] = useRun();
@@ -48,7 +50,7 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   // Stopping a turn leaves pi's queue as it is, and pi delivers it with the next prompt.
   const busy = s.busy.value;
   const mark = !busy ? L('Уйдёт со следующим сообщением', 'Goes with your next message')
-    : steer ? L('В очереди: после текущего шага', 'Queued: after the current step') : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
+    : steer ? QUEUED_STEER() : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
   const compacting = useMemo(() => computed(() => s.activity.value?.kind === 'compacting'), [s]).value;
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}

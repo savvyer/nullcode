@@ -1,8 +1,9 @@
 import { signal } from '@preact/signals';
+import type { SessionRunStatus } from '../../shared/api.ts';
 import type { Result } from '../../shared/errors.ts';
 import { RESULT_MESSAGE, type SubagentSnapshot } from '../../shared/subagents.ts';
 import { call, onEvent } from '../bridge.ts';
-import { viewState } from '../ctx.ts';
+import { svc, viewState } from '../ctx.ts';
 import { T } from '../i18n.ts';
 import { isLive, type SessionView, type SubagentsService } from '../types.ts';
 import { IC } from '../ui/kit/index.ts';
@@ -12,8 +13,10 @@ import type { Context } from '../kernel.ts';
 
 export function subagents(ctx: Context): void {
   const snaps = viewState(() => signal(new Map<string, SubagentSnapshot>()));
-  /** Views with snapshots, by session id, so a stopped session's can be dropped. */
+  /** Views with snapshots, by session id, until their pi stops. */
   const withSnaps = new Map<string, SessionView>();
+  /** Sessions whose pi was asked for the subagents it knows. */
+  const asked = new Set<string>();
   const put = (view: SessionView, list: SubagentSnapshot[]) => {
     if (view.id) withSnaps.set(view.id, view);
     const next = new Map(snaps(view).value);
@@ -38,19 +41,35 @@ export function subagents(ctx: Context): void {
   ctx.on('pi/event', ({ view, event }) => {
     if (event.type === 'subagent') put(view, [event.snapshot]);
   });
-  // Subagents live in the session's pi process: when it stops or restarts they are gone.
+  /** Once per pi, when the session is on screen and its pi is up. */
+  const ask = (view: SessionView, status: SessionRunStatus) => {
+    if (!isLive(view) || status === 'stopped' || status === 'starting' || asked.has(view.id)) return;
+    asked.add(view.id);
+    const before = snaps(view).value;
+    void call('subagents.list', { sessionId: view.id }).then((r) => {
+      // An event that came meanwhile may be newer. What an earlier pi told is kept while it still holds: it has the times, which a file does not give.
+      const news = (x: SubagentSnapshot) => {
+        const known = snaps(view).value.get(x.id);
+        return !known || (known === before.get(x.id) && known.status !== x.status);
+      };
+      if (r.ok) put(view, r.value.filter(news));
+      else asked.delete(view.id);
+    });
+  };
   onEvent('session.status', ({ sessionId, status }) => {
+    // A new pi finds the subagents of earlier ones again.
+    const { active } = svc('sessions');
+    if (active.value.id === sessionId) ask(active.value, status);
+    if (status !== 'stopped' && status !== 'starting') return;
+    asked.delete(sessionId);
     const view = withSnaps.get(sessionId);
-    if (view && (status === 'stopped' || status === 'starting')) {
-      withSnaps.delete(sessionId);
-      snaps(view).value = new Map();
-    }
+    if (!view) return;
+    // They ended with their pi; their transcripts stay.
+    const running = [...snaps(view).value.values()].filter((x) => x.status === 'running');
+    if (running.length > 0) put(view, running.map((x) => ({ ...x, status: 'stopped', activity: null, queued: [], endedAt: Date.now() })));
+    withSnaps.delete(sessionId);
   });
-  // Snapshots sent before this view existed (a reloaded window) come from the process.
-  ctx.on('session/activated', ({ view }) => {
-    if (!isLive(view) || snaps(view).value.size > 0) return;
-    void call('subagents.list', { sessionId: view.id }).then((r) => { if (r.ok && r.value.length) put(view, r.value); });
-  });
+  ctx.on('session/activated', ({ view }) => ask(view, view.status.value));
   ctx.register('ui.items', 'tool:subagent', SubagentCard);
   ctx.register('ui.items', `custom:${RESULT_MESSAGE}`, SubagentResultView);
   const label = T('Субагент', 'Subagent');

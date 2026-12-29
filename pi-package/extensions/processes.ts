@@ -37,6 +37,7 @@ import { isRecord } from '../../src/shared/guards.ts';
 import { AUTO_NOTE } from '../../src/shared/prompt.ts';
 import {
   firstLine,
+  GOES_ON,
   GONE_MESSAGE,
   isStopTool,
   MAX_ENDED,
@@ -124,6 +125,24 @@ export function movedBy(subagent: string, since: number): boolean {
   return running().some((p) => p.moved && p.snapshot.subagent === subagent && p.snapshot.startedAt >= since);
 }
 
+/**
+ * Ends the commands of a stopped subagent that moved to the background: it wanted their results, and
+ * nobody else gets them. What it started in the background on purpose goes on.
+ */
+export async function stopMoved(subagent: string, by: StoppedBy): Promise<void> {
+  await Promise.all(running().filter((p) => p.moved && p.snapshot.subagent === subagent).map((p) => {
+    p.tell = null;
+    return stop(p, by);
+  }));
+}
+
+const label = (id: string, command: string): string => `${id} \`${firstLine(command)}\``;
+
+/** What a subagent started that still runs, for its caller: nobody else hears of it. */
+export function runningOf(subagent: string): string[] {
+  return running().filter((p) => p.snapshot.subagent === subagent && !p.snapshot.stoppedBy).map((p) => label(p.snapshot.id, p.snapshot.command));
+}
+
 /** Records how a process ended, drops the oldest ended ones past `MAX_ENDED`, and reports the list. */
 function end(p: Proc, status: Exclude<ProcessSnapshot['status'], 'running'>): void {
   p.snapshot.status = status;
@@ -134,15 +153,17 @@ function end(p: Proc, status: Exclude<ProcessSnapshot['status'], 'running'>): vo
   publish();
 }
 
-/** Members of the group are still there; EPERM: one runs as another user (sudo), but runs. */
-function groupAlive(pid: number): boolean {
+/** The process, or with a negative id members of its group, is still there; EPERM: one runs as another user (sudo), but runs. */
+function alive(id: number): boolean {
   try {
-    process.kill(-pid, 0);
+    process.kill(id, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
+
+const groupAlive = (pid: number): boolean => alive(-pid);
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
   try {
@@ -380,7 +401,7 @@ export function createProcesses(options: Options): ExtensionFactory {
           if (pid === null) return null;
           const s = adopt(command, pid, toolCallId, options.subagent);
           try {
-            recordBackground(pi, { id: s.id, command: firstLine(command) });
+            recordBackground(pi, { id: s.id, command: firstLine(command), pid });
           } catch {
             // A background command can end after its session was replaced or its subagent's run ended; the list still has it.
           }
@@ -506,13 +527,13 @@ export function createProcesses(options: Options): ExtensionFactory {
         const p = started as Proc | null;
         if (!p) return withLeft(result);
         const s = p.snapshot;
-        recordBackground(pi, { id: s.id, command: firstLine(command) });
+        recordBackground(pi, { id: s.id, command: firstLine(command), ...(slot.child?.pid !== undefined ? { pid: slot.child.pid } : {}) });
         const runsOn = !options.subagent ? RUNS_ON : background ? SUBAGENT_BACKGROUND : SUBAGENT_MOVED;
-        const where = `in the background as ${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
-        const note = `${background ? `Still running ${where}` : `Still running at its ${timeout} s timeout, so it goes on ${where}`}. ${runsOn} ${STOP_TOOL} with this id stops it.`;
+        const where = `${s.id}${s.pid !== null ? ` (process group ${s.pid})` : ''}; its output goes to ${log}`;
+        const note = `${background ? `Still running in the background as ${where}` : `Still running at its ${timeout} s timeout, so it ${GOES_ON} ${where}`}. ${runsOn} ${STOP_TOOL} with this id stops it.`;
         if (inScript && !background) {
           const soFar = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('').trim();
-          throw new Error(`The command did not fail, do not start it again: still running at its ${timeout} s timeout, it goes on ${where}. ${runsOn} ${STOP_TOOL} with this id stops it.\nOutput so far:\n${soFar.slice(-SCRIPT_TAIL_CHARS)}`);
+          throw new Error(`The command did not fail, do not start it again: still running at its ${timeout} s timeout, it ${GOES_ON} ${where}. ${runsOn} ${STOP_TOOL} with this id stops it.\nOutput so far:\n${soFar.slice(-SCRIPT_TAIL_CHARS)}`);
         }
         const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
         const { exit_code: _running, ...rest } = structured;
@@ -529,25 +550,23 @@ export function createProcesses(options: Options): ExtensionFactory {
         await stop(p, 'agent');
         return { text: `Stopped ${id}.` };
       },
-      running: () => running().map((r) => `${r.snapshot.id} \`${firstLine(r.snapshot.command)}\``),
+      running: () => running().map((r) => label(r.snapshot.id, r.snapshot.command)),
+    });
+
+    let checked = false;
+    pi.on('before_agent_start', (_event, ctx) => {
+      if (checked) return undefined;
+      checked = true;
+      const note = goneNote(ctx, options.subagent);
+      return note ? { message: note } : undefined;
     });
 
     if (options.subagent) return;
-
-    /** A note about processes of the transcript that are gone, for the next run. */
-    let gone: GoneNote | null = null;
 
     pi.on('session_start', (_event, ctx) => {
       const st = state();
       st.publish = (processes) => ctx.ui.notify(eventMessage(PROCESSES_CHANNEL, processes), 'info');
       if (st.procs.size > 0) publish();
-      gone = goneNote(ctx);
-    });
-
-    pi.on('before_agent_start', () => {
-      const note = gone;
-      gone = null;
-      return note ? { message: note } : undefined;
     });
 
     pi.on('session_shutdown', async (event) => {
@@ -576,20 +595,21 @@ export function createProcesses(options: Options): ExtensionFactory {
 }
 
 /**
- * Processes the session's transcript started that this pi process does not have and nothing said
- * ended: they ended with an earlier pi process, so the model must not count on them.
+ * Processes the session's transcript started that it was not told the end of and that this pi process
+ * does not run: those of an earlier pi process, and in a subagent, which has a new session for each
+ * run, also those that ended between two runs.
  */
-function goneNote(ctx: ExtensionContext): GoneNote | null {
-  const started = new Map<string, string>();
+function goneNote(ctx: ExtensionContext, subagent: string | null): GoneNote | null {
+  const started = new Map<string, { command: string; pid: number | null }>();
   const ended = new Set<string>();
   for (const entry of ctx.sessionManager.getBranch()) {
     const record = backgroundRecord(entry);
     if (record?.stopped) ended.add(record.id);
-    else if (record?.command !== undefined) started.set(record.id, record.command);
+    else if (record?.command !== undefined) started.set(record.id, { command: record.command, pid: record.pid ?? null });
     else if (entry.type === 'message' && entry.message.role === 'toolResult') {
       // Sessions of earlier versions have no record: their tool results tell the same.
       const p = isRecord(entry.message.details) ? entry.message.details['process'] : undefined;
-      if (isRecord(p) && typeof p['id'] === 'string') started.set(p['id'], String(p['command'] ?? ''));
+      if (isRecord(p) && typeof p['id'] === 'string' && !started.has(p['id'])) started.set(p['id'], { command: String(p['command'] ?? ''), pid: null });
       const stopped = isStopTool(entry.message.toolName) && isRecord(entry.message.details) ? entry.message.details['id'] : undefined;
       if (typeof stopped === 'string') ended.add(stopped);
     } else if (entry.type === 'custom_message' && (entry.customType === RESULT_MESSAGE || entry.customType === GONE_MESSAGE) && isRecord(entry.details)) {
@@ -598,9 +618,20 @@ function goneNote(ctx: ExtensionContext): GoneNote | null {
     }
   }
   const procs = state().procs;
-  const lost = [...started].filter(([id]) => !ended.has(id) && !procs.has(id));
+  // One that is being stopped tells the run before, which is over.
+  const runs = (id: string) => { const s = procs.get(id)?.snapshot; return s?.status === 'running' && !s.stoppedBy; };
+  const lost = [...started].filter(([id]) => !ended.has(id) && (subagent ? !runs(id) : !procs.has(id)));
   if (lost.length === 0) return null;
-  const content = `${AUTO_NOTE} These background commands are no longer running (the app closed or the session stopped since): ${lost.map(([id, command]) => `${id} \`${command}\``).join(', ')}. Start them again if you still need them.`;
+  // After a crash nobody ended them. The id may by now be another process's, so none is stopped here.
+  const left = lost.filter(([id, { pid }]) => !procs.has(id) && (pid === null || alive(POSIX ? -pid : pid)));
+  const gone = lost.filter((l) => !left.includes(l));
+  const goneNames = gone.map(([id, { command }]) => label(id, command)).join(', ');
+  const leftNames = left.map(([id, { command, pid }]) => `${label(id, command)}${pid === null ? '' : ` (process ${POSIX ? 'group ' : ''}${pid})`}`).join(', ');
+  const content = [
+    AUTO_NOTE,
+    ...(gone.length > 0 ? [`These background commands are no longer running (${subagent ? 'they ended or were stopped' : 'the app closed or the session stopped'} since): ${goneNames}. Start them again if you still need them.`] : []),
+    ...(left.length > 0 ? [`The app lost track of these background commands when it closed, and they may still be running: ${leftNames}. Check that before you start one again or rely on it. ${STOP_TOOL} no longer reaches them.`] : []),
+  ].join(' ');
   return { customType: GONE_MESSAGE, content, display: false, details: { ids: lost.map(([id]) => id) } };
 }
 

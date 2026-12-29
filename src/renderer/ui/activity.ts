@@ -33,14 +33,17 @@ const CALM_MS = 1500;
 export function Doing({ activity: a, since }: { activity: Activity | null; since: number | null }): VNode {
   const [, tick] = useState(0);
   const shown = useRef('');
+  /** Since when nothing is known: a subagent, for one, may wait for its command long after its reply. */
+  const idleFrom = useRef(0);
+  idleFrom.current = a ? 0 : idleFrom.current || Date.now();
   const between = a === null || a.kind === 'waiting' || a.kind === 'prefill';
-  const wait = between && a && shown.current ? CALM_MS - (Date.now() - a.since) : 0;
+  const wait = between && shown.current ? CALM_MS - (Date.now() - (a?.since ?? idleFrom.current)) : 0;
   useEffect(() => {
     if (wait <= 0) return;
     const timer = setTimeout(() => tick((n) => n + 1), wait);
     return () => clearTimeout(timer);
   }, [a?.kind, a?.since]);
-  if (!shown.current || (a !== null && wait <= 0)) shown.current = doing(a);
+  if (!shown.current || wait <= 0) shown.current = doing(a);
   const from = since ?? a?.since;
   return html`<span class="shim">${shown.current}</span>${from !== undefined && html`<${Elapsed} key=${from} since=${from} />`}`;
 }

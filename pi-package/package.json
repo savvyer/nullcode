@@ -10,6 +10,7 @@
       "./extensions/checkpoints.js",
       "./extensions/repeats.js",
       "./extensions/script-errors.js",
+      "./extensions/user-stop.js",
       "./extensions/tasks.js",
       "./extensions/processes.js",
       "./extensions/subagents.js",
