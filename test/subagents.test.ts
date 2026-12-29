@@ -321,7 +321,7 @@ test('a cut-off subagent whose file is gone cannot be continued; one the user st
   await rm(file!);
   const before = requests.length;
   await settledTurn(harness, sessionId, 'any news?');
-  assert.match(results(before)[0]!, new RegExp(`id="${id}" status="stopped">\\nInterrupted before it finished: .*cannot be continued`));
+  assert.match(results(before)[0]!, new RegExp(`id="${id}" status="stopped">\\nIt no longer runs, .*cannot be continued`));
 
   const second = snapshot(sessionId, (s) => s.status === 'running');
   await harness.service.prompt(sessionId, 'SA_STOPME go', []);
@@ -343,7 +343,11 @@ test('after a restart a reply that the call itself returned is not told again, h
   await settledTurn(harness, sessionId, 'SA_BRIEF go');
   await killPi(harness, sessionId);
   await settledTurn(harness, sessionId, 'any news?');
-  assert.deepEqual((await subagents.list(sessionId)).map((s) => s.status), ['idle', 'idle']);
+  const listed = await subagents.list(sessionId);
+  assert.deepEqual(listed.map((s) => s.status), ['idle', 'idle']);
+  await rm(listed[0]!.file!);
+  await killPi(harness, sessionId);
+  await settledTurn(harness, sessionId, 'and without the file?');
   assert.ok(!requests.at(-1)!.users.some((u) => u.includes('<subagent_result')), requests.at(-1)!.users.join('\n'));
   await harness.service.delete([sessionId]);
 });
@@ -420,6 +424,21 @@ test('a finished subagent whose own one was cut off counts as interrupted, and e
   assert.equal(requests.at(-1)!.users.filter((u) => u.includes('Interrupted')).length, 1, 'told once');
   await subagents.send(sessionId, childId, 'CONTINUE nest');
   await until(() => requests.slice(again).some((r) => r.who === 'child' && r.users.some((u) => u.includes(grandId) && u.includes('Interrupted'))), 'the subagent to hear of its own');
+  await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
+  await harness.service.delete([sessionId]);
+});
+
+test('a finished subagent hears on its next run that the user stopped its own one', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const grand = snapshot(sessionId, (s) => s.depth === 2 && s.activity?.kind === 'running');
+  const child = snapshot(sessionId, (s) => s.depth === 1 && s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_CUTNEST live', []);
+  const [{ id: grandId }, { id: childId }] = await Promise.all([grand, child]);
+  await subagents.stop(sessionId, grandId);
+  const before = requests.length;
+  await subagents.send(sessionId, childId, 'CONTINUE live');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.ok(requests.slice(before).find((r) => r.who === 'child')!.users.some((u) => u.includes(grandId) && u.includes('The user stopped it')));
   await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
   await harness.service.delete([sessionId]);
 });

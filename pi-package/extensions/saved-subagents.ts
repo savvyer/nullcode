@@ -32,11 +32,13 @@ export function savedRun(entries: Entries, maxTurns: number | null): SavedRun {
   let askedAt = 0;
   let lastAt = 0;
   let turns = 0;
+  const commands = new Set<string>();
   const waitsFor = new Set<string>();
   for (const entry of entries) {
     if (entry.type === 'custom') {
       const record = backgroundRecord(entry);
       if (record?.stopped) waitsFor.delete(record.id);
+      else if (record?.command !== undefined) commands.add(record.id);
     } else if (entry.type === 'custom_message') {
       const details = isRecord(entry.details) ? entry.details : {};
       if (entry.customType === COMMAND_RESULT) waitsFor.delete(String(details['id']));
@@ -54,7 +56,7 @@ export function savedRun(entries: Entries, maxTurns: number | null): SavedRun {
         turns = 0;
       } else if (m.role === 'toolResult') {
         for (const text of [messageText(m.content), ...(m.nestedCalls?.calls ?? []).map((c) => c.error ?? '')]) {
-          for (const [, id] of text.matchAll(MOVED_COMMAND)) waitsFor.add(id!);
+          for (const [, id] of text.matchAll(MOVED_COMMAND)) if (commands.has(id!)) waitsFor.add(id!);
         }
       }
       last = m.role === 'assistant' ? m : null;
@@ -80,7 +82,7 @@ export function startedSubagents(entries: Entries): Map<string, string | undefin
 }
 
 /** When the caller's transcript last got a result of the subagent as a message; 0 for never. */
-export function resultAt(entries: Entries, id: string): number {
+function resultAt(entries: Entries, id: string): number {
   const entry = entries.findLast((e) => e.type === 'custom_message' && e.customType === RESULT_MESSAGE && isRecord(e.details) && e.details['id'] === id);
   return entry ? timeOf(entry) : 0;
 }
@@ -120,4 +122,21 @@ export function untold(entries: Entries, id: string, toolCallId: string, run: Sa
   if (!own) return false;
   // A call that the user stopped returns before the subagent wrote its last message.
   return result >= returned ? run.lastAt > result : run.askedAt > returned;
+}
+
+/** The same of a subagent whose file is gone: only a call that surely waited for it (`background: false`) told its end. */
+export function untoldWithoutFile(entries: Entries, id: string): boolean {
+  if (resultAt(entries, id) > 0) return false;
+  const from = entries.findIndex((e) => backgroundRecord(e)?.id === id);
+  const given = new Map<string, Record<string, unknown>>();
+  for (const [i, e] of entries.entries()) {
+    if (e.type !== 'message') continue;
+    if (e.message.role === 'assistant') {
+      for (const c of e.message.content) if (c.type === 'toolCall') given.set(c.id, c.arguments);
+    } else if (e.message.role === 'toolResult' && i > from) {
+      const calls = e.message.toolName === SUBAGENT_TOOL ? [given.get(e.message.toolCallId)] : (e.message.nestedCalls?.calls ?? []).filter((c) => c.name === SUBAGENT_TOOL).map((c) => c.arguments);
+      if (calls.length > 0) return calls.some((args) => args?.['background'] !== false);
+    }
+  }
+  return true;
 }

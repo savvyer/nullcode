@@ -53,11 +53,18 @@ function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, Sub
   return useMemo(() => computed(() => match(subs.of(s).value)), [subs, s, key]).value;
 }
 
+/** Without a snapshot (pi starts, or the file is gone) the call is all there is: one that did not wait knows of no end. */
+function callStatus({ status, args }: ToolItem): CardData['status'] {
+  if (status === 'error') return 'error';
+  if (status === 'cancelled') return 'stopped';
+  if (status !== 'done') return 'pending';
+  return args['background'] === false ? 'idle' : 'unknown';
+}
+
 function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
   const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
-  const args = t.args as { description?: unknown; prompt?: unknown; background?: unknown };
-  // Without a snapshot (pi starts, or its file is gone) the tool call is all there is: one that did not wait knows of no end.
-  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status !== 'done' ? 'pending' : args.background === false ? 'idle' : 'unknown');
+  const args = t.args as { description?: unknown; prompt?: unknown };
+  const status = snap?.status ?? callStatus(t);
   return {
     id: snap?.id ?? (str(details.id) || null),
     file: snap?.file ?? (str(details.file) || null),

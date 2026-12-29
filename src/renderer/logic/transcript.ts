@@ -326,6 +326,9 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
   let compacted = false;
   /** The items of a failed reply, while only another try may follow it. */
   let failed: { from: number; to: number } | null = null;
+  const drop = (reply: { from: number; to: number }) => {
+    for (const item of items.splice(reply.from, reply.to - reply.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+  };
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
     if (message?.role === 'toolResult') {
@@ -343,7 +346,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     }
     if (message?.role === 'assistant') {
       // What came after it, a compaction for one, stays.
-      if (failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+      if (failed) drop(failed);
       failed = message.stopReason === 'error' ? { from: items.length, to: items.length } : null;
       const tokens = contextOf(message);
       if (tokens !== null) {
@@ -377,7 +380,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     if (failed) failed.to = items.length;
   }
   // The agent tries again by itself; an error that ends the turn stays.
-  if (working && failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+  if (working && failed) drop(failed);
   const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
     const item = items[at] as ToolItem;
