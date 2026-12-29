@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBinary, samePath, writeFileAtomic } from '../../src/main/fs-util.ts';
-import { blobFile, blobPath } from '../../src/main/session-paths.ts';
+import { blobFile, blobPath, blobsDir } from '../../src/main/session-paths.ts';
 import {
   CHECKPOINT_ENTRY,
   LIST_COMMAND,
@@ -43,7 +43,7 @@ interface Pending {
   before: string | null;
   size: number;
   binary: boolean;
-  /** Old content of a file a `write` replaces. */
+  /** Old content of a text file a `write` replaces. */
   data?: Buffer;
   store: string;
   skipped?: CheckpointRecord['skipped'];
@@ -149,19 +149,27 @@ async function storeBlob(root: string, store: string, data: Buffer): Promise<str
 /**
  * A branch starts with the records of the session it was made from. Their old content gets a place
  * in the branch's own folder too, so that a revert there does not depend on that session, which may be deleted.
+ * @param parentFile The session file of that session. One that made a change itself may be further up and gone.
  */
-async function adoptBlobs(root: string, own: string, records: readonly CheckpointRecord[]): Promise<void> {
-  for (const record of records) {
-    const from = record.store === own ? null : blobPath(root, record);
-    if (!from) continue;
-    const to = blobFile(root, own, record.before!);
-    try {
-      await mkdir(path.dirname(to), { recursive: true });
-      await link(from, to);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-      // Not every file system has hard links. Nothing to copy: the other session is already gone.
-      await readFile(from).then((data) => storeBlob(root, own, data)).catch(() => {});
+async function adoptBlobs(root: string, own: string, parentFile: string | undefined, records: readonly CheckpointRecord[]): Promise<void> {
+  const foreign = new Map(records.flatMap((r) => (r.store !== own && r.before ? [[r.before, r.store]] : [])));
+  if (foreign.size === 0) return;
+  // `<timestamp>_<id>.jsonl`.
+  const parent = parentFile && path.basename(parentFile, '.jsonl').replace(/^[^_]*_/, '');
+  await mkdir(blobsDir(root, own), { recursive: true });
+  for (const [hash, store] of foreign) {
+    const to = blobPath(root, own, hash);
+    for (const from of [parent, store].map((id) => id && blobPath(root, id, hash))) {
+      if (!from || !to) continue;
+      try {
+        await link(from, to).catch(async (error: NodeJS.ErrnoException) => {
+          // Not every file system has hard links.
+          if (error.code !== 'EEXIST') await storeBlob(root, own, await readFile(from));
+        });
+        break;
+      } catch {
+        // Gone with its session.
+      }
     }
   }
 }
@@ -222,7 +230,7 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   if (!request.force && changedByOthers(undone, current)) return failure('conflict', `${target.relPath} was also changed by others since the checkpoint`);
   try {
     if (target.existed && target.before) {
-      const blob = blobPath(root, { ...target, store: ctx.sessionManager.getSessionId() });
+      const blob = blobPath(root, ctx.sessionManager.getSessionId(), target.before);
       if (!blob) return failure('io', 'malformed checkpoint record');
       const data = await readFile(blob).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
@@ -254,7 +262,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
   const pending = new Map<string, Pending[]>();
 
   pi.on('session_start', async (_event, ctx) => {
-    if (root) await adoptBlobs(root, storeOf(ctx), listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd));
+    if (root) await adoptBlobs(root, storeOf(ctx), ctx.sessionManager.getHeader()?.parentSession, listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd));
   });
 
   pi.on('tool_call', async (event, ctx) => {
@@ -268,8 +276,8 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (event.parentToolCallId) snapshot.parentToolCallId = event.parentToolCallId;
     if (state.kind === 'file') {
       snapshot.size = state.data.length;
-      if (snapshot.tool === 'write') snapshot.data = state.data;
       snapshot.binary = isBinary(state.data);
+      if (snapshot.tool === 'write' && !snapshot.binary) snapshot.data = state.data;
       try {
         snapshot.before = await storeBlob(root, store, state.data);
       } catch {

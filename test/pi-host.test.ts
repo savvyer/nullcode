@@ -516,8 +516,9 @@ test('a branch still reverts what was edited before it, once the sessions it was
   await settled;
   const { leafId } = await service.entries(sessionId);
   const branch = await service.fork(sessionId, leafId!);
+  await service.delete([sessionId]);
   const second = await service.fork(branch.sessionId, leafId!);
-  await service.delete([sessionId, branch.sessionId]);
+  await service.delete([branch.sessionId]);
   const [, edit] = await checkpoints.list(second.sessionId);
   assert.deepEqual(await checkpoints.content(second.sessionId, edit!.id), { text: 'hello world\n', binary: false, existed: true });
   assert.deepEqual(await checkpoints.revert(second.sessionId, [edit!.id], false), []);

@@ -79,5 +79,5 @@ test('after a restart a script\'s write still has the lines it changed, from its
     { ...at, type: 'message', id: 'd', parentId: 'b', message: { role: 'toolResult', toolCallId: 'c', toolName: 'codemode', content: [], isError: false, nestedCalls: { complete: true, calls: [{ id: 'c/1', name: 'write', status: 'ok' }, { id: 'c/2', name: 'read', status: 'ok' }] } } },
   ] as unknown as SessionEntry[];
   const [script] = fromEntries(entries, 'd').items as ToolItem[];
-  assert.deepEqual(script!.nested.map(writtenLines), [lines, null]);
+  assert.deepEqual(script!.nested.map(writtenLines), [lines, undefined]);
 });

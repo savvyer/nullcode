@@ -210,9 +210,9 @@ export class WorktreeStore {
     const there = existsSync(ref.root);
     try {
       const { run, registered } = await this.#repository(ref);
-      const inside = (args: string[]) => (this.#sandbox?.git ?? git)(ref.root, args);
+      const inside = (args: string[]) => (this.#sandbox ? this.#sandbox.git(ref.root, args) : git(ref.root, args, READ_ENV));
       const [status, commits] = await Promise.all([
-        registered ? inside(['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=normal']) : '',
+        registered ? inside([...READ_FLAGS, 'status', '--porcelain', '--untracked-files=normal']) : '',
         // The agent may have deleted its branch, or left it for no branch at all.
         (registered ? inside : run)(['rev-list', '--ignore-missing', '--max-count=1', ...(registered ? ['HEAD'] : []), `refs/heads/${ref.branch}`,
           '--not', ...going.map((g) => `--exclude=${g.branch}`), '--branches', '--tags', '--remotes', '--']),
@@ -264,6 +264,8 @@ export const git = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): P
 
 /** For reading: a missing object is not fetched, which would run programs the repository's config names. */
 export const READ_ENV = { GIT_NO_LAZY_FETCH: '1' };
+/** Also for reading. `fsmonitor` names a program a repository's config could start at every read. */
+export const READ_FLAGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
 export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args, READ_ENV).catch(() => null);
 
 /** @param read git in the repository; null for a command that failed. */

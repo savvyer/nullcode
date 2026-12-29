@@ -13,7 +13,7 @@ import { AppFailure } from '../shared/errors.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import { isBinary, isPathInside, pathKey } from './fs-util.ts';
 import { hostPath } from './sandbox/guest-path.ts';
-import { gitBranches, type GitRunner } from './worktrees.ts';
+import { gitBranches, READ_FLAGS, type GitRunner } from './worktrees.ts';
 
 /** Larger files are listed without a diff. */
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -40,8 +40,7 @@ export interface ChangesDeps {
   checkpoints: Pick<CheckpointService, 'list' | 'content'>;
 }
 
-/** `fsmonitor` names a program a repository's config could start at every read. */
-const GIT = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.quotePath=false', '-c', 'core.fsmonitor=false'];
+const GIT = [...READ_FLAGS, '--literal-pathspecs', '-c', 'core.quotePath=false'];
 /** The user's diff settings would change the format; git treats a file above the threshold as binary. */
 const DIFF = [...GIT, '-c', 'diff.suppressBlankEmpty=false', '-c', `core.bigFileThreshold=${MAX_FILE_BYTES}`,
   'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--submodule=short', '--ignore-submodules=dirty', '-M'];

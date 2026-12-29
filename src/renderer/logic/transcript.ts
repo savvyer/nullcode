@@ -177,9 +177,9 @@ export const toolItem = (toolCallId: string, name: string, args: Record<string, 
   nested: [],
 });
 
-/** The lines a finished `write` changed, as the checkpoints extension counted them; null for other calls and in sessions of nullcode 0.12 and older. */
-export function writtenLines(t: ToolItem): CheckpointRecord['lines'] | null {
-  return (t.details as { checkpoint?: Pick<CheckpointRecord, 'lines'> } | undefined)?.checkpoint?.lines ?? null;
+/** The lines a finished `write` changed, as the checkpoints extension counted them; undefined for other calls and in sessions of nullcode 0.12 and older. */
+export function writtenLines(t: ToolItem): CheckpointRecord['lines'] {
+  return (t.details as { checkpoint?: Pick<CheckpointRecord, 'lines'> } | undefined)?.checkpoint?.lines;
 }
 
 /** @param checkpoints By call id: saved entries have no details of a script's calls. */
