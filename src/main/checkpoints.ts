@@ -58,7 +58,7 @@ export class CheckpointService {
 
   /**
    * Puts files back to what they were before the checkpoints, one of each file.
-   * @param force Overwrite files that changed since the agent's last change.
+   * @param force Overwrite files that others changed since the agent's first change.
    * @returns The checkpoints of the files left alone for such a change.
    */
   async revert(sessionId: string, checkpointIds: string[], force: boolean): Promise<string[]> {

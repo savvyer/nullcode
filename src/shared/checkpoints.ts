@@ -61,7 +61,7 @@ export interface CheckpointInfo extends CheckpointRecord {
 export interface RevertRequest {
   /** The file goes back to what it was before this checkpoint; its later changes are undone too. */
   checkpointId: string;
-  /** Overwrite even if the file changed since the checkpoint. */
+  /** Overwrite even if others changed the file since the checkpoint. */
   force?: boolean;
 }
 

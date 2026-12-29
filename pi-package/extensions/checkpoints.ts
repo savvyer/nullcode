@@ -172,6 +172,20 @@ function failure(code: ErrorReply['code'], message: string): ErrorReply {
   return { ok: false, code, message };
 }
 
+/**
+ * Whether undoing these changes of one file, oldest first, also undoes someone else's: made between
+ * two of them or after the last. Calls that ran in parallel all start from the same old content, so
+ * a change may start from any content known so far, not only from what the one before it left.
+ */
+function changedByOthers(undone: readonly CheckpointRecord[], current: string | null): boolean {
+  const known = new Set([undone[0]!.before]);
+  for (const cp of undone) {
+    if (cp.skipped || !known.has(cp.before)) return true;
+    known.add(cp.after);
+  }
+  return current !== undone.at(-1)!.after;
+}
+
 async function revert(root: string, ctx: ExtensionContext, request: RevertRequest, append: (data: RevertRecord) => void): Promise<RevertReply> {
   const list = listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd);
   const at = list.findIndex((cp) => cp.id === request.checkpointId && !cp.reverted);
@@ -181,7 +195,7 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   if (target.skipped || (target.existed && !target.before)) return failure('not-revertible', `no snapshot was stored for ${target.relPath} (${target.skipped ?? 'missing'})`);
   const current = await currentHash(target.path);
   if (current === undefined) return failure('io', `cannot read ${target.relPath}`);
-  if (current !== undone.at(-1)!.after && !request.force) return failure('conflict', `${target.relPath} changed after the checkpoint`);
+  if (!request.force && changedByOthers(undone, current)) return failure('conflict', `${target.relPath} was also changed by others since the checkpoint`);
   try {
     if (target.existed && target.before) {
       const blob = blobPath(root, target);

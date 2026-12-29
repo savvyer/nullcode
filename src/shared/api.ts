@@ -597,7 +597,7 @@ export interface CallMap {
 
   /**
    * Puts files back to what they were before a checkpoint of each. `conflicts`: those left alone, because
-   * they changed since the agent's last change; `force` reverts them too.
+   * others changed them since the agent's first change; `force` reverts them too.
    */
   'checkpoints.revert': { arg: { sessionId: string; checkpointIds: string[]; force?: boolean }; result: { conflicts: string[] } };
 
