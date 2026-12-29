@@ -158,6 +158,9 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
 }
 
+/** The question before a deletion comes after this long at the latest, whether the worktrees could be checked or not. */
+const LOSS_WAIT_MS = 5000;
+
 /** Told before sessions are deleted whose worktrees have work that is nowhere else. */
 function lossText({ files, commits, unknown }: WorktreeLoss): string {
   const lost = [files && L('незакоммиченные файлы', 'uncommitted files'), commits && L('коммиты, которых нет в других ветках', 'commits that no other branch has')].filter(Boolean).join(L(' и ', ' and '));
@@ -186,10 +189,11 @@ function Sidebar(): VNode {
   const asking = useRef<string[] | null>(null);
   const removeSessions = async (ids: string[], title: string, text: string) => {
     asking.current = ids;
-    const r = await call('sessions.worktreeLoss', { sessionIds: ids });
-    // git may take long, a container's most of all: a question asked meanwhile must not turn into this one under the pointer.
+    // git may take long: a sandbox's container starts for it, after an update of the app with a new image.
+    const r = await Promise.race([call('sessions.worktreeLoss', { sessionIds: ids }), new Promise<null>((resolve) => { setTimeout(() => resolve(null), LOSS_WAIT_MS); })]);
+    // A question asked meanwhile must not turn into this one under the pointer.
     if (asking.current !== ids || confirmAsk.value) return;
-    const loss = lossText(r.ok ? r.value : { files: false, commits: false, unknown: true });
+    const loss = lossText(r?.ok ? r.value : { files: false, commits: false, unknown: true });
     confirmAsk.value = { title, text: `${text}${loss} ${L('Это нельзя отменить.', 'This cannot be undone.')}`, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
   };
   const sessionMenu = (e: MouseEvent, id: string) => {
