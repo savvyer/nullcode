@@ -208,6 +208,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const area = useRef<HTMLDivElement>(null);
   const { rect, covered } = usePageArea(area);
   const [address, setAddress] = useState<string | null>(null);
+  /** The address entered last, while its page loads. */
+  const [going, setGoing] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
 
   const failed = tab.loading ? null : tab.failed;
@@ -217,15 +219,22 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
     void call('browser.setView', { sessionId: shown && view.id, area: shown });
   }, [shown?.x, shown?.y, shown?.width, shown?.height, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
-  useEffect(() => setAddress(null), [tab.id, tab.url]);
+  useEffect(() => {
+    setAddress(null);
+    setGoing(null);
+  }, [tab.id, tab.url]);
+  // Also a load that left the page as it was: stopped, a download, the same address.
+  useEffect(() => { if (!tab.loading) setGoing(null); }, [tab.loading]);
 
   const em = st.emulation;
   const go = async (target: string) => {
     if (!target.trim()) return;
     // What was typed stays, to be corrected.
-    if (!normalizeAddress(target)) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
-    apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
+    const url = normalizeAddress(target);
+    if (!url) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
+    setGoing(url);
     setAddress(null);
+    apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
   };
   const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
@@ -248,8 +257,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       ${tab.loading
         ? html`<${IconButton} small icon=${IC.x} label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')} />`
         : html`<${IconButton} small icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
-      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
-        <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
+      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? going ?? tab.url); }}>
+        <input id="br-address" value=${address ?? going ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
           onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); setAddress(null); (e.target as HTMLInputElement).blur(); }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
