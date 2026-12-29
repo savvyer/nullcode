@@ -32,7 +32,7 @@ export function showSubagent(s: SessionView, o: OpenSubagent): void {
 }
 
 /** What a card knows about its subagent: the live snapshot, or what the tool call recorded. */
-interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending'; snap: SubagentSnapshot | null }
+interface CardData { id: string | null; file: string | null; title: string; status: SubagentStatus | 'pending' | 'unknown'; snap: SubagentSnapshot | null }
 
 export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   pending: () => L('запускается', 'starting'),
@@ -40,6 +40,7 @@ export const STATUS_LABEL: Record<CardData['status'], () => string> = {
   idle: () => L('готово', 'done'),
   error: () => L('ошибка', 'failed'),
   stopped: () => L('остановлен', 'stopped'),
+  unknown: () => '',
 };
 
 /**
@@ -54,9 +55,9 @@ function useSnapshot(s: SessionView, key: string, match: (snaps: Map<string, Sub
 
 function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
   const details = (t.details ?? {}) as { id?: unknown; file?: unknown };
-  const args = t.args as { description?: unknown; prompt?: unknown };
-  // Without a snapshot (pi stopped, or an older session) the tool call is all there is.
-  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status === 'done' ? 'idle' : 'pending');
+  const args = t.args as { description?: unknown; prompt?: unknown; background?: unknown };
+  // Without a snapshot (pi starts, or its file is gone) the tool call is all there is: one that did not wait knows of no end.
+  const status: CardData['status'] = snap?.status ?? (t.status === 'error' ? 'error' : t.status === 'cancelled' ? 'stopped' : t.status !== 'done' ? 'pending' : args.background === false ? 'idle' : 'unknown');
   return {
     id: snap?.id ?? (str(details.id) || null),
     file: snap?.file ?? (str(details.file) || null),
@@ -194,8 +195,8 @@ function OpenPanel({ s, o }: ViewProps & { o: OpenSubagent }): VNode {
   const last = parts.at(-1);
   const at = last?.kind === 'steps' ? last : null;
   const steps = doing && (at || showLive) ? html`<${Steps} key=${at?.key ?? `steps:${parts.filter((p) => p.kind === 'steps').length}`} items=${[...(at?.items ?? []), ...(showLive ? [live] : [])]} s=${s} live=${doing} />` : null;
-  // A subagent can always be continued: its pi session is opened again from its file.
   const queued = queuedItems({ steering: snap?.queued ?? [], followUp: [] });
+  // A subagent can always be continued: its pi session is opened again from its file.
   const canWrite = !!o.id && isLive(s);
   const send = async () => {
     const message = text.trim();

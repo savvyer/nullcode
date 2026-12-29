@@ -26,10 +26,12 @@ export interface BackgroundKind {
 const KEY = Symbol.for('nullcode.background');
 const RECORD_ENTRY = 'nc-background';
 
-/** Started: a command with `command`, a subagent with its session `file`; or `stopped` by the agent. */
+/** Started: a command with `command` and its `pid`, a subagent with its session `file`; or `stopped` by the agent. */
 export interface BackgroundRecord {
   id: string;
   command?: string;
+  /** The shell's, on POSIX also its process group; absent in sessions of earlier versions. */
+  pid?: number;
   file?: string | null;
   stopped?: true;
 }

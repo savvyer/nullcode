@@ -19,7 +19,7 @@ import { bashLimit, logTail } from '../pi-package/extensions/processes.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { CODEMODE_TOOL } from '../src/shared/tool-namespaces.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
-import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
+import { killPi, settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -72,6 +72,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     PR_STUBBORN: { command: 'echo up; (trap "" TERM; exec sleep 60) >/dev/null 2>&1; echo after', background: true },
     PR_ANDEARLY: { command: 'sleep 60 >/dev/null 2>&1 & echo started', background: true },
     PR_ANDLATE: { command: 'sleep 60 >/dev/null 2>&1 & sleep 2; echo bye', background: true },
+    PR_LONG: { command: 'echo up; sleep 60' },
     PR_INTIME: { command: 'echo in time', timeout: 30 },
   };
   const key = Object.keys(command).find((k) => users.at(-1)!.startsWith(k));
@@ -265,11 +266,12 @@ test('a subagent that waits for a command can be stopped, written to, and told t
   await subagents.stop(id, first.subagent!);
   await stopped;
   await idle(id);
-  assert.match((await toolTexts(id)).at(-1)!, /status="stopped"/);
+  assert.match((await toolTexts(id)).at(-1)!, /status="stopped">\nThe user stopped it before it finished\.\n<\/subagent_result>/);
+  await until(async () => (await processes.list(id)).find((p) => p.id === first.id)?.status === 'stopped', 'its command to end with it');
   const continued = childOf(id, (c) => c.id === first.subagent && c.status === 'idle');
   await subagents.send(id, first.subagent!, 'CHILD again');
   await continued;
-  assert.equal((await processes.stop(id, first.id)).status, 'stopped', 'the command of its earlier run did not keep it going');
+  assert.match(childRequests().at(-1)!.users.join('\n'), new RegExp(`no longer running \\(they ended or were stopped since\\): ${first.id} `), 'it knows that its command is gone');
   await idle(id);
 
   const second = await childWaits(id);
@@ -286,7 +288,7 @@ test('a subagent whose model fails says so at once, although its command goes on
   const { sessionId: id } = await harness.service.create(project);
   const moved = reported(id, (p) => p.status === 'running' && p.subagent !== null);
   await turn(id, 'PR_CHILDFAIL');
-  assert.match((await toolTexts(id)).at(-1)!, /status="error"/);
+  assert.match((await toolTexts(id)).at(-1)!, /status="error"[^]*It left commands running in the background: bg-/);
   assert.equal((await processes.stop(id, (await moved).id)).status, 'stopped', 'it still ran');
 
   const command = await childWaits(id);
@@ -300,7 +302,7 @@ test('a subagent whose model fails says so at once, although its command goes on
 test('a server a subagent started in the background does not keep its run going', async () => {
   const { sessionId: id } = await harness.service.create(project);
   await turn(id, 'PR_CHILDSERVER');
-  assert.match((await toolTexts(id)).at(-1)!, /status="idle"[^]*started/);
+  assert.match((await toolTexts(id)).at(-1)!, /status="idle"[^]*started\n\[It left commands running in the background: bg-[a-z0-9]+ `echo up; sleep 60`\./);
   assert.match(childRequests().at(-1)!.results[0]!, /No message about it comes after your final reply/);
   await harness.service.close(id);
 });
@@ -397,6 +399,67 @@ test('after a restart the agent is told which of its processes are gone', { skip
   assert.match(note, /bg-[a-z0-9]+ `echo listening; sleep 60`/);
   await turn(sessionId, 'once more');
   assert.equal(requests.at(-1)!.users.filter((u) => u.includes('no longer running')).length, 1, 'told once');
+});
+
+test('after a crash the agent is told that a command may still run, and nothing stops it', { skip: !POSIX && 'process groups are POSIX' }, async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const running = reported(id, (p) => p.status === 'running' && p.pid !== null);
+  await turn(id, 'PR_SERVER crash');
+  const { id: bg, pid } = await running;
+  await killPi(harness, id);
+  try {
+    await turn(id, 'after the crash');
+    assert.ok(groupAlive(pid!));
+    const note = requests.at(-1)!.users.find((u) => u.includes(bg))!;
+    assert.match(note, new RegExp(`may still be running: ${bg} \`echo listening; sleep 60\` \\(process group ${pid}\\)`));
+    assert.doesNotMatch(note, /no longer running/);
+  } finally {
+    process.kill(-pid!, 'SIGKILL');
+  }
+  await harness.service.close(id);
+});
+
+test('a subagent cut off while it waits for its command is interrupted, not done', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const command = await childWaits(id);
+  await harness.service.close(id);
+  await harness.service.ensure(id);
+  const [child] = await subagents.list(id);
+  assert.equal(child?.id, command.subagent);
+  assert.equal(child?.status, 'stopped');
+  await harness.service.close(id);
+});
+
+test('the agent reads that the user stopped its command, also one of a script', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  for (const [prompt, said] of [['PR_LONG', /up\n\n\nThe user stopped this command\.$/], ["PR_SCRIPT return await tools.bash({ command: 'echo up; sleep 60' })", /The user stopped this script\./]] as const) {
+    const began = harness.service.waitFor('pi.event', (e) => e.sessionId === id && e.event.type === 'tool_execution_update' && e.event.toolName === 'bash', 30_000);
+    await harness.service.prompt(id, prompt, []);
+    await began;
+    await sleep(500);
+    await harness.service.abort(id);
+    await idle(id);
+    assert.match((await toolTexts(id)).at(-1)!, said);
+  }
+  const began = harness.service.waitFor('pi.event', (e) => e.sessionId === id && e.event.type === 'tool_execution_update', 30_000);
+  await harness.service.prompt(id, 'PR_LONG again', []);
+  await began;
+  await harness.service.close(id);
+  assert.doesNotMatch((await toolTexts(id)).at(-1)!, /The user stopped/, 'closing the app is not a stop of the command');
+});
+
+test('a message to a subagent that works is in its snapshot until it reads it', async () => {
+  const { sessionId: id } = await harness.service.create(project);
+  const works = childOf(id, (s) => s.activity?.kind === 'running');
+  await harness.service.prompt(id, 'PR_CHILD queue', []);
+  const { id: child } = await works;
+  const waits = childOf(id, (s) => s.queued.includes('CHILD hear'));
+  await subagents.send(id, child, 'CHILD hear');
+  await waits;
+  await childOf(id, (s) => s.queued.length === 0 && s.status === 'running');
+  await until(() => childRequests().some((r) => r.users.includes('CHILD hear')), 'it to read the message');
+  await idle(id);
+  await harness.service.close(id);
 });
 
 test('logs are read in whole characters, and only their end when they are long', async () => {
