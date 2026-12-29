@@ -8,12 +8,12 @@
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBinary, samePath, writeFileAtomic } from '../../src/main/fs-util.ts';
-import { blobFile, blobPath } from '../../src/main/session-paths.ts';
+import { blobFile, blobPath, blobsDir } from '../../src/main/session-paths.ts';
 import {
   CHECKPOINT_ENTRY,
   LIST_COMMAND,
@@ -28,6 +28,7 @@ import {
   type RevertReply,
   type RevertRequest,
 } from '../../src/shared/checkpoints.ts';
+import { diffStats, lineDiff } from '../../src/shared/diff.ts';
 import { errorMessage } from '../../src/shared/errors.ts';
 import { decodeArg, NONCE, replyMessage } from '../../src/shared/extension-rpc.ts';
 import { SESSIONS_DIR_ENV } from '../../src/shared/session-data.ts';
@@ -42,6 +43,8 @@ interface Pending {
   before: string | null;
   size: number;
   binary: boolean;
+  /** Old content of a text file a `write` replaces. */
+  data?: Buffer;
   store: string;
   skipped?: CheckpointRecord['skipped'];
   /** For a skipped one, `stampOf` before the call. */
@@ -93,7 +96,9 @@ function sha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-async function readState(file: string): Promise<{ kind: 'missing' } | { kind: 'file'; data: Buffer } | { kind: 'skipped'; reason: NonNullable<CheckpointRecord['skipped']>; size: number }> {
+type FileState = { kind: 'missing' } | { kind: 'file'; data: Buffer } | { kind: 'skipped'; reason: NonNullable<CheckpointRecord['skipped']>; size: number };
+
+async function readState(file: string): Promise<FileState> {
   let info;
   try {
     info = await stat(file);
@@ -121,9 +126,8 @@ async function stampOf(file: string): Promise<string | null> {
   }
 }
 
-/** Hash of the current content, null when the file is missing, undefined when it cannot be read. */
-async function currentHash(file: string): Promise<string | null | undefined> {
-  const state = await readState(file);
+/** Hash of the content, null when the file is missing, undefined when it cannot be read. */
+function hashOf(state: FileState): string | null | undefined {
   if (state.kind === 'missing') return null;
   if (state.kind === 'file') return sha256(state.data);
   return undefined;
@@ -140,6 +144,36 @@ async function storeBlob(root: string, store: string, data: Buffer): Promise<str
   }
   await writeFileAtomic(target, data);
   return hash;
+}
+
+/**
+ * A branch starts with the records of the session it was made from. Their old content gets a place
+ * in the branch's own folder too, so that a revert there does not depend on that session, which may be deleted.
+ * @param parentFile The session file of that session. One that made a change itself may be further up and gone.
+ */
+async function adoptBlobs(root: string, own: string, parentFile: string | undefined, records: readonly CheckpointRecord[]): Promise<void> {
+  // Several sessions may have stored the same content, and any of them may be gone.
+  const foreign = new Map<string, Set<string>>();
+  for (const { store, before } of records) if (store !== own && before) foreign.set(before, (foreign.get(before) ?? new Set()).add(store));
+  if (foreign.size === 0) return;
+  // `<timestamp>_<id>.jsonl`.
+  const parent = parentFile && path.basename(parentFile, '.jsonl').replace(/^[^_]*_/, '');
+  await mkdir(blobsDir(root, own), { recursive: true });
+  for (const [hash, stores] of foreign) {
+    const to = blobPath(root, own, hash);
+    for (const from of [parent, ...stores].map((id) => id && blobPath(root, id, hash))) {
+      if (!from || !to) continue;
+      try {
+        await link(from, to).catch(async (error: NodeJS.ErrnoException) => {
+          // Not every file system has hard links.
+          if (error.code !== 'EEXIST') await storeBlob(root, own, await readFile(from));
+        });
+        break;
+      } catch {
+        // Gone with its session.
+      }
+    }
+  }
 }
 
 function relPath(file: string, cwd: string): string {
@@ -172,6 +206,20 @@ function failure(code: ErrorReply['code'], message: string): ErrorReply {
   return { ok: false, code, message };
 }
 
+/**
+ * Whether undoing these changes of one file, oldest first, also undoes someone else's: made between
+ * two of them or after the last. Calls that ran in parallel all start from the same old content, so
+ * a change may start from any content known so far, not only from what the one before it left.
+ */
+function changedByOthers(undone: readonly CheckpointRecord[], current: string | null): boolean {
+  const known = new Set([undone[0]!.before]);
+  for (const cp of undone) {
+    if (cp.skipped || !known.has(cp.before)) return true;
+    known.add(cp.after);
+  }
+  return current !== undone.at(-1)!.after;
+}
+
 async function revert(root: string, ctx: ExtensionContext, request: RevertRequest, append: (data: RevertRecord) => void): Promise<RevertReply> {
   const list = listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd);
   const at = list.findIndex((cp) => cp.id === request.checkpointId && !cp.reverted);
@@ -179,14 +227,13 @@ async function revert(root: string, ctx: ExtensionContext, request: RevertReques
   if (!target) return failure('not-found', `no revertible checkpoint ${request.checkpointId}`);
   const undone = list.slice(at).filter((cp) => !cp.reverted && samePath(cp.path, target.path));
   if (target.skipped || (target.existed && !target.before)) return failure('not-revertible', `no snapshot was stored for ${target.relPath} (${target.skipped ?? 'missing'})`);
-  const current = await currentHash(target.path);
+  const current = hashOf(await readState(target.path));
   if (current === undefined) return failure('io', `cannot read ${target.relPath}`);
-  if (current !== undone.at(-1)!.after && !request.force) return failure('conflict', `${target.relPath} changed after the checkpoint`);
+  if (!request.force && changedByOthers(undone, current)) return failure('conflict', `${target.relPath} was also changed by others since the checkpoint`);
   try {
     if (target.existed && target.before) {
-      const blob = blobPath(root, target);
+      const blob = blobPath(root, ctx.sessionManager.getSessionId(), target.before);
       if (!blob) return failure('io', 'malformed checkpoint record');
-      // A branch keeps records of changes made before it branched; their blobs go with the session that made them.
       const data = await readFile(blob).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
         throw new Error(target.store === ctx.sessionManager.getSessionId() ? 'the old content is missing' : 'the old content was deleted with the session it was branched from');
@@ -216,6 +263,10 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
   const root = process.env[SESSIONS_DIR_ENV];
   const pending = new Map<string, Pending[]>();
 
+  pi.on('session_start', async (_event, ctx) => {
+    if (root) await adoptBlobs(root, storeOf(ctx), ctx.sessionManager.getHeader()?.parentSession, listCheckpoints(ctx.sessionManager.getBranch(), ctx.cwd));
+  });
+
   pi.on('tool_call', async (event, ctx) => {
     if (!root || (event.toolName !== 'write' && event.toolName !== 'edit')) return;
     const input = event.input as { path?: unknown };
@@ -228,6 +279,7 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     if (state.kind === 'file') {
       snapshot.size = state.data.length;
       snapshot.binary = isBinary(state.data);
+      if (snapshot.tool === 'write' && !snapshot.binary) snapshot.data = state.data;
       try {
         snapshot.before = await storeBlob(root, store, state.data);
       } catch {
@@ -248,9 +300,10 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
     const list = pending.get(event.toolCallId);
     if (!list) return;
     pending.delete(event.toolCallId);
-    const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'skipped'>> = [];
+    const created: Array<Pick<CheckpointRecord, 'id' | 'path' | 'existed' | 'size' | 'binary' | 'lines' | 'skipped'>> = [];
     for (const snap of list) {
-      const after = await currentHash(snap.path);
+      const now = await readState(snap.path);
+      const after = hashOf(now);
       const unchanged = snap.skipped ? await stampOf(snap.path) === snap.stamp : after === snap.before;
       if (unchanged) continue;
       const record: CheckpointRecord = {
@@ -269,8 +322,12 @@ function checkpoints(pi: ExtensionAPI, storeOf: (ctx: ExtensionContext) => strin
       };
       if (snap.parentToolCallId) record.parentToolCallId = snap.parentToolCallId;
       if (snap.skipped) record.skipped = snap.skipped;
+      if (snap.tool === 'write' && !snap.skipped && !snap.binary && now.kind === 'file' && !isBinary(now.data)) {
+        const { add, del } = diffStats(lineDiff(snap.data?.toString('utf8') ?? null, now.data.toString('utf8'), true));
+        record.lines = { added: add, removed: del };
+      }
       pi.appendEntry(CHECKPOINT_ENTRY, record);
-      created.push({ id: record.id, path: record.path, existed: record.existed, size: record.size, binary: record.binary, ...(record.skipped ? { skipped: record.skipped } : {}) });
+      created.push({ id: record.id, path: record.path, existed: record.existed, size: record.size, binary: record.binary, ...(record.lines ? { lines: record.lines } : {}), ...(record.skipped ? { skipped: record.skipped } : {}) });
     }
     if (created.length === 0) return;
     const details = event.details && typeof event.details === 'object' ? (event.details as Record<string, unknown>) : {};

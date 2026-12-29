@@ -58,7 +58,7 @@ export class CheckpointService {
 
   /**
    * Puts files back to what they were before the checkpoints, one of each file.
-   * @param force Overwrite files that changed since the agent's last change.
+   * @param force Overwrite files that others changed since the agent's first change.
    * @returns The checkpoints of the files left alone for such a change.
    */
   async revert(sessionId: string, checkpointIds: string[], force: boolean): Promise<string[]> {
@@ -82,7 +82,7 @@ export class CheckpointService {
     const checkpoint = find(this.#listings.get(sessionId)) ?? find(await this.list(sessionId));
     if (!checkpoint) throw new AppFailure('not-found', `checkpoint ${checkpointId} not found`);
     if (!checkpoint.existed) return { text: null, binary: false, existed: false };
-    const blob = blobPath(this.#rootOf(sessionId), checkpoint);
+    const blob = blobPath(this.#rootOf(sessionId), sessionId, checkpoint.before);
     if (!blob) return { text: null, binary: checkpoint.binary, existed: true };
     const info = await stat(blob).catch(() => null);
     if (!info) throw new AppFailure('not-found', 'the snapshot file is missing');

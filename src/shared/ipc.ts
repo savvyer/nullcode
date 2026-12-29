@@ -30,6 +30,7 @@ export const CALL_NAMES = [
   'sessions.close',
   'sessions.rename',
   'sessions.delete',
+  'sessions.worktreeLoss',
   'sessions.fork',
   'sessions.entries',
   'sessions.saved',

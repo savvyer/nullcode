@@ -4,7 +4,7 @@
  * strings, to what pi and Node report; the renderer never builds them.
  */
 import path from 'node:path';
-import { SHA256_HEX, type CheckpointRecord } from '../shared/checkpoints.ts';
+import { SHA256_HEX } from '../shared/checkpoints.ts';
 import { SESSION_DIR_ID } from '../shared/session-data.ts';
 
 export function sessionDataDir(sessionsDir: string, sessionId: string): string {
@@ -24,11 +24,15 @@ export function processLogFile(sessionsDir: string, sessionId: string, processId
   return path.join(sessionDataDir(sessionsDir, sessionId), 'processes', `${processId}.log`);
 }
 
+export function blobsDir(sessionsDir: string, store: string): string {
+  return path.join(sessionDataDir(sessionsDir, store), 'checkpoints');
+}
+
 export function blobFile(sessionsDir: string, store: string, hash: string): string {
-  return path.join(sessionDataDir(sessionsDir, store), 'checkpoints', hash);
+  return path.join(blobsDir(sessionsDir, store), hash);
 }
 
 /** Checks both names, since records come from session files. */
-export function blobPath(sessionsDir: string, record: Pick<CheckpointRecord, 'store' | 'before'>): string | null {
-  return record.before && SHA256_HEX.test(record.before) && SESSION_DIR_ID.test(record.store) ? blobFile(sessionsDir, record.store, record.before) : null;
+export function blobPath(sessionsDir: string, store: string, hash: string | null): string | null {
+  return hash && SHA256_HEX.test(hash) && SESSION_DIR_ID.test(store) ? blobFile(sessionsDir, store, hash) : null;
 }

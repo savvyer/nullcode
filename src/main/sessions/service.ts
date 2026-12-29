@@ -25,7 +25,7 @@ import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
 import { type DataPaths, inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
-import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary, type WorktreeLoss } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
@@ -316,6 +316,16 @@ export class SessionService extends Emitter<EventMap> {
     if (!changed) this.emit('sessions.changed', {});
   }
 
+  /** What `delete` would destroy in the worktrees only these sessions hold. */
+  async worktreeLoss(sessionIds: readonly string[]): Promise<WorktreeLoss> {
+    const all = this.#d.places.allWorktrees();
+    const sessions = this.list();
+    const left = new Set(unusedWorktrees(all, sessions));
+    const going = unusedWorktrees(all, sessions.filter((s) => !sessionIds.includes(s.id))).filter((ref) => !left.has(ref));
+    const losses = await Promise.all(going.map((ref) => this.#d.places.worktreeLoss(ref, going)));
+    return { files: losses.some((l) => l.files), commits: losses.some((l) => l.commits), unknown: losses.some((l) => l.unknown) };
+  }
+
   /**
    * Removes the worktrees no session holds (left by a crash or by an older version, which kept
    * worktrees with changes), as deleting their last session would have. Runs at startup, after the
@@ -351,7 +361,7 @@ export class SessionService extends Emitter<EventMap> {
     const { sandbox, worktrees } = this.#d.places.of(sessionsDir);
     const ownDir = cwd && isNoFolder(this.#d.paths, cwd) && (!sandbox || samePath(sandbox.project, this.#d.paths.noFolderDir)) ? cwd : null;
     const worktree = cwd ? (worktrees.of(cwd)?.root ?? null) : null;
-    // Tasks, subagents and checkpoints; a branch that reverts a change made before it branched off finds the old content gone.
+    // Tasks, subagents and checkpoints.
     await rm(sessionDataDir(sessionsDir, sessionId), { recursive: true, force: true });
     // Directly in it: a container names the file, and a folder in between may be its link to elsewhere.
     if (!file || !samePath(path.dirname(file), sessionsDir)) return { file: null, ownDir, worktree };

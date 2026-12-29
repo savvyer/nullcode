@@ -23,7 +23,7 @@ export interface FileChange {
   del: number;
   hunks: Hunk[];
   /** Why there are no hunks, when there should be. */
-  note: 'binary' | 'too-large' | 'no-snapshot' | 'unreadable' | null;
+  note: 'binary' | 'too-large' | 'no-snapshot' | 'unreadable' | 'repository' | null;
   /** The checkpoint a revert goes back to; null when the content was not stored or the scope is git's. */
   checkpoint: string | null;
 }

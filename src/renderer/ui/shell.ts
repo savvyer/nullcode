@@ -2,6 +2,8 @@ import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import { Component, type ComponentType, type VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { WorktreeLoss } from '../../shared/api.ts';
+import { call } from '../bridge.ts';
 import { CTX, reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
@@ -161,6 +163,19 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
 }
 
+/** The question before a deletion comes after this long at the latest, whether the worktrees could be checked or not. */
+const LOSS_WAIT_MS = 5000;
+
+/** Told before sessions are deleted whose worktrees have work that is nowhere else. */
+function lossText({ files, commits, unknown }: WorktreeLoss): string {
+  const lost = [files && L('незакоммиченные файлы', 'uncommitted files'), commits && L('коммиты, которых нет в других ветках', 'commits that no other branch has')].filter(Boolean).join(L(' и ', ' and '));
+  const known = lost && L(` Вместе с worktree удалятся ${lost}.`, ` The worktree will be deleted too, with ${lost}.`);
+  if (!unknown) return known;
+  return known + (known
+    ? L(' Не все worktree удалось проверить: в них тоже могут быть незакоммиченные файлы и коммиты.', ' Not every worktree could be checked: others may have uncommitted files and commits too.')
+    : L(' Worktree тоже удалится, а проверить, есть ли в нём незакоммиченные файлы и коммиты, не удалось.', ' The worktree will be deleted too; it could not be checked for uncommitted files and commits.'));
+}
+
 function Sidebar(): VNode {
   const sessions = svc('sessions');
   const tree = useComputed(() => buildTree(sessions.list.value, sessions.activeId.value, collapsed.value, collapsedGroups.value));
@@ -192,15 +207,22 @@ function Sidebar(): VNode {
     else n.add(id);
     sig.value = n;
   };
-  const removeSessions = (ids: string[], title: string, text: string) => {
-    confirmAsk.value = { title, text, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
+  const asking = useRef<string[] | null>(null);
+  const removeSessions = async (ids: string[], title: string, text: string) => {
+    asking.current = ids;
+    // git may take long: a sandbox's container starts for it, after an update of the app with a new image.
+    const r = await Promise.race([call('sessions.worktreeLoss', { sessionIds: ids }), new Promise<null>((resolve) => { setTimeout(() => resolve(null), LOSS_WAIT_MS); })]);
+    // A question asked meanwhile must not turn into this one under the pointer.
+    if (asking.current !== ids || confirmAsk.value) return;
+    const loss = lossText(r?.ok ? r.value : { files: false, commits: false, unknown: true });
+    confirmAsk.value = { title, text: `${text}${loss} ${L('Это нельзя отменить.', 'This cannot be undone.')}`, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
   };
   const sessionMenu = (e: MouseEvent, id: string) => {
     const title = sessions.title(id);
     openMenu(e, title, [
       { label: T('Переименовать', 'Rename'), icon: IC.pencil, run: () => setRenaming(id) },
-      { label: T('Удалить', 'Delete'), icon: IC.trash, danger: true, run: () => removeSessions([id], L('Удалить сессию?', 'Delete the session?'),
-        L(`«${title}» и её файл будут удалены с диска. Это нельзя отменить.`, `"${title}" and its file will be deleted from disk. This cannot be undone.`)) },
+      { label: T('Удалить', 'Delete'), icon: IC.trash, danger: true, run: () => void removeSessions([id], L('Удалить сессию?', 'Delete the session?'),
+        L(`«${title}» и её файл будут удалены с диска.`, `"${title}" and its file will be deleted from disk.`)) },
     ]);
   };
   const markOf = (id: string) => sessionMark(byId.get(id)!.status, seen.unread(id));
@@ -237,9 +259,9 @@ function Sidebar(): VNode {
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
       const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
-      removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
-        ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
-        : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk. This cannot be undone.`));
+      void removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
+        ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays.`)
+        : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk.`));
     };
     const groupMenu = (e: MouseEvent) => openMenu(e, name, [
       { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },

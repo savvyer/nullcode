@@ -509,6 +509,24 @@ test('branching: clone under the last reply, fork at a user message with prefill
   for (const id of [editId, clone.sessionId, fork.sessionId]) assert.equal(path.dirname((await service.state(id)).sessionFile!), harness.paths.sessionsDir, id);
 });
 
+test('a branch still reverts what was edited before it, once the sessions it was made from are deleted', async () => {
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  const settled = waitForEvent(sessionId, 'agent_settled');
+  await service.prompt(sessionId, 'SCENARIO_EDIT create and edit hello.txt', []);
+  await settled;
+  const { leafId } = await service.entries(sessionId);
+  const branch = await service.fork(sessionId, leafId!);
+  await service.delete([sessionId]);
+  const second = await service.fork(branch.sessionId, leafId!);
+  await service.delete([branch.sessionId]);
+  const [, edit] = await checkpoints.list(second.sessionId);
+  assert.deepEqual(await checkpoints.content(second.sessionId, edit!.id), { text: 'hello world\n', binary: false, existed: true });
+  assert.deepEqual(await checkpoints.revert(second.sessionId, [edit!.id], false), []);
+  assert.equal(await readFile(path.join(project, 'hello.txt'), 'utf8'), 'hello world\n');
+  await service.delete([second.sessionId]);
+  assert.equal(existsSync(sessionDataDir(harness.paths.sessionsDir, second.sessionId)), false);
+});
+
 test('an Agent settings change restarts running pi processes; calls wait for the restart', async () => {
   const proc = host.processes.find((p) => p.phase === 'ready' && !p.stopping)!;
   const id = proc.sessionId!;
@@ -646,6 +664,11 @@ test('worktrees: the first prompt moves a session into its own worktree only whe
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(otherDir)}`), '');
   // One with uncommitted work goes too, with its branch: deleting the session gives the work up.
   await writeFile(path.join(saved.cwd, 'wip.txt'), 'x');
+  const branch = (await service.fork(asked, (await service.entries(asked)).leafId!)).sessionId;
+  await index.refresh();
+  assert.equal((await service.worktreeLoss([asked])).files, false, 'its branch keeps the worktree');
+  assert.deepEqual(await service.worktreeLoss([asked, branch]), { files: true, commits: false, unknown: false });
+  await service.delete([branch]);
   await service.delete([asked]);
   assert.equal(existsSync(saved.cwd), false, 'a worktree with changes is removed');
   assert.equal(gitSync(repo, 'branch', '--list', `nullcode/${path.basename(saved.cwd)}`), '');

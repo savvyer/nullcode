@@ -8,8 +8,7 @@
  *   subagent transcripts (`subagentsDir`), logs of background processes (`processLogFile`) and old
  *   file contents for revert (`blobFile`).
  *
- * Deleting a session removes both. A branch that reverts a change made before it branched off a
- * deleted session finds the old content gone, and revert reports that.
+ * Deleting a session removes both. Its branches have their own copies of the old contents.
  *
  * The paths themselves are built in src/main/session-paths.ts; this module holds what the renderer
  * may import too.

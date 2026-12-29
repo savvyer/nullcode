@@ -4,8 +4,8 @@
  * - The extension snapshots a file before `write`/`edit` and, after the tool ran, appends one
  *   `nc-checkpoint` custom entry per changed file (`CheckpointRecord`). Old content lives as blobs
  *   in `checkpoints/<sha256>` of the session's data folder (`blobFile`, src/main/session-paths.ts); entries
- *   keep the id of that session (`store`), so forks and clones (which copy entries) find the blobs
- *   of their parent while it exists.
+ *   keep the id of that session (`store`), so forks and clones (which copy entries) can take the
+ *   blobs into their own folder when they start.
  * - The main process calls the extension's commands through src/shared/extension-rpc.ts:
  *   `/nc-checkpoints <nonce>` lists, `/nc-revert <nonce> <base64url JSON RevertRequest>` reverts.
  */
@@ -37,8 +37,10 @@ export interface CheckpointRecord {
   size: number;
   /** Old content contains a NUL byte in its first 8 KiB. */
   binary: boolean;
-  /** Session id whose blob dir holds `before`. */
+  /** The session that made the change: its blob dir got `before` first. */
   store: string;
+  /** Of a `write`: the lines it changed. Its call and result do not tell them; those of an `edit` do. */
+  lines?: { added: number; removed: number };
   /** Why no snapshot was stored; such checkpoints cannot be reverted. */
   skipped?: 'too-large' | 'not-a-file' | 'unreadable';
   /** ISO time of the change. */
@@ -61,7 +63,7 @@ export interface CheckpointInfo extends CheckpointRecord {
 export interface RevertRequest {
   /** The file goes back to what it was before this checkpoint; its later changes are undone too. */
   checkpointId: string;
-  /** Overwrite even if the file changed since the checkpoint. */
+  /** Overwrite even if others changed the file since the checkpoint. */
   force?: boolean;
 }
 

@@ -51,7 +51,7 @@ function rowsOf(lines: NumberedLine[], language: Language | null): Row[] {
 }
 
 const LineText = ({ line, tokens }: Row): VNode =>
-  html`<span class="df-t">${line.text === '' ? ' ' : pieces(tokens, line.marks).map((p) => (p.kind || p.marked ? html`<span class=${`${p.kind ? `tk-${p.kind}` : ''}${p.marked ? ' mark' : ''}`}>${p.text}</span>` : p.text))}</span>`;
+  html`<span class="df-t">${line.text === '' ? ' ' : pieces(tokens, line.marks).map((p) => (p.kind || p.marked ? html`<span class=${`${p.kind ? `tk-${p.kind}` : ''}${p.marked ? ' mark' : ''}`}>${p.text}</span>` : p.text))}${line.noEol && line.kind !== 'ctx' && html`<span class="df-eol">${L('нет перевода строки в конце', 'no newline at the end')}</span>`}</span>`;
 
 /** Arrow keys go from line to line: one Tab stop per file. */
 function onGutterKey(e: KeyboardEvent): void {
@@ -94,7 +94,7 @@ export function FileDiff({ s, f, drawn, below, noted, onComment, loadText, onSta
   const hunks = useMemo(() => {
     const language = languageOf(f.path);
     return drawn.hunks.map((h) => rowsOf(numberLines(h), language).map((r) => ({ ...r, text: html`<${LineText} ...${r} />` })));
-  }, [drawn]);
+  }, [drawn, locale.value]);
   // Preact skips an element it was given before: typing, folding or commenting elsewhere must not draw thousands of lines.
   return useMemo(() => {
     const arrow = (i: number, dir: keyof Extra) => {
@@ -105,7 +105,9 @@ export function FileDiff({ s, f, drawn, below, noted, onComment, loadText, onSta
     const whole = f.status === 'added' || f.status === 'deleted';
     const known = more(s).value.get(f.id);
     const length = known?.f === f ? known.text.length : null;
-    return html`<div class="df" onKeyDown=${onGutterKey}>${hunks.map((rows, i) => {
+    // Every row is a grid of its own, so all are told the width of the longest number.
+    const last = drawn.hunks.at(-1);
+    return html`<div class="df" style=${{ '--digits': last ? String(endOf(last) - 1).length : 0 }} onKeyDown=${onGutterKey}>${hunks.map((rows, i) => {
       const h = drawn.hunks[i]!;
       const next = drawn.hunks[i + 1];
       const before = drawn.hunks[i - 1];

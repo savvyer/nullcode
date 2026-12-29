@@ -14,7 +14,7 @@ import { L, locale, T, tx, type Tx } from '../i18n.ts';
 import { foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem, writtenLines } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps, type SessionView } from '../types.ts';
 import { Button, CopyButton, DiffText, I, IC, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
@@ -114,8 +114,9 @@ function editDiff(t: ToolItem): DiffLine[] | null {
   return lines;
 }
 
-/** Lines a finished edit or write changed; what a written file held before is not known here. */
+/** Lines a finished edit or write changed. */
 export function diffStat(t: ToolItem): { added: number; removed: number } {
+  if (t.name === 'write') return writtenLines(t) ?? { added: 0, removed: 0 };
   const lines = t.status === 'done' && t.name === 'edit' ? editDiff(t) : null;
   return { added: lines?.filter((l) => l.kind === 'add').length ?? 0, removed: lines?.filter((l) => l.kind === 'del').length ?? 0 };
 }

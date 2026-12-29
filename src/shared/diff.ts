@@ -1,12 +1,18 @@
 /** One rendered diff line. `hunk` lines separate regions (`@@ ... @@` or skipped context). */
-export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk'; text: string }
+export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk'; text: string; /** The last line of a file that does not end with a newline. */ noEol?: true }
 
 export function parsePatch(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
   let inHunk = false;
   for (const line of patch.replace(/\n$/, '').split('\n')) {
     // Inside a hunk `--- x` is the deleted line `-- x`.
-    if ((!inHunk && /^(---|\+\+\+) /.test(line)) || line.startsWith('\\ ')) continue;
+    if (!inHunk && /^(---|\+\+\+) /.test(line)) continue;
+    // `\ No newline at end of file` is about the line before it.
+    if (line.startsWith('\\ ')) {
+      const last = out.at(-1);
+      if (last) last.noEol = true;
+      continue;
+    }
     if (line.startsWith('@@')) {
       inHunk = true;
       out.push({ kind: 'hunk', text: line });
@@ -47,9 +53,18 @@ function align(a: readonly string[], b: readonly string[]): Array<'ctx' | 'del' 
 /** Above this many cells the table is skipped and the diff shows all old then all new lines. */
 const MAX_CELLS = 4_000_000;
 
-/** `before` is null when the file did not exist; `after` is null when it was deleted. */
-export function lineDiff(before: string | null, after: string | null): DiffLine[] {
-  const split = (t: string | null) => (t === null || t === '' ? [] : t.replace(/\n$/, '').split('\n'));
+/**
+ * `before` is null when the file did not exist; `after` is null when it was deleted.
+ * @param whole The texts are whole files, not pieces of one: a missing last newline is a difference.
+ */
+export function lineDiff(before: string | null, after: string | null, whole = false): DiffLine[] {
+  const split = (t: string | null) => {
+    const lines = t === null || t === '' ? [] : t.replace(/\n$/, '').split('\n');
+    // Marked by a newline, which no line has: so it differs from the same line with its newline.
+    if (whole && lines.length > 0 && !t!.endsWith('\n')) lines.push(`${lines.pop()}\n`);
+    return lines;
+  };
+  const lineOf = (kind: DiffLine['kind'], line: string): DiffLine => (line.endsWith('\n') ? { kind, text: line.slice(0, -1), noEol: true } : { kind, text: line });
   const a = split(before);
   const b = split(after);
   let start = 0;
@@ -62,20 +77,20 @@ export function lineDiff(before: string | null, after: string | null): DiffLine[
   }
   const midA = a.slice(start, endA);
   const midB = b.slice(start, endB);
-  const out: DiffLine[] = a.slice(0, start).map((text) => ({ kind: 'ctx', text }));
+  const out: DiffLine[] = a.slice(0, start).map((line) => lineOf('ctx', line));
   if (midA.length * midB.length > MAX_CELLS) {
-    for (const text of midA) out.push({ kind: 'del', text });
-    for (const text of midB) out.push({ kind: 'add', text });
+    for (const line of midA) out.push(lineOf('del', line));
+    for (const line of midB) out.push(lineOf('add', line));
   } else {
     let i = 0;
     let j = 0;
     for (const kind of align(midA, midB)) {
-      out.push({ kind, text: kind === 'add' ? midB[j]! : midA[i]! });
+      out.push(lineOf(kind, kind === 'add' ? midB[j]! : midA[i]!));
       if (kind !== 'add') i++;
       if (kind !== 'del') j++;
     }
   }
-  for (const text of a.slice(endA)) out.push({ kind: 'ctx', text });
+  for (const line of a.slice(endA)) out.push(lineOf('ctx', line));
   return out;
 }
 
