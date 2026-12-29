@@ -7,9 +7,9 @@ import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
-import { modelGroups, providerList } from '../logic/models.ts';
+import { clampLevel, modelGroups, providerList } from '../logic/models.ts';
 import { L, LANGUAGE_NAMES, locale, T, tx, type Tx } from '../i18n.ts';
-import { errorText } from '../logic/errors.ts';
+import { errorText, refusedValue } from '../logic/errors.ts';
 import type { ViewProps } from '../types.ts';
 import { Button, Field, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
@@ -89,19 +89,26 @@ export function AgentSettingsSection(): VNode {
   const app = svc('app');
   const [st, setSt] = useState<AgentState | null>(null);
   const [error, setError] = useState<AppError | null>(null);
+  /** Name of the field whose value was refused, as the page shows it. */
+  const [refused, setRefused] = useState<string | undefined>();
   const [modelsBusy, setModelsBusy] = useState(false);
   useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setSt(r.value) : setError(r.error))); }, []);
-  const set = async (patch: Partial<AgentSettings>) => {
+  const set = async (patch: Partial<AgentSettings>, label?: string) => {
     const r = await call('agentSettings.set', patch);
-    if (r.ok) {
-      setSt(r.value);
-      setError(null);
-    } else setError(r.error);
+    const why = r.ok || !label ? null : refusedValue(r.error);
+    if (r.ok) setSt(r.value);
+    setRefused(why ? label : undefined);
+    setError(r.ok ? null : why ? { ...r.error, message: tx(why) } : r.error);
+  };
+  const num = (key: 'keepRecentTokens' | 'reserveTokens' | 'maxRetries' | 'baseDelayMs' | 'subagentDepth', id: string, label: string, rest: { hint?: string; setting?: string; step?: number; max?: number }) => {
+    const { step, max, ...field } = rest;
+    return html`<${Field} id=${id} label=${label} ...${field}><${NumIn} id=${id} value=${p![key]} step=${step} max=${max} onChange=${(v: number) => void set({ [key]: v }, label)} /><//>`;
   };
   const reset = async () => {
     const r = await call('agentSettings.reset');
     if (r.ok) setSt(r.value);
-    else setError(r.error);
+    setRefused(undefined);
+    setError(r.ok ? null : r.error);
   };
   const settings = app.settings.value;
   const catalog = app.catalog.value;
@@ -114,6 +121,10 @@ export function AgentSettingsSection(): VNode {
   const offered = groups.some((g) => g.models.some((m) => m.ref === defaultRef));
   const levels: readonly ThinkingLevel[] = defModel?.effortLevels ?? THINKING_LEVELS;
   const p = st?.values;
+  const shellLabel = L('Оболочка для bash', 'Shell for bash');
+  const bash = app.system.value?.gitBash;
+  // What pi takes for an empty setting (its `getShellConfig`).
+  const defaultShell = bash?.status === 'found' ? bash.path : bash?.status === 'missing' ? '' : '/bin/bash';
   const sourceText = catalog ? (catalog.source === 'live' ? L('загружен сейчас', 'fetched now') : catalog.source === 'cache' ? L('из сохранённой копии', 'from the saved copy') : L('встроенный в pi', 'built into pi')) : '';
   return html`
     <section class="set-sec">
@@ -123,29 +134,29 @@ export function AgentSettingsSection(): VNode {
           ${!offered && html`<option value=${defaultRef} disabled>${`${defModel?.name ?? parseModelRef(defaultRef).id} — ${L('провайдер не подключён', 'provider not connected')}`}</option>`}
           ${groups.map((g) => html`<optgroup label=${g.name}>${g.models.map((m) => html`<option value=${m.ref}>${m.name}</option>`)}</optgroup>`)}</select><//>
       <${Field} id="def-effort" label=${L('Уровень усилий по умолчанию', 'Default effort')} setting="defaultThinkingLevel">
-        <select id="def-effort" class="sel" value=${settings?.defaultEffort ?? 'medium'} onChange=${(e: Event) => void app.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
+        <select id="def-effort" class="sel" disabled=${levels.length <= 1} value=${clampLevel(levels, settings?.defaultEffort ?? 'medium')} onChange=${(e: Event) => void app.setSettings({ defaultEffort: (e.target as HTMLSelectElement).value as ThinkingLevel })}>
           ${levels.map((l) => html`<option value=${l}>${tx(EFFORT_LABEL[l])}</option>`)}</select><//>
       <div class="row"><span class="p-note">${L('Список моделей OpenCode Go: ', 'OpenCode Go model list: ')}${goCount} · ${sourceText}${catalog?.fetchedAt ? ` · ${new Date(catalog.fetchedAt).toLocaleString(locale.value)}` : ''}</span>
         <${Button} small icon=${IC.refresh} disabled=${modelsBusy} onClick=${async () => { setModelsBusy(true); const e = await app.refreshModels(); setModelsBusy(false); if (e) setError(e); }}>${L('Обновить', 'Refresh')}<//></div>
       ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
     </section>
-    <${InlineError} error=${error} />
+    <${InlineError} error=${error} title=${refused} />
     ${p && html`
     <section class="set-sec">
       <h4 class="set-h">${L('Сжатие контекста', 'Context compaction')}</h4>
       <${Field} id="cmp-on" label=${L('Сжимать автоматически', 'Compact automatically')} setting="compaction.enabled"><${Toggle} id="cmp-on" label=${L('Сжимать автоматически', 'Compact automatically')} on=${p.compactionEnabled} onChange=${(v: boolean) => void set({ compactionEnabled: v })} /><//>
-      <${Field} id="cmp-keep" label=${L('Оставлять последние, токенов', 'Keep recent, tokens')} hint=${L('Эта часть разговора остаётся дословно, остальное заменяет сводка.', 'This part stays verbatim; the rest is replaced by a summary.')} setting="compaction.keepRecentTokens"><${NumIn} id="cmp-keep" value=${p.keepRecentTokens} step=${1000} onChange=${(v: number) => void set({ keepRecentTokens: v })} /><//>
-      <${Field} id="cmp-res" label=${L('Запас под ответ, токенов', 'Reserve for the reply, tokens')} hint=${L('Сжатие начинается, когда до конца окна остаётся меньше этого.', 'Compaction starts when less than this is left in the window.')} setting="compaction.reserveTokens"><${NumIn} id="cmp-res" value=${p.reserveTokens} step=${1024} onChange=${(v: number) => void set({ reserveTokens: v })} /><//>
+      ${num('keepRecentTokens', 'cmp-keep', L('Оставлять последние, токенов', 'Keep recent, tokens'), { hint: L('Эта часть разговора остаётся дословно, остальное заменяет сводка.', 'This part stays verbatim; the rest is replaced by a summary.'), setting: 'compaction.keepRecentTokens', step: 1000 })}
+      ${num('reserveTokens', 'cmp-res', L('Запас под ответ, токенов', 'Reserve for the reply, tokens'), { hint: L('Сжатие начинается, когда до конца окна остаётся меньше этого.', 'Compaction starts when less than this is left in the window.'), setting: 'compaction.reserveTokens', step: 1024 })}
     </section>
     <section class="set-sec">
       <h4 class="set-h">${L('Ошибки провайдера', 'Provider errors')}</h4>
       <${Field} id="rt-on" label=${L('Повторять запрос при ошибке', 'Retry failed requests')} setting="retry.enabled"><${Toggle} id="rt-on" label=${L('Повторять запрос при ошибке', 'Retry failed requests')} on=${p.retryEnabled} onChange=${(v: boolean) => void set({ retryEnabled: v })} /><//>
-      <${Field} id="rt-n" label=${L('Число попыток', 'Attempts')} setting="retry.maxRetries"><${NumIn} id="rt-n" value=${p.maxRetries} onChange=${(v: number) => void set({ maxRetries: v })} /><//>
-      <${Field} id="rt-d" label=${L('Первая пауза, мс', 'First delay, ms')} setting="retry.baseDelayMs"><${NumIn} id="rt-d" value=${p.baseDelayMs} step=${500} onChange=${(v: number) => void set({ baseDelayMs: v })} /><//>
+      ${num('maxRetries', 'rt-n', L('Число попыток', 'Attempts'), { setting: 'retry.maxRetries' })}
+      ${num('baseDelayMs', 'rt-d', L('Первая пауза, мс', 'First delay, ms'), { setting: 'retry.baseDelayMs', step: 500 })}
     </section>
     <section class="set-sec">
       <h4 class="set-h">${L('Окружение', 'Environment')}</h4>
-      <${Field} id="sh" label=${L('Оболочка для bash', 'Shell for bash')} hint=${L('Полный путь. Пусто — системная по умолчанию (в Windows найденный Git Bash).', 'A full path. Empty means the system default (the detected Git Bash on Windows).')} setting="shellPath"><input id="sh" class="txt" placeholder="/bin/zsh" value=${p.shellPath} onChange=${(e: Event) => void set({ shellPath: (e.target as HTMLInputElement).value })} /><//>
+      <${Field} id="sh" label=${shellLabel} hint=${L('Полный путь. Пусто — bash по умолчанию (в Windows найденный Git Bash).', 'A full path. Empty means the default bash (the detected Git Bash on Windows).')} setting="shellPath"><input id="sh" class="txt" placeholder=${defaultShell} value=${p.shellPath} onChange=${(e: Event) => void set({ shellPath: (e.target as HTMLInputElement).value }, shellLabel)} /><//>
       <${Field} id="sk" label=${L('Навыки как slash-команды', 'Skills as slash commands')} setting="enableSkillCommands"><${Toggle} id="sk" label=${L('Навыки как slash-команды', 'Skills as slash commands')} on=${p.skillCommands} onChange=${(v: boolean) => void set({ skillCommands: v })} /><//>
     </section>
     <section class="set-sec">
@@ -158,8 +169,7 @@ export function AgentSettingsSection(): VNode {
     </section>
     <section class="set-sec">
       <h4 class="set-h">${L('Субагенты', 'Subagents')}</h4>
-      <${Field} id="sa-depth" label=${L('Глубина вложенности', 'Nesting depth')} hint=${L('0 — субагентов нет. 1 — субагенты не запускают своих. 2 и больше — столько уровней ниже основного чата.', '0: no subagents. 1: subagents cannot start their own. 2 or more: that many levels below the main chat.')}>
-        <${NumIn} id="sa-depth" value=${p.subagentDepth} min=${0} max=${MAX_SUBAGENT_DEPTH} onChange=${(v: number) => void set({ subagentDepth: v })} /><//>
+      ${num('subagentDepth', 'sa-depth', L('Глубина вложенности', 'Nesting depth'), { hint: L('0 — субагентов нет. 1 — субагенты не запускают своих. 2 и больше — столько уровней ниже основного чата.', '0: no subagents. 1: subagents cannot start their own. 2 or more: that many levels below the main chat.'), max: MAX_SUBAGENT_DEPTH })}
     </section>
     <div class="p-note">${L('Значения записываются в settings.json папки pi внутри данных приложения; изменения перезапускают процессы pi (идущий ход и работающие субагенты сначала заканчивают).', "Values are written to settings.json in the pi folder inside the app data; changes restart the pi processes (a running turn and working subagents finish first).")}</div>
     <div class="row"><${Button} onClick=${() => void reset()}>${L('Вернуть значения pi по умолчанию', 'Restore pi defaults')}<//></div>`}`;
