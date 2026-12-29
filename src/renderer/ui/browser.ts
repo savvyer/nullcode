@@ -102,6 +102,9 @@ function usePageArea(el: { current: HTMLElement | null }): { rect: Rect | null; 
   return { rect, covered };
 }
 
+/** The bar and the size form take each other's place, and the focused control goes away with it. */
+const focusBar = (control: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.br-bar ${control}`)?.focus());
+
 function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emulation, onCustom: () => void): void {
   const set = (patch: Partial<Emulation>) => void call('browser.emulate', { sessionId: view.id, tabId: tab.id, emulation: { ...em, ...patch } }).then((r) => apply(view, r));
   const device = (d: DeviceDef): MenuItem => ({ section: GROUP[d.group], label: d.name, icon: d.group === 'laptop' ? IC.monitor : IC.phone, hint: d.group === 'laptop' ? '' : `${d.width}×${d.height}`, checked: em.device === d.id, run: () => set({ device: d.id }) });
@@ -250,7 +253,10 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   // The native page view would cover a tooltip below the bar.
   return html`<div class="br" data-tip-above>
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
-    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
+    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => {
+      setCustom(false);
+      focusBar('.br-device');
+    }} />`
     : html`<div class="br-bar">
       <${IconButton} small icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
       <${IconButton} small icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />
@@ -263,7 +269,10 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
-        data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
+        data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => {
+          setCustom(true);
+          focusBar('.br-num');
+        })} />
       <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${comboLabel('mod+shift+s')})`, `Pick an element for the message (${comboLabel('mod+shift+s')})`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}

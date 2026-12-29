@@ -166,6 +166,20 @@ function Sidebar(): VNode {
   const now = Date.now();
   const closeOver = () => { sidebarOpen.value = false; };
   useEscape(closeOver, sidebarOpen.value);
+  const side = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!sidebarOpen.value) return;
+    const el = side.current!;
+    const before = document.activeElement as HTMLElement | null;
+    (el.querySelector<HTMLElement>('.sess.on') ?? el.querySelector<HTMLElement>('.side-act'))?.focus();
+    // In a wider window it covers nothing (styles.css).
+    const wide = matchMedia('(min-width: 761px)');
+    wide.addEventListener('change', closeOver);
+    return () => {
+      wide.removeEventListener('change', closeOver);
+      if (el.contains(document.activeElement)) before?.focus();
+    };
+  }, [sidebarOpen.value]);
   const toggle = (sig: typeof collapsed, id: string) => {
     const n = new Set(sig.value);
     if (n.has(id)) n.delete(id);
@@ -235,7 +249,7 @@ function Sidebar(): VNode {
     </div>`;
   };
   const links = sorted(reg('ui.sidebar'));
-  return html`<aside class="side">
+  return html`<aside class="side" ref=${side}>
     <div class="side-top"></div>
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
