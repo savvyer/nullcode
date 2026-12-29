@@ -69,7 +69,7 @@ function cardData(t: ToolItem, snap: SubagentSnapshot | undefined): CardData {
 function usageText(s: SubagentSnapshot): string {
   const parts = [[s.model, s.thinking].filter(Boolean).join(':'), L(`ходов: ${s.turns}`, `${s.turns} turn${s.turns === 1 ? '' : 's'}`), `↑${fmtK(s.usage.input + s.usage.cacheRead)} ↓${fmtK(s.usage.output)}`];
   if (s.usage.cost > 0) parts.push(`$${s.usage.cost.toFixed(s.usage.cost < 0.1 ? 4 : 2)}`);
-  if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.startedAt, locale.value));
+  if (s.endedAt !== null) parts.push(fmtDuration(s.endedAt - s.runStartedAt, locale.value));
   return parts.filter(Boolean).join(' · ');
 }
 
