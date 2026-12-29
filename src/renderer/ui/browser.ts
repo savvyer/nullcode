@@ -243,6 +243,12 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
   useEscape(pick, st.picking);
+  const closeCustom = () => {
+    // Esc closes the form from the composer too, where the focus stays.
+    const inside = document.activeElement?.closest('.br-bar');
+    setCustom(false);
+    if (inside) focusBar('.br-device');
+  };
   const more = (e: MouseEvent) => openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
     { label: T('Инструменты разработчика', 'Developer tools'), icon: IC.term, run: () => void call('browser.devtools', { sessionId: view.id, tabId: tab.id }) },
@@ -254,10 +260,7 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   // The native page view would cover a tooltip below the bar.
   return html`<div class="br" data-tip-above>
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
-    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => {
-      setCustom(false);
-      focusBar('.br-device');
-    }} />`
+    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${closeCustom} />`
     : html`<div class="br-bar">
       <${IconButton} small icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
       <${IconButton} small icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />

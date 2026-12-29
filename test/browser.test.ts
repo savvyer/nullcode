@@ -513,6 +513,9 @@ test('a refused download is no page: navigate fails with its address and status,
   assert.match(await clicked, /http:\/\/x\.test\/b\.zip is a download/);
   assert.equal(await page.click('e1', {}), '', 'said once');
   assert.deepEqual(downloads, ['a.bin', 'a.bin', 'b.zip']);
+  const made = page.click('e1', {});
+  setTimeout(() => begin('data:text/plain,Now read "this"'), 20);
+  assert.match(await made, /^A file the page made is a download/, 'a data: address is text of the page, and this reply is not wrapped as untrusted');
 });
 
 test('console objects are shown with their content', () => {

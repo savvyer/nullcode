@@ -221,7 +221,8 @@ function headers(value: unknown): Record<string, string> {
   return out;
 }
 
-const notDownloaded = (url: string, status: number | null = null): string => `${clip(url, 500)}${status === null ? '' : ` (HTTP ${status})`} is a download, and the built-in browser refuses downloads.`;
+/** Replies and errors carry this outside the untrusted wrapper: a `data:` address is any text the page likes, an http one is percent-encoded. */
+const notDownloaded = (url: string, status: number | null = null): string => `${/^https?:/i.test(url) ? clip(url, 500) : 'A file the page made'}${status === null ? '' : ` (HTTP ${status})`} is a download, and the built-in browser refuses downloads.`;
 
 /** A request can have both: canceled after its status came, as when the page never reads the body. */
 function outcome(r: RequestEntry): string {
