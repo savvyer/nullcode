@@ -163,6 +163,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .grp-tog:hover { color: var(--fg); }
 .grp-tog .ic { width: 11px; height: 11px; opacity: 0; transition: transform .15s; }
 .grp-tog:hover .ic, .grp-tog:focus-visible .ic, .grp.shut .grp-tog .ic { opacity: 1; }
+.grp-tog .dot { flex: none; margin-left: 2px; }
 .grp-n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-btn:is(:focus-visible, [aria-expanded="true"]), .grp-h:hover .mini-btn, .sess-row:hover .mini-btn, .ptab.on .mini-btn, .ptab:hover .mini-btn { opacity: 1; }
 .sess { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; padding: 4px 8px; border-radius: 8px; color: var(--muted); }

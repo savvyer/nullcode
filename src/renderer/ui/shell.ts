@@ -7,7 +7,7 @@ import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
 import { segments } from '../logic/steps.ts';
-import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
+import { buildTree, chainOf, crumbs, groupKey, type SessionMark, sessionMark, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
@@ -202,14 +202,15 @@ function Sidebar(): VNode {
         L(`«${title}» и её файл будут удалены с диска. Это нельзя отменить.`, `"${title}" and its file will be deleted from disk. This cannot be undone.`)) },
     ]);
   };
+  const markOf = (id: string) => sessionMark(byId.get(id)!.status, seen.unread(id));
+  const dot = (mark: SessionMark) => html`<span class=${'dot ' + mark} role=${mark === 'unread' ? 'img' : null} aria-label=${mark === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
   const row = (n: TreeNode) => {
     const x = byId.get(n.id)!;
     const title = sessions.title(n.id);
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : seen.unread(n.id) ? 'unread' : x.status === 'background' ? 'running' : '';
-    const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
+    const dotView = dot(markOf(n.id));
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
         ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(collapsed, n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
@@ -231,6 +232,7 @@ function Sidebar(): VNode {
   const group = (g: TreeGroup) => {
     const name = g.kind === 'nofolder' ? L('Без папки', 'No folder') : baseOf(g.key);
     const project = g.kind === 'nofolder' ? null : g.key;
+    const marks = new Set(g.hidden.map(markOf));
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
       const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
@@ -244,8 +246,9 @@ function Sidebar(): VNode {
     ]);
     return html`<div class=${'grp' + (g.open ? '' : ' shut')} key=${g.key}>
       <div class="grp-h" data-tip=${project} onContextMenu=${groupMenu}>
-        <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
+        <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name + (marks.has('unread') ? L(', новый ответ', ', new reply') : '')} onClick=${() => toggle(collapsedGroups, g.key)}>
           <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
+          ${(['running', 'waiting', 'unread'] as const).filter((m) => marks.has(m)).map(dot)}
         </button>
         <${IconButton} mini cls="grp-b" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + name} tip=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu} />
         <${IconButton} mini cls="grp-b" icon=${IC.plus} label=${L('Новая сессия в ', 'New session in ') + name} tip=${L('Новая сессия', 'New session')} onClick=${newHere} />

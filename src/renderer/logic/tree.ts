@@ -1,3 +1,10 @@
+import type { SessionRunStatus } from '../../shared/api.ts';
+
+export type SessionMark = 'running' | 'waiting' | 'unread' | '';
+
+/** What the dot of a session says. */
+export const sessionMark = (status: SessionRunStatus, unread: boolean): SessionMark => (status === 'streaming' ? 'running' : status === 'starting' ? 'waiting' : unread ? 'unread' : status === 'background' ? 'running' : '');
+
 export interface TreeSession {
   id: string;
   parentId: string | null;
@@ -30,6 +37,8 @@ export interface TreeGroup {
   /** False when the user collapsed the group: `nodes` then holds only the active session, as a leaf. */
   open: boolean;
   nodes: TreeNode[];
+  /** Ids of the sessions a collapsed group does not show. */
+  hidden: string[];
 }
 
 export const MAX_INDENT = 2;
@@ -102,6 +111,12 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
     return [self, ...below];
   };
 
+  const under = (s: TreeSession): string[] => {
+    if (visited.has(s.id)) return [];
+    visited.add(s.id);
+    return [s.id, ...(kids.get(s.id) ?? []).flatMap(under)];
+  };
+
   const activeRoot = activeChain[0];
   const groups = new Map<string, TreeGroup>();
   for (const root of kids.get(null) ?? []) {
@@ -112,10 +127,11 @@ export function buildTree(sessions: TreeSession[], activeId: string | null, coll
       const active = !open && activeId && activeRoot && groupKey(activeRoot) === key
         ? [{ id: activeId, depth: 0, hasKids: false, open: false, descendants: 0, metaParent: null, children: [] }]
         : [];
-      group = { key, kind: root.kind, open, nodes: active };
+      group = { key, kind: root.kind, open, nodes: active, hidden: [] };
       groups.set(key, group);
     }
     if (group.open) group.nodes.push(...node(root, 0));
+    else group.hidden.push(...under(root).filter((id) => id !== activeId));
     latest.set(key, Math.max(latest.get(key) ?? 0, time.get(root.id)!.modified || 0));
   }
   return [...groups.values()].sort((a, b) => (latest.get(b.key) ?? 0) - (latest.get(a.key) ?? 0));
