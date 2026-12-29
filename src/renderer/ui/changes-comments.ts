@@ -14,15 +14,7 @@ interface Draft extends ReviewComment { focus: boolean }
 export const drafts = viewState(() => signal<Draft[]>([]));
 /** Comments that were not sent yet. */
 export const comments = viewState(() => signal<ReviewComment[]>([]));
-/** Changes with the text of a draft, which draws nothing anew. */
-export const commentTexts = viewState(() => signal(0));
 let seq = 0;
-
-/** Puts back what the last run of the app left. */
-export function restoreComments(s: SessionView, sent: readonly ReviewComment[], writing: readonly ReviewComment[]): void {
-  comments(s).value = [...sent.map((c) => ({ ...c, id: ++seq })), ...comments(s).value];
-  drafts(s).value = [...writing.map((d) => ({ ...d, id: ++seq, focus: false })), ...drafts(s).value];
-}
 
 /** Opens a box for a comment, or goes to the one already open there. */
 export function writeComment(s: SessionView, path: string, line: LineRef | null, commit: string | null): void {
@@ -69,7 +61,6 @@ export function CommentBox({ s, draft, where, onSend }: { s: SessionView; draft:
   const onInput = (e: Event) => {
     draft.text = (e.target as HTMLTextAreaElement).value;
     setText(draft.text);
-    commentTexts(s).value++;
   };
   return html`<div class="chg-cm edit">
     ${where && html`<div class="p-note">${where}</div>`}

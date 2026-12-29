@@ -361,31 +361,3 @@ test('a branch that was restarted before its first save keeps its parent, also i
   await until(async () => !(child in (await saved())), 'the deleted parent to be forgotten');
   assert.equal(row(child)?.parentId, null);
 });
-
-test('what was not sent outlives the app, with a branch that has no file; it goes with its session', async () => {
-  const { service } = harness;
-  const { sessionId: parent } = await service.create(project);
-  await turn(parent, 'first');
-  const { sessionId: branch } = await service.fork(parent, (await userEntries(parent))[0]!.id);
-  const { sessionId: empty } = await service.create(project);
-  service.setUnsent(null, { text: 'new task' });
-  service.setUnsent(parent, { text: 'draft' });
-  service.setUnsent(branch, { text: 'first, edited' });
-  // After the text, which does not change again.
-  await service.setModel(branch, 'opencode-go/nc-picked');
-  await service.setEffort(branch, 'low');
-  await service.rename(branch, 'named');
-  await harness.close();
-  harness = await startHarness({ root: tmp, modelsJson: fakeModelsJson(server.url), apiKey: () => key });
-  await harness.index.refresh();
-  await harness.service.loadUnsent();
-  assert.deepEqual(harness.service.unsent(), { '': { text: 'new task' }, [parent]: { text: 'draft' }, [branch]: { text: 'first, edited' } });
-  assert.deepEqual([row(branch)?.parentId, row(branch)?.persisted, row(empty)], [parent, false, undefined]);
-  assert.deepEqual([row(branch)?.model?.id, row(branch)?.thinkingLevel, row(branch)?.name], ['nc-picked', 'low', 'named']);
-  assert.equal((await harness.service.open(branch)).entries.some((e) => e.type === 'message'), false);
-  await turn(branch, 'first, edited');
-  assert.equal(row(branch)?.persisted, true);
-  await harness.service.delete([parent, branch]);
-  harness.service.setUnsent(branch, { text: 'too late' });
-  assert.deepEqual(harness.service.unsent(), { '': { text: 'new task' } });
-});

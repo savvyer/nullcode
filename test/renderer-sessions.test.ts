@@ -32,17 +32,12 @@ Object.assign(globalThis, {
 const opened = () => {
   const id = `s${++created}`;
   saved.push({ id, kind: 'nofolder', project: FOLDER, status: 'idle', persisted: false, modifiedAt: '' });
-  return { sessionId: id, state, entries: [], leafId: null, queued: { steering: [], followUp: [] }, prompting: false };
+  return { sessionId: id, state, entries: [], leafId: null, queued: { steering: [], followUp: [] } };
 };
 handlers.set('sessions.list', () => ({ sessions: [...saved], projects }));
 handlers.set('sessions.createNoFolder', opened);
 handlers.set('sessions.create', opened);
 handlers.set('turn.commands', () => []);
-/** What an earlier run of the app left, and what is saved now. */
-let left: Record<string, unknown> = {};
-const kept = new Map<string, any>();
-handlers.set('unsent.load', () => left);
-handlers.set('unsent.save', ({ sessionId, content }) => { if (content) kept.set(sessionId ?? '', structuredClone(content)); else kept.delete(sessionId ?? ''); });
 handlers.set('turn.dequeue', () => ({ removed: true, error: null }));
 handlers.set('turn.prompt', () => ({ disposition: 'started' }));
 
@@ -52,7 +47,6 @@ const { CTX } = await load('ctx.ts');
 const { sessionLog } = await load('features/sessions.ts');
 const { agentLoop } = await load('features/agent.ts');
 const { attachments } = await load('features/attachments.ts');
-const { comments, drafts } = await load('ui/changes-comments.ts');
 const { projectTrust } = await load('features/project-trust.ts');
 const { messageActions } = await load('features/message-actions.ts');
 const { trustAsk } = await load('ui/modals.ts');
@@ -82,20 +76,7 @@ async function queue(v: any, ...steering: string[]): Promise<void> {
   await tick();
 }
 
-const comment = (id: number, text: string) => ({ id, path: 'x.ts', line: null, commit: null, text });
-left = {
-  '': { text: 'a new task', project: FOLDER, choice: { model: 'p/other', effort: 'low' } },
-  quit: {
-    text: 'typed', mentions: [], comments: [comment(7, 'why')], commentDrafts: [comment(8, 'half')],
-    sent: [
-      { text: 'read @docs/a b.md', mentions: ['docs/a b.md'], attachments: [{ id: 'a1', kind: 'chat', sessionId: 'c1', name: 'Old' }], at: 1000 },
-      { text: 'delivered', mentions: [], attachments: [], at: 1000 },
-    ],
-  },
-};
 await sessions.init();
-const restoredDraft = [sessions.draft.draft.value, sessions.draft.project.value, sessions.draft.choice.value];
-const keptDraft = kept.get('');
 
 test.beforeEach(async () => {
   sessions.newDraft(null);
@@ -202,27 +183,6 @@ test('"Branch from here" pressed again while the branch is being made makes no s
   assert.equal(forks(), 3, 'a later one is another branch');
 });
 
-test('what was not sent comes back after a restart, except a message the session got', async () => {
-  assert.deepEqual(restoredDraft, ['a new task', FOLDER, { model: 'p/other', effort: 'low' }]);
-  assert.deepEqual(keptDraft.choice, { model: 'p/other', effort: 'low' });
-  const v = sessions.view('quit');
-  assert.equal(v.draft.value, 'typed');
-  assert.deepEqual([comments(v).value.map((c: any) => c.text), drafts(v).value.map((c: any) => c.text)], [['why'], ['half']]);
-  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'quit', entries: [user('e0', 'read "docs/a b.md"', 500), user('e1', 'delivered', 2000, 'e0')], leafId: 'e1' }));
-  sessions.select('quit');
-  await tick();
-  assert.equal(v.draft.value, 'read @docs/a b.md\n\ntyped');
-  assert.deepEqual(v.attachments.value.map((a: any) => a.name), ['Old']);
-  assert.deepEqual(CTX.need('attachments').mentions(v, v.draft.value), ['docs/a b.md']);
-  assert.equal(calls.some(([name]) => name === 'turn.prompt'), false, 'nothing is sent by itself');
-  assert.deepEqual([kept.get('quit').text, kept.get('quit').sent], [v.draft.value, []]);
-  comments(v).value = [];
-  drafts(v).value = [];
-  v.draft.value = '';
-  v.attachments.value = [];
-  assert.equal(kept.has('quit'), false, 'nothing is left');
-});
-
 test('a queued message is kept until the session has it, and comes back whole by Edit or when pi ends', async () => {
   handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
   const v = await sessions.startIn(null);
@@ -230,7 +190,6 @@ test('a queued message is kept until the session has it, and comes back whole by
   await agent.send(v, 'look at @a.md', [file], ['a.md']);
   await agent.send(v, 'look at @a.md', [], ['a.md']);
   await queue(v, `${block}look at a.md`, 'look at a.md');
-  assert.deepEqual(kept.get(v.id).sent.map((m: any) => m.text), ['look at @a.md', 'look at @a.md']);
 
   await agent.dequeue(v, v.t.value.queued[1]);
   assert.deepEqual([v.draft.value, v.attachments.value], ['look at @a.md', []], 'of two alike the one that was taken');
@@ -245,7 +204,7 @@ test('a queued message is kept until the session has it, and comes back whole by
   handlers.set('sessions.entries', () => ({ entries: [user('e1', `${block}go on`, Date.now())], leafId: 'e1' }));
   calls.length = 0;
   await sessions.rebuild(v);
-  assert.equal(kept.has(v.id), false);
+  assert.deepEqual(v.sent.value, []);
   assert.deepEqual(calls.filter(([name]) => name === 'files.discardAttachment').map(([, arg]) => arg.token), ['t']);
   handlers.set('turn.prompt', () => ({ disposition: 'started' }));
 });
@@ -268,17 +227,6 @@ test('of two queued messages with the same text, each keeps its own attachments'
   await sessions.rebuild(v);
   assert.deepEqual(v.sent.value.map((m: any) => m.attachments.length), [1]);
   handlers.set('turn.prompt', () => ({ disposition: 'started' }));
-});
-
-test('a message still on its way to pi does not come back to the composer of a window opened again', async () => {
-  const v = sessions.view('reopened');
-  v.sent.value = [{ text: 'on its way', attachments: [], mentions: [], at: 1000 }];
-  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'reopened', prompting: true }));
-  await sessions.reopen(v);
-  assert.deepEqual([v.draft.value, v.sent.value.length], ['', 1]);
-  handlers.set('sessions.open', () => ({ ...opened(), sessionId: 'reopened', prompting: false }));
-  await sessions.reopen(v);
-  assert.deepEqual([v.draft.value, v.sent.value.length], ['on its way', 0]);
 });
 
 const createdWith = () => calls.filter(([name]) => name.startsWith('sessions.create')).map(([, arg]) => arg);

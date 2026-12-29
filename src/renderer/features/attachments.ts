@@ -1,4 +1,3 @@
-import { signal } from '@preact/signals';
 import { splitQuery } from '../../shared/fuzzy.ts';
 import { sessionFolder } from '../../shared/worktrees.ts';
 import { call } from '../bridge.ts';
@@ -7,7 +6,7 @@ import { L, locale, tx } from '../i18n.ts';
 import { baseName, mentionedPaths, parentOf, visibleEntries } from '../logic/completer.ts';
 import { errorText } from '../logic/errors.ts';
 import { fmtWhen } from '../logic/format.ts';
-import { type Completer, type Completion, type SessionView } from '../types.ts';
+import { type Completer, type Completion } from '../types.ts';
 import { AttachButton, attachmentId } from '../ui/composer.ts';
 import type { Context } from '../kernel.ts';
 import { IC } from '../ui/kit/index.ts';
@@ -15,17 +14,15 @@ import { IC } from '../ui/kit/index.ts';
 export function attachments(ctx: Context): void {
   const sessions = ctx.need('sessions');
   /** Paths inserted through the "@" list (sent as file attachments when mentioned). */
-  const paths = viewState(() => signal<ReadonlySet<string>>(new Set()));
-  const picked = (v: SessionView) => paths(v).value;
-  const pick = (v: SessionView, path: string) => { if (!picked(v).has(path)) paths(v).value = new Set([...picked(v), path]); };
+  const picked = viewState(() => new Set<string>());
   ctx.provide('attachments', {
     picked,
-    pick,
+    pick: (v, path) => { picked(v).add(path); },
     mentions: (v, text) => mentionedPaths(text, picked(v)),
-    clear: (v) => { paths(v).value = new Set(); },
+    clear: (v) => picked(v).clear(),
   });
   // The text moves from the empty chat to the session started from it.
-  ctx.on('session/started', ({ view }) => { for (const p of picked(sessions.draft)) pick(view, p); });
+  ctx.on('session/started', ({ view }) => { for (const p of picked(sessions.draft)) picked(view).add(p); });
   const completer: Completer = {
     prefix: '@',
     order: 20,
@@ -38,7 +35,7 @@ export function attachments(ctx: Context): void {
         const r = await call('files.list', { projectPath: folder, query: dir + rest, limit: 30 });
         if (r.ok) {
           for (const e of visibleEntries(r.value.entries, q, 30)) {
-            out.push({ key: e.path, section: L('Файлы и папки', 'Files and folders'), icon: e.dir ? IC.folder : IC.file, label: baseName(e.path), hint: parentOf(e.path) || './', insert: '@' + e.path + (e.dir ? '' : ' '), keepOpen: e.dir, after: () => pick(s, e.path) });
+            out.push({ key: e.path, section: L('Файлы и папки', 'Files and folders'), icon: e.dir ? IC.folder : IC.file, label: baseName(e.path), hint: parentOf(e.path) || './', insert: '@' + e.path + (e.dir ? '' : ' '), keepOpen: e.dir, after: () => picked(s).add(e.path) });
           }
         } else out.push({ key: 'files-error', section: L('Файлы и папки', 'Files and folders'), icon: IC.warn, label: tx(errorText(r.error).title), hint: r.error.code, disabled: true });
       }

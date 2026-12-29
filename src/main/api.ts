@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, MAX_UNSENT_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import { CHANGE_SCOPES } from '../shared/changes.ts';
@@ -207,12 +207,6 @@ export function createHandlers(d: ApiDeps): Handlers {
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
     'sessions.saved': on(session, async (a) => d.sessions.saved(a.sessionId)),
-
-    'unsent.load': on(none, async () => d.sessions.unsent()),
-    'unsent.save': on(obj({ sessionId: nullable(sessionId), content: nullable(jsonObject(MAX_UNSENT_BYTES)) }), async (a) => {
-      d.sessions.setUnsent(a.sessionId, a.content);
-      return null;
-    }),
 
     'turn.prompt': on(
       obj({ sessionId, text: str({ max: 1_000_000 }), attachments: optional(arrayOf(attachment, 50)), worktree: optional(bool), sandbox: optional(bool) }),

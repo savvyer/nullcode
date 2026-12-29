@@ -316,7 +316,7 @@ function piState(s: MockSession, streaming = false): PiState {
     sessionId: s.summary.id, autoCompactionEnabled: agent.compactionEnabled, messageCount: s.summary.messageCount, pendingMessageCount: 0,
   };
 }
-const opened = (s: MockSession) => ({ sessionId: s.summary.id, state: piState(s), entries: s.entries, leafId: s.leafId, queued: s.queue, prompting: false });
+const opened = (s: MockSession) => ({ sessionId: s.summary.id, state: piState(s), entries: s.entries, leafId: s.leafId, queued: s.queue });
 const setStatus = (s: MockSession, status: SessionSummary['status']) => {
   s.summary = { ...s.summary, status };
   emit('session.status', { sessionId: s.summary.id, status });
@@ -594,8 +594,6 @@ const handlers: { [K in CallName]: Handler<K> } = {
     const s = need(sessionId);
     return ok({ entries: s?.entries ?? [], leafId: s?.leafId ?? null });
   },
-  'unsent.load': () => ok({}),
-  'unsent.save': () => ok(null),
   'turn.prompt': ({ sessionId, text, attachments, worktree, sandbox }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');

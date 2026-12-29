@@ -10,7 +10,7 @@ import { matchTrigger, slashCommand, tokenAt } from '../logic/completer.ts';
 import { baseOf, fmtK, fmtSize } from '../logic/format.ts';
 import { clampLevel, modelGroups, providerLabel, providerList } from '../logic/models.ts';
 import { contextTokens } from '../logic/transcript.ts';
-import { discard } from '../unsent.ts';
+import { discard } from '../queued.ts';
 import { isLive, type Completion, type ComposerApi, type ComposerAttachment, type ComposerSlot, type ComposerSlotProps, type ViewProps } from '../types.ts';
 import { EFFORT_LABEL } from './items.ts';
 import { openDialogs, I, IC, IconButton, type MenuItem, openMenu, OptionRow, PickButton, Popover, SearchField, useAutoGrow, useEscape, useFitRow } from './kit/index.ts';

@@ -3,9 +3,9 @@ import { call } from '../bridge.ts';
 import type { Context } from '../kernel.ts';
 import { withPlainMentions } from '../logic/completer.ts';
 import { answerUi, type UserItem } from '../logic/transcript.ts';
-import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SentMessage, type SessionView } from '../types.ts';
+import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SessionView } from '../types.ts';
 import { CtxMeter, LostModel, ModelPicker } from '../ui/composer.ts';
-import { putBack, returnQueued } from '../unsent.ts';
+import { putBack, returnQueued } from '../queued.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
 import { canMove, worktreePref } from '../ui/worktree.ts';
@@ -53,10 +53,9 @@ export function agentLoop(ctx: Context): void {
       return false;
     }
     return whileSending(v, message, async () => {
-      const given: SentMessage = { ...written, at: Date.now() };
-      v.sent.value = [...v.sent.value, given];
+      v.sent.value = [...v.sent.value, written];
       const disposition = await prompt(v, sent, attachments, mentions);
-      if (disposition !== 'queued') v.sent.value = v.sent.value.filter((m) => m !== given);
+      if (disposition !== 'queued') v.sent.value = v.sent.value.filter((m) => m !== written);
       if (!disposition) putBack(v, [written]);
       return disposition !== null;
     });

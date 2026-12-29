@@ -229,7 +229,7 @@ export class PiProcess {
     return stopped;
   }
 
-  /** Before pi ends in a turn: takes out what waits, for the same reason as `abort`. The window keeps it. */
+  /** Before pi ends in a turn: takes out what waits, for the same reason as `abort`. The window, while it lives, gives it back to the composer. */
   async emptyQueue(timeoutMs: number): Promise<void> {
     if (!this.streaming || this.#queued.steering.length === 0) return;
     this.#requeueing = true;

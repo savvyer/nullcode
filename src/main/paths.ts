@@ -30,8 +30,6 @@ export interface DataPaths {
   windowStateFile: string;
   /** Parents of branches whose own file does not name them (src/main/sessions/service.ts). */
   branchesFile: string;
-  /** What the user wrote and did not send (src/main/sessions/unsent.ts). */
-  unsentFile: string;
 }
 
 export function dataPaths(userData: string): DataPaths {
@@ -52,7 +50,6 @@ export function dataPaths(userData: string): DataPaths {
     mcpServersFile: path.join(userData, 'mcp.json'),
     windowStateFile: path.join(userData, 'window.json'),
     branchesFile: path.join(userData, 'branches.json'),
-    unsentFile: path.join(userData, 'unsent.json'),
   };
 }
 
