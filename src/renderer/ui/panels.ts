@@ -80,7 +80,8 @@ export function PanelToggle({ s }: ViewProps): VNode {
 
 function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: SessionView; on: boolean }): VNode {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on]);
+  // Again when full screen ends: there every tab may fit, so the strip comes back scrolled to its start.
+  useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on, panelMax.value]);
   // A closed tab takes the focus with it: the tab now shown gets it, or the list of tools.
   useLayoutEffect(() => () => {
     if (!ref.current?.contains(document.activeElement)) return;
