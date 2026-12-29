@@ -554,6 +554,53 @@ test('a restart that brings a model its thinking levels gives it the default eff
   await service.delete([sessionId]);
 });
 
+test('a changed model keeps the chosen effort, also past a model without levels', async () => {
+  apiKey = 'test-key-not-real';
+  const models = path.join(harness.paths.agentDir, 'models.json');
+  const before = await readFile(models, 'utf8');
+  const three = JSON.parse(fakeModelsJson(server.url, { reasoning: true }));
+  const list = three.providers['opencode-go'].models;
+  list.push({ ...list[0], id: 'nc-second' }, { ...JSON.parse(before).providers['opencode-go'].models[0], id: 'nc-plain' }, { ...list[0], id: 'nc-max', thinkingLevelMap: { off: 'none', minimal: null, low: null, medium: null, high: null, max: 'max' } });
+  await writeFile(models, JSON.stringify(three));
+  await settings.update({ defaultEffort: 'high' });
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test' });
+  await service.setEffort(sessionId, 'low');
+  const settled = waitForEvent(sessionId, 'agent_settled');
+  await service.prompt(sessionId, 'hello', []);
+  await settled;
+  const levels: string[] = [];
+  for (const id of ['nc-second', 'nc-plain', 'nc-test']) levels.push((await service.setModel(sessionId, `opencode-go/${id}`)).thinkingLevel);
+  assert.deepEqual(levels, ['low', 'off', 'low']);
+  await service.setModel(sessionId, 'opencode-go/nc-plain');
+  await service.restartAll();
+  assert.equal((await service.setModel(sessionId, 'opencode-go/nc-second')).thinkingLevel, 'low', 'a restart between them changes nothing');
+  const { entries } = await service.entries(sessionId);
+  assert.deepEqual(entries.flatMap((e) => (e.type === 'thinking_level_change' ? [e['thinkingLevel']] : [])).slice(0, 4), ['high', 'low', 'off', 'low'], 'and no level nobody chose');
+  const [asked, reply] = entries.filter((e) => e.type === 'message' && ['user', 'assistant'].includes(messagesOf([e])[0]!.role));
+  await index.refresh();
+  for (const entry of [reply!, asked!]) {
+    const branch = await service.fork(sessionId, entry.id);
+    assert.deepEqual([branch.state.model?.id, branch.state.thinkingLevel], ['nc-second', 'low'], 'a branch goes on with what was picked');
+    await service.delete([branch.sessionId]);
+  }
+  const through = async (...ids: string[]) => {
+    const out: string[] = [];
+    for (const id of ids) out.push((await service.setModel(sessionId, `opencode-go/${id}`)).thinkingLevel);
+    return out;
+  };
+  assert.deepEqual(await through('nc-max', 'nc-second'), ['max', 'low'], 'a level only the model in between has is not taken along');
+  await service.setModel(sessionId, 'opencode-go/nc-max');
+  await service.setEffort(sessionId, 'off');
+  assert.deepEqual(await through('nc-plain', 'nc-max'), ['off', 'off'], 'off that was chosen stays');
+  await service.setModel(sessionId, 'opencode-go/nc-second');
+  await service.setEffort(sessionId, 'low');
+  await Promise.all([service.setModel(sessionId, 'opencode-go/nc-test'), service.setEffort(sessionId, 'high')]);
+  assert.equal((await service.state(sessionId)).thinkingLevel, 'high', 'an effort picked while the model changes stays');
+  await writeFile(models, before);
+  await service.restartAll();
+  await service.delete([sessionId]);
+});
+
 test('delete stops sessions and removes their files; a folder of a session without one goes with its last session; unsaved ones just vanish', async () => {
   apiKey = 'test-key-not-real';
   const noFolder = await service.createNoFolder({ model: 'opencode-go/nc-test', effort: 'off' });

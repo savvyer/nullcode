@@ -265,7 +265,23 @@ export function ProjectPicker({ s }: ComposerSlotProps): VNode {
     data-tip=${cur ?? L('Без папки: своя пустая папка, удаляется вместе с сессией', 'No folder: an empty folder of its own, deleted with the session')} onClick=${show} />`;
 }
 
-/** The model and its effort level; either choice also becomes the default. */
+/** Tells of a session whose model is gone, and what answers instead. */
+export function LostModel({ s }: ComposerSlotProps): VNode | null {
+  const app = svc('app');
+  const agent = svc('agent');
+  const lost = agent.lostModel(s);
+  if (!lost) return null;
+  const name = (ref: string) => app.model(ref)?.name ?? parseModelRef(ref).id;
+  const now = agent.effectiveModel(s);
+  const { provider } = parseModelRef(now);
+  // With its provider: another one may have a model of the same name.
+  const stand = `${name(now)} (${providerLabel(app.catalog.value, provider)})`;
+  return html`<div class="note warning lost-model" role="status"><span>${L(`Модель ${name(lost)} больше недоступна.`, `The model ${name(lost)} is no longer available.`)} ${now !== lost && app.keyFor(provider)
+    ? L(`Дальше отвечает ${stand}.`, `${stand} answers from now on.`)
+    : L('Выберите другую.', 'Pick another one.')}</span></div>`;
+}
+
+/** The model and its effort level, for this session only: the defaults are set in Settings. */
 export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const app = svc('app');
   const agent = svc('agent');
@@ -280,7 +296,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   const info = app.model(cur);
   const levels: ThinkingLevel[] = info?.effortLevels ?? [];
   const hasLevels = levels.length > 1;
-  const level = clampLevel(levels, s.state.value?.thinkingLevel ?? app.settings.value?.defaultEffort ?? 'medium');
+  const level = clampLevel(levels, s.state.value?.thinkingLevel ?? s.choice.value.effort ?? app.settings.value?.defaultEffort ?? 'medium');
   const keyed = app.keyed.value;
   const extra = svc('favorites');
   const extraVersion = extra.version.value;
@@ -309,7 +325,8 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
   };
   const choose = (ref: string) => {
     leave();
-    if (ref !== cur) void agent.setModel(s, ref);
+    // Also the one that stands in for a lost model: picked, it is the session's own.
+    if (ref !== cur || agent.lostModel(s)) void agent.setModel(s, ref);
     const { provider, id } = parseModelRef(ref);
     if (provider === LLAMA_CPP && (app.model(ref)?.effortLevels.length ?? 0) <= 1) {
       void call('llama.load', { id }).then((r) => { if (!r.ok) toast(r.error); });
@@ -348,7 +365,7 @@ export function ModelPicker({ s }: ComposerSlotProps): VNode {
             n += 1;
             const i = n;
             return html`<${OptionRow} key=${g.key + ':' + m.ref} role="option" aria-selected=${m.ref === cur} on=${i === Math.min(active, flat.length - 1)} cls=${m.ref === cur ? 'cur' : ''}
-              label=${m.name} hint=${fmtK(m.contextWindow)} mono onClick=${() => choose(m.ref)}>${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<//>`;
+              label=${m.name} hint=${fmtK(m.contextWindow)} mono onClick=${() => choose(m.ref)}>${g.key !== m.provider && html`<span class="mp-from">${providerLabel(catalog, m.provider)}</span>`}${m.free && html`<span class="mp-free">${L('бесплатно', 'free')}</span>`}<//>`;
           })}`)}
         ${flat.length === 0 && html`<div class="mp-empty">${keyed?.size ? L('Ничего не найдено', 'Nothing found') : L('Нет подключённых провайдеров: добавьте ключ в настройках', 'No connected providers: add a key in Settings')}</div>`}
       </div>

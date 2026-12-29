@@ -4,7 +4,7 @@ import type { Context } from '../kernel.ts';
 import { withPlainMentions } from '../logic/completer.ts';
 import { answerUi, type UserItem } from '../logic/transcript.ts';
 import { isLive, type AgentService, type ComposerAttachment, type LiveView, type SentMessage, type SessionView } from '../types.ts';
-import { CtxMeter, ModelPicker } from '../ui/composer.ts';
+import { CtxMeter, LostModel, ModelPicker } from '../ui/composer.ts';
 import { putBack, returnQueued } from '../unsent.ts';
 import { toast } from '../ui/state.ts';
 import { announceFirstBuild, wantsSandbox } from '../ui/sandbox.ts';
@@ -37,9 +37,11 @@ export function agentLoop(ctx: Context): void {
   async function deliver(view: SessionView, text: string, attachments: ComposerAttachment[], mentions: string[]): Promise<boolean> {
     const written = { text, attachments, mentions };
     // Without a key the prompt would only fail in pi: show the key card without starting a session.
-    const { provider } = parseModelRef(agent.effectiveModel(view));
-    if (!app.keyFor(provider)) {
-      sessions.fail(view, { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
+    const model = agent.effectiveModel(view);
+    const { provider } = parseModelRef(model);
+    const lost = agent.lostModel(view) === model;
+    if (lost || !app.keyFor(provider)) {
+      sessions.fail(view, lost ? { code: 'model-not-found', message: model } : { code: 'no-api-key', message: `No API key for ${provider}`, detail: { provider } });
       putBack(view, [written]);
       return false;
     }
@@ -79,7 +81,16 @@ export function agentLoop(ctx: Context): void {
   const agent: AgentService = {
     effectiveModel: (v) => {
       const m = v.state.value?.model;
-      return m ? modelRef(m.provider, m.id) : app.settings.value?.defaultModel ?? '';
+      return m ? modelRef(m.provider, m.id) : v.choice.value.model ?? app.settings.value?.defaultModel ?? '';
+    },
+    lostModel(v) {
+      const saved = sessions.summary(v.id)?.model;
+      const own = v.choice.value.model ?? (saved && modelRef(saved.provider, saved.id));
+      if (!own || (app.model(own) && app.keyFor(parseModelRef(own).provider))) return null;
+      // A session that still runs on it lost nothing yet. While its provider is there, a stopped one may
+      // start on it again: the main process also knows models the list lacks.
+      const runs = v.status.value !== 'stopped' || app.keyFor(parseModelRef(own).provider);
+      return isLive(v) && (!v.state.value || (agent.effectiveModel(v) === own && runs)) ? null : own;
     },
     send: deliver,
     async setQueueMode(v, item, mode) {
@@ -104,19 +115,21 @@ export function agentLoop(ctx: Context): void {
       if (!r.ok) toast(r.error);
     },
     async setModel(v, ref) {
-      await app.setSettings({ defaultModel: ref });
-      if (!isLive(v)) return;
-      const r = await call('turn.setModel', { sessionId: v.id, model: ref });
-      if (r.ok) v.state.value = r.value;
-      else sessions.fail(v, r.error);
-      void sessions.refreshStats(v);
+      if (isLive(v)) {
+        const r = await call('turn.setModel', { sessionId: v.id, model: ref });
+        void sessions.refreshStats(v);
+        if (!r.ok) return sessions.fail(v, r.error);
+        v.state.value = r.value;
+      }
+      v.choice.value = { ...v.choice.value, model: ref };
     },
     async setEffort(v, level) {
-      await app.setSettings({ defaultEffort: level });
-      if (!isLive(v)) return;
-      const r = await call('turn.setEffort', { sessionId: v.id, level });
-      if (r.ok) v.state.value = r.value;
-      else sessions.fail(v, r.error);
+      if (isLive(v)) {
+        const r = await call('turn.setEffort', { sessionId: v.id, level });
+        if (!r.ok) return sessions.fail(v, r.error);
+        v.state.value = r.value;
+      }
+      v.choice.value = { ...v.choice.value, effort: level };
     },
     async respondUi(v, requestId, answer) {
       const r = await call('turn.respondUi', { sessionId: v.id, id: requestId, ...answer });
@@ -125,6 +138,7 @@ export function agentLoop(ctx: Context): void {
     },
   };
   ctx.provide('agent', agent);
+  ctx.register('ui.composer', 'lost-model', { place: 'above', order: 30, component: LostModel });
   ctx.register('ui.composer', 'model', { place: 'below', order: 70, component: ModelPicker });
   ctx.register('ui.composer', 'context', { place: 'below', order: 90, component: CtxMeter });
   ctx.register('ui.keys', 'stop', {

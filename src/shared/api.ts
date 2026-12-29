@@ -238,6 +238,9 @@ export const DEFAULT_MODEL = modelRef(OPENCODE_GO, PROVIDERS[0]!.defaultModel);
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
 
+/** Model (`modelRef`) and effort of a new session; unset fields come from the settings. */
+export interface ModelChoice { model?: string; effort?: ThinkingLevel }
+
 export const LANGUAGES = ['ru', 'en'] as const;
 export type Language = (typeof LANGUAGES)[number];
 
@@ -518,8 +521,8 @@ export interface CallMap {
   'sessions.list': { arg: undefined; result: { sessions: SessionSummary[]; projects: ProjectInfo[] } };
   'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
   'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
-  'sessions.create': { arg: { projectPath: string; model?: string; effort?: ThinkingLevel }; result: OpenedSession };
-  'sessions.createNoFolder': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.create': { arg: { projectPath: string } & ModelChoice; result: OpenedSession };
+  'sessions.createNoFolder': { arg: ModelChoice; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
   /** Stops the sessions and deletes their files (and the own folder of a session without a project folder) for good. */
@@ -567,13 +570,14 @@ export interface CallMap {
   'llama.refresh': { arg: undefined; result: CatalogState };
   /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list. */
   'llama.load': { arg: { id: string }; result: CatalogState };
-  /** Disconnects llama.cpp and drops its key. */
-  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Disconnects llama.cpp and drops its key; the default model changes when it was one of its models. */
+  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
   'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
   /** Replaces a provider's hand-set model settings (checked like pi's model config). */
   'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
-  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** As `llama.remove`. */
+  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };
   'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };

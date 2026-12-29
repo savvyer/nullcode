@@ -60,6 +60,15 @@ export function errorText(error: AppError): ErrorText {
   return ERROR_TEXT[error.code] ?? ERROR_TEXT.internal;
 }
 
+/** What a refused number or program path of Settings must be; null when the error is about something else. */
+export function refusedValue({ code, detail }: AppError): Tx | null {
+  if (code !== 'invalid-argument') return null;
+  if (detail?.['max'] === undefined) return T('нужен полный путь к исполняемому файлу или пустое поле. Осталось прежнее значение.', 'enter the full path of an executable file, or leave it empty. The old value is kept.');
+  const { min, max } = detail;
+  const n = (v: unknown, language: string) => Number(v).toLocaleString(language);
+  return T(`нужно целое число от ${n(min, 'ru')} до ${n(max, 'ru')}. Осталось прежнее значение.`, `enter a whole number from ${n(min, 'en')} to ${n(max, 'en')}. The old value is kept.`);
+}
+
 /** Whether the raw English message adds information beyond the localized title (shown small). */
 export function showsDetail(error: AppError): boolean {
   return !['no-api-key', 'git-bash-missing', 'busy', 'cancelled', 'encryption-unavailable'].includes(error.code) && error.message.trim().length > 0;

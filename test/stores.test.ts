@@ -3,11 +3,12 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { createHandlers, dispatch } from '../src/main/api.ts';
 import { resolvePiEntry } from '../src/main/paths.ts';
 import { ProjectRegistry } from '../src/main/projects.ts';
 import { backendName, SecretStore } from '../src/main/secrets.ts';
 import { AppSettingsStore, piSettingsPatch, writePiSettings } from '../src/main/settings.ts';
-import { AGENT_DEFAULTS, KEY_OWNERS } from '../src/shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_MODEL, KEY_OWNERS } from '../src/shared/api.ts';
 import { DEFAULT_SUBAGENT_DEPTH } from '../src/shared/subagents.ts';
 import { fakeCrypto } from './helpers/crypto.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -148,8 +149,8 @@ test('app settings: defaults, sanitizing a hand-edited file, trust; an old proje
 
 test('pi settings writer merges managed keys and keeps the rest', async () => {
   const file = path.join(tmp, 'pi-settings.json');
-  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old', codemode: { mode: 'only' } }));
-  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3', defaultEffort: 'low' }, { ...AGENT_DEFAULTS, retryEnabled: false }, null);
+  await writeFile(file, JSON.stringify({ followUpMode: 'all', compaction: { enabled: false, custom: 1 }, shellPath: '/old', defaultThinkingLevel: 'high', codemode: { mode: 'only' } }));
+  const patch = piSettingsPatch({ defaultModel: 'opencode-go/glm-5.3' }, { ...AGENT_DEFAULTS, retryEnabled: false }, null);
   assert.equal(await writePiSettings(file, patch), true);
   const written = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(written.followUpMode, 'all');
@@ -158,16 +159,16 @@ test('pi settings writer merges managed keys and keeps the rest', async () => {
   assert.equal(written.shellPath, undefined);
   assert.equal(written.defaultProvider, 'opencode-go');
   assert.equal(written.defaultModel, 'glm-5.3');
-  assert.equal(written.defaultThinkingLevel, 'low');
+  assert.equal('defaultThinkingLevel' in written, false, 'removed: a changed model would fall back to it');
   assert.equal(written.enableAnalytics, false);
   assert.deepEqual(written.codemode, { mode: 'on' }, 'an older codemode only is undone');
   assert.equal(await writePiSettings(file, patch), false, 'unchanged content is not rewritten');
-  const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code', defaultEffort: 'low' }, AGENT_DEFAULTS, null);
+  const routed = piSettingsPatch({ defaultModel: 'openrouter/moonshotai/kimi-k2.7-code' }, AGENT_DEFAULTS, null);
   assert.equal(routed['defaultProvider'], 'openrouter');
   assert.equal(routed['defaultModel'], 'moonshotai/kimi-k2.7-code');
-  const win = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
+  const win = piSettingsPatch({ defaultModel: 'x' }, AGENT_DEFAULTS, 'C:\\Program Files\\Git\\bin\\bash.exe');
   assert.equal(win['shellPath'], 'C:\\Program Files\\Git\\bin\\bash.exe');
-  const custom = piSettingsPatch({ defaultModel: 'x', defaultEffort: 'high' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');
+  const custom = piSettingsPatch({ defaultModel: 'x' }, { ...AGENT_DEFAULTS, shellPath: 'D:\\bash.exe' }, 'C:\\gitbash.exe');
   assert.equal(custom['shellPath'], 'D:\\bash.exe');
 });
 
@@ -189,4 +190,38 @@ test('projects: picked folders are kept as their realpath, before session folder
   assert.equal(new ProjectRegistry(store, { list: () => [] }, { projectOf: (p) => p }).list().length, 0, 'a new run forgets picked folders');
   await store.setTrust(stored, true);
   assert.equal(store.trustOf(await realpath(link)), 'trusted', 'trust matches the folder pi runs in');
+});
+
+test('removing a provider moves a default of its own to a connected model, before the removal is announced', async () => {
+  const store = new AppSettingsStore(path.join(tmp, 'removal.json'), 'en');
+  const keys = new Set<string>();
+  let models = ['custom-aaaaaaaa/a', 'custom-bbbbbbbb/b'];
+  const atRemoval: string[] = [];
+  const catalog = {
+    get state() { return { models: models.map((ref) => ({ ref, provider: ref.split('/')[0] })) }; },
+    removeCompatible: async (id: string) => {
+      atRemoval.push(store.get().defaultModel);
+      models = models.filter((ref) => !ref.startsWith(id));
+      return catalog.state;
+    },
+  };
+  const secrets = { remove: async () => {}, status: async () => ({}), hasKey: (p: string) => p.startsWith('custom-') || keys.has(p) };
+  const handlers = createHandlers({ settings: store, catalog, secrets } as never);
+  const remove = async (id: string) => {
+    const r = await dispatch(handlers['compatible.remove'], { id });
+    assert.ok(r.ok);
+    assert.equal(r.value.settings.defaultModel, store.get().defaultModel, 'the window learns the new default');
+    return store.get().defaultModel;
+  };
+  await store.update({ defaultModel: 'custom-aaaaaaaa/a' });
+  assert.equal(await remove('custom-bbbbbbbb'), 'custom-aaaaaaaa/a', 'another provider\'s removal leaves it');
+  models.push('custom-bbbbbbbb/b');
+  assert.equal(await remove('custom-aaaaaaaa'), 'custom-bbbbbbbb/b');
+  keys.add('openrouter');
+  assert.match(await remove('custom-bbbbbbbb'), /^openrouter\//);
+  models = ['custom-aaaaaaaa/a'];
+  keys.clear();
+  await store.update({ defaultModel: 'custom-aaaaaaaa/a' });
+  assert.equal(await remove('custom-aaaaaaaa'), DEFAULT_MODEL, 'nothing is connected');
+  assert.deepEqual(atRemoval.slice(0, 2), ['custom-aaaaaaaa/a', 'custom-bbbbbbbb/b'], 'its sessions restart on the new default');
 });

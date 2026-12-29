@@ -4,7 +4,7 @@ import type { ProcessSnapshot } from '../shared/processes.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
-import type { AppSettings, CatalogState, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
+import type { AppSettings, CatalogState, ModelChoice, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
 import type { BrowserState } from '../shared/browser.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
@@ -61,6 +61,8 @@ export interface SessionView {
   attachments: Signal<ComposerAttachment[]>;
   /** Project folder, or null for a session without one. */
   project: Signal<string | null>;
+  /** What the user picked in this view; a session started from it runs on that instead of the defaults. */
+  choice: Signal<ModelChoice>;
 }
 
 export type LiveView = SessionView & { id: string };
@@ -117,8 +119,8 @@ export interface SessionsService {
   /** Deletes sessions and their files for good (the caller asks first); failures show as a toast. */
   remove(ids: readonly string[]): Promise<void>;
   /**
-   * Starts a session in a project, or without a folder for null. It becomes active and takes the text
-   * and attachments of the empty chat it was started from, unless the user went elsewhere meanwhile.
+   * Starts a session in a project, or without a folder for null. It becomes active and takes the text,
+   * attachments, model and effort of the empty chat it was started from, unless the user went elsewhere meanwhile.
    */
   startIn(project: string | null): Promise<LiveView | null>;
   /** Fills the view of an opened session (open, start, fork): entries, state, status, commands and stats. */
@@ -147,8 +149,10 @@ export interface AgentService {
   setModel(view: SessionView, ref: string): Promise<void>;
   setEffort(view: SessionView, level: ThinkingLevel): Promise<void>;
   respondUi(view: LiveView, requestId: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): Promise<void>;
-  /** The session's model, else the default model ('' when neither is known). */
+  /** The session's model, before it starts the picked one, else the default ('' when none is known). */
   effectiveModel(view: SessionView): string;
+  /** The model the session should run on but cannot (its provider or key was removed), else null. */
+  lostModel(view: SessionView): string | null;
 }
 
 /** The Changes panel. */

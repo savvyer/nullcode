@@ -47,11 +47,18 @@ function ServerRow({ server, fresh, onChange }: { server: McpServerInfo; fresh: 
     const r = await call('mcp.check', { name: server.name });
     setStatus(r.ok ? r.value : null);
     setError(r.ok ? null : r.error);
+    // It works again: the chat tells of its next failure.
+    if (r.ok && r.value.state === 'connected') toldMcp.value = toldMcp.value.split(',').filter((name) => name !== server.name).join(',');
   }
   // A server that was just added or turned on tells at once whether it works.
   useEffect(() => {
     if (fresh && server.enabled) void check();
   }, [fresh]);
+  // The chat says that this page tells why it does not work.
+  const told = toldMcp.value.split(',').includes(server.name);
+  useEffect(() => {
+    if (told && server.enabled && status === null) void check();
+  }, [told]);
   const askRemove = () => {
     confirmAsk.value = {
       title: L(`Удалить MCP-сервер ${server.name}?`, `Remove the MCP server ${server.name}?`),
@@ -115,18 +122,21 @@ export function McpSettings(): VNode {
   const [servers, setServers] = useState<McpServerInfo[] | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [last, setLast] = useState<McpImportResult | null>(null);
-  // Changed servers are new to the user: one that does not work is told of again.
-  useEffect(() => { toldMcp.value = ''; }, [servers]);
   useEffect(() => { void call('mcp.list').then((r) => (r.ok ? setServers(r.value) : setError(r.error))); }, []);
+  // Changed servers are new to the user: one that does not work is told of again.
+  const changed = (next: McpServerInfo[]) => {
+    toldMcp.value = '';
+    setServers(next);
+  };
   const imported = (result: McpImportResult) => {
-    setServers(result.servers);
+    changed(result.servers);
     setLast(result);
   };
   return html`
     <section class="set-sec prov">
       <div class="p-note">${L('Агент получает инструменты подключённых серверов. Изменения перезапускают процессы pi.', 'The agent gets the tools of the connected servers. Changes restart the pi processes.')}</div>
       <${InlineError} error=${error} />
-      ${servers?.map((s) => html`<${ServerRow} key=${s.name} server=${s} fresh=${last && (last.added.includes(s.name) || last.replaced.includes(s.name)) ? last : null} onChange=${setServers} />`)}
+      ${servers?.map((s) => html`<${ServerRow} key=${s.name} server=${s} fresh=${last && (last.added.includes(s.name) || last.replaced.includes(s.name)) ? last : null} onChange=${changed} />`)}
       ${servers && servers.length === 0 && html`<div class="p-note">${L('Серверов пока нет.', 'No servers yet.')}</div>`}
       ${last && html`<div class="p-note">
         ${last.added.length > 0 && html`<div>${L('Добавлены: ', 'Added: ')}${last.added.join(', ')}</div>`}

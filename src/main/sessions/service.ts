@@ -25,12 +25,14 @@ import { mkdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { sessionDataDir } from '../session-paths.ts';
 import { type DataPaths, inNoFolderDirs, isNoFolder, type NoFolderPaths } from '../paths.ts';
-import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary, type WorktreeLoss } from '../../shared/api.ts';
+import { modelRef, parseModelRef, type EventMap, type GitBashStatus, type ModelChoice, type OpenedSession, type PromptAttachment, type SessionRunStatus, type SessionSummary, type WorktreeLoss } from '../../shared/api.ts';
 import { Emitter } from '../../shared/emitter.ts';
 import { AppFailure, errorMessage, type AppError, type Result } from '../../shared/errors.ts';
 import { planFork } from '../../shared/fork.ts';
 import type { ImageContent, PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from '../../shared/pi-types.ts';
 import type { ModelCatalog } from '../catalog/catalog.ts';
+import { connectedModel } from '../catalog/connected.ts';
+import { supportedLevels } from '../catalog/map.ts';
 import { FILE_LIMITS, type FileService } from '../files.ts';
 import { isRecord, readJson, writeFileAtomic, isPathInside, pathKey, samePath } from '../fs-util.ts';
 import { PiHost, type PiProcess } from '../pi/host.ts';
@@ -62,7 +64,7 @@ export interface SessionServiceDeps {
   /** MCP servers of Settings → MCP for pi's environment; `changed` restarts pi processes. */
   mcp: Pick<McpStore, 'launchServers' | 'on'>;
   /** Model lookup for validation; `modelsJsonChanged` restarts pi processes. */
-  catalog: Pick<ModelCatalog, 'find' | 'on'>;
+  catalog: Pick<ModelCatalog, 'find' | 'on' | 'state'>;
   gitBash: () => GitBashStatus;
   /** Commands of a folder without a session (src/main/pi/commands.ts). */
   listCommands: CommandLister;
@@ -97,9 +99,6 @@ const realClock: Clock = {
 
 /** Internal slash commands of our extensions; hidden from the UI. */
 const INTERNAL_COMMAND = /^nc-/;
-
-/** Model and effort of a new session; unset fields come from the settings. */
-interface ModelChoice { model?: string; effort?: ThinkingLevel }
 
 /** A session without a file has its name only in its process, so a new one is told it. */
 interface SessionSpec extends LaunchSpec { name?: string | undefined }
@@ -186,10 +185,10 @@ export class SessionService extends Emitter<EventMap> {
       this.emit('sessions.changed', {});
     });
     deps.settings.on('changed', ({ parts }) => {
-      // Trust and Agent values are launch flags or settings pi reads at startup; the defaults only
-      // matter for pi's own new sessions, so running sessions keep their --model.
+      // Trust and Agent values are launch flags or settings pi reads at startup; the default model
+      // only matters for pi's own new sessions, so running sessions keep their --model.
       if (parts.includes('agent') || parts.includes('trust')) this.#reconfigure();
-      else if (parts.includes('defaultModel') || parts.includes('defaultEffort')) void this.syncPiSettings().catch((error: unknown) => console.error(`nullcode: pi settings sync failed: ${errorMessage(error)}`));
+      else if (parts.includes('defaultModel')) void this.syncPiSettings().catch((error: unknown) => console.error(`nullcode: pi settings sync failed: ${errorMessage(error)}`));
       if (parts.includes('idleStopMinutes')) this.armIdle();
     });
     deps.secrets.on('changed', () => this.#reconfigure());
@@ -382,6 +381,8 @@ export class SessionService extends Emitter<EventMap> {
   async fork(sessionId: string, entryId: string): Promise<OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string }> {
     const proc = await this.#ensure(sessionId);
     requireIdle(proc, 'branching');
+    const before = proc.state;
+    const level = this.#effort(proc, this.#record(proc));
     const { entries, leafId } = unwrap(await proc.request('get_entries', {}));
     const plan = planFork(entries, leafId, entryId);
     if (plan.mode === 'error') throw new AppFailure(plan.error.code, plan.error.message);
@@ -395,7 +396,12 @@ export class SessionService extends Emitter<EventMap> {
       if (result.cancelled) throw new AppFailure('cancelled', 'an extension cancelled the clone');
     }
     // No event announces the switch: read the new session id.
-    const next = unwrap(await proc.refreshState());
+    let next = unwrap(await proc.refreshState());
+    // pi starts a branch on the model and effort of the process's start, not on those picked since.
+    if (before?.model && (next.model?.provider !== before.model.provider || next.model.id !== before.model.id || next.thinkingLevel !== before.thinkingLevel)) {
+      const switched = await this.#switchModel(proc, { provider: before.model.provider, id: before.model.id, level });
+      if (switched.ok) next = switched.value;
+    }
     this.#forkParents.set(next.sessionId, sessionId);
     if (next.sessionId !== sessionId) {
       this.emit('session.replaced', { previousId: sessionId, sessionId: next.sessionId, reason: plan.mode });
@@ -482,14 +488,15 @@ export class SessionService extends Emitter<EventMap> {
     const info = this.#d.catalog.find(ref);
     if (!info) throw new AppFailure('not-found', `unknown model ${ref}`);
     const proc = await this.#ensure(sessionId);
+    const rec = this.#record(proc);
+    const level = this.#effort(proc, rec);
     if (this.#d.secrets.hasKey(info.provider)) {
-      const result = await proc.request('set_model', { provider: info.provider, modelId: info.id });
-      if (result.ok) return unwrap(await proc.refreshState());
+      const result = await this.#switchModel(proc, { provider: info.provider, id: info.id, level });
+      if (result.ok) return result.value;
       if (result.error.code !== 'model-not-found') throw new AppFailure(result.error.code, result.error.message);
     }
     requireIdle(proc, 'switching models');
     if (proc.held) throw new AppFailure('busy', 'stop the background tasks before switching to this model: it needs a restart of the agent');
-    const level = proc.state?.thinkingLevel ?? this.#d.settings.get().defaultEffort;
     const next = await this.#restart(proc, { model: { provider: info.provider, id: info.id, level } });
     return next.state!;
   }
@@ -497,8 +504,36 @@ export class SessionService extends Emitter<EventMap> {
   /** pi clamps the level to the model. */
   async setEffort(sessionId: string, level: ThinkingLevel): Promise<PiState> {
     const proc = await this.#ensure(sessionId);
+    const { spec } = this.#record(proc);
+    // Before pi answers: a model switch under way must not put the old one back.
+    spec.model = { ...spec.model, level };
     unwrap(await proc.request('set_thinking_level', { level }));
     return unwrap(await proc.refreshState());
+  }
+
+  async #switchModel(proc: PiProcess, model: LaunchModel): Promise<Result<PiState>> {
+    const { spec } = this.#record(proc);
+    const asked = spec.model.level;
+    const result = await proc.request('set_model', { provider: model.provider, modelId: model.id });
+    if (!result.ok) return result;
+    // An effort picked meanwhile is newer than the one to keep.
+    const level = spec.model.level === asked ? model.level : spec.model.level;
+    spec.model = { ...model, level };
+    // pi keeps its own level, which a model without levels had put at off.
+    unwrap(await proc.request('set_thinking_level', { level }));
+    return proc.refreshState();
+  }
+
+  /**
+   * The effort of a session for another model or a restart. pi clamps a level the model lacks (to off
+   * without thinking), which nobody chose: the one asked for counts, so that a model that has it
+   * (another one, or llama.cpp's once it is loaded) gets it.
+   */
+  #effort(proc: PiProcess, { spec }: ProcRecord): ThinkingLevel {
+    const { state } = proc;
+    const { level } = spec.model;
+    // An extension may have set another one the model has.
+    return state?.model && supportedLevels(state.model).includes(level) ? state.thinkingLevel : level;
   }
 
   async state(sessionId: string): Promise<PiState> {
@@ -887,22 +922,20 @@ export class SessionService extends Emitter<EventMap> {
   /**
    * The model a session runs on when it starts again: its own while it is still available (nullcode
    * offers the provider, the provider has a key and its list has the model), else the default model
-   * from the settings (an old chat, a removed key). Never another model of the user's choosing.
+   * from the settings (an old chat, a removed key), or a connected one when that cannot answer either.
    */
   #runnable(model: { provider: string; id: string } | null | undefined, level: ThinkingLevel): LaunchModel {
     if (model && this.#d.secrets.hasKey(model.provider) && this.#d.catalog.find(modelRef(model.provider, model.id))) {
       return { provider: model.provider, id: model.id, level };
     }
-    return { ...parseModelRef(this.#d.settings.get().defaultModel), level };
+    const { catalog, secrets, settings } = this.#d;
+    return { ...parseModelRef(connectedModel(settings.get().defaultModel, catalog.state.models, (p) => secrets.hasKey(p))), level };
   }
 
   /** How to start a process's session again: same file (or id when it has none yet), current model and effort. */
   #resumeSpec(proc: PiProcess, rec: ProcRecord): SessionSpec {
     const state = proc.state;
-    // pi clamps the level of a model without thinking to off, which nobody chose: a restart that
-    // brings the model its levels (llama.cpp's appear once it is loaded) must not switch them off.
-    const level = state?.model && !state.model.reasoning ? this.#d.settings.get().defaultEffort : state?.thinkingLevel ?? rec.spec.model.level;
-    const model = this.#runnable(state?.model ?? rec.spec.model, level);
+    const model = this.#runnable(state?.model ?? rec.spec.model, this.#effort(proc, rec));
     const session: LaunchSpec['session'] = state?.sessionFile && existsSync(state.sessionFile) ? { file: state.sessionFile } : state ? { id: state.sessionId } : rec.spec.session;
     return { ...rec.spec, model, session, name: state?.sessionName };
   }
@@ -939,7 +972,9 @@ export class SessionService extends Emitter<EventMap> {
         return this.#spawn(this.#spec(parked.cwd, this.#runnable(parked.model, parked.model.level), session, this.#d.places.of(parked.sessionDir), parked.name));
       }
       const settings = this.#d.settings.get();
-      const model = this.#runnable(saved!.model, saved!.thinkingLevel ?? settings.defaultEffort);
+      // Off in the file of a model without thinking is pi's, not the user's.
+      const clamped = saved!.thinkingLevel === 'off' && saved!.model && this.#d.catalog.find(modelRef(saved!.model.provider, saved!.model.id))?.reasoning === false;
+      const model = this.#runnable(saved!.model, (clamped ? null : saved!.thinkingLevel) ?? settings.defaultEffort);
       return this.#spawn(this.#spec(saved!.cwd, model, { file: saved!.file }, this.#d.places.of(path.dirname(saved!.file))));
     })();
     this.emit('session.status', { sessionId, status: 'starting' });

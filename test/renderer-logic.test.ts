@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createHandlers, dispatch } from '../src/main/api.ts';
 import type { AppErrorCode } from '../src/shared/errors.ts';
 import type { Activity } from '../src/shared/activity.ts';
 import { activityText } from '../src/renderer/logic/activity.ts';
@@ -14,7 +15,7 @@ import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
 import { fits, isInDiff, isSameChange, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
-import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
+import { ERROR_TEXT, errorText, refusedValue } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript, withoutLocal } from '../src/renderer/logic/transcript.ts';
@@ -549,6 +550,41 @@ test('every error code has Russian and English text', () => {
   assert.equal(errorText({ code: 'no-api-key', message: '' }).action, 'open-keys');
   locale.value = 'en';
   assert.equal(locale.value, 'en');
+});
+
+test('a refused setting says what it must be, without the name of an argument', async () => {
+  const handlers = createHandlers({ settings: { updateAgent: () => assert.fail('saved') } } as never);
+  const refused = async (patch: Record<string, unknown>) => {
+    const r = await dispatch(handlers['agentSettings.set'], patch);
+    assert.ok(!r.ok, JSON.stringify(patch));
+    return refusedValue(r.error);
+  };
+  for (const maxRetries of [NaN, -5, 51, 1.5]) {
+    const why = await refused({ maxRetries });
+    assert.match(why!.ru, /^нужно целое число от 0 до 50\./);
+    assert.match(why!.en, /^enter a whole number from 0 to 50\./);
+  }
+  assert.match((await refused({ shellPath: '/no/such/shell' }))!.en, /full path of an executable file/);
+  assert.equal(refusedValue({ code: 'github-login', message: '' }), null);
+});
+
+test('a model or an effort set again to what it was leaves no line', () => {
+  const user = (id: string) => ({ type: 'message', id, message: { role: 'user', content: 'hi' } });
+  const level = (id: string, thinkingLevel: string) => ({ type: 'thinking_level_change', id, thinkingLevel });
+  const model = (id: string, modelId: string) => ({ type: 'model_change', id, provider: 'p', modelId });
+  const entries = [model('a', 'm'), level('b', 'low'), user('c'), model('d', 'm'), level('e', 'low'), user('f'), model('g', 'n'), level('h', 'high')]
+    .map((e, i, all) => ({ ...e, parentId: all[i - 1]?.id ?? null, timestamp: '2026-12-16T17:33:00.000Z' })) as unknown as SessionEntry[];
+  assert.deepEqual(fromEntries(entries, 'h').items.flatMap((i) => (i.kind === 'notice' ? [i.data['model'] ?? i.data['level']] : [])), ['n', 'high']);
+});
+
+test('the chat keeps one line about MCP servers that do not work', () => {
+  const failed = (name: string): PiEvent => ({ type: 'extension_ui_request', id: name, method: 'notify', message: `MCP servers need attention:\n  ${name}: failed: x`, notifyType: 'warning' }) as unknown as PiEvent;
+  let t = applyEvent(emptyTranscript(), failed('one'), 1);
+  t = applyEvent(t, { type: 'extension_ui_request', id: 'n', method: 'notify', message: 'another note' } as unknown as PiEvent, 2);
+  t = { ...t, replyAt: 2 };
+  t = applyEvent(t, failed('two'), 3);
+  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? String(i.data['message']).split('\n').at(-1) : i.kind)), ['another note', '  two: failed: x']);
+  assert.equal(t.replyAt, 1, 'the reply still begins after the note');
 });
 
 const pickerModel = (provider: string, id: string, name: string): ModelInfo => ({

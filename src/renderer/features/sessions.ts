@@ -51,6 +51,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     draft: signal(''),
     attachments: signal([]),
     project: signal(project),
+    choice: signal({}),
   };
 }
 
@@ -291,14 +292,23 @@ export function sessionLog(ctx: Context): void {
     async startIn(project) {
       const from = active.value;
       const at = selections;
-      const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createNoFolder', {});
+      const blank = isBlank(from);
+      const picked = blank ? from.choice.value : {};
+      // A session whose model is gone moves on the one that answers instead.
+      const agent = ctx.need('agent');
+      const choice = isLive(from) && picked.model && agent.lostModel(from) ? { ...picked, model: agent.effectiveModel(from) } : picked;
+      const r = project ? await call('sessions.create', { projectPath: project, ...choice }) : await call('sessions.createNoFolder', choice);
       if (!r.ok) {
         svc.fail(from, r.error);
         return null;
       }
       const v = adopt(r.value, { project });
+      v.choice.value = choice;
+      // Used up: the next new session starts from the defaults again.
+      if (from.choice.value === picked) from.choice.value = {};
       await refresh();
-      if (selections === at) {
+      const stayed = selections === at;
+      if (stayed) {
         batch(() => {
           // What was typed for the empty chat, also while pi started, belongs to its session.
           if (isBlank(from)) {
@@ -311,6 +321,13 @@ export function sessionLog(ctx: Context): void {
         });
       }
       ctx.emit('session/started', { view: v });
+      if (blank && stayed) {
+        // Picked while pi started: also for this session, not for the next new one.
+        const { model, effort } = from.choice.value;
+        from.choice.value = {};
+        if (model && model !== picked.model) await agent.setModel(v, model);
+        if (effort && effort !== picked.effort) await agent.setEffort(v, effort);
+      }
       return v;
     },
     adopt,

@@ -16,8 +16,9 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
   </div>`;
 }
 
+/** An emptied field gives NaN: `onChange` refuses what it cannot take, and the next render puts `value` back. */
 export function NumIn({ id, value, onChange, step = 1, min = 0, max }: { id: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }): VNode {
-  return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange(Math.min(max ?? Infinity, Math.max(min, Math.round(Number((e.target as HTMLInputElement).value)) || 0)))} />`;
+  return html`<input id=${id} class="num" type="number" min=${min} max=${max} step=${step} value=${value} onChange=${(e: Event) => onChange((e.target as HTMLInputElement).valueAsNumber)} />`;
 }
 
 /** `title` replaces the code's generic title when the code is shared by several calls (`network`). */
