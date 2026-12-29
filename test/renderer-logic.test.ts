@@ -627,7 +627,8 @@ test('a session opened in the middle of a turn shows the calls of its last messa
   assert.deepEqual(shape(fromEntries(entries, 'b', undefined, true).items), ['tool:bash:cancelled', 'tool:bash:running']);
   assert.deepEqual(shape(fromEntries(entries, 'b').items), ['tool:bash:cancelled', 'tool:bash:cancelled']);
   const failed = [reply('a', null, { ...call('c1'), stopReason: 'error' })];
-  assert.equal(shape(fromEntries(failed, 'a', undefined, true).items)[0], 'tool:bash:cancelled', 'a failed reply runs nothing');
+  assert.deepEqual(shape(fromEntries(failed, 'a', undefined, true).items), [], 'a failed reply runs nothing, and another try follows');
+  assert.equal(shape(fromEntries(failed, 'a').items)[0], 'tool:bash:cancelled');
 });
 
 test('a tool call is there from its first piece, even when the provider names it later; a failed reply ends its calls', () => {
@@ -776,6 +777,7 @@ test('failed tries: only the last one stays, live and rebuilt; a refused key and
   const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: '2026-01-01T00:00:00Z', message }) as unknown as SessionEntry;
   const saved = [entry('a', null, { role: 'user', content: 'go' }), entry('b', 'a', failed(1)), entry('c', 'b', failed(2))];
   assert.deepEqual(shown(fromEntries(saved, 'c', live)), ['user', 'ext-notify', 'half 2', 'error'], 'what only the live chat had stays');
+  assert.deepEqual(shown(fromEntries(saved, 'c', undefined, true)), ['user'], 'while the agent works another try follows');
   assert.deepEqual(shown(fromEntries([...saved, entry('d', 'c', { role: 'user', content: 'again' }), entry('e', 'd', failed(3))], 'e')), ['user', 'half 2', 'error', 'user', 'half 3', 'error'], 'a try the user made stays');
 
   const code = (message: AssistantMessage) => { const last = replay([start(9), { type: 'message_end', message }]).items.at(-1)!; return last.kind === 'error' ? last.error.code : last.kind === 'notice' ? last.code : last.kind; };
