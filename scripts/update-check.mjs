@@ -4,36 +4,35 @@
  * until the new version has started (test/app/main.ts):
  *
  *     node scripts/package.mjs --test --as 99.0.0 --only <zip|exe|deb>
- *     node scripts/update-check.mjs --app <executable> [--as 99.0.0] [--dist dist/test]
+ *     node scripts/update-check.mjs --app <executable>
  *
  * macOS works on a copy of the bundle in a temp folder; on Windows and Linux the app must be
  * installed, and there the check replaces it. On Linux `pkexec` has to work without a dialog.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { sha256Hex } from './fetch-tools.mjs';
 import { APP_NAME, releaseFileName } from '../src/shared/release.ts';
 
 const TIMEOUT_MS = 180_000;
-const { values } = parseArgs({ options: { app: { type: 'string' }, as: { type: 'string', default: '99.0.0' }, dist: { type: 'string', default: 'dist/test' } } });
+const { values } = parseArgs({ options: { app: { type: 'string' } } });
 if (!values.app) throw new Error('--app <executable> is required');
-const version = values.as;
+const version = '99.0.0';
 const mac = process.platform === 'darwin';
 const ext = mac ? 'zip' : process.platform === 'win32' ? 'exe' : 'deb';
 const name = releaseFileName(version, process.platform, process.arch, ext);
-const file = path.resolve(values.dist, name);
-const hash = createHash('sha256');
-for await (const chunk of createReadStream(file)) hash.update(chunk);
-const { size } = await stat(file);
+const file = path.join(import.meta.dirname, '..', 'dist', 'test', name);
+const data = await readFile(file);
+const asset = { name, size: data.length, digest: `sha256:${sha256Hex(data)}` };
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/latest') res.end(JSON.stringify({ tag_name: `v${version}`, assets: [{ name, size, digest: `sha256:${hash.copy().digest('hex')}` }] }));
-  else if (req.url === `/download/v${version}/${name}`) createReadStream(file).pipe(res);
+  if (req.url === '/latest') res.end(JSON.stringify({ tag_name: `v${version}`, assets: [asset] }));
+  else if (req.url === `/download/v${version}/${name}`) res.end(data);
   else res.writeHead(404).end();
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(null)));

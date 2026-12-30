@@ -284,8 +284,7 @@ export interface UpdateCheck {
 }
 
 export interface UpdateState {
-  /** `ready`: downloaded, but installing it failed; it can be tried again. */
-  step: 'idle' | 'checking' | 'downloading' | 'ready' | 'installing';
+  step: 'idle' | 'checking' | 'downloading' | 'installing';
   /** The last check's answer. */
   release: UpdateCheck | null;
   /** Bytes, while downloading. */
@@ -293,6 +292,8 @@ export interface UpdateState {
   total: number;
   failed: { during: 'check' | 'download' | 'install'; error: AppError } | null;
 }
+
+export const NO_UPDATE: UpdateState = { step: 'idle', release: null, received: 0, total: 0, failed: null };
 
 /** What deleting worktrees destroys for good. */
 export interface WorktreeLoss {
@@ -528,9 +529,8 @@ export interface CallMap {
   'system.revealDataFolder': { arg: undefined; result: null };
   /** Opens an http(s) URL with a host and no credentials in the default browser; any other URL is rejected. */
   'system.openExternal': { arg: { url: string }; result: null };
-  /** Asks GitHub for the latest release (the app's only update request; never automatic). */
   'updates.state': { arg: undefined; result: UpdateState };
-  /** These answer once done; how it went is in the state (event `updates.state`). */
+  /** Asks GitHub for the latest release; never automatic. This and the next two answer once done; how it went is in the state. */
   'updates.check': { arg: undefined; result: null };
   'updates.cancel': { arg: undefined; result: null };
   /** Downloads the update and installs it; the app quits and starts again. */

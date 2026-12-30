@@ -1,13 +1,13 @@
-/** How a downloaded update replaces the running app, per platform. */
+/** What the installers (src/main/update-installer.ts) need of Electron and the system. */
 import { app, autoUpdater } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Quitter } from './update-plan.ts';
+import type { InstallerHost } from './update-installer.ts';
 
-export const electronQuitter: Quitter = {
+export const electronHost: InstallerHost = {
   exists: existsSync,
   run: (command, args) => new Promise((resolve) => {
     execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {

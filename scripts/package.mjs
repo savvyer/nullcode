@@ -73,10 +73,11 @@ const RCEDIT = {
   sha256: '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a',
 };
 
-/** @returns {Promise<{ version: string, name: string, productName: string, description: string, license: string, author: string }>} */
-async function appManifest(as = '') {
-  const manifest = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
-  return as ? { ...manifest, version: as } : manifest;
+/** @typedef {{ version: string, name: string, productName: string, description: string, license: string, author: string }} AppManifest */
+
+/** @returns {Promise<AppManifest>} */
+async function appManifest() {
+  return JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
 }
 
 /** @returns {Promise<string>} */
@@ -104,11 +105,11 @@ async function cachedDownload(name, url, sha256, elsewhere = []) {
 }
 
 /**
- * @param {{ test: boolean, as?: string | undefined }} options
+ * @param {AppManifest} manifest
+ * @param {{ test: boolean }} options
  * @returns {Promise<string>}
  */
-async function stageApp({ test, as }) {
-  const manifest = await appManifest(as);
+async function stageApp(manifest, { test }) {
   const app = path.join(STAGE, 'app');
   await rm(STAGE, { recursive: true, force: true });
   await build({ outDir: path.join(app, 'out'), sourcemap: false, test });
@@ -262,12 +263,12 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
 /**
  * @param {string} target
  * @param {string} app
- * @param {{ strict: boolean, dist?: string, as?: string | undefined, only?: string | undefined }} options `dist`: where the package and its release files go.
+ * @param {AppManifest} manifest
+ * @param {{ strict: boolean, dist?: string, only?: string | undefined, fast?: boolean | undefined }} options `dist`: where the package and its release files go.
  * @returns {Promise<{ dir: string, files: string[] }>}
  */
-export async function packageTarget(target, app, { strict, dist = DIST, as, only }) {
+export async function packageTarget(target, app, manifest, { strict, dist = DIST, only, fast }) {
   if (!TARGETS.includes(target)) throw new Error(`unsupported target ${target}; known: ${TARGETS.join(', ')}`);
-  const manifest = await appManifest(as);
   const { version } = manifest;
   const zip = await electronZip(await electronVersion(), target);
   const base = `${NAME}-${version}-${target}`;
@@ -313,7 +314,7 @@ export async function packageTarget(target, app, { strict, dist = DIST, as, only
       const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'];
       run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', out, '-C', dist, folder], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     },
-  }, { strict, only });
+  }, { strict, only, fast });
   return { dir, files };
 }
 
@@ -322,10 +323,11 @@ if (import.meta.main) {
   const wanted = values.all ? TARGETS : (values.target ?? [currentTarget()]);
   const test = values.test === true;
   try {
-    const app = await stageApp({ test, as: values.as });
+    const manifest = { ...await appManifest(), ...(values.as ? { version: values.as } : {}) };
+    const app = await stageApp(manifest, { test });
     console.log(`package: app ${(await sizeOf(app) / 1048576).toFixed(1)} MB (out/ + pi's runtime files)`);
     for (const target of wanted) {
-      const { dir, files } = await packageTarget(target, app, { strict: values.strict === true, dist: test ? path.join(DIST, 'test') : DIST, as: values.as, only: values.only });
+      const { dir, files } = await packageTarget(target, app, manifest, { strict: values.strict === true, dist: test ? path.join(DIST, 'test') : DIST, only: values.only, fast: values.as !== undefined });
       const sizes = await Promise.all(files.map(async (file) => `, ${path.relative(ROOT, file)} ${(await sizeOf(file) / 1048576).toFixed(0)} MB`));
       console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${sizes.join('')}`);
     }

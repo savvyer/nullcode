@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { LATEST_RELEASE_PAGE } from '../src/shared/api.ts';
 import { AppFailure } from '../src/shared/errors.ts';
 import type { FetchLike } from '../src/main/http.ts';
-import { updateInstaller, type Quitter } from '../src/main/update-plan.ts';
+import { updateInstaller, type InstallerHost } from '../src/main/update-installer.ts';
 import { checkForUpdate, compareVersions, downloadUpdate, GITHUB_RELEASES, UpdateService, type UpdateInstaller } from '../src/main/updates.ts';
 import { sha256Hex } from '../scripts/fetch-tools.mjs';
 import { TARGETS } from '../scripts/package.mjs';
@@ -132,32 +132,38 @@ test('the service checks, then downloads and installs in one go; a failure leave
   assert.deepEqual(at(), ['idle', 'download']);
   data = DATA;
   await s.install();
-  assert.deepEqual(at(), ['ready', 'install']);
+  assert.deepEqual(at(), ['idle', 'install']);
   data = 'not downloaded again';
-  await s.check();
-  assert.deepEqual(at(), ['ready', null], 'the same release stays downloaded');
   refuse = false;
   await s.install();
   assert.deepEqual(at(), ['installing', null]);
-  assert.deepEqual(steps, ['checking', 'idle', 'downloading', 'idle', 'downloading', 'ready', 'installing', 'ready', 'checking', 'ready', 'installing']);
+  assert.deepEqual(steps, ['checking', 'idle', 'downloading', 'idle', 'downloading', 'installing', 'idle', 'installing']);
   assert.deepEqual(installed, ['nullcode-0.4.0-mac-arm64.zip']);
 });
 
 /** A machine with these files, where these programs answer with these exit codes (others: 1). */
-function machine(files: string[], codes: Record<string, number> = {}) {
+function machine(files: string[], codes: Record<string, number> = {}, output = 'why') {
   const ran: string[] = [];
   const quit: string[] = [];
-  const q: Quitter = {
+  const q: InstallerHost = {
     exists: (f) => files.includes(f),
     run: async (command, args) => {
       ran.push([command, ...args].join(' '));
-      return { code: codes[command] ?? 1, output: 'why' };
+      return { code: codes[command] ?? 1, output };
     },
     quitAndRun: (command, args) => quit.push([command, ...args].join(' ')),
     squirrel: () => Promise.reject(new Error('squirrel')),
   };
   return { q, ran, quit };
 }
+
+test('macOS updates only an app signed with a certificate', async () => {
+  const exe = '/Applications/nullcode.app/Contents/MacOS/nullcode';
+  const at = (code: number, output: string) => updateInstaller('darwin', exe, machine([], { '/usr/bin/codesign': code }, output).q);
+  assert.equal((await at(0, 'designated => identifier "io.github.savvyer.nullcode" and certificate leaf = H"8be1"'))?.ext, 'zip');
+  assert.equal(await at(0, '# designated => cdhash H"0e6d"'), null);
+  assert.equal(await at(1, 'code object is not signed at all'), null);
+});
 
 test('Windows updates an installed copy with its installer and leaves an unpacked one alone', async () => {
   const exe = 'C:\\Users\\me\\AppData\\Local\\Programs\\nullcode\\nullcode.exe';

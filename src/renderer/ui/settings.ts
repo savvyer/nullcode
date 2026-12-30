@@ -48,7 +48,7 @@ function UpdateRow({ current, platform }: { current: string; platform: string })
       ${L(' Сессии, ключи и настройки останутся.', ' Sessions, keys and settings stay.')}
     </div>`}
     ${found && !newer && step === 'idle' && !failed && html`<div class="p-note">${L(`Установлена последняя версия (${current}).`, `This is the latest version (${current}).`)}</div>`}
-    <${InlineError} error=${failed && failed.error.code !== 'cancelled' ? failed.error : null} title=${failed ? failure[failed.during] : ''} />
+    <${InlineError} error=${failed?.error ?? null} title=${failed ? failure[failed.during] : ''} />
     <div class="p-note">${L('Приложение не проверяет и не скачивает обновления само: только по кнопке, с GitHub.', 'The app never checks for or downloads updates on its own: only on a button, from GitHub.')}</div>
   </div>`;
 }

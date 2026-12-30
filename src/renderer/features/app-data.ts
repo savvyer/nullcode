@@ -1,5 +1,5 @@
 import { computed, signal } from '@preact/signals';
-import { isAddedProvider, keyOwner, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo, type UpdateState } from '../../shared/api.ts';
+import { isAddedProvider, keyOwner, NO_UPDATE, type AppSettings, type CatalogState, type SecretsStatus, type SystemInfo } from '../../shared/api.ts';
 import { call, onEvent } from '../bridge.ts';
 import { locale } from '../i18n.ts';
 import { providerList } from '../logic/models.ts';
@@ -10,7 +10,7 @@ export function appData(ctx: Context): void {
   const settings = signal<AppSettings | null>(null);
   const secrets = signal<SecretsStatus | null>(null);
   const catalog = signal<CatalogState | null>(null);
-  const updates = signal<UpdateState>({ step: 'idle', release: null, received: 0, total: 0, failed: null });
+  const updates = signal(NO_UPDATE);
   const system = signal<SystemInfo | null>(null);
   /** Providers with a key (their own or a shared one), and the added ones, which need none. */
   const keyed = computed(() => {

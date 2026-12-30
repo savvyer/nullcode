@@ -1,15 +1,15 @@
 /**
  * Updates, only on the user's word: "Check for updates" in Settings makes one request to GitHub's
  * "latest release" endpoint, "Update" fetches this platform's file, checks it against the SHA-256
- * GitHub lists and hands it to the platform's installer (src/main/update-install.ts). No check at start, no polling.
+ * GitHub lists and hands it to the platform's installer (src/main/update-installer.ts). No check at start, no polling.
  */
 import { createHash } from 'node:crypto';
 import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { UpdateCheck, UpdateState } from '../shared/api.ts';
+import { NO_UPDATE, type UpdateCheck, type UpdateState } from '../shared/api.ts';
 import { Emitter } from '../shared/emitter.ts';
-import { AppFailure, errorMessage } from '../shared/errors.ts';
-import { RELEASE_EXTS, RELEASES_REPO, releaseFileName, REPO_URL, UPDATE_ONLY_EXT } from '../shared/release.ts';
+import { AppFailure, errorMessage, type AppError } from '../shared/errors.ts';
+import { MANUAL_EXTS, RELEASES_REPO, releaseFileName, REPO_URL } from '../shared/release.ts';
 import { isRecord } from './fs-util.ts';
 import { fetchJson, type FetchLike } from './http.ts';
 
@@ -86,7 +86,7 @@ export async function checkForUpdate(o: UpdateCheckOptions): Promise<{ release: 
       latest,
       newer: order > 0,
       publishedAt: typeof body['published_at'] === 'string' ? body['published_at'] : null,
-      assets: (RELEASE_EXTS[o.platform] ?? []).filter((ext) => ext !== UPDATE_ONLY_EXT).map(nameOf).filter((name) => assets.has(name)),
+      assets: (MANUAL_EXTS[o.platform] ?? []).map(nameOf).filter((name) => assets.has(name)),
       installable: file !== null,
     },
     file,
@@ -96,8 +96,8 @@ export async function checkForUpdate(o: UpdateCheckOptions): Promise<{ release: 
 function updateFile(source: ReleaseSource, version: string, name: string, asset: Record<string, unknown> | undefined): UpdateFile | null {
   const sha256 = /^sha256:([0-9a-f]{64})$/.exec(String(asset?.['digest']))?.[1];
   const size = asset?.['size'];
-  if (!sha256 || !Number.isSafeInteger(size) || (size as number) <= 0 || (size as number) > MAX_UPDATE_BYTES) return null;
-  return { version, name, url: `${source.downloads}/v${version}/${name}`, sha256, size: size as number };
+  if (!sha256 || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 || size > MAX_UPDATE_BYTES) return null;
+  return { version, name, url: `${source.downloads}/v${version}/${name}`, sha256, size };
 }
 
 /** @returns The file in `dir`, which holds nothing else afterwards; it has its name only once size and hash are right. */
@@ -153,7 +153,7 @@ export interface UpdateServiceOptions extends Omit<UpdateCheckOptions, 'installs
 
 export class UpdateService extends Emitter<{ state: UpdateState }> {
   #o: UpdateServiceOptions;
-  #state: UpdateState = { step: 'idle', release: null, received: 0, total: 0, failed: null };
+  #state: UpdateState = NO_UPDATE;
   #installer: UpdateInstaller | null = null;
   #update: UpdateFile | null = null;
   #file: string | null = null;
@@ -170,44 +170,20 @@ export class UpdateService extends Emitter<{ state: UpdateState }> {
 
   /** Removes the last update's file. On Windows its installer may still run; then the next start does it. */
   async clean(): Promise<void> {
-    if (this.#state.step === 'idle') await rm(this.#o.dir, { recursive: true, force: true }).catch(() => {});
+    await rm(this.#o.dir, { recursive: true, force: true }).catch(() => {});
   }
 
   async check(): Promise<void> {
-    const before = this.#state.step;
-    if (before !== 'idle' && before !== 'ready') return;
+    if (this.#state.step !== 'idle') return;
     this.#set({ step: 'checking', failed: null });
     try {
       this.#installer = await this.#o.installer();
       const { release, file } = await checkForUpdate({ ...this.#o, installs: this.#installer?.ext ?? null });
-      const same = before === 'ready' && file?.sha256 === this.#update?.sha256;
       this.#update = file;
-      this.#set({ step: same ? 'ready' : 'idle', release });
+      this.#file = null;
+      this.#set({ step: 'idle', release });
     } catch (error) {
-      this.#fail(before, 'check', error);
-    }
-  }
-
-  async #fetchUpdate(update: UpdateFile): Promise<void> {
-    const control = new AbortController();
-    this.#download = control;
-    this.#set({ step: 'downloading', received: 0, total: update.size, failed: null });
-    let shown = 0;
-    try {
-      this.#file = await downloadUpdate(this.#o.fetch, update, this.#o.dir, {
-        signal: control.signal,
-        onProgress: (received) => {
-          if (Date.now() - shown < PROGRESS_MS) return;
-          shown = Date.now();
-          this.#set({ received });
-        },
-      });
-      this.#set({ step: 'ready', received: update.size });
-    } catch (error) {
-      if (control.signal.aborted) this.#set({ step: 'idle' });
-      else this.#fail('idle', 'download', error);
-    } finally {
-      this.#download = null;
+      this.#fail('check', error);
     }
   }
 
@@ -217,18 +193,44 @@ export class UpdateService extends Emitter<{ state: UpdateState }> {
 
   /** Downloads the update first, unless an earlier try did. */
   async install(): Promise<void> {
-    if (this.#state.step === 'idle' && this.#update) await this.#fetchUpdate(this.#update);
-    if (this.#state.step !== 'ready' || !this.#installer || !this.#file || !this.#update) return;
+    const update = this.#update;
+    if (this.#state.step !== 'idle' || !update || !this.#installer) return;
+    this.#file ??= await this.#fetchUpdate(update);
+    if (!this.#file) return;
     this.#set({ step: 'installing', failed: null });
     try {
-      await this.#installer.install(this.#file, this.#update);
+      await this.#installer.install(this.#file, update);
     } catch (error) {
-      this.#fail('ready', 'install', error);
+      this.#fail('install', error);
     }
   }
 
-  #fail(step: UpdateState['step'], during: 'check' | 'download' | 'install', error: unknown): void {
-    this.#set({ step, failed: { during, error: error instanceof AppFailure ? error.error : { code: 'internal', message: errorMessage(error) } } });
+  /** @returns null when it failed or was cancelled. */
+  async #fetchUpdate(update: UpdateFile): Promise<string | null> {
+    const control = new AbortController();
+    this.#download = control;
+    this.#set({ step: 'downloading', received: 0, total: update.size, failed: null });
+    let shown = 0;
+    try {
+      return await downloadUpdate(this.#o.fetch, update, this.#o.dir, {
+        signal: control.signal,
+        onProgress: (received) => {
+          if (Date.now() - shown < PROGRESS_MS) return;
+          shown = Date.now();
+          this.#set({ received });
+        },
+      });
+    } catch (error) {
+      this.#fail('download', error);
+      return null;
+    } finally {
+      this.#download = null;
+    }
+  }
+
+  #fail(during: 'check' | 'download' | 'install', error: unknown): void {
+    const failure: AppError = error instanceof AppFailure ? error.error : { code: 'internal', message: errorMessage(error) };
+    this.#set({ step: 'idle', failed: failure.code === 'cancelled' ? null : { during, error: failure } });
   }
 
   #set(patch: Partial<UpdateState>): void {

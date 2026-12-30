@@ -8,7 +8,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type UpdateState } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, NO_UPDATE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type UpdateState } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -496,7 +496,7 @@ function browserUpdate(sessionId: string, change: (b: BrowserState) => void): Re
   return ok(copy);
 }
 
-let updates: UpdateState = { step: 'idle', release: null, received: 0, total: 0, failed: null };
+let updates = NO_UPDATE;
 function setUpdates(patch: Partial<UpdateState>): void {
   updates = { ...updates, ...patch };
   emit('updates.state', updates);
@@ -531,7 +531,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     }
     setUpdates({ step: 'installing' });
     await sleep(1000);
-    setUpdates({ step: 'ready', failed: { during: 'install', error: { code: 'internal', message: 'the mock cannot restart' } } });
+    setUpdates({ step: 'idle', failed: { during: 'install', error: { code: 'internal', message: 'the mock cannot restart' } } });
     return ok(null);
   },
   'updates.cancel': () => {

@@ -41,8 +41,8 @@ import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { SpeechService } from './speech/service.ts';
 import { launchSpeech } from './speech/utility.ts';
-import { electronQuitter } from './update-install.ts';
-import { updateInstaller } from './update-plan.ts';
+import { electronHost } from './update-host.ts';
+import { updateInstaller } from './update-installer.ts';
 import { GITHUB_RELEASES, UpdateService, type ReleaseSource } from './updates.ts';
 import { gitRaw, READ_ENV, renameLegacyRecords, type GitRunner } from './worktrees.ts';
 
@@ -248,7 +248,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     platform: process.platform,
     arch: process.arch,
     dir: paths.updatesDir,
-    installer: () => (app.isPackaged ? updateInstaller(process.platform, process.execPath, electronQuitter) : Promise.resolve(null)),
+    installer: () => (app.isPackaged ? updateInstaller(process.platform, process.execPath, electronHost) : Promise.resolve(null)),
   });
   void updates.clean();
 
