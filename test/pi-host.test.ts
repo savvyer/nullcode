@@ -419,6 +419,23 @@ test('a queued message taken out for editing never reaches the model, the others
   await service.delete([sessionId]);
 });
 
+test('a queued message can be taken out as soon as the turn has stopped, and another right after it', async () => {
+  const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });
+  await service.prompt(sessionId, 'SCENARIO_HOLD a long turn', []);
+  await held();
+  for (const text of ['edit me', 'me too', 'keep me']) await service.prompt(sessionId, text, []);
+  // The window offers "Edit" from here on, while the stop still puts the queue back.
+  const settled = waitForEvent(sessionId, 'agent_settled');
+  const stopped = service.abort(sessionId);
+  await settled;
+  const taken = await Promise.all(['edit me', 'me too'].map((text) => service.dequeue(sessionId, text, 'steer')));
+  await stopped;
+  assert.deepEqual(taken, [{ removed: true, error: null }, { removed: true, error: null }]);
+  assert.deepEqual((await service.open(sessionId)).queued, { steering: ['keep me'], followUp: [] });
+  server.release();
+  await service.delete([sessionId]);
+});
+
 test('a message moved while the turn ends is still answered, unless the user stopped the turn', async () => {
   for (const stopped of [false, true]) {
     const { sessionId } = await service.create(project, { model: 'opencode-go/nc-test', effort: 'off' });

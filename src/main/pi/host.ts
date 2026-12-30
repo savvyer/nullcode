@@ -102,6 +102,8 @@ export class PiProcess {
   readonly #queuedImages = new Map<string, ImageContent[][]>();
   /** The queue is being taken out and put back: its states in between are not announced. */
   #requeueing = false;
+  /** Settles when `#requeue` is done with the queue; null while none runs. */
+  #moving: Promise<void> | null = null;
   /** The user stopped the turn while the queue was being moved. */
   #aborted = false;
   /** Messages wait since before or during a `/compact`, after which nothing makes pi go on with them. */
@@ -255,6 +257,8 @@ export class PiProcess {
     if (this.compacting) return fail('busy', 'the queue cannot be changed during a compaction');
     if (!apply(this.#queued)) return ok({ changed: false, failure: null });
     this.#requeueing = true;
+    const moving = Promise.withResolvers<void>();
+    this.#moving = moving.promise;
     this.#aborted = meanwhile === 'abort';
     const running = this.streaming || meanwhile === 'go-on';
     try {
@@ -292,18 +296,30 @@ export class PiProcess {
       this.#requeueing = false;
       // An exited pi has no queue: the window already gave the messages back.
       if (this.phase !== 'exited') this.queued = this.#queued;
+      this.#moving = null;
+      moving.resolve();
     }
   }
 
+  /**
+   * `#requeue` for the user's changes, after a move that still runs: the window shows a stopped turn, and
+   * offers to edit what waits, before `abort` has put the queue back.
+   */
+  async #changeQueue(apply: (queue: PiQueue) => PiQueue | null): Promise<Result<{ changed: boolean; failure: AppError | null }>> {
+    // Several may wait for the same move: the first of them starts the next.
+    while (this.#moving) await this.#moving;
+    return this.#requeue(apply);
+  }
+
   async setQueueMode(text: string, mode: QueueMode): Promise<Result<null>> {
-    const r = await this.#requeue((queue) => moveQueued(queue, text, mode));
+    const r = await this.#changeQueue((queue) => moveQueued(queue, text, mode));
     if (!r.ok) return r;
     return r.value.failure ? { ok: false, error: r.value.failure } : ok(null);
   }
 
   /** Takes one queued message out of `mode`'s list. A failure to send the others again does not undo the removal, so it comes with it. */
   async dequeue(text: string, mode: QueueMode): Promise<Result<{ removed: boolean; error: AppError | null }>> {
-    const r = await this.#requeue((queue) => dropQueued(queue, text, mode));
+    const r = await this.#changeQueue((queue) => dropQueued(queue, text, mode));
     return r.ok ? ok({ removed: r.value.changed, error: r.value.failure }) : r;
   }
 
