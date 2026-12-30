@@ -6,13 +6,17 @@
  * Items carry codes and data, not localized strings.
  */
 import { StreamingJsonParser } from '@earendil-works/pi-ai/utils/streaming-json';
+import { modelRef } from '../../shared/api.ts';
 import { blockAttr, splitBlocks } from '../../shared/attachment-blocks.ts';
 import type { AppError } from '../../shared/errors.ts';
+import { CHECKPOINT_ENTRY, type CheckpointRecord } from '../../shared/checkpoints.ts';
 import { lostCache, promptTokens } from '../../shared/activity.ts';
 import { BROWSER_ACTIONS } from '../../shared/browser.ts';
 import { activeBranch } from '../../shared/fork.ts';
+import { failedMcpServers } from '../../shared/mcp.ts';
 import { isRecord } from '../../shared/guards.ts';
-import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
+import { INTERRUPTED_ENTRY } from '../../shared/session-data.ts';
+import { IMAGE_MIME_TYPES, messageText, type AssistantMessage, type CustomMessage, type ImageContent, type ExtensionUiRequest, type PiEvent, type PiQueue, type QueueMode, type SessionEntry, type ToolResultMessage, type Usage, type UserMessage } from '../../shared/pi-types.ts';
 import { baseOf } from './format.ts';
 
 /** An attachment chip of a user message (parsed from the inline blocks the main process adds). */
@@ -91,10 +95,12 @@ export interface Transcript {
    * estimate). See `contextTokens`.
    */
   ctx: number | null;
-  /** Estimated context after the latest compaction seen live, kept across rebuilds (entries do not store it). */
-  compactedTo: number | null;
+  /** Estimated context after each compaction seen live, by its summary, kept across rebuilds (entries do not store it). */
+  compactedTo: Record<string, number>;
   /** The last answered request, to notice one whose cache was lost; null at the start and after a compaction. */
   request: AnsweredRequest | null;
+  /** The models that answered since one was picked, the last one last: others than the picked one stood in for it. */
+  answeredBy: readonly string[];
   /** Thinking durations by `<message timestamp>:<content index>`, kept across rebuilds (entries do not store them). */
   thinkDur: Record<string, number>;
   /** Messages the model has not got yet, in delivery order; each becomes an item when it does. */
@@ -103,7 +109,7 @@ export interface Transcript {
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: null, request: null, thinkDur: {}, queued: [], seq: 0 };
+  return { items: [], blocks: null, argStreams: null, replyAt: 0, messageTs: null, streaming: false, live: null, ctx: null, compactedTo: {}, request: null, answeredBy: [], thinkDur: {}, queued: [], seq: 0 };
 }
 
 /** The typed text of a user message and its attachments (src/shared/attachment-blocks.ts); the text names its commands itself. */
@@ -176,11 +182,17 @@ export const toolItem = (toolCallId: string, name: string, args: Record<string, 
   nested: [],
 });
 
-function withResult(item: ToolItem, result: ToolResultMessage): ToolItem {
+/** The lines a finished `write` changed, as the checkpoints extension counted them; undefined for other calls and in sessions of nullcode 0.12 and older. */
+export function writtenLines(t: ToolItem): CheckpointRecord['lines'] {
+  return (t.details as { checkpoint?: Pick<CheckpointRecord, 'lines'> } | undefined)?.checkpoint?.lines;
+}
+
+/** @param checkpoints By call id: saved entries have no details of a script's calls. */
+function withResult(item: ToolItem, result: ToolResultMessage, checkpoints?: ReadonlyMap<string, unknown>): ToolItem {
   const nested = result.nestedCalls?.calls.map((c): ToolItem => {
     const seen = item.nested.find((n) => n.toolCallId === c.id);
     const status = c.status === 'ok' ? 'done' : c.status === 'error' ? 'error' : 'cancelled';
-    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '' }), status, durationMs: c.durationMs ?? null };
+    return { ...(seen ?? { ...toolItem(c.id, c.name, c.arguments ?? {}), output: c.error ?? '', ...(checkpoints?.has(c.id) ? { details: { checkpoint: checkpoints.get(c.id) } } : {}) }), status, durationMs: c.durationMs ?? null };
   });
   return { ...item, ...(nested ? { nested } : {}), status: result.isError ? 'error' : 'done', output: messageText(result.content), images: resultImages(result), details: result.details, durationMs: result.durationMs ?? item.durationMs };
 }
@@ -252,6 +264,12 @@ function nextRequest(prev: AnsweredRequest | null, message: AssistantMessage): {
   return { request: { tokens, cached }, reread: prev && cached && lostCache(prev.tokens, tokens, hit) ? Math.min(prev.tokens, tokens) - hit : null };
 }
 
+function withAnswerer(models: readonly string[], m: AssistantMessage): readonly string[] {
+  if (m.stopReason === 'error' || !m.provider || !m.model) return models;
+  const ref = modelRef(m.provider, m.model);
+  return models.at(-1) === ref ? models : [...models.filter((x) => x !== ref), ref];
+}
+
 const cacheNotice = (id: string, tokens: number): NoticeItem => ({ kind: 'notice', id, code: 'cache-lost', tone: 'info', data: { tokens } });
 /** By the saved message, so a rebuild gives the same notice. */
 const cacheNotices = new WeakMap<AssistantMessage, NoticeItem>();
@@ -269,9 +287,9 @@ function endItems(message: AssistantMessage, id: string): Item[] {
 
 /**
  * Items an entry produced in an earlier rebuild, with what they depended on besides the entry:
- * whether a user message came before it, and the thinking durations it looked up.
+ * whether a user message came before it, and what it looked up: thinking durations, the size after a compaction.
  */
-interface BuiltEntry { sawUser: boolean; durations: Array<number | undefined>; items: Item[] }
+interface BuiltEntry { sawUser: boolean; lookups: Array<number | undefined>; items: Item[] }
 const builtEntries = new WeakMap<SessionEntry, BuiltEntry>();
 /** Tool items joined with a result, by result message: reused while the call item is the same object. */
 const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: ToolItem }>();
@@ -279,23 +297,25 @@ const joinedTools = new WeakMap<ToolResultMessage, { call: ToolItem; joined: Too
 const openTools: Record<'cancelled' | 'running', WeakMap<ToolItem, ToolItem>> = { cancelled: new WeakMap(), running: new WeakMap() };
 
 /** Items of one entry (empty for entries the transcript skips and for tool results). */
-function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>): Item[] {
+function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<string, number>, compactedTo: Record<string, number>): Item[] {
   const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
-  const durations: Array<number | undefined> = [];
+  const compaction = entry.type === 'compaction' ? (entry as Extract<SessionEntry, { type: 'compaction' }>) : null;
+  const lookups: Array<number | undefined> = compaction ? [compactedTo[compaction.summary]] : [];
   if (message?.role === 'assistant') {
     message.content.forEach((b, i) => {
       const key = b.type === 'thinking' ? thinkKey(message, i) : null;
-      if (b.type === 'thinking') durations.push(key !== null ? thinkDur[key] : undefined);
+      if (b.type === 'thinking') lookups.push(key !== null ? thinkDur[key] : undefined);
     });
   }
   const known = builtEntries.get(entry);
-  if (known && known.sawUser === sawUser && known.durations.length === durations.length && known.durations.every((d, i) => d === durations[i])) return known.items;
+  if (known && known.sawUser === sawUser && known.lookups.length === lookups.length && known.lookups.every((n, i) => n === lookups[i])) return known.items;
   let items: Item[] = [];
   if (message?.role === 'user') items = [userItem(`e:${entry.id}`, entry.id, message, entryTime(entry, message))];
   else if (message?.role === 'assistant') items = [...assistantItems(message, (i) => `e:${entry.id}:${i}`, entry.id, entryTime(entry, message), thinkDur), ...endItems(message, `e:${entry.id}:end`)];
-  else if (entry.type === 'compaction') {
-    const c = entry as Extract<SessionEntry, { type: 'compaction' }>;
-    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: c.tokensBefore ?? null, tokensAfter: null, summary: c.summary ?? '' }];
+  else if (compaction) {
+    items = [{ kind: 'compaction', id: `e:${entry.id}`, reason: null, tokensBefore: compaction.tokensBefore ?? null, tokensAfter: lookups[0] ?? null, summary: compaction.summary ?? '' }];
+  } else if (entry.type === 'custom' && entry['customType'] === INTERRUPTED_ENTRY) {
+    items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'aborted', tone: 'info', data: {} }];
   } else if (entry.type === 'custom_message') {
     const c = entry as Extract<SessionEntry, { type: 'custom_message' }>;
     if (c.display) items = [{ kind: 'custom', id: `e:${entry.id}`, customType: c.customType, text: messageText(c.content), details: c.details }];
@@ -304,7 +324,7 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
   } else if (sawUser && entry.type === 'thinking_level_change') {
     items = [{ kind: 'notice', id: `e:${entry.id}`, code: 'effort-change', tone: 'info', data: { level: String((entry as Extract<SessionEntry, { type: 'thinking_level_change' }>).thinkingLevel) } }];
   }
-  builtEntries.set(entry, { sawUser, durations, items });
+  builtEntries.set(entry, { sawUser, lookups, items });
   return items;
 }
 
@@ -312,22 +332,33 @@ function entryItems(entry: SessionEntry, sawUser: boolean, thinkDur: Record<stri
  * Builds the transcript of a saved session. Entries built before (the same objects, as
  * `appendEntries` keeps them) give back their previous item objects, so a rebuild after a turn
  * creates items only for new entries and for tool calls whose result arrived.
- * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimate).
+ * @param prev Previous transcript of the same session (keeps thinking durations and the compaction estimates).
  * @param working The agent is in the middle of a turn: the calls of its last message without a result still run.
  */
 export function fromEntries(entries: SessionEntry[], leafId: string | null, prev?: Transcript, working = false): Transcript {
   const thinkDur = prev?.thinkDur ?? {};
+  const compactedTo = prev?.compactedTo ?? {};
   const items: Item[] = [];
   const tools = new Map<string, number>();
+  const checkpoints = new Map<string, unknown>();
   let sawUser = false;
   let request: AnsweredRequest | null = null;
+  let answeredBy: readonly string[] = [];
   let lastAssistant: AssistantMessage | null = null;
   let ctx: number | null = null;
-  let compacted = false;
   /** The items of a failed reply, while only another try may follow it. */
   let failed: { from: number; to: number } | null = null;
+  let model = '';
+  let effort = '';
+  const drop = (reply: { from: number; to: number }) => {
+    for (const item of items.splice(reply.from, reply.to - reply.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+  };
   for (const entry of activeBranch(entries, leafId)) {
     const message = entry.type === 'message' ? (entry as Extract<SessionEntry, { type: 'message' }>).message : null;
+    if (entry.type === 'custom' && 'customType' in entry && entry.customType === CHECKPOINT_ENTRY) {
+      const record = entry.data as CheckpointRecord;
+      checkpoints.set(record.toolCallId, record);
+    }
     if (message?.role === 'toolResult') {
       const at = tools.get(message.toolCallId);
       if (at === undefined) continue;
@@ -336,26 +367,32 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
       if (!join || join.call !== call) {
         // What the script's calls returned is not in the entries, but was seen live.
         const live = message.nestedCalls ? prev?.items.findLast((i): i is ToolItem => i.kind === 'tool' && i.toolCallId === message.toolCallId) : undefined;
-        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message) }));
+        joinedTools.set(message, (join = { call, joined: withResult(live ? { ...call, nested: live.nested } : call, message, checkpoints) }));
       }
       items[at] = join.joined;
       continue;
     }
+    // A branch sets again what its parent had: an entry that changes nothing is no news.
+    if (entry.type === 'model_change') {
+      answeredBy = [];
+      const next = `${entry['provider']}/${entry['modelId']}`;
+      if (next === model) continue;
+      model = next;
+    } else if (entry.type === 'thinking_level_change') {
+      if (entry['thinkingLevel'] === effort) continue;
+      effort = String(entry['thinkingLevel']);
+    }
     if (message?.role === 'assistant') {
       // What came after it, a compaction for one, stays.
-      if (failed) for (const item of items.splice(failed.from, failed.to - failed.from)) if (item.kind === 'tool') tools.delete(item.toolCallId);
+      if (failed) drop(failed);
       failed = message.stopReason === 'error' ? { from: items.length, to: items.length } : null;
       const tokens = contextOf(message);
-      if (tokens !== null) {
-        ctx = tokens;
-        compacted = false;
-      }
+      if (tokens !== null) ctx = tokens;
     } else if (entry.type === 'compaction') {
       request = null;
-      ctx = null;
-      compacted = true;
+      ctx = compactedTo[(entry as Extract<SessionEntry, { type: 'compaction' }>).summary] ?? null;
     }
-    for (const item of entryItems(entry, sawUser, thinkDur)) {
+    for (const item of entryItems(entry, sawUser, thinkDur, compactedTo)) {
       if (item.kind === 'tool') tools.set(item.toolCallId, items.length);
       items.push(item);
       // The result of a background task begins a turn, as a message of the user's does.
@@ -367,6 +404,7 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     }
     if (message?.role !== 'assistant') continue;
     lastAssistant = message;
+    answeredBy = withAnswerer(answeredBy, message);
     const next = nextRequest(request, message);
     request = next.request;
     if (next.reread !== null) {
@@ -376,6 +414,8 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     }
     if (failed) failed.to = items.length;
   }
+  // The agent tries again by itself; an error that ends the turn stays.
+  if (working && failed) drop(failed);
   const running = new Set(working && lastAssistant && !broken(lastAssistant) ? lastAssistant.content.flatMap((b) => (b.type === 'toolCall' ? [b.id] : [])) : []);
   for (const at of tools.values()) {
     const item = items[at] as ToolItem;
@@ -386,7 +426,6 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     items[at] = shown;
   }
   if (prev) keepLocal(items, prev.items);
-  const compactedTo = prev?.compactedTo ?? null;
   return {
     items,
     blocks: null,
@@ -395,9 +434,10 @@ export function fromEntries(entries: SessionEntry[], leafId: string | null, prev
     messageTs: null,
     streaming: working,
     live: null,
-    ctx: compacted ? compactedTo : ctx,
+    ctx,
     compactedTo,
     request,
+    answeredBy,
     thinkDur,
     queued: prev?.queued ?? [],
     seq: prev?.seq ?? 0,
@@ -431,6 +471,16 @@ export function appendEntries(log: EntryLog, delta: EntryLog): EntryLog {
   return { entries: [...log.entries, ...delta.entries.filter((e) => !known.has(e.id))], leafId: delta.leafId };
 }
 
+/** Whether the entries already have an extension's message. pi stamps the message first, so an older entry is another message of the same task. */
+export function hasMessage(log: EntryLog | null, message: CustomMessage): boolean {
+  const idOf = (details: unknown) => (isRecord(details) ? details['id'] : undefined);
+  return log?.entries.some((entry) => {
+    if (entry.type !== 'custom_message') return false;
+    const e = entry as Extract<SessionEntry, { type: 'custom_message' }>;
+    return e.customType === message.customType && idOf(e.details) === idOf(message.details) && Date.parse(e.timestamp) >= (message.timestamp ?? Infinity);
+  }) ?? false;
+}
+
 /** Id to pass as `since`; null when the log is empty (fetch everything). */
 export function lastEntryId(log: EntryLog | null): string | null {
   return log?.entries[log.entries.length - 1]?.id ?? null;
@@ -461,6 +511,13 @@ class Fold {
   cut(at: number): void {
     const kept = this.items.splice(at).filter((i) => isLocal(i) || i.kind === 'custom');
     this.items.push(...kept);
+    this.changed = true;
+  }
+  dropMcpNotice(): void {
+    const at = this.items.findLastIndex((i) => i.kind === 'notice' && i.code === 'ext-notify' && failedMcpServers(String(i.data['message'])).length > 0);
+    if (at < 0) return;
+    this.items.splice(at, 1);
+    if (at < this.t.replyAt) this.set('replyAt', this.t.replyAt - 1);
     this.changed = true;
   }
   nextId(): string {
@@ -677,6 +734,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       }
       const { request, reread } = nextRequest(f.t.request, message);
       f.set('request', request);
+      f.set('answeredBy', withAnswerer(f.t.answeredBy, message));
       if (reread !== null) f.add((id) => cacheNotice(id, reread));
       return;
     }
@@ -726,7 +784,7 @@ function fold(f: Fold, event: PiEvent, now: number): void {
         const after = typeof result.estimatedTokensAfter === 'number' ? result.estimatedTokensAfter : null;
         f.set('request', null);
         f.set('ctx', after);
-        f.set('compactedTo', after);
+        if (after !== null) f.set('compactedTo', { ...f.t.compactedTo, [result.summary ?? '']: after });
         f.add((id) => ({ kind: 'compaction', id, reason: event.reason, tokensBefore: result.tokensBefore ?? null, tokensAfter: after, summary: result.summary ?? '' }));
         return;
       }
@@ -745,6 +803,8 @@ function fold(f: Fold, event: PiEvent, now: number): void {
       const req = event;
       if (req.method === 'notify') {
         const tone = req.notifyType === 'error' ? 'error' : req.notifyType === 'warning' ? 'warning' : 'info';
+        // Every pi that starts reports them again: the last word counts.
+        if (failedMcpServers(req.message ?? '').length > 0) f.dropMcpNotice();
         f.add((id) => ({ kind: 'notice', id, code: 'ext-notify', tone, data: { message: req.message ?? '' } }));
       } else if (req.method === 'select' || req.method === 'confirm' || req.method === 'input' || req.method === 'editor') {
         f.add((id) => ({ kind: 'ext-ui', id, request: req, answer: null }));

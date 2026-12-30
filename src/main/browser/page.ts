@@ -221,6 +221,9 @@ function headers(value: unknown): Record<string, string> {
   return out;
 }
 
+/** Replies and errors carry this outside the untrusted wrapper: a `data:` address is any text the page likes, an http one is percent-encoded. */
+const notDownloaded = (url: string, status: number | null = null): string => `${/^https?:/i.test(url) ? clip(url, 500) : 'A file the page made'}${status === null ? '' : ` (HTTP ${status})`} is a download, and the built-in browser refuses downloads.`;
+
 /** A request can have both: canceled after its status came, as when the page never reads the body. */
 function outcome(r: RequestEntry): string {
   const parts = [...(r.status !== null ? [String(r.status)] : []), ...(r.failure ? [`FAILED ${r.failure}`] : [])];
@@ -250,10 +253,17 @@ export class PageDriver {
   /** `#mocks` patterns, compiled once. */
   #mockPatterns: RegExp[] = [];
   #picking = false;
+  /** A download refused since the last action began, for `#settle` to report. */
+  #download = '';
+  /** The last document request before that action. */
+  #before: RequestEntry | undefined;
+  #downloadWaiters = new Set<() => void>();
   /** Called when something the panel shows changed (dialog, mocks, picking). */
   onChange: () => void = () => {};
   /** Called with the backend node id of an element the user picked. */
   onPick: (backendNodeId: number) => void = () => {};
+  /** Called with the file name of a download, which the owner refuses. */
+  onDownload: (file: string) => void = () => {};
 
   readonly #images: Images;
 
@@ -368,6 +378,12 @@ export class PageDriver {
         }
         break;
       }
+      case 'Page.downloadWillBegin':
+        this.#download = String(params['url'] ?? '');
+        this.#wake(this.#downloadWaiters);
+        this.note(notDownloaded(this.#download));
+        this.onDownload(String(params['suggestedFilename'] ?? ''));
+        break;
       case 'Runtime.consoleAPICalled': {
         const type = String(params['type'] ?? 'log');
         const level: ConsoleEntry['level'] = type === 'error' || type === 'assert' ? 'error' : type === 'warning' ? 'warning' : type === 'info' ? 'info' : type === 'debug' ? 'debug' : 'log';
@@ -488,7 +504,13 @@ export class PageDriver {
         if (!entry) throw new Error(`there is no page to go ${target} to`);
         await this.#cdp.send('Page.navigateToHistoryEntry', { entryId: entry.id });
       } else {
-        const r = await this.#cdp.send<{ errorText?: string; loaderId?: string }>('Page.navigate', { url: target });
+        const r = await this.#cdp.send<{ errorText?: string; isDownload?: boolean }>('Page.navigate', { url: target });
+        // The download itself is announced only after this answer: waited for, so the next action does not take it for its own.
+        if (r.isDownload) {
+          await this.#next(this.#downloadWaiters, SETTLE_MS).promise;
+          // The address after redirects.
+          throw new Error(`${notDownloaded(this.#document()?.url ?? target, this.documentStatus())} The tab still shows the page it had.`);
+        }
         if (r.errorText && r.errorText !== 'net::ERR_ABORTED') throw new Error(`${target}: ${r.errorText}`);
       }
     } catch (error) {
@@ -499,9 +521,12 @@ export class PageDriver {
   }
 
   documentStatus(): number | null {
-    let status: number | null = null;
-    for (const r of this.#requests.values()) if (r.type === 'Document' && r.frameId === this.#mainFrameId) status = r.status;
-    return status;
+    return this.#document()?.status ?? null;
+  }
+
+  /** The last request for a document of the page's own frame. */
+  #document(): RequestEntry | undefined {
+    return [...this.#requests.values()].findLast((r) => r.type === 'Document' && r.frameId === this.#mainFrameId);
   }
 
   async snapshot(): Promise<string> {
@@ -592,7 +617,13 @@ export class PageDriver {
     }
   }
 
-  /** After an action: waits for a navigation it started, and reports a dialog it opened. */
+  /** Before an action that ends in `#settle`. */
+  #begin(): void {
+    this.#download = '';
+    this.#before = this.#document();
+  }
+
+  /** After an action: waits for a navigation it started, and reports a dialog it opened or a download it began. */
   async #settle(result: unknown): Promise<string> {
     if (result === 'dialog' || this.#dialog) return `The page opened a ${this.#dialog?.type ?? 'JavaScript'} dialog; answer it with the dialog action. Its message:${fromPage(this.#dialog?.message ?? '')}`;
     const load = this.#nextLoad(SETTLE_MS);
@@ -602,8 +633,11 @@ export class PageDriver {
       const busy = await this.#cdp.send<{ result: RemoteObject }>('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }).then((r) => r.result.value !== 'complete', () => false);
       if (busy) await more.promise;
       more.cancel();
+      // An answer that opened no page: a download is announced a moment later.
+      const last = this.#document();
+      if (last?.failure && last !== this.#before && !this.#download) await this.#next(this.#downloadWaiters, SETTLE_MS).promise;
     }
-    return '';
+    return this.#download && notDownloaded(this.#download);
   }
 
   async #object(ref: string, scroll = false): Promise<{ backendNodeId: number; objectId: string }> {
@@ -657,6 +691,7 @@ export class PageDriver {
 
   /** `click` and `hover`. */
   async click(ref: string, options: { double?: boolean; button?: 'left' | 'right' | 'middle'; hoverOnly?: boolean }): Promise<string> {
+    this.#begin();
     const { note, result } = await this.#click(ref, options);
     return [note, await this.#settle(result)].filter(Boolean).join('\n');
   }
@@ -692,6 +727,7 @@ export class PageDriver {
   }
 
   async type(ref: string, text: string, clear: boolean, submit: boolean): Promise<string> {
+    this.#begin();
     return this.#settle(await this.#type(ref, text, clear, submit));
   }
 
@@ -721,6 +757,7 @@ export class PageDriver {
    * the next one fail with "element is gone".
    */
   async fill(fields: Array<{ ref: string; value: string }>): Promise<string> {
+    this.#begin();
     const notes: string[] = [];
     let result: unknown = null;
     for (const f of fields) {
@@ -774,6 +811,7 @@ export class PageDriver {
 
   async press(combo: string): Promise<string> {
     this.#noDialog();
+    this.#begin();
     return this.#settle(await this.#raceDialog(this.#key(combo)));
   }
 

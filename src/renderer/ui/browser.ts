@@ -17,7 +17,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Toggle } from './kit/index.ts';
+import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, refocus, Toggle, useEscape } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
 import { comboLabel, toast } from './state.ts';
@@ -148,6 +148,7 @@ export function BrowserSettings(): VNode {
 function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabState; em: Emulation; close: () => void }): VNode {
   const [w, setW] = useState(String(em.width));
   const [h, setH] = useState(String(em.height));
+  useEscape(close);
   const submit = async (ev: Event) => {
     ev.preventDefault();
     const width = Math.round(Number(w)), height = Math.round(Number(h));
@@ -166,11 +167,15 @@ function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabS
 function DialogBar({ view, tab, st }: { view: LiveView; tab: BrowserTabState; st: BrowserState }): VNode | null {
   const d = st.dialog;
   const [text, setText] = useState(d?.defaultPrompt ?? '');
+  /** The message's button while the whole text is open. */
+  const [full, setFull] = useState<HTMLElement | null>(null);
   if (!d) return null;
   const asks = d.origin ? L(`${d.origin} спрашивает: `, `${d.origin} says: `) : L('Страница спрашивает: ', 'The page says: ');
+  const message = () => html`${asks}<b>${d.message}</b>`;
   const answer = (accept: boolean) => void call('browser.dialog', { sessionId: view.id, tabId: tab.id, accept, ...(d.type === 'prompt' && accept ? { text } : {}) }).then((r) => apply(view, r));
   return html`<div class="br-bar br-alt br-dialog" role="alertdialog" aria-label=${L('Диалог страницы', 'Page dialog')}>
-    <${I} d=${IC.warn} /><span class="br-msg" data-tip=${asks + d.message}>${asks}<b>${d.message}</b></span>
+    <${I} d=${IC.warn} /><button class="br-msg" aria-haspopup="dialog" data-tip=${L('Показать весь текст', 'Show the whole text')} onClick=${(e: MouseEvent) => setFull(full ? null : (e.currentTarget as HTMLElement))}>${message()}</button>
+    ${full && html`<${Popover} opener=${full} role="dialog" label=${L('Текст диалога', 'Dialog text')} cls="br-full" onClose=${() => setFull(null)}>${message()}<//>`}
     ${d.type === 'prompt' && html`<input class="br-input" value=${text} aria-label=${L('Ответ', 'Answer')} onInput=${(e: Event) => setText((e.target as HTMLInputElement).value)} />`}
     <${Button} small kind="primary" onClick=${() => answer(true)}>${L('ОК', 'OK')}<//>
     ${d.type !== 'alert' && html`<${Button} small onClick=${() => answer(false)}>${L('Отмена', 'Cancel')}<//>`}
@@ -204,6 +209,8 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   const area = useRef<HTMLDivElement>(null);
   const { rect, covered } = usePageArea(area);
   const [address, setAddress] = useState<string | null>(null);
+  /** The address entered last, while its page loads. */
+  const [going, setGoing] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
 
   const failed = tab.loading ? null : tab.failed;
@@ -213,18 +220,30 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
     void call('browser.setView', { sessionId: shown && view.id, area: shown });
   }, [shown?.x, shown?.y, shown?.width, shown?.height, view.id]);
   useEffect(() => () => void call('browser.setView', { sessionId: null, area: null }), []);
-  useEffect(() => setAddress(null), [tab.id, tab.url]);
+  useEffect(() => {
+    setAddress(null);
+    setGoing(null);
+  }, [tab.id, tab.url]);
+  // Also a load that left the page as it was: stopped, a download, the same address.
+  useEffect(() => { if (!tab.loading) setGoing(null); }, [tab.loading]);
 
   const em = st.emulation;
   const go = async (target: string) => {
     if (!target.trim()) return;
     // What was typed stays, to be corrected.
-    if (!normalizeAddress(target)) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
-    apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }));
+    const url = normalizeAddress(target);
+    if (!url) return toast(L('Это не адрес страницы. Введите, например, localhost:5173 или example.com.', 'Not a page address. Enter one like localhost:5173 or example.com.'));
+    setGoing(url);
     setAddress(null);
+    if (!apply(view, await call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }))) setGoing(null);
   };
   const nav = (target: 'back' | 'forward' | 'reload' | 'stop') => void call('browser.navigate', { sessionId: view.id, tabId: tab.id, target }).then((r) => apply(view, r));
   const pick = () => void call('browser.pick', { sessionId: view.id, on: !st.picking }).then((r) => apply(view, r));
+  useEscape(pick, st.picking);
+  const closeCustom = () => {
+    setCustom(false);
+    refocus('.br-bar .br-device');
+  };
   const more = (e: MouseEvent) => openMenu(e, L('Ещё', 'More'), [
     { label: T('Открыть в системном браузере', 'Open in the system browser'), icon: IC.external, run: () => void call('browser.openExternal', { sessionId: view.id, tabId: tab.id }).then((r) => { if (!r.ok) toast(r.error); }) },
     { label: T('Инструменты разработчика', 'Developer tools'), icon: IC.term, run: () => void call('browser.devtools', { sessionId: view.id, tabId: tab.id }) },
@@ -236,20 +255,23 @@ function LivePanel({ view, st, tab }: { view: LiveView; st: BrowserState; tab: B
   // The native page view would cover a tooltip below the bar.
   return html`<div class="br" data-tip-above>
     ${st.dialog ? html`<${DialogBar} key=${`${tab.id}:${st.dialog.message}`} view=${view} tab=${tab} st=${st} />`
-    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${() => setCustom(false)} />`
+    : custom ? html`<${CustomSize} view=${view} tab=${tab} em=${em} close=${closeCustom} />`
     : html`<div class="br-bar">
       <${IconButton} small icon=${IC.back} disabled=${!tab.canGoBack} label=${L('Назад', 'Back')} onClick=${() => nav('back')} />
       <${IconButton} small icon=${IC.forward} disabled=${!tab.canGoForward} label=${L('Вперёд', 'Forward')} onClick=${() => nav('forward')} />
       ${tab.loading
         ? html`<${IconButton} small icon=${IC.x} label=${L('Остановить', 'Stop')} onClick=${() => nav('stop')} />`
         : html`<${IconButton} small icon=${IC.refresh} label=${L('Обновить', 'Reload')} onClick=${() => nav('reload')} />`}
-      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? tab.url); }}>
-        <input id="br-address" value=${address ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
+      <form class="br-addr" onSubmit=${(e: Event) => { e.preventDefault(); void go(address ?? going ?? tab.url); }}>
+        <input id="br-address" value=${address ?? going ?? (tab.url !== 'about:blank' ? tab.url : '')} placeholder=${L('Адрес, например localhost:5173', 'Address, like localhost:5173')} aria-label=${L('Адрес страницы', 'Page address')} spellcheck=${false}
           onInput=${(e: Event) => setAddress((e.target as HTMLInputElement).value)} onFocus=${(e: Event) => (e.target as HTMLInputElement).select()} onKeyDown=${(e: KeyboardEvent) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); setAddress(null); (e.target as HTMLInputElement).blur(); }} />
       </form>
       <${MocksButton} view=${view} tab=${tab} st=${st} />
       <${PickButton} framed cls=${'br-device' + (em.device !== 'responsive' ? ' set' : '')} icon=${em.device === 'responsive' || DEVICES.find((d) => d.id === em.device)?.group === 'laptop' ? IC.monitor : IC.phone} text=${deviceLabel(em)}
-        data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => setCustom(true))} />
+        data-tip=${L('Устройство, тема, сеть', 'Device, theme, network')} onClick=${(e: MouseEvent) => deviceMenu(e, view, tab, em, () => {
+          setCustom(true);
+          refocus('.br-bar .br-num');
+        })} />
       <${IconButton} small icon=${IC.pointer} aria-pressed=${st.picking} tip=${st.picking ? L('Кликните по элементу страницы — он попадёт в сообщение; Esc — выйти', 'Click an element of the page to add it to the message; Esc to stop') : L(`Выбрать элемент для сообщения (${comboLabel('mod+shift+s')})`, `Pick an element for the message (${comboLabel('mod+shift+s')})`)} label=${L('Выбрать элемент', 'Pick an element')} onClick=${pick} />
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${more} />
     </div>`}

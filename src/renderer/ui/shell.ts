@@ -2,17 +2,19 @@ import { useComputed } from '@preact/signals';
 import { html } from 'htm/preact';
 import { Component, type ComponentType, type VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { WorktreeLoss } from '../../shared/api.ts';
+import { call } from '../bridge.ts';
 import { CTX, reg, sorted, svc } from '../ctx.ts';
 import { L, locale, T, tx } from '../i18n.ts';
 import { baseOf, fmtWhen } from '../logic/format.ts';
 import type { Item } from '../logic/transcript.ts';
 import { segments } from '../logic/steps.ts';
-import { buildTree, chainOf, crumbs, groupKey, type TreeGroup, type TreeNode } from '../logic/tree.ts';
+import { buildTree, chainOf, crumbs, groupKey, type SessionMark, sessionMark, type TreeGroup, type TreeNode } from '../logic/tree.ts';
 import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.ts';
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
 import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
-import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useStickToBottom } from './kit/index.ts';
+import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { hiddenTool, Steps } from './steps.ts';
@@ -21,10 +23,11 @@ import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOp
 /** The actions under a message; while the agent works only their place, so the chat does not move when that flips (re-renders alone then). */
 function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode {
   if (s.busy.value) return html`<div class="msg-acts"></div>`;
+  // Not the second press of a double click: the first may have opened a branch, whose chat has the same button in the same place.
   return html`<div class="msg-acts">
     ${acts.map(([k, a]) => (a.component
       ? html`<${a.component} key=${k} it=${it} s=${s} />`
-      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${() => a.run?.(s, it)}>${tx(a.label)}<//>`))}
+      : html`<${Button} key=${k} kind="quiet" icon=${a.icon} disabled=${a.enabled ? !a.enabled(s, it) : false} onClick=${(e: MouseEvent) => { if (e.detail < 2) a.run?.(s, it); }}>${tx(a.label)}<//>`))}
   </div>`;
 }
 
@@ -144,16 +147,33 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     done();
     if (save && name && name !== title) void sessions.rename(id, name);
   };
+  const finishByKey = (save: boolean) => {
+    const row = ref.current?.closest('.sess-row');
+    finish(save);
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>('.sess')?.focus());
+  };
+  useEscape(() => finishByKey(false));
   return html`<input class="sess-rename" ref=${ref} value=${value} onInput=${(e: Event) => setValue((e.target as HTMLInputElement).value)} maxLength=${200} aria-label=${L('Название сессии', 'Session title')}
     onKeyDown=${(e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Enter') finish(true);
-      else if (e.key === 'Escape') finish(false);
-      else return;
+      if (e.isComposing || e.key !== 'Enter') return;
+      finishByKey(true);
       e.preventDefault();
       e.stopPropagation();
     }}
     onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
+}
+
+/** The question before a deletion comes after this long at the latest, whether the worktrees could be checked or not. */
+const LOSS_WAIT_MS = 5000;
+
+/** Told before sessions are deleted whose worktrees have work that is nowhere else. */
+function lossText({ files, commits, unknown }: WorktreeLoss): string {
+  const lost = [files && L('незакоммиченные файлы', 'uncommitted files'), commits && L('коммиты, которых нет в других ветках', 'commits that no other branch has')].filter(Boolean).join(L(' и ', ' and '));
+  const known = lost && L(` Вместе с worktree удалятся ${lost}.`, ` The worktree will be deleted too, with ${lost}.`);
+  if (!unknown) return known;
+  return known + (known
+    ? L(' Не все worktree удалось проверить: в них тоже могут быть незакоммиченные файлы и коммиты.', ' Not every worktree could be checked: others may have uncommitted files and commits too.')
+    : L(' Worktree тоже удалится, а проверить, есть ли в нём незакоммиченные файлы и коммиты, не удалось.', ' The worktree will be deleted too; it could not be checked for uncommitted files and commits.'));
 }
 
 function Sidebar(): VNode {
@@ -165,31 +185,55 @@ function Sidebar(): VNode {
   const seen = svc('seen');
   const groups = tree.value;
   const now = Date.now();
+  const closeOver = () => { sidebarOpen.value = false; };
+  useEscape(closeOver, sidebarOpen.value);
+  const side = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!sidebarOpen.value) return;
+    const el = side.current!;
+    const before = document.activeElement as HTMLElement | null;
+    (el.querySelector<HTMLElement>('.sess.on') ?? el.querySelector<HTMLElement>('.side-act'))?.focus();
+    // In a wider window it covers nothing (styles.css).
+    const wide = matchMedia('(min-width: 761px)');
+    wide.addEventListener('change', closeOver);
+    return () => {
+      wide.removeEventListener('change', closeOver);
+      if (el.contains(document.activeElement)) before?.focus();
+    };
+  }, [sidebarOpen.value]);
   const toggle = (sig: typeof collapsed, id: string) => {
     const n = new Set(sig.value);
     if (n.has(id)) n.delete(id);
     else n.add(id);
     sig.value = n;
   };
-  const removeSessions = (ids: string[], title: string, text: string) => {
-    confirmAsk.value = { title, text, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
+  const asking = useRef<string[] | null>(null);
+  const removeSessions = async (ids: string[], title: string, text: string) => {
+    asking.current = ids;
+    // git may take long: a sandbox's container starts for it, after an update of the app with a new image.
+    const r = await Promise.race([call('sessions.worktreeLoss', { sessionIds: ids }), new Promise<null>((resolve) => { setTimeout(() => resolve(null), LOSS_WAIT_MS); })]);
+    // A question asked meanwhile must not turn into this one under the pointer.
+    if (asking.current !== ids || confirmAsk.value) return;
+    const loss = lossText(r?.ok ? r.value : { files: false, commits: false, unknown: true });
+    confirmAsk.value = { title, text: `${text}${loss} ${L('Это нельзя отменить.', 'This cannot be undone.')}`, ok: L('Удалить', 'Delete'), run: () => sessions.remove(ids) };
   };
   const sessionMenu = (e: MouseEvent, id: string) => {
     const title = sessions.title(id);
     openMenu(e, title, [
       { label: T('Переименовать', 'Rename'), icon: IC.pencil, run: () => setRenaming(id) },
-      { label: T('Удалить', 'Delete'), icon: IC.trash, danger: true, run: () => removeSessions([id], L('Удалить сессию?', 'Delete the session?'),
-        L(`«${title}» и её файл будут удалены с диска. Это нельзя отменить.`, `"${title}" and its file will be deleted from disk. This cannot be undone.`)) },
+      { label: T('Удалить', 'Delete'), icon: IC.trash, danger: true, run: () => void removeSessions([id], L('Удалить сессию?', 'Delete the session?'),
+        L(`«${title}» и её файл будут удалены с диска.`, `"${title}" and its file will be deleted from disk.`)) },
     ]);
   };
+  const markOf = (id: string) => sessionMark(byId.get(id)!.status, seen.unread(id));
+  const dot = (mark: SessionMark) => html`<span class=${'dot ' + mark} role=${mark === 'unread' ? 'img' : null} aria-label=${mark === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
   const row = (n: TreeNode) => {
     const x = byId.get(n.id)!;
     const title = sessions.title(n.id);
     const on = n.id === activeId;
     const parent = n.metaParent ? sessions.title(n.metaParent) : null;
     const edit = renaming === n.id;
-    const dot = x.status === 'streaming' ? 'running' : x.status === 'starting' ? 'waiting' : seen.unread(n.id) ? 'unread' : x.status === 'background' ? 'running' : '';
-    const dotView = html`<span class=${'dot ' + dot} role=${dot === 'unread' ? 'img' : null} aria-label=${dot === 'unread' ? L('Новый ответ', 'New reply') : null}></span>`;
+    const dotView = dot(markOf(n.id));
     return html`<div class=${'sess-row' + (edit ? ' editing' : '')} onContextMenu=${edit ? null : (e: MouseEvent) => sessionMenu(e, n.id)}>
       ${n.hasKids
         ? html`<button class="sess-tog" aria-expanded=${n.open} aria-label=${(n.open ? L('Свернуть ветки ', 'Collapse branches of ') : L('Показать ветки ', 'Show branches of ')) + title} onClick=${() => toggle(collapsed, n.id)}><${I} d=${IC.chev} cls=${n.open ? 'rot' : ''} /></button>`
@@ -211,12 +255,14 @@ function Sidebar(): VNode {
   const group = (g: TreeGroup) => {
     const name = g.kind === 'nofolder' ? L('Без папки', 'No folder') : baseOf(g.key);
     const project = g.kind === 'nofolder' ? null : g.key;
+    const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
+    // Collapsed, it still shows the active session.
+    const marks = new Set(g.open ? [] : ids.filter((id) => id !== activeId).map(markOf));
     const newHere = () => sessions.newDraft(project);
     const removeAll = () => {
-      const ids = sessions.list.value.filter((x) => groupKey(x) === g.key).map((x) => x.id);
-      removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
-        ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays. This cannot be undone.`)
-        : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска. Это нельзя отменить.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk. This cannot be undone.`));
+      void removeSessions(ids, L(`Удалить сессии «${name}»?`, `Delete the sessions of "${name}"?`), project
+        ? L(`Сессий: ${ids.length}. Их файлы будут удалены с диска, папка проекта останется.`, `Sessions: ${ids.length}. Their files will be deleted from disk; the project folder stays.`)
+        : L(`Сессий: ${ids.length}. Их файлы и папки будут удалены с диска.`, `Sessions: ${ids.length}. Their files and folders will be deleted from disk.`));
     };
     const groupMenu = (e: MouseEvent) => openMenu(e, name, [
       { label: T('Новая сессия', 'New session'), icon: IC.plus, run: newHere },
@@ -224,8 +270,9 @@ function Sidebar(): VNode {
     ]);
     return html`<div class=${'grp' + (g.open ? '' : ' shut')} key=${g.key}>
       <div class="grp-h" data-tip=${project} onContextMenu=${groupMenu}>
-        <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name} onClick=${() => toggle(collapsedGroups, g.key)}>
+        <button class="grp-tog" aria-expanded=${g.open} aria-label=${(g.open ? L('Свернуть ', 'Collapse ') : L('Развернуть ', 'Expand ')) + name + (marks.has('unread') ? L(', новый ответ', ', new reply') : '')} onClick=${() => toggle(collapsedGroups, g.key)}>
           <span class="grp-n">${name}</span><${I} d=${IC.chev} cls=${g.open ? 'rot' : ''} />
+          ${(['running', 'waiting', 'unread'] as const).filter((m) => marks.has(m)).map(dot)}
         </button>
         <${IconButton} mini cls="grp-b" icon=${IC.more} label=${L('Действия: ', 'Actions: ') + name} tip=${L('Действия', 'Actions')} aria-haspopup="menu" onClick=${groupMenu} />
         <${IconButton} mini cls="grp-b" icon=${IC.plus} label=${L('Новая сессия в ', 'New session in ') + name} tip=${L('Новая сессия', 'New session')} onClick=${newHere} />
@@ -234,7 +281,7 @@ function Sidebar(): VNode {
     </div>`;
   };
   const links = sorted(reg('ui.sidebar'));
-  return html`<aside class="side">
+  return html`<aside class="side" ref=${side}>
     <div class="side-top"></div>
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">

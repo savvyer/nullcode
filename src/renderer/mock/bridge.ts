@@ -8,7 +8,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -195,7 +195,7 @@ const SUB_FILE = '/home/demo/.nullcode/sessions/01a2sub0-0000-7000-8000-00000000
 const subSnap = (id: string, toolCallId: string, description: string, status: SubagentSnapshot['status'], turns: number, activity: SubagentSnapshot['activity']): SubagentSnapshot => ({
   id, parentId: null, toolCallId, depth: 1, description, background: true, status, partial: false, file: SUB_FILE,
   model: DEFAULT_MODEL, thinking: 'medium', turns, usage: { input: 18_400 * turns, output: 900 * turns, cacheRead: 0, cacheWrite: 0, cost: 0.0042 * turns },
-  activity, startedAt: Date.now() - 240_000, runStartedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
+  activity, queued: [], startedAt: Date.now() - 240_000, runStartedAt: Date.now() - 240_000, endedAt: status === 'running' ? null : Date.now() - 60_000, error: null,
 });
 const SUB_SNAPS = [subSnap('sa-review1', 'call_sub_1', 'Ревью изменений в src/', 'idle', 4, null), subSnap('sa-tests02', 'call_sub_2', 'Прогнать тесты и найти падения', 'running', 2, { kind: 'running', tool: 'bash', count: 1, since: Date.now() - 20_000, args: { command: 'npm test -- --watch=false' } })];
 const SUB_TASKS: Task[] = [
@@ -463,11 +463,11 @@ async function replay(s: MockSession, text: string): Promise<void> {
   void replay(s, next);
 }
 
-function create(cwd: string, kind: 'project' | 'nofolder'): MockSession {
+function create(cwd: string, kind: 'project' | 'nofolder', choice: ModelChoice): MockSession {
   const s = addSession({ title: '', cwd, kind, minutesAgo: 0 });
   s.summary = { ...s.summary, persisted: false, firstMessage: null, status: 'idle' };
-  s.model = settings.defaultModel;
-  s.level = settings.defaultEffort;
+  s.model = choice.model ?? settings.defaultModel;
+  s.level = choice.effort ?? settings.defaultEffort;
   return s;
 }
 
@@ -540,13 +540,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (s.summary.status === 'stopped') setStatus(s, 'idle');
     return ok(opened(s));
   },
-  'sessions.create': async ({ projectPath }) => {
+  'sessions.create': async ({ projectPath, ...choice }) => {
     await sleep(200);
-    return ok(opened(create(projectPath, 'project')));
+    return ok(opened(create(projectPath, 'project', choice)));
   },
-  'sessions.createNoFolder': async () => {
+  'sessions.createNoFolder': async (choice) => {
     await sleep(200);
-    return ok(opened(create(`/home/demo/.nullcode/nofolder/${uuid().slice(-8)}`, 'nofolder')));
+    return ok(opened(create(`/home/demo/.nullcode/nofolder/${uuid().slice(-8)}`, 'nofolder', choice)));
   },
   'sessions.close': ({ sessionId }) => {
     const s = need(sessionId);
@@ -565,6 +565,7 @@ const handlers: { [K in CallName]: Handler<K> } = {
     emit('sessions.changed', {});
     return ok(null);
   },
+  'sessions.worktreeLoss': () => ok({ files: false, commits: false, unknown: false }),
   'sessions.fork': async ({ sessionId, entryId: target }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'no session');
@@ -681,12 +682,12 @@ const handlers: { [K in CallName]: Handler<K> } = {
     if (key) keys.set(LLAMA_CPP, { last4: keyTail(key), savedAt: new Date().toISOString() });
     catalog = withAdded({ ...catalog, llama: { ...clean.value, fetchedAt: new Date().toISOString(), error: null } });
     emit('catalog.updated', catalog);
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'llama.remove': () => {
     keys.delete(LLAMA_CPP);
     catalog = withAdded({ ...catalog, llama: null });
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'compatible.save': async ({ id, key, ...input }) => {
     await sleep(400);
@@ -697,11 +698,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     // The mock server answers only an address with "fail" in it with an error.
     const failed = input.baseUrl.includes('fail');
     if (!failed) listed.set(pid, COMPATIBLE_LIST);
-    const settings = catalog.compatible.find((p) => p.id === id)?.settings ?? {};
-    const entry = { id: pid, ...clean.value, settings, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
+    const entry = { id: pid, ...clean.value, settings: catalog.compatible.find((p) => p.id === id)?.settings ?? {}, fetchedAt: failed ? null : new Date().toISOString(), error: failed ? { code: 'network' as const, message: `${input.baseUrl}/models: HTTP 404` } : null };
     catalog = withAdded({ ...catalog, compatible: id ? catalog.compatible.map((p) => (p.id === id ? entry : p)) : [...catalog.compatible, entry] });
     emit('catalog.updated', catalog);
-    return ok({ id: pid, catalog, secrets: secretsStatus() });
+    return ok({ id: pid, catalog, secrets: secretsStatus(), settings });
   },
   'compatible.settings': ({ id, settings }) => {
     const clean = checked(() => cleanSettings(settings));
@@ -712,13 +712,13 @@ const handlers: { [K in CallName]: Handler<K> } = {
   'compatible.remove': ({ id }) => {
     keys.delete(id);
     catalog = withAdded({ ...catalog, compatible: catalog.compatible.filter((p) => p.id !== id) });
-    return ok({ catalog, secrets: secretsStatus() });
+    return ok({ catalog, secrets: secretsStatus(), settings });
   },
   'secrets.status': () => ok(secretsStatus()),
   'secrets.set': async ({ provider, key: value }) => {
     await sleep(200);
     keys.set(provider, { last4: keyTail(value), savedAt: new Date().toISOString() });
-    return ok(secretsStatus());
+    return ok({ secrets: secretsStatus(), settings });
   },
   'secrets.remove': ({ provider }) => {
     keys.delete(provider);

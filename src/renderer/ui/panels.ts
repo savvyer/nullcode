@@ -2,12 +2,12 @@
 import { signal } from '@preact/signals';
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { reg, sorted, viewState } from '../ctx.ts';
 import { L, tx } from '../i18n.ts';
 import { inOpeningOrder } from '../logic/tab-order.ts';
 import type { PanelDef, PanelTab, SessionView, ViewProps } from '../types.ts';
-import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, Resizer } from './kit/index.ts';
+import { I, IC, IconButton, type MenuItem, openMenu, OptionRow, refocus, Resizer } from './kit/index.ts';
 import { closePanel, openPanel, PANEL_W, panel, panelMax, panelOpen, panelW } from './state.ts';
 
 interface OpenTab { key: string; id: string; p: PanelDef; t: PanelTab }
@@ -80,7 +80,12 @@ export function PanelToggle({ s }: ViewProps): VNode {
 
 function Tab({ id, p, t, s, on }: { id: string; p: PanelDef; t: PanelTab; s: SessionView; on: boolean }): VNode {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on]);
+  // Again when full screen ends: there every tab may fit, so the strip comes back scrolled to its start.
+  useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [on, panelMax.value]);
+  // A closed tab takes the focus with it: the tab now shown gets it, or the list of tools.
+  useLayoutEffect(() => () => {
+    if (ref.current?.contains(document.activeElement)) refocus('.ptab.on .ptab-b, .p-list button:not(:disabled)');
+  }, []);
   const title = tx(t.title);
   const close = L('Закрыть вкладку', 'Close tab');
   return html`<div class=${'ptab' + (on ? ' on' : '') + (t.loading ? ' loading' : '')} role="presentation" data-tip=${t.tip ?? title} ref=${ref}>

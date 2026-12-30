@@ -163,6 +163,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .grp-tog:hover { color: var(--fg); }
 .grp-tog .ic { width: 11px; height: 11px; opacity: 0; transition: transform .15s; }
 .grp-tog:hover .ic, .grp-tog:focus-visible .ic, .grp.shut .grp-tog .ic { opacity: 1; }
+.grp-tog .dot { flex: none; margin-left: 2px; }
 .grp-n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-btn:is(:focus-visible, [aria-expanded="true"]), .grp-h:hover .mini-btn, .sess-row:hover .mini-btn, .ptab.on .mini-btn, .ptab:hover .mini-btn { opacity: 1; }
 .sess { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
@@ -283,6 +284,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 .composer-wrap { padding: 0 max(16px, 3%) 12px; }
+/* A session whose model is gone (LostModel in src/renderer/ui/composer.ts). */
+.lost-model { max-width: 780px; margin: 0 auto 6px; }
 /* Task list above the input (src/renderer/ui/tasks.ts). */
 .tasks { max-width: 780px; margin: 0 auto 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; }
 .tasks-h { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
@@ -389,8 +392,8 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .df { width: max-content; min-width: 100%; font: 12.5px/20px var(--mono); white-space: pre; tab-size: 4; padding: 4px 0; }
 .chg-b.wrap .df { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .df-h.cut { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed var(--line-strong); }
-.df-l { display: grid; grid-template-columns: 22px 42px max-content; }
-.chg-b.wrap .df-l { grid-template-columns: 22px 42px minmax(0, 1fr); }
+.df-l { --no-w: max(42px, calc(var(--digits) * 1ch + 10px)); display: grid; grid-template-columns: 22px var(--no-w) max-content; }
+.chg-b.wrap .df-l { grid-template-columns: 22px var(--no-w) minmax(0, 1fr); }
 /* The bar at the left edge: what kind of change this is. */
 .df-e { position: sticky; left: 0; z-index: 1; border-left: 4px solid transparent; background: var(--raised); }
 .df-l.mod .df-e { border-left-color: var(--warn); } .df-l.add:not(.mod) .df-e { border-left-color: var(--ok); } .df-l.del:not(.mod) .df-e { border-left-color: var(--err); }
@@ -406,6 +409,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); b
 .df-n:focus-visible { outline-offset: -2px; }
 .df-t { padding-right: 12px; }
 .df-t .mark { border-radius: 2px; color: var(--fg); background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.df-eol { margin-left: 12px; color: var(--muted); font-family: var(--font); user-select: none; }
 .df-l.del .df-t .mark { background: color-mix(in srgb, var(--err) 28%, transparent); }
 .tk-com { color: var(--tk-com); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); } .tk-kw { color: var(--tk-kw); }
 .tk-type { color: var(--tk-type); } .tk-fn { color: var(--tk-fn); } .tk-prop { color: var(--tk-prop); }
@@ -658,12 +662,16 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .toasts { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; max-width: min(640px, calc(100vw - 32px)); }
 .toast { background: var(--fg); color: var(--bg); border-radius: 9px; padding: 8px 14px; font-size: 13px; box-shadow: var(--shadow); pointer-events: auto; overflow-wrap: anywhere; }
 .toast .muted { color: color-mix(in srgb, var(--bg) 70%, transparent); }
+/* The page of the built-in browser is a native view over the window, up to the whole of it: toasts go over the bars above it. */
+.shell:has(.br) .toasts { top: 8px; bottom: auto; }
 /* model picker */
 .mp { display: inline-flex; }
 .mp-lv { flex: none; color: var(--faint); }
 .sl-q, .mp-q { flex: none; margin: 2px 2px 4px; }
 .mp-pop { width: min(340px, 100vw - 16px); }
 .mp-list { overflow-y: auto; min-height: 120px; max-height: 340px; display: flex; flex-direction: column; }
+/* The provider of a favorite: a long name gives way to the model's. */
+.mp-from { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
 .mp-free { font-size: 11px; color: var(--ok); flex: none; }
 .mp-empty { padding: 10px; color: var(--muted); font-size: 13px; }
 .mp-lvs { flex: none; display: flex; flex-wrap: wrap; gap: 2px; padding: 0 0 2px; margin-top: 4px; border-top: 1px solid var(--line); }
@@ -689,7 +697,8 @@ h1.tt { margin: 0; font-size: 14px; line-height: inherit; }
 .br-addr input:focus { outline: none; border-color: var(--faint); background: var(--surface); }
 .br-device { max-width: 150px; }
 .br-device.set { border-color: var(--accent-ink); }
-.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.br-full { display: block; max-width: min(480px, calc(100vw - 16px)); padding: 10px 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .br-input { flex: 1; min-width: 100px; background: var(--surface); font-size: 12.5px; }
 .br-num { width: 70px; padding: 0 6px; background: var(--surface); }
 @keyframes br-fade { 50% { opacity: .35; } }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { locale } from '../src/renderer/i18n.ts';
 import { failures, flatSteps, segments, stepsText, type Step } from '../src/renderer/logic/steps.ts';
-import { applyEvents, emptyTranscript, fromEntries, toolItem, type Item, type ToolItem } from '../src/renderer/logic/transcript.ts';
+import { applyEvents, emptyTranscript, fromEntries, toolItem, writtenLines, type Item, type ToolItem } from '../src/renderer/logic/transcript.ts';
 import type { PiEvent, SessionEntry } from '../src/shared/pi-types.ts';
 
 const none = () => false;
@@ -68,4 +68,16 @@ test('calls a script makes stay in its item, live and after the rebuild', () => 
   const nested = (prev?: typeof running) => (fromEntries(entries(), '3', prev).items[1] as ToolItem).nested.map((n) => [n.name, n.status, n.output]);
   assert.deepEqual(nested(), [['web_search', 'done', ''], ['read', 'error', 'no file']]);
   assert.deepEqual(nested(running)[0], ['web_search', 'done', 'out c/1'], 'what was seen live is kept');
+});
+
+test('after a restart a script\'s write still has the lines it changed, from its checkpoint', () => {
+  const at = { timestamp: '2026-12-16T17:33:00.000Z' };
+  const lines = { add: 3, del: 1 };
+  const entries = [
+    { ...at, type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'codemode', arguments: {} }], stopReason: 'toolUse' } },
+    { ...at, type: 'custom', id: 'b', parentId: 'a', customType: 'nc-checkpoint', data: { toolCallId: 'c/1', lines } },
+    { ...at, type: 'message', id: 'd', parentId: 'b', message: { role: 'toolResult', toolCallId: 'c', toolName: 'codemode', content: [], isError: false, nestedCalls: { complete: true, calls: [{ id: 'c/1', name: 'write', status: 'ok' }, { id: 'c/2', name: 'read', status: 'ok' }] } } },
+  ] as unknown as SessionEntry[];
+  const [script] = fromEntries(entries, 'd').items as ToolItem[];
+  assert.deepEqual(script!.nested.map(writtenLines), [lines, undefined]);
 });

@@ -1,11 +1,12 @@
 /** The checkpoints extension on a stub of pi; its commands and records against the real pi are in test/pi-host.test.ts. */
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createCheckpoints, toolFile, windowsShellPath } from '../pi-package/extensions/checkpoints.ts';
 import { CHECKPOINT_ENTRY, LIST_COMMAND, MAX_SNAPSHOT_BYTES, REVERT_COMMAND, REVERT_ENTRY, type CheckpointInfo, type CheckpointRecord } from '../src/shared/checkpoints.ts';
+import { blobFile } from '../src/main/session-paths.ts';
 import { encodeArg } from '../src/shared/extension-rpc.ts';
 import { SESSIONS_DIR_ENV } from '../src/shared/session-data.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -63,7 +64,8 @@ test('the recorded file is the one pi writes or edits', async () => {
   assert.equal(await toolFile('edit', 'a\u3000b.txt', cwd), at('a\u3000b.txt'), 'the name as written wins');
 });
 
-test('a revert to a checkpoint undoes every later change of the file at once', async () => {
+/** The extension of one session on a stub of pi, its folder and its record. */
+async function session() {
   const cwd = await tempDir('nullcode-checkpoints-');
   process.env[SESSIONS_DIR_ENV] = path.join(cwd, 'sessions');
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
@@ -75,19 +77,28 @@ test('a revert to a checkpoint undoes every later change of the file at once', a
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
   } as never);
   let answer = '';
-  const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => entries, getSessionId: () => 'session' }, ui: { notify: (text: string) => { answer = text; } } };
+  const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => entries, getSessionId: () => 'session', getHeader: () => null }, ui: { notify: (text: string) => { answer = text; } } };
   const nonce = '0123456789abcdef0123456789abcdef';
   const ask = async (command: string, arg?: unknown) => {
     await commands.get(command)!([nonce, ...(arg ? [encodeArg(arg)] : [])].join(' '), ctx);
     return JSON.parse(answer.slice(answer.indexOf('{'))) as { ok: boolean; code?: string; checkpoints: CheckpointInfo[] };
   };
-  const file = path.join(cwd, 'a.txt');
-  const write = async (id: string, text: string) => {
-    const event = { toolCallId: id, toolName: 'write', input: { path: 'a.txt' } };
-    await handlers.get('tool_call')!(event, ctx);
-    await writeFile(file, text);
-    await handlers.get('tool_result')!(event, ctx);
+  /** Calls whose snapshots are all taken before the first one runs, as pi does with those of one message. */
+  const calls = async (...runs: Array<[id: string, tool: 'write' | 'edit', change: () => Promise<unknown>]>) => {
+    const events = runs.map(([toolCallId, toolName]) => ({ toolCallId, toolName, input: { path: 'a.txt' } }));
+    for (const event of events) await handlers.get('tool_call')!(event, ctx);
+    for (const [i, [, , change]] of runs.entries()) {
+      await change();
+      await handlers.get('tool_result')!(events[i], ctx);
+    }
   };
+  return { cwd, entries, ask, calls, start: () => handlers.get('session_start')!({}, ctx) };
+}
+
+test('a revert to a checkpoint undoes every later change of the file at once', async () => {
+  const { cwd, entries, ask, calls } = await session();
+  const file = path.join(cwd, 'a.txt');
+  const write = (id: string, text: string) => calls([id, 'write', () => writeFile(file, text)]);
   await writeFile(file, 'zero');
   await write('one', '1');
   await write('again', '2');
@@ -106,4 +117,65 @@ test('a revert to a checkpoint undoes every later change of the file at once', a
   assert.equal((await ask(REVERT_COMMAND, { checkpointId: one, force: true })).ok, true);
   assert.equal(await readFile(file, 'utf8'), 'zero');
   assert.equal(entries.filter((e) => e.customType === CHECKPOINT_ENTRY).length, 3);
+});
+
+test('a revert asks before it erases what others wrote between two edits, and only then', async () => {
+  const revertAll = async (change: (file: string, calls: Awaited<ReturnType<typeof session>>['calls']) => Promise<unknown>, before: string | null = 'zero') => {
+    const { cwd, ask, calls } = await session();
+    const file = path.join(cwd, 'a.txt');
+    if (before !== null) await writeFile(file, before);
+    await change(file, calls);
+    const [first] = (await ask(LIST_COMMAND)).checkpoints;
+    const { ok, code } = await ask(REVERT_COMMAND, { checkpointId: first!.id });
+    return ok ? 'reverted' : code;
+  };
+  const to = (file: string, text: string) => () => writeFile(file, text);
+  assert.equal(await revertAll(async (file, calls) => {
+    await calls(['1', 'edit', to(file, '1')]);
+    await writeFile(file, '1 mine');
+    await calls(['2', 'edit', to(file, '2 mine')]);
+  }), 'conflict', 'a line of the user under a later edit');
+  assert.equal(await revertAll(async (file, calls) => {
+    await calls(['1', 'write', to(file, '1')]);
+    await rm(file);
+    await calls(['2', 'write', to(file, '2')]);
+  }), 'conflict', 'a deletion too');
+
+  assert.equal(await revertAll(async (file, calls) => {
+    await calls(['1', 'write', to(file, '1')]);
+    await calls(['2', 'edit', to(file, '2')]);
+    await calls(['3', 'edit', to(file, '3')]);
+  }), 'reverted', 'the agent alone');
+  assert.equal(await revertAll(async (file, calls) => {
+    await calls(['1', 'write', to(file, '1')]);
+    await calls(['2', 'edit', to(file, '2')], ['3', 'edit', to(file, '3')], ['4', 'edit', to(file, '4')]);
+    await calls(['5', 'edit', to(file, '5')]);
+  }), 'reverted', 'calls of one message all record the content before the first');
+  assert.equal(await revertAll(async (file, calls) => {
+    await calls(['1', 'write', to(file, '1')]);
+    await calls(['2', 'write', to(file, '2')]);
+  }, null), 'reverted', 'a file the agent made');
+});
+
+test('a write records how many lines it changed, which its call does not tell', async () => {
+  const { cwd, ask, calls } = await session();
+  const file = path.join(cwd, 'a.txt');
+  await calls(['new', 'write', () => writeFile(file, 'a\nb\n')]);
+  await calls(['over', 'write', () => writeFile(file, 'a\nB\nc\n')]);
+  await calls(['edit', 'edit', () => writeFile(file, 'a\n')]);
+  await calls(['binary', 'write', () => writeFile(file, Buffer.from([0, 1]))]);
+  assert.deepEqual((await ask(LIST_COMMAND)).checkpoints.map((c) => c.lines), [{ add: 2, del: 0 }, { add: 2, del: 1 }, undefined, undefined]);
+});
+
+test('a branch takes old content from any session that stored it', async () => {
+  const { cwd, entries, calls, start } = await session();
+  await writeFile(path.join(cwd, 'a.txt'), 'zero');
+  await calls(['1', 'write', () => writeFile(path.join(cwd, 'a.txt'), '1')]);
+  const { before } = entries[0]!.data as CheckpointRecord;
+  const root = path.join(cwd, 'sessions');
+  await rename(path.join(root, 'session'), path.join(root, 'kept'));
+  // The one deleted since is the last to have stored it.
+  entries.splice(0, 1, ...['kept', 'deleted'].map((store) => ({ ...entries[0]!, data: { ...(entries[0]!.data as CheckpointRecord), store } })));
+  await start();
+  assert.equal(await readFile(blobFile(root, 'session', before!), 'utf8'), 'zero');
 });

@@ -7,7 +7,7 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { KEY_OWNERS, keyOwner, LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, OPENCODE_GO, PROVIDERS, UNSUPPORTED_PROVIDERS, type CatalogState, type CompatibleProvider, type FetchStatus, type ModelInfo, type ProviderKeyStatus, type SecretsStatus, type UnsupportedReason } from '../../shared/api.ts';
+import { KEY_OWNERS, keyOwner, LLAMA_CPP, LLAMA_CPP_DEFAULT_URL, LLAMA_CPP_NAME, OPENCODE_GO, PROVIDERS, UNSUPPORTED_PROVIDERS, type AppSettings, type CatalogState, type CompatibleProvider, type FetchStatus, type ModelInfo, type ProviderKeyStatus, type SecretsStatus, type UnsupportedReason } from '../../shared/api.ts';
 import type { AppError } from '../../shared/errors.ts';
 import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
@@ -20,10 +20,11 @@ import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { settingsFocus } from './state.ts';
 
-function applyResult(r: { catalog: CatalogState; secrets: SecretsStatus }): void {
+function applyResult(r: { catalog?: CatalogState; secrets: SecretsStatus; settings: AppSettings }): void {
   const app = svc('app');
-  app.catalog.value = r.catalog;
+  if (r.catalog) app.catalog.value = r.catalog;
   app.secrets.value = r.secrets;
+  app.settings.value = r.settings;
 }
 
 const askRemove = (title: string, text: string, run: () => Promise<unknown>): void => {
@@ -240,7 +241,7 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
       setError(r.error);
       return;
     }
-    app.secrets.value = r.value;
+    applyResult(r.value);
     setError(null);
     setVal('');
     setEditing(false);

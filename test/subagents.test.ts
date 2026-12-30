@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { savedRun, untold } from '../pi-package/extensions/saved-subagents.ts';
 import { SubagentService } from '../src/main/subagents.ts';
 import { messageText } from '../src/shared/pi-types.ts';
 import { eventMessage, parseEvent } from '../src/shared/extension-rpc.ts';
@@ -18,7 +19,7 @@ import { WorktreeStore } from '../src/main/worktrees.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { gitSync, makeRepo } from './helpers/git.ts';
 import { fakeModelsJson, namespaces, startFakeOpenAI, type FakeServer, type ScriptReply, type ScriptRequest } from './helpers/fake-openai.ts';
-import { killPi, startHarness, type Harness } from './helpers/harness.ts';
+import { killPi, settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -50,6 +51,7 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     const started = toolTexts.map((t) => /Started subagent (sa-[a-z0-9]+)/.exec(t)?.[1]).find(Boolean);
     if (last?.role === 'user' && lastText.startsWith('SA_BG')) out.call('subagent', { prompt: 'CHILD_HOLD do the thing', description: 'probe' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NESTBG')) out.call('subagent', { prompt: 'CHILD_NESTBG', description: 'nest bg' });
+    else if (last?.role === 'user' && lastText.startsWith('SA_CUTNEST')) out.call('subagent', { prompt: 'CHILD_CUTNEST', description: 'cut nest' });
     else if (last?.role === 'user' && lastText.startsWith('SA_NEST')) out.call('subagent', { prompt: 'CHILD_NEST', description: 'nest', background: false });
     else if (last?.role === 'user' && lastText.startsWith('SA_STOPME')) out.call('subagent', { prompt: 'CHILD_HOLD stop me', description: 'stop me' });
     else if (last?.role === 'user' && lastText.startsWith('SA_STOPTOOL')) out.call('subagent', { prompt: 'CHILD_HOLD stop by tool', description: 'stop by tool' });
@@ -78,6 +80,12 @@ async function answer(req: ScriptRequest, out: ScriptReply): Promise<void> {
     if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND_HOLD task' });
     else if (lastText.includes('<subagent_result')) out.text(`child final after ${lastText.includes('grand done') ? 'grand' : '?'}`);
     else out.text('child waits');
+  } else if (who === 'child' && first.startsWith('CHILD_CUTNEST')) {
+    if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND_WORK' });
+    else out.text('child waits');
+  } else if (first.startsWith('GRAND_WORK')) {
+    if (toolTexts.length === 0) out.call('bash', { command: 'sleep 60' });
+    else out.text('grand done');
   } else if (who === 'child' && first.startsWith('CHILD_NEST')) {
     if (toolTexts.length === 0) out.call('subagent', { prompt: 'GRAND task', background: false });
     else out.text(`child got: ${toolTexts[0]}`);
@@ -112,7 +120,7 @@ const toolSaid = (sessionId: string, match: RegExp) => until(async () => match.t
 test('snapshot events round-trip; malformed ones and other notifies are told apart; the depth setting is clamped', () => {
   const snap: SubagentSnapshot = {
     id: 'sa-abc', parentId: null, toolCallId: 'c', depth: 1, description: 'd', background: true, status: 'running', partial: false,
-    file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, startedAt: 1, runStartedAt: 1, endedAt: null, error: null,
+    file: null, model: 'p/m', thinking: 'off', turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, activity: null, queued: [], startedAt: 1, runStartedAt: 1, endedAt: null, error: null,
   };
   assert.deepEqual(parseEvent(eventMessage('subagent', snap)), { channel: 'subagent', value: snap });
   assert.ok(isSnapshot(snap));
@@ -275,6 +283,70 @@ test('a subagent continues from its file after its pi process is gone, from the 
   await until(() => harness.service.status(bgSession) === 'idle', 'the woken turn');
 });
 
+/** What the model is told of subagents in requests since `from`: each result message once. */
+const results = (from: number) => [...new Set(requests.slice(from).filter((r) => r.who === 'session').flatMap((r) => r.users.filter((u) => u.includes('<subagent_result'))))];
+
+test('a reply the caller did not get before its pi ended reaches it once, with the next message', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const done = snapshot(sessionId, (s) => s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_QUICK lost', []);
+  const { id, file } = await done;
+  await until(() => server.held === 1, 'the rest of the turn');
+  await killPi(harness, sessionId);
+  server.release();
+
+  const before = requests.length;
+  await harness.service.ensure(sessionId);
+  const [listed] = await subagents.list(sessionId);
+  assert.deepEqual({ id: listed?.id, status: listed?.status, file: listed?.file }, { id, status: 'idle', file }, 'it can be opened again');
+  assert.equal(requests.length, before, 'a restart asks no model');
+  await settledTurn(harness, sessionId, 'any news?');
+  assert.match(results(before)[0]!, new RegExp(`id="${id}" status="idle">\\ngrand done`));
+  await killPi(harness, sessionId);
+  const again = requests.length;
+  await settledTurn(harness, sessionId, 'and now?');
+  assert.equal(requests.slice(again).at(-1)!.users.filter((u) => u.includes('<subagent_result')).length, 1, 'told once');
+  await harness.service.delete([sessionId]);
+});
+
+test('a subagent the user stopped is not reported again after a restart', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const started = snapshot(sessionId, (s) => s.status === 'running');
+  await harness.service.prompt(sessionId, 'SA_STOPME go', []);
+  const stopme = await started;
+  await until(() => server.held === 1 && harness.service.status(sessionId) === 'background', 'the held subagent');
+  await subagents.stop(sessionId, stopme.id);
+  server.release();
+  await settledTurn(harness, sessionId, 'who stopped it?');
+  assert.match(requests.at(-1)!.users.join('\n'), new RegExp(`id="${stopme.id}" status="stopped">\\nThe user stopped it before it finished\\.`));
+  await killPi(harness, sessionId);
+  await settledTurn(harness, sessionId, 'once more');
+  assert.equal(requests.at(-1)!.users.filter((u) => u.includes('<subagent_result')).length, 1, 'told once');
+  await harness.service.delete([sessionId]);
+});
+
+test('after a restart a reply that the call itself returned is not told again', async () => {
+  const { sessionId } = await harness.service.create(project);
+  await settledTurn(harness, sessionId, 'SA_RO go');
+  await killPi(harness, sessionId);
+  await settledTurn(harness, sessionId, 'any news?');
+  const listed = await subagents.list(sessionId);
+  assert.deepEqual(listed.map((s) => s.status), ['idle']);
+  assert.ok(!requests.at(-1)!.users.some((u) => u.includes('<subagent_result')), requests.at(-1)!.users.join('\n'));
+  await harness.service.delete([sessionId]);
+});
+
+test('sessions of earlier versions: the last reply tells how a run ended, and a call that may have waited counts as told', () => {
+  type Entries = Parameters<typeof savedRun>[0];
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+  const message = (s: number, m: object) => ({ type: 'message', timestamp: at(s), message: m });
+  const file = (stopReason: string) => savedRun([message(2, { role: 'user', content: 'go' }), message(4, { role: 'assistant', content: [], stopReason })] as unknown as Entries);
+  assert.deepEqual(['stop', 'error', 'aborted', 'toolUse'].map((r) => file(r).status), ['idle', 'error', 'stopped', 'stopped']);
+
+  const caller = (background?: boolean) => [{ type: 'custom', customType: 'nc-background', timestamp: at(1), data: { id: 'sa-1', file: 'f', background } }, message(3, { role: 'toolResult', toolCallId: 'x', content: [], isError: false })] as unknown as Entries;
+  assert.deepEqual([undefined, false, true].map((b) => untold(caller(b), 'sa-1', 'x/1', file('stop'), true)), [false, false, true]);
+});
+
 test('a running subagent blocks branching, and an Agent settings change waits for it before restarting pi', async () => {
   const proc = harness.service.processOf(bgSession)!;
   const running = snapshot(bgSession, (s) => s.status === 'running');
@@ -325,6 +397,94 @@ test('a finished subagent continues, tracked, when its own background subagent r
   const continued = requests.findLast((r) => r.who === 'child' && r.users[0] === 'CHILD_NESTBG' && r.users.some((u) => u.includes('<subagent_result')))!;
   assert.ok(continued.tools.includes(CODEMODE_TOOL), continued.tools.join(','));
   assert.ok(namespaces(continued.system)?.includes('subagents'), continued.system);
+
+  await harness.service.close(opened.sessionId);
+  await harness.service.ensure(opened.sessionId);
+  assert.deepEqual((await subagents.list(opened.sessionId)).map((s) => s.status), ['idle', 'idle'], 'after a restart both are done still');
+  const before = requests.length;
+  await subagents.send(opened.sessionId, child.id, 'CONTINUE after the restart');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.equal(requests.slice(before).find((r) => r.who === 'child')!.users.filter((u) => u.includes('<subagent_result')).length, 1, 'the reply of its own one is not told again');
+  await until(() => harness.service.status(opened.sessionId) === 'idle', 'the woken turn');
+});
+
+test('a subagent a script waited for when the app closed is reported as interrupted; not one that the user stopped with the script', async () => {
+  for (const byUser of [false, true]) {
+    const { sessionId } = await harness.service.create(project);
+    const running = snapshot(sessionId, (s) => s.status === 'running');
+    await harness.service.prompt(sessionId, 'SA_SYNC cut', []);
+    const { id } = await running;
+    await until(() => server.held === 1, 'the held subagent');
+    if (byUser) {
+      await harness.service.abort(sessionId);
+      await until(() => harness.service.status(sessionId) === 'idle', 'the aborted turn');
+    }
+    await harness.service.close(sessionId);
+    server.release();
+    await settledTurn(harness, sessionId, 'any news?');
+    assert.equal(requests.at(-1)!.users.join('\n').includes(`id="${id}" status="stopped">\nInterrupted`), !byUser);
+    await harness.service.delete([sessionId]);
+  }
+});
+
+test('a finished subagent whose own one was cut off counts as interrupted, and each hears of its own', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const grand = snapshot(sessionId, (s) => s.depth === 2 && s.activity?.kind === 'running');
+  const child = snapshot(sessionId, (s) => s.depth === 1 && s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_CUTNEST go', []);
+  const [{ id: grandId }, { id: childId }] = await Promise.all([grand, child]);
+  await until(() => requests.some((r) => r.who === 'session' && r.users.some((u) => u.includes('child waits'))) && !harness.service.processOf(sessionId)!.streaming, 'the first reply in the session');
+  await harness.service.close(sessionId);
+
+  const before = requests.length;
+  await settledTurn(harness, sessionId, 'any news?');
+  assert.deepEqual((await subagents.list(sessionId)).map((s) => [s.id, s.status]).toSorted(), [[childId, 'stopped'], [grandId, 'stopped']].toSorted());
+  assert.match(results(before).at(-1)!, new RegExp(`id="${childId}" status="stopped">\\nInterrupted before it finished: .* subagent_send with this id continues it\\.`));
+  assert.ok(!results(before).some((r) => r.includes(grandId)), 'not its caller');
+  await killPi(harness, sessionId);
+  const again = requests.length;
+  await settledTurn(harness, sessionId, 'and now?');
+  assert.equal(requests.at(-1)!.users.filter((u) => u.includes('Interrupted')).length, 1, 'told once');
+  await subagents.send(sessionId, childId, 'CONTINUE nest');
+  await until(() => requests.slice(again).some((r) => r.who === 'child' && r.users.some((u) => u.includes(grandId) && u.includes('Interrupted'))), 'the subagent to hear of its own');
+  await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
+  await harness.service.delete([sessionId]);
+});
+
+test('a finished subagent hears on its next run that the user stopped its own one', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const grand = snapshot(sessionId, (s) => s.depth === 2 && s.activity?.kind === 'running');
+  const child = snapshot(sessionId, (s) => s.depth === 1 && s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_CUTNEST live', []);
+  const [{ id: grandId }, { id: childId }] = await Promise.all([grand, child]);
+  await subagents.stop(sessionId, grandId);
+  const before = requests.length;
+  await subagents.send(sessionId, childId, 'CONTINUE live');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.ok(requests.slice(before).find((r) => r.who === 'child')!.users.some((u) => u.includes(grandId) && u.includes('The user stopped it')));
+  await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
+  await harness.service.delete([sessionId]);
+});
+
+test('after a restart a subagent whose own one the user stopped still counts as finished', async () => {
+  const { sessionId } = await harness.service.create(project);
+  const grand = snapshot(sessionId, (s) => s.depth === 2 && s.activity?.kind === 'running');
+  const child = snapshot(sessionId, (s) => s.depth === 1 && s.status === 'idle');
+  await harness.service.prompt(sessionId, 'SA_CUTNEST stop', []);
+  const [{ id: grandId }, { id: childId }] = await Promise.all([grand, child]);
+  await until(() => requests.some((r) => r.who === 'session' && r.users[0]?.startsWith('SA_CUTNEST stop') && r.users.some((u) => u.includes('child waits'))) && !harness.service.processOf(sessionId)!.streaming, 'the first reply in the session');
+  await subagents.stop(sessionId, grandId);
+  await harness.service.close(sessionId);
+
+  await settledTurn(harness, sessionId, 'any news?');
+  assert.equal((await subagents.list(sessionId)).find((s) => s.id === childId)?.status, 'idle');
+  assert.ok(!requests.at(-1)!.users.some((u) => u.includes('Interrupted')), requests.at(-1)!.users.join('\n'));
+  const before = requests.length;
+  await subagents.send(sessionId, childId, 'CONTINUE stop');
+  await until(() => requests.slice(before).some((r) => r.who === 'child'), 'its next run');
+  assert.ok(requests.slice(before).find((r) => r.who === 'child')!.users.some((u) => u.includes(grandId) && u.includes('The user stopped it')));
+  await until(() => harness.service.status(sessionId) === 'idle', 'the woken turn');
+  await harness.service.delete([sessionId]);
 });
 
 test('stopping the session\'s turn stops a subagent it waits for', async () => {
@@ -399,9 +559,12 @@ test('a clone continues the subagents of its origin, found through its copied to
   const clone = await harness.service.fork(bgSession, lastReply.id);
   assert.equal(clone.mode, 'clone');
   const before = requests.length;
+  assert.ok((await subagents.list(clone.sessionId)).some((s) => s.id === bgId), 'they can be opened from it');
+  const told = (await harness.service.entries(clone.sessionId)).entries.filter((e) => e.type === 'custom_message' && e.customType === RESULT_MESSAGE).length;
   await harness.service.prompt(clone.sessionId, 'UPDATE: from the clone', []);
   await until(() => childGot('UPDATE: from the clone', before), 'the continued run');
   await until(() => harness.service.status(clone.sessionId) === 'idle' && requests.slice(before).some((r) => r.who === 'session' && r.users.some((u) => u.includes('<subagent_result') && u.includes('from the clone'))), 'its result in the clone');
+  assert.equal((await harness.service.entries(clone.sessionId)).entries.filter((e) => e.type === 'custom_message' && e.customType === RESULT_MESSAGE).length, told + 1, 'nothing its origin was told is told again');
 });
 
 test('a subagent given a tools list has exactly those tools', async () => {

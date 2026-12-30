@@ -11,10 +11,10 @@ import { unwrapWeb } from '../../shared/web.ts';
 import { call } from '../bridge.ts';
 import { reg, svc } from '../ctx.ts';
 import { L, locale, T, tx, type Tx } from '../i18n.ts';
-import { foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
+import { diffStats, foldContext, lineDiff, parsePatch, type DiffLine } from '../../shared/diff.ts';
 import { errorText, showsDetail } from '../logic/errors.ts';
 import { fmtDuration, fmtK } from '../logic/format.ts';
-import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from '../logic/transcript.ts';
+import { browserCall, type CompactionItem, type ErrorItem, type ExtUiItem, type Item, type NoticeItem, type QueuedItem, type TextItem, type ThinkingItem, type ToolItem, type UserItem, writtenLines } from '../logic/transcript.ts';
 import { isLive, type ErrorActionProps, type ItemProps, type SessionView } from '../types.ts';
 import { Button, CopyButton, DiffText, I, IC, useStickToBottom } from './kit/index.ts';
 import { Elapsed } from './activity.ts';
@@ -41,6 +41,8 @@ export function UserItemView({ it }: ItemProps): VNode {
     ${u.text}</div></div>`;
 }
 
+export const QUEUED_STEER = () => L('В очереди: после текущего шага', 'Queued: after the current step');
+
 function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   const agent = svc('agent');
   const [moving, run] = useRun();
@@ -48,7 +50,7 @@ function QueuedMessage({ it, s }: { it: QueuedItem; s: SessionView }): VNode {
   // Stopping a turn leaves pi's queue as it is, and pi delivers it with the next prompt.
   const busy = s.busy.value;
   const mark = !busy ? L('Уйдёт со следующим сообщением', 'Goes with your next message')
-    : steer ? L('В очереди: после текущего шага', 'Queued: after the current step') : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
+    : steer ? QUEUED_STEER() : L('В очереди: когда агент закончит', 'Queued: when the agent finishes');
   const compacting = useMemo(() => computed(() => s.activity.value?.kind === 'compacting'), [s]).value;
   const other = steer ? L('Отправить, когда закончит', 'Send when it finishes') : L('Отправить после шага', 'Send after this step');
   return html`<div class="queued"><${UserItemView} it=${it} s=${s} /><div class="queued-m">${mark}
@@ -114,14 +116,14 @@ function editDiff(t: ToolItem): DiffLine[] | null {
   return lines;
 }
 
-/** Lines a finished edit or write changed; what a written file held before is not known here. */
-export function diffStat(t: ToolItem): { added: number; removed: number } {
-  const lines = t.status === 'done' && t.name === 'edit' ? editDiff(t) : null;
-  return { added: lines?.filter((l) => l.kind === 'add').length ?? 0, removed: lines?.filter((l) => l.kind === 'del').length ?? 0 };
+/** Lines a finished edit or write changed. */
+export function diffStat(t: ToolItem): { add: number; del: number } {
+  if (t.name === 'write') return writtenLines(t) ?? { add: 0, del: 0 };
+  return diffStats((t.status === 'done' && t.name === 'edit' && editDiff(t)) || []);
 }
 
-export function DiffStat({ added, removed }: { added: number; removed: number }): VNode | null {
-  return added + removed === 0 ? null : html`<span class="diff-n"><span class="plus">+${added}</span> <span class="minus">−${removed}</span></span>`;
+export function DiffStat({ add, del }: { add: number; del: number }): VNode | null {
+  return add + del === 0 ? null : html`<span class="diff-n"><span class="plus">+${add}</span> <span class="minus">−${del}</span></span>`;
 }
 
 function argsText(args: Record<string, unknown>): string {
@@ -200,12 +202,12 @@ export function ToolItemView({ it, alone = false }: ItemProps & StepProps): VNod
   const hasBody = !!(v.lines?.length || body);
   // While the model writes the call (pending) or it runs, its body grows at the bottom.
   const pre = useStickToBottom(t.status === 'pending' || t.status === 'running');
-  const { added, removed } = diffStat(t);
+  const { add, del } = diffStat(t);
   return html`<div class=${'step tool ' + t.status}>
     <button class="step-h" aria-expanded=${open} disabled=${!hasBody && t.images.length === 0} onClick=${() => setOpen(!open)}>
       <span class=${'step-n' + (t.status === 'running' || t.status === 'pending' ? ' shim' : '')}>${v.label}</span>
       <code class="step-t" data-tip=${v.target}>${v.target}</code>
-      <${DiffStat} added=${added} removed=${removed} />
+      <${DiffStat} add=${add} del=${del} />
       <span class="step-d">${toolState(t)}</span>
       ${(hasBody || t.images.length > 0) && html`<${I} d=${IC.chev} cls=${open ? 'rot' : ''} />`}
     </button>
@@ -218,7 +220,9 @@ export function CompactionItemView({ it }: ItemProps): VNode {
   const c = it as CompactionItem;
   const [open, setOpen] = useState(false);
   const auto = c.reason === 'threshold' || c.reason === 'overflow';
-  const sizes = c.tokensBefore !== null ? `: ${fmtK(c.tokensBefore)}${c.tokensAfter !== null ? ` → ${fmtK(c.tokensAfter)}` : ''} ${L('токенов', 'tokens')}` : '';
+  // The size after it is known only where the compaction was seen live.
+  const sizes = c.tokensBefore === null ? '' : c.tokensAfter === null ? L(`: было ${fmtK(c.tokensBefore)} токенов`, ` from ${fmtK(c.tokensBefore)} tokens`)
+    : `: ${fmtK(c.tokensBefore)} → ${fmtK(c.tokensAfter)} ${L('токенов', 'tokens')}`;
   return html`<div>
     <div class="compact"><span class="rule"></span>
       <button aria-expanded=${open} onClick=${() => setOpen(!open)}>${auto ? L('Автосжатие', 'Auto-compacted') : L('Контекст сжат', 'Context compacted')}${sizes} <${I} d=${IC.chev} cls=${open ? 'rot' : ''} /></button>

@@ -90,14 +90,15 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
 
 /**
  * @param detectedShell Git Bash path on Windows when the user set no shell, else null.
- * @returns Keys to merge into pi's settings.json; `shellPath: undefined` means remove it.
+ * @returns Keys to merge into pi's settings.json; `undefined` means remove it.
  */
-export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel' | 'defaultEffort'>, agent: AgentSettings, detectedShell: string | null): Record<string, unknown> {
+export function piSettingsPatch(app: Pick<AppSettings, 'defaultModel'>, agent: AgentSettings, detectedShell: string | null): Record<string, unknown> {
   const model = parseModelRef(app.defaultModel);
   return {
     defaultProvider: model.provider,
     defaultModel: model.id,
-    defaultThinkingLevel: app.defaultEffort,
+    // With a default, pi would put a session at it whenever its model changes; every start names the effort itself (`--model`).
+    defaultThinkingLevel: undefined,
     compaction: { enabled: agent.compactionEnabled, keepRecentTokens: agent.keepRecentTokens, reserveTokens: agent.reserveTokens },
     retry: { enabled: agent.retryEnabled, maxRetries: agent.maxRetries, baseDelayMs: agent.baseDelayMs },
     // Every queued message goes in after the current step, not one per step.

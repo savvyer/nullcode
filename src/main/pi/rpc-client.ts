@@ -21,7 +21,7 @@ export interface PiCommandMap {
   get_state: { req: Record<string, never>; res: PiState };
   prompt: { req: { message: string; images?: ImageContent[]; streamingBehavior?: QueueMode }; res: { disposition: 'started' | 'queued' | 'handled' } };
   /** Only queues, also in an idle pi and during a compaction, where `prompt` starts a run or is refused. */
-  steer: { req: { message: string; images?: ImageContent[] }; res: unknown };
+  steer: { req: { message: string; images?: ImageContent[] }; res: { disposition: 'queued' | 'handled' } };
   follow_up: { req: { message: string; images?: ImageContent[] }; res: unknown };
   clear_queue: { req: Record<string, never>; res: PiQueue };
   abort: { req: Record<string, never>; res: undefined };

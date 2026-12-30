@@ -40,9 +40,19 @@ test('a diff has renamed, new, nested and odd files, whatever git is set to', as
   await mkdir(path.join(repo, 'nested'));
   gitSync(path.join(repo, 'nested'), 'init', '-q');
   const { files } = await serviceIn(path.join(repo, 'sub')).list('s', 'uncommitted');
-  assert.deepEqual(brief(files), [['../blob.bin', 'added', 0, 0], ['../new file.txt', 'added', 2, 0], [`../${odd}`, 'renamed', 0, 0], ['a.txt', 'modified', 3, 1]]);
-  assert.deepEqual([files[0]!.note, files[2]!.oldPath, files[3]!.file], ['binary', '../AGENTS.md', path.join(repo, 'sub', 'a.txt')]);
-  assert.deepEqual(files[3]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
+  assert.deepEqual(brief(files), [['../blob.bin', 'added', 0, 0], ['../nested', 'added', 0, 0], ['../new file.txt', 'added', 2, 0], [`../${odd}`, 'renamed', 0, 0], ['a.txt', 'modified', 3, 1]]);
+  assert.deepEqual([files[0]!.note, files[1]!.note, files[3]!.oldPath, files[4]!.file], ['binary', 'repository', '../AGENTS.md', path.join(repo, 'sub', 'a.txt')]);
+  assert.deepEqual(files[4]!.hunks[0]!.lines.map((l) => l.kind + l.text), ['dela', 'addb', 'add-- not a header', 'add']);
+});
+
+test('a submodule taken out of git but left on disk is listed once', async () => {
+  const repo = await makeRepo(path.join(tmp, 'submodule'));
+  const inner = await makeRepo(path.join(repo, 'inner'));
+  gitSync(repo, 'update-index', '--add', '--cacheinfo', `160000,${gitSync(inner, 'rev-parse', 'HEAD').trim()},inner`);
+  gitSync(repo, 'commit', '-q', '-m', 'submodule');
+  gitSync(repo, 'rm', '-q', '--cached', 'inner');
+  const { files } = await serviceIn(repo).list('s', 'uncommitted');
+  assert.deepEqual(files.map((f) => [f.id, f.file, f.status, f.note]), [['inner', inner, 'added', 'repository']]);
 });
 
 test('uncommitted changes, another branch and single commits', async () => {
@@ -137,6 +147,9 @@ test('the agent\'s edits of a file are one diff, from before the first to now', 
     ['a.txt', 'modified', 'a1', null], ['deleted.txt', 'deleted', 'd', null], ['made.txt', 'added', 'm', null], ['made.txt.big', 'deleted', null, 'no-snapshot'],
   ]);
   assert.deepEqual(session.files[0]!.hunks[0]!.lines, [{ kind: 'del', text: '1' }, { kind: 'add', text: '3' }]);
+  await writeFile(path.join(dir, 'same.txt'), 'same');
+  const newline = (await changes.list('s', 'session')).files.find((f) => f.path === 'same.txt');
+  assert.deepEqual(newline?.hunks[0]!.lines, [{ kind: 'del', text: 'same' }, { kind: 'add', text: 'same', noEol: true }], 'only the last newline is gone');
   await write(dir, 'a.txt', ['four']);
   assert.equal((await changes.list('s', 'session')).files[0]!.hunks[0]!.lines[1]!.text, 'four', 'a kept diff goes when the file changes');
 });
@@ -167,6 +180,7 @@ test('patch parsing: files without hunks and changed modes', () => {
     'diff --git a/f b/f', 'deleted file mode 100644', '--- a/f', '+++ /dev/null', '@@ -1 +0,0 @@', '-a',
     'diff --git a/f b/f', 'new file mode 120000', '--- /dev/null', '+++ b/f', '@@ -0,0 +1 @@', '+g', '\\ No newline at end of file', '',
   ].join('\n'));
+  assert.deepEqual(typed[0]!.hunks[1]!.lines, [{ kind: 'add', text: 'g', noEol: true }]);
   assert.deepEqual(typed.map((f) => [f.path, f.status, f.hunks.length]), [['f', 'modified', 2]], 'a file that became a link');
   assert.equal(both!.hunks[0]!.section, 'fn()');
 });

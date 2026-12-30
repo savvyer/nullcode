@@ -50,9 +50,6 @@ function rangeOf(row: HTMLElement, { from, to }: Match): Range | null {
   return null;
 }
 
-/** Width of the columns before the code, which stay when it scrolls sideways. */
-const GUTTER = 64;
-
 /**
  * @param files As they are drawn.
  * @param shownKey Changes when another diff is shown.
@@ -120,7 +117,9 @@ export function FindBar({ s, root, files, shownKey, view, withOpen, onClose }: {
       if (box.top < top || box.bottom > bottom) scroller.scrollBy({ top: box.top - top - (bottom - top) / 3 });
       const code = row.closest('.chg-b')!;
       const { left, right } = code.getBoundingClientRect();
-      if (box.left < left + GUTTER || box.right > right) code.scrollBy({ left: box.left - left - GUTTER - (right - left) / 3 });
+      // The columns before the code stay when it scrolls sideways; long line numbers widen them.
+      const start = row.querySelector('.df-n')!.getBoundingClientRect().right;
+      if (box.left < start || box.right > right) code.scrollBy({ left: box.left - start - (right - left) / 3 });
     });
   }, [re, at, shownKey, matches.length > 0]);
   const step = (dir: 1 | -1) => { if (matches.length > 0) setGone({ re, i: (at + dir + matches.length) % matches.length }); };

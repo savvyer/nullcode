@@ -15,7 +15,7 @@ import { CommentBox, CommentCard, comments, drafts, writeComment } from './chang
 import { FindBar, finding, toggleFind } from './changes-find.ts';
 import { DrawnLines, drawnFiles, FileDiff } from './diff.ts';
 import { DiffStat, ErrorCard } from './items.ts';
-import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, SearchList } from './kit/index.ts';
+import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, refocus, SearchList } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { closePanel, comboLabel, composer, copyOrToast, coversChat, MOD, panelMax, persist, toast } from './state.ts';
 
@@ -34,6 +34,7 @@ const NOTES: Record<NonNullable<FileChange['note']>, () => string> = {
   binary: () => L('Для этого файла нет текстового диффа.', 'There is no text diff for this file.'),
   'too-large': () => L('Файл слишком большой для диффа.', 'The file is too large for a diff.'),
   'no-snapshot': () => L('Прежнее содержимое не сохранено: нет диффа и отката.', 'The old content was not stored: no diff and no revert.'),
+  repository: () => L('Папка со своим git-репозиторием: её изменения видны только в нём.', 'A folder with a git repository of its own: its changes are seen only there.'),
   unreadable: () => L('Файл не удалось прочитать.', 'The file could not be read.'),
 };
 
@@ -52,10 +53,7 @@ const SCOPE = {
 
 const filesText = (n: number): string => L(ruCount(n, 'файл', 'файла', 'файлов'), `${n} ${n === 1 ? 'file' : 'files'}`);
 
-/** The pressed button is gone with what it was for. */
-function toBar(): void {
-  requestAnimationFrame(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('.chg-bar button')?.focus(); });
-}
+const toBar = () => refocus('.chg-bar button');
 
 /** Puts files back to what they were before the agent's first edit, after asking. */
 function revert(s: LiveView, files: FileChange[]): void {
@@ -160,7 +158,7 @@ function FileSection({ s, f, drawn, target, commit, open, seen, onSend }: { s: L
       </button>
       ${f.checkpoint && html`<${IconButton} small icon=${IC.undo} label=${L('Откатить файл', 'Revert the file')} onClick=${() => revert(s, [f])} />`}
       <${IconButton} small cls="chg-seen" icon=${seen ? IC.circleCheck : IC.circle} label=${L('Просмотрено', 'Viewed')} aria-pressed=${seen} onClick=${mark} />
-      ${onDisk && html`<${IconButton} small icon=${IC.open} label=${L('Открыть в редакторе', 'Open in the editor')} onClick=${() => void openFile()} />`}
+      ${onDisk && f.note !== 'repository' && html`<${IconButton} small icon=${IC.open} label=${L('Открыть в редакторе', 'Open in the editor')} onClick=${() => void openFile()} />`}
       <${IconButton} small icon=${IC.more} label=${L('Ещё', 'More')} aria-haspopup="menu" onClick=${menu} />
     </div>
     ${open && html`<div class=${`chg-b${wrap.value ? ' wrap' : ''}`}>

@@ -7,7 +7,7 @@ import { createHandlers, dispatch, toResult } from '../src/main/api.ts';
 import { classifyFile, FILE_LIMITS, FileService, fuzzyPattern } from '../src/main/files.ts';
 import { rankEntries } from '../src/shared/fuzzy.ts';
 import { isBusyRename, isPathInside, samePath } from '../src/main/fs-util.ts';
-import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, str, validFields, variant } from '../src/main/validate.ts';
+import { absPath, AGENT_FIELDS, obj, oneOf, optional, sessionId, shellPath, str, validFields, variant } from '../src/main/validate.ts';
 import { CLIPBOARD_MAX_CHARS } from '../src/shared/api.ts';
 import { splitBlocks, typedText } from '../src/shared/attachment-blocks.ts';
 import { AppFailure } from '../src/shared/errors.ts';
@@ -189,6 +189,14 @@ test('validators reject unknown fields, wrong types and malformed ids', () => {
   assert.deepEqual(shape({ kind: 'b' }, 'x'), { kind: 'b' });
   for (const bad of [{ kind: 'c' }, { kind: 'a' }, { kind: 'toString' }, null]) assert.throws(() => shape(bad, 'x'), (e: AppFailure) => e.error.code === 'invalid-argument', JSON.stringify(bad));
   assert.deepEqual(validFields(AGENT_FIELDS, { maxRetries: 4, reserveTokens: -1, codemode: 'nope', extra: 1, shellPath: '/no/such/shell' }), { maxRetries: 4 }, 'stored values: valid fields kept, the rest dropped');
+});
+
+test('a shell must be a program, not a folder or a text file', () => {
+  const file = path.join(tmp, 'secret.txt');
+  assert.equal(shellPath(process.execPath, 'shell'), process.execPath);
+  assert.equal(shellPath(' ', 'shell'), '');
+  // Windows has no permission to run a file.
+  for (const bad of [tmp, path.join(tmp, 'none'), ...(process.platform === 'win32' ? [] : [file])]) assert.throws(() => shellPath(bad, 'shell'), (e: AppFailure) => e.error.code === 'invalid-argument', bad);
 });
 
 test('handlers validate before touching services and only accept known projects', async () => {

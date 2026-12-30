@@ -93,6 +93,7 @@ type Picked = PickedInfo & { sessionId: string; url: string };
 export interface BrowserEvents {
   state: { sessionId: string; state: BrowserState; agentOpened: boolean };
   picked: { sessionId: string; element: PickedElement };
+  download: { sessionId: string; tabId: string; file: string };
 }
 
 export interface BrowserServiceOptions {
@@ -198,6 +199,10 @@ export class BrowserService extends Emitter<BrowserEvents> {
       const sid = owner();
       if (sid) void this.#onPick(sid, tab, nodeId).catch((error: unknown) => console.error(`nullcode: picking failed: ${errorMessage(error)}`));
     };
+    page.onDownload = (file) => {
+      const sid = owner();
+      if (sid) this.emit('download', { sessionId: sid, tabId: id, file });
+    };
     wc.setWindowOpenHandler(({ url: target }) => {
       const sid = owner();
       if (sid && isOpenableUrl(target)) void this.#newTab(sid, target).then((t) => this.#select(sid, t.id, s.agent === id)).catch(() => {});
@@ -222,6 +227,8 @@ export class BrowserService extends Emitter<BrowserEvents> {
       emit();
     };
     wc.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => { if (isMainFrame && !isSameDocument && tab.failed) fail(null); });
+    // Also once it opened: a load that follows at once starts before the failure of the last one is reported.
+    wc.on('did-navigate', () => { tab.failed = null; });
     wc.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // A load that was stopped or went on elsewhere is no failure.
       if (isMainFrame && code !== ERR_ABORTED) fail(description || String(code));

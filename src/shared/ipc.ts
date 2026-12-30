@@ -30,6 +30,7 @@ export const CALL_NAMES = [
   'sessions.close',
   'sessions.rename',
   'sessions.delete',
+  'sessions.worktreeLoss',
   'sessions.fork',
   'sessions.entries',
   'sessions.saved',
@@ -111,7 +112,7 @@ export const CALL_NAMES = [
 type MissingCalls = Exclude<CallName, (typeof CALL_NAMES)[number]>;
 export const CALL_NAMES_COMPLETE: [MissingCalls] extends [never] ? true : MissingCalls = true;
 
-export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated', 'browser.state', 'browser.picked'] as const satisfies readonly EventName[];
+export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated', 'browser.state', 'browser.picked', 'browser.download'] as const satisfies readonly EventName[];
 type MissingEvents = Exclude<EventName, (typeof EVENT_NAMES)[number]>;
 export const EVENT_NAMES_COMPLETE: [MissingEvents] extends [never] ? true : MissingEvents = true;
 

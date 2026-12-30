@@ -1,3 +1,10 @@
+import type { SessionRunStatus } from '../../shared/api.ts';
+
+export type SessionMark = 'running' | 'waiting' | 'unread' | '';
+
+/** What the dot of a session says. */
+export const sessionMark = (status: SessionRunStatus, unread: boolean): SessionMark => (status === 'streaming' ? 'running' : status === 'starting' ? 'waiting' : unread ? 'unread' : status === 'background' ? 'running' : '');
+
 export interface TreeSession {
   id: string;
   parentId: string | null;

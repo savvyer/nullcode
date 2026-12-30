@@ -38,7 +38,7 @@ export type AppErrorCode =
   | 'outside-project'
   | 'encryption-unavailable'
   | 'network'
-  /** A revert target changed after the checkpoint (pass `force` to overwrite). */
+  /** Others changed a revert target since the checkpoint (pass `force` to overwrite). */
   | 'conflict'
   /** The user dismissed a system dialog. */
   | 'cancelled'

@@ -32,12 +32,12 @@ function Summary({ steps, stopped }: { steps: Step[]; stopped: boolean }): VNode
       continue;
     }
     const d = diffStat(i);
-    added += d.added;
-    removed += d.removed;
+    added += d.add;
+    removed += d.del;
   }
   const took = fmtDuration(thought, locale.value);
   return html`<span class="steps-n">${stepsText(steps) || (took ? L(`Размышлял ${took}`, `Thought for ${took}`) : L('Размышлял', 'Thought'))}</span>
-    <${DiffStat} added=${added} removed=${removed} />
+    <${DiffStat} add=${added} del=${removed} />
     ${failed > 0 && html`<span class="steps-f">${L(`ошибок: ${failed}`, `${failed} failed`)}</span>`}`;
 }
 

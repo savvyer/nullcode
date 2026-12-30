@@ -236,6 +236,9 @@ export const DEFAULT_MODEL = modelRef(OPENCODE_GO, PROVIDERS[0]!.defaultModel);
 /** Default effort of new sessions (pi clamps it to the model's levels). */
 export const DEFAULT_EFFORT: ThinkingLevel = 'high';
 
+/** Model (`modelRef`) and effort of a new session; unset fields come from the settings. */
+export interface ModelChoice { model?: string; effort?: ThinkingLevel }
+
 export const LANGUAGES = ['ru', 'en'] as const;
 export type Language = (typeof LANGUAGES)[number];
 
@@ -275,6 +278,16 @@ export interface UpdateCheck {
   publishedAt: string | null;
   /** This platform's files in that release (src/shared/release.ts), the one to suggest first; [] when it has none. */
   assets: string[];
+}
+
+/** What deleting worktrees destroys for good. */
+export interface WorktreeLoss {
+  /** Uncommitted files. */
+  files: boolean;
+  /** Commits no other branch has. */
+  commits: boolean;
+  /** git could not tell. */
+  unknown: boolean;
 }
 
 /** `background`: no turn runs, but a subagent works or the user's `/compact` does. */
@@ -504,12 +517,14 @@ export interface CallMap {
   'sessions.list': { arg: undefined; result: { sessions: SessionSummary[]; projects: ProjectInfo[] } };
   'sessions.search': { arg: { query: string; limit?: number }; result: SearchHit[] };
   'sessions.open': { arg: { sessionId: string }; result: OpenedSession };
-  'sessions.create': { arg: { projectPath: string; model?: string; effort?: ThinkingLevel }; result: OpenedSession };
-  'sessions.createNoFolder': { arg: { model?: string; effort?: ThinkingLevel }; result: OpenedSession };
+  'sessions.create': { arg: { projectPath: string } & ModelChoice; result: OpenedSession };
+  'sessions.createNoFolder': { arg: ModelChoice; result: OpenedSession };
   'sessions.close': { arg: { sessionId: string }; result: null };
   'sessions.rename': { arg: { sessionId: string; name: string }; result: null };
   /** Stops the sessions and deletes their files (and the own folder of a session without a project folder) for good. */
   'sessions.delete': { arg: { sessionIds: string[] }; result: null };
+  /** What deleting the sessions would destroy in the worktrees that go with them. */
+  'sessions.worktreeLoss': { arg: { sessionIds: string[] }; result: WorktreeLoss };
   /** Branch from a message: fork at a user message; under an assistant reply fork at the next user message, or clone when it is the last. */
   'sessions.fork': { arg: { sessionId: string; entryId: string }; result: OpenedSession & { mode: 'fork' | 'clone'; prefill: string | null; parentId: string } };
   /** Entries in append order; with `since`, only those appended after that entry (`not-found` when pi does not know it). */
@@ -541,21 +556,23 @@ export interface CallMap {
   'models.list': { arg: undefined; result: CatalogState };
   'models.refresh': { arg: undefined; result: CatalogState };
   /** Connects llama.cpp or changes its address (and `key`, when given), then fetches its model list. */
-  'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Fetches llama.cpp's list alone, as pi's `/model` does each time it opens. */
   'llama.refresh': { arg: undefined; result: CatalogState };
   /** Loads a llama.cpp model whose thinking levels are unknown, then fetches the list. */
   'llama.load': { arg: { id: string }; result: CatalogState };
-  /** Disconnects llama.cpp and drops its key. */
-  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** Disconnects llama.cpp and drops its key; the default model changes when it was one of its models. */
+  'llama.remove': { arg: undefined; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Adds an OpenAI-compatible provider (no `id`) or changes its name, address or key, then fetches its model list. */
-  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus } };
+  'compatible.save': { arg: CompatibleInput & { id?: string; key?: string }; result: { id: string; catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Replaces a provider's hand-set model settings (checked like pi's model config). */
   'compatible.settings': { arg: { id: string; settings: CompatibleSettings }; result: CatalogState };
-  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus } };
+  /** As `llama.remove`. */
+  'compatible.remove': { arg: { id: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
 
   'secrets.status': { arg: undefined; result: SecretsStatus };
-  'secrets.set': { arg: { provider: string; key: string }; result: SecretsStatus };
+  /** Connecting a provider, here and by `llama.save` and `compatible.save`, changes the default model when that one's provider is not connected. */
+  'secrets.set': { arg: { provider: string; key: string }; result: { secrets: SecretsStatus; settings: AppSettings } };
   'secrets.remove': { arg: { provider: string }; result: SecretsStatus };
 
   'mcp.list': { arg: undefined; result: McpServerInfo[] };
@@ -597,7 +614,7 @@ export interface CallMap {
 
   /**
    * Puts files back to what they were before a checkpoint of each. `conflicts`: those left alone, because
-   * they changed since the agent's last change; `force` reverts them too.
+   * others changed them since the agent's first change; `force` reverts them too.
    */
   'checkpoints.revert': { arg: { sessionId: string; checkpointIds: string[]; force?: boolean }; result: { conflicts: string[] } };
 
@@ -673,6 +690,8 @@ export interface EventMap {
   /** A session's browser changed; `agentOpened`: the agent opened a tab (the panel may open itself). */
   'browser.state': { sessionId: string; state: BrowserState; agentOpened: boolean };
   'browser.picked': { sessionId: string; element: PickedElement };
+  /** A page's download, which the browser refused. */
+  'browser.download': { sessionId: string; tabId: string; file: string };
 }
 
 export type EventName = keyof EventMap;

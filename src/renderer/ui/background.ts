@@ -115,7 +115,7 @@ function Row({ t, s }: { t: Task; s: SessionView }): VNode {
         <${Title} t=${t} cls="proc-title" />
         <${I} d=${t.kind === 'subagent' ? IC.forward : IC.chev} cls=${open ? 'rot' : ''} />
         <span class="grow"></span>
-        <span class="proc-meta">${t.problem && html`<span class=${t.problem.bad ? 'bad' : ''}>${t.problem.text} · </span>`}<${Took} t=${t} /></span>
+        <span class="proc-meta">${t.problem && html`<span class=${t.problem.bad ? 'bad' : ''}>${t.problem.text}${t.running || t.endedAt !== null ? ' · ' : ''}</span>`}<${Took} t=${t} /></span>
       </button>
       ${t.running && isLive(s) && html`<${IconButton} small icon=${IC.stop} label=${`${L('Остановить', 'Stop')}: ${t.title}`} tip=${L('Остановить', 'Stop')} onClick=${() => stop(t, s)} />`}
     </div>

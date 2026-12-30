@@ -271,12 +271,13 @@ async function startServices(options: BackendOptions): Promise<Services> {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.event, { name, payload });
   };
   for (const name of EVENT_NAMES) {
-    if (name === 'catalog.updated' || name === 'browser.state' || name === 'browser.picked') continue;
+    if (name === 'catalog.updated' || name === 'browser.state' || name === 'browser.picked' || name === 'browser.download') continue;
     sessions.on(name, (payload) => send(name, payload as EventMap[typeof name]));
   }
   catalog.on('updated', (state) => send('catalog.updated', state));
   browser.on('state', (payload) => send('browser.state', payload));
   browser.on('picked', (payload) => send('browser.picked', payload));
+  browser.on('download', (payload) => send('browser.download', payload));
   // An unsaved session re-created under a new id keeps its tabs.
   sessions.on('session.replaced', ({ previousId, sessionId, reason }) => { if (reason === 'restart') browser.renameSession(previousId, sessionId); });
   // Tool calls of the agents: the reply goes back as an extension command (src/shared/browser.ts).

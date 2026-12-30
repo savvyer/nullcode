@@ -13,8 +13,9 @@ import type { PiEvent } from '../../shared/pi-types.ts';
 import { call, onEvent } from '../bridge.ts';
 import { L } from '../i18n.ts';
 import type { Context } from '../kernel.ts';
-import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, lastEntryId, parseUserText, queuedItems, withQueued, type EntryLog } from '../logic/transcript.ts';
+import { addLocal, appendEntries, applyEvent, applyEvents, emptyTranscript, fromEntries, hasMessage, lastEntryId, parseUserText, queuedItems, type EntryLog } from '../logic/transcript.ts';
 import { isLive, type AdoptOptions, type LiveView, type SessionsService, type SessionView } from '../types.ts';
+import { discard, returnQueued, settleSent } from '../queued.ts';
 import { sidebarOpen, toast, toldMcp } from '../ui/state.ts';
 
 /** Views besides the active one that keep their entries and transcript in memory. */
@@ -38,6 +39,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     activity,
     tracker: new ActivityTracker(),
     sending: signal(false),
+    sent: signal([]),
     outgoing,
     busy: computed(() => status.value === 'streaming' || t.value.streaming || activity.value?.kind === 'compacting'),
     firstText: computed(() => {
@@ -49,6 +51,7 @@ export function makeView(id: string | null, project: string | null): SessionView
     draft: signal(''),
     attachments: signal([]),
     project: signal(project),
+    choice: signal({}),
   };
 }
 
@@ -156,7 +159,7 @@ export function sessionLog(ctx: Context): void {
         if (!v) continue;
         views.delete(id);
         queues.delete(v);
-        for (const a of v.attachments.value) if (a.kind === 'upload') void call('files.discardAttachment', { token: a.token });
+        discard([...v.attachments.value, ...v.sent.value.flatMap((m) => m.attachments)]);
         const at = recent.indexOf(v);
         if (at >= 0) recent.splice(at, 1);
       }
@@ -283,14 +286,23 @@ export function sessionLog(ctx: Context): void {
     async startIn(project) {
       const from = active.value;
       const at = selections;
-      const r = project ? await call('sessions.create', { projectPath: project }) : await call('sessions.createNoFolder', {});
+      const blank = isBlank(from);
+      const picked = blank ? from.choice.value : {};
+      // A session whose model is gone moves on the one that answers instead.
+      const agent = ctx.need('agent');
+      const choice = isLive(from) && picked.model && agent.lostModel(from) ? { ...picked, model: agent.effectiveModel(from) } : picked;
+      const r = project ? await call('sessions.create', { projectPath: project, ...choice }) : await call('sessions.createNoFolder', choice);
       if (!r.ok) {
         svc.fail(from, r.error);
         return null;
       }
       const v = adopt(r.value, { project });
+      v.choice.value = choice;
+      // Used up: the next new session starts from the defaults again.
+      if (from.choice.value === picked) from.choice.value = {};
       await refresh();
-      if (selections === at) {
+      const stayed = selections === at;
+      if (stayed) {
         batch(() => {
           // What was typed for the empty chat, also while pi started, belongs to its session.
           if (isBlank(from)) {
@@ -303,6 +315,13 @@ export function sessionLog(ctx: Context): void {
         });
       }
       ctx.emit('session/started', { view: v });
+      if (blank && stayed) {
+        // Picked while pi started: also for this session, not for the next new one.
+        const { model, effort } = from.choice.value;
+        from.choice.value = {};
+        if (model && model !== picked.model) await agent.setModel(v, model);
+        if (effort && effort !== picked.effort) await agent.setEffort(v, effort);
+      }
       return v;
     },
     adopt,
@@ -312,11 +331,14 @@ export function sessionLog(ctx: Context): void {
     },
     async rebuild(v) {
       const log = await fetchLog(v);
+      // `settleSent` needs the queue as it is now.
+      flushNow(v);
       if (!log || v.t.value.streaming) return;
       v.log = log;
       batch(() => {
         v.t.value = fromEntries(log.entries, log.leafId, v.t.value);
         ctx.emit('items/rebuilt', { view: v, log });
+        settleSent(v);
       });
     },
     async refreshStats(v) {
@@ -346,10 +368,10 @@ export function sessionLog(ctx: Context): void {
     ctx.emit('items/added', { view: v, before, at: queue[0]![1] });
   };
   /** pi's queue dies with its process: what it held goes back to the composer. */
-  const returnQueued = (v: LiveView) => {
+  const emptyQueue = (v: LiveView) => {
     const { queued } = v.t.value;
     if (queued.length === 0) return;
-    v.draft.value = withQueued(queued.map((i) => i.text), v.draft.value);
+    returnQueued(v, queued);
     v.t.value = { ...v.t.value, queued: [] };
   };
   const flush = () => {
@@ -374,12 +396,15 @@ export function sessionLog(ctx: Context): void {
       if (servers && servers === toldMcp.value) return;
       if (servers) toldMcp.value = servers;
     }
-    const queue = queues.get(v) ?? [];
-    queue.push([event, Date.now()]);
-    queues.set(v, queue);
-    if (!flushScheduled) {
-      flushScheduled = true;
-      nextFrame(flush);
+    // The answer to a call may overtake an event sent before it: a rebuild then has shown the message already.
+    if (!(event.type === 'message_end' && event.message.role === 'custom' && hasMessage(v.log, event.message))) {
+      const queue = queues.get(v) ?? [];
+      queue.push([event, Date.now()]);
+      queues.set(v, queue);
+      if (!flushScheduled) {
+        flushScheduled = true;
+        nextFrame(flush);
+      }
     }
     if (event.type === 'agent_start') v.status.value = 'streaming';
     else if (event.type === 'agent_settled') {
@@ -408,7 +433,7 @@ export function sessionLog(ctx: Context): void {
     if (v && (status === 'stopped' || status === 'starting')) {
       // A process stopped on purpose ends what it did without an event.
       flushNow(v);
-      returnQueued(v);
+      emptyQueue(v);
       v.tracker.reset();
       v.activity.value = null;
     }
@@ -438,7 +463,7 @@ export function sessionLog(ctx: Context): void {
     flushNow(v);
     // An idle session loses nothing: its pi starts again with the next message.
     const idle = !working && !v.busy.value && !v.sending.value && v.t.value.queued.length === 0;
-    returnQueued(v);
+    emptyQueue(v);
     v.status.value = 'stopped';
     if (idle) return;
     // Settle the transcript: unfinished tool calls show as interrupted.

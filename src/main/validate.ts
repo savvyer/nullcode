@@ -2,18 +2,18 @@
  * The renderer is untrusted: every bridge call passes its argument through a `Check` before any
  * work. A check returns the typed value or throws `AppFailure` with code `invalid-argument`.
  */
-import { existsSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
 import { IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
-import { AppFailure } from '../shared/errors.ts';
+import { AppFailure, type AppError } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../shared/subagents.ts';
 
 export type Check<T> = (value: unknown, name: string) => T;
 
-function bad(name: string, expected: string): never {
-  throw new AppFailure('invalid-argument', `${name} must be ${expected}`);
+function bad(name: string, expected: string, detail?: AppError['detail']): never {
+  throw new AppFailure('invalid-argument', `${name} must be ${expected}`, detail);
 }
 
 export function str(options: { min?: number; max: number; pattern?: RegExp; trim?: boolean }): Check<string> {
@@ -29,8 +29,9 @@ export function str(options: { min?: number; max: number; pattern?: RegExp; trim
 
 export const bool: Check<boolean> = (value, name) => (typeof value === 'boolean' ? value : bad(name, 'a boolean'));
 
+/** The failure's `detail` has the range, for Settings to name it. */
 export function int(min: number, max: number): Check<number> {
-  return (value, name) => (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : bad(name, `an integer in ${min}..${max}`));
+  return (value, name) => (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : bad(name, `an integer in ${min}..${max}`, { min, max }));
 }
 
 export function num(min: number, max: number): Check<number> {
@@ -154,10 +155,20 @@ export const absPath: Check<string> = (value, name) => {
   return path.isAbsolute(p) ? p : bad(name, 'an absolute path');
 };
 export const modelRef = str({ min: 3, max: 241, pattern: MODEL_REF });
-/** A shell for pi's `bash` tool: empty (pi's default) or an existing absolute file. */
+function isProgram(file: string): boolean {
+  try {
+    // On Windows, which has no such permission, any file passes.
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A shell for pi's `bash` tool: empty (pi's default) or the absolute path of a program. */
 export const shellPath: Check<string> = (value, name) => {
   const p = str({ max: 4096, trim: true })(value, name);
-  return p === '' || (path.isAbsolute(p) && existsSync(p)) ? p : bad(name, 'empty or an existing absolute file');
+  return p === '' || (path.isAbsolute(p) && isProgram(p)) ? p : bad(name, 'empty or the absolute path of an executable file');
 };
 
 export const SETTINGS_FIELDS: FieldChecks<SettingsPatch> = {

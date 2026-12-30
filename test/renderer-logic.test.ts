@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createHandlers, dispatch } from '../src/main/api.ts';
 import type { AppErrorCode } from '../src/shared/errors.ts';
 import type { Activity } from '../src/shared/activity.ts';
 import { activityText } from '../src/renderer/logic/activity.ts';
@@ -14,11 +15,11 @@ import { findIn, pattern } from '../src/renderer/logic/find.ts';
 import { languageOf, pieces, tokenize, type Open } from '../src/renderer/logic/highlight.ts';
 import { fits, isInDiff, isSameChange, isSameLine, openAtFirst, reconcile, reviewMessage, runStarts, textLines, widened } from '../src/renderer/logic/review.ts';
 import { diffStats, foldContext, lineDiff, numberLines, parsePatch, toHunks } from '../src/shared/diff.ts';
-import { ERROR_TEXT, errorText } from '../src/renderer/logic/errors.ts';
+import { ERROR_TEXT, errorText, refusedValue } from '../src/renderer/logic/errors.ts';
 import { fmtAgo, fmtDuration, fmtFullTime, fmtK, fmtSize, fmtWhen } from '../src/renderer/logic/format.ts';
 import { decodeEntities, parseGrowing, parseMarkdown, type MarkdownPrefix, type Token } from '../src/renderer/logic/markdown.ts';
 import { addLocal, answerUi, appendEntries, applyEvent, applyEvents, contextTokens, emptyTranscript, fromEntries, lastEntryId, parseUserText, resultImages, type Item, type Transcript, withoutLocal } from '../src/renderer/logic/transcript.ts';
-import { buildTree, chainOf, crumbs, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
+import { buildTree, chainOf, crumbs, sessionMark, type TreeNode, type TreeSession } from '../src/renderer/logic/tree.ts';
 import { FAVORITES_LIMIT, favoriteModels, loadUsage, recordUse, type ModelUsage } from '../src/renderer/logic/favorites.ts';
 import { clampLevel, modelGroups, providerHit } from '../src/renderer/logic/models.ts';
 import { jsonProblem, jsonTokens, linePaths, withModel, withoutModel } from '../src/renderer/logic/json.ts';
@@ -89,6 +90,14 @@ test('context meter: never drops to a partial streaming count; newer requests an
     { type: 'compaction', id: 'a0000003', parentId: 'a0000002', timestamp: '', summary: 'S', firstKeptEntryId: 'a0000002', tokensBefore: 9600 } as SessionEntry,
   ];
   assert.equal(fromEntries(compacted, 'a0000003', t).ctx, 1700, 'a rebuild keeps the live compaction estimate');
+  const after = (u: Transcript) => u.items.flatMap((i) => (i.kind === 'compaction' ? [i.tokensAfter] : []));
+  const next: SessionEntry[] = [...compacted, { type: 'compaction', id: 'a0000004', parentId: 'a0000003', timestamp: '', summary: 'S2', firstKeptEntryId: 'a0000002', tokensBefore: 5000 } as SessionEntry];
+  const rebuilt = fromEntries(compacted, 'a0000003', t);
+  assert.deepEqual(after(rebuilt), [1700], 'and its line');
+  assert.equal(fromEntries(compacted, 'a0000003', rebuilt).items[2], rebuilt.items[2]);
+  const second = applyEvent(rebuilt, { type: 'compaction_end', reason: 'manual', aborted: false, willRetry: false, result: { summary: 'S2', tokensBefore: 5000, estimatedTokensAfter: 900 } }, 0);
+  assert.deepEqual(after(fromEntries(next, 'a0000004', second)), [1700, 900]);
+  assert.equal(fromEntries(next, 'a0000004', rebuilt).ctx, null, 'an estimate is only for its own compaction');
   assert.equal(fromEntries(compacted, 'a0000003').ctx, null, 'opened later: unknown until the next response');
   assert.equal(fromEntries(compacted, 'a0000002').ctx, 9600);
 });
@@ -215,6 +224,16 @@ test('abort cancels running tools; provider errors, retries and compaction becom
   assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['compaction-failed']);
 });
 
+test('a turn a crash cut off is marked where it ended, also after later messages', () => {
+  const at = { timestamp: '2026-11-28T12:00:00.000Z' };
+  const entries = [
+    { ...at, id: 'a', parentId: null, type: 'message', message: { role: 'user', content: 'one' } },
+    { ...at, id: 'b', parentId: 'a', type: 'custom', customType: 'nc-interrupted' },
+    { ...at, id: 'c', parentId: 'b', type: 'message', message: { role: 'user', content: 'two' } },
+  ] as SessionEntry[];
+  assert.deepEqual(fromEntries(entries, 'c').items.map((i) => (i.kind === 'notice' ? i.code : i.kind)), ['user', 'aborted', 'user']);
+});
+
 test('extension dialogs become items and record answers; notify becomes a notice', () => {
   let t = applyEvent(emptyTranscript(), { type: 'extension_ui_request', id: 'u1', method: 'confirm', title: 'Clear?' }, 0);
   t = applyEvent(t, { type: 'extension_ui_request', id: 'u2', method: 'notify', message: 'blocked', notifyType: 'warning' }, 0);
@@ -263,6 +282,10 @@ test('a collapsed group keeps only the active session, as a leaf', () => {
   assert.deepEqual(groups.map((g) => [g.key, g.open, flat(g.nodes)]), [['/p/other', false, []], ['/p/app', false, ['c@0']]]);
   assert.deepEqual(flat(buildTree(sessions, 'a', new Set(), shut)[1]!.nodes), ['a@0'], 'a root with branches shows no toggle or count');
   assert.equal(buildTree(sessions, 'c', new Set(), new Set(['/p/other']))[1]!.open, true);
+});
+
+test('the dot of a session: work, a start, a new reply', () => {
+  assert.deepEqual([sessionMark('streaming', true), sessionMark('starting', false), sessionMark('background', true), sessionMark('background', false), sessionMark('idle', false)], ['running', 'waiting', 'unread', 'running', '']);
 });
 
 test('breadcrumbs collapse the middle beyond four entries', () => {
@@ -525,6 +548,41 @@ test('every error code has Russian and English text', () => {
   assert.equal(locale.value, 'en');
 });
 
+test('a refused setting says what it must be, without the name of an argument', async () => {
+  const handlers = createHandlers({ settings: { updateAgent: () => assert.fail('saved') } } as never);
+  const refused = async (patch: Record<string, unknown>) => {
+    const r = await dispatch(handlers['agentSettings.set'], patch);
+    assert.ok(!r.ok, JSON.stringify(patch));
+    return refusedValue(r.error);
+  };
+  for (const maxRetries of [NaN, -5, 51, 1.5]) {
+    const why = await refused({ maxRetries });
+    assert.match(why!.ru, /^нужно целое число от 0 до 50\./);
+    assert.match(why!.en, /^enter a whole number from 0 to 50\./);
+  }
+  assert.match((await refused({ shellPath: '/no/such/shell' }))!.en, /full path of an executable file/);
+  assert.equal(refusedValue({ code: 'github-login', message: '' }), null);
+});
+
+test('a model or an effort set again to what it was leaves no line', () => {
+  const user = (id: string) => ({ type: 'message', id, message: { role: 'user', content: 'hi' } });
+  const level = (id: string, thinkingLevel: string) => ({ type: 'thinking_level_change', id, thinkingLevel });
+  const model = (id: string, modelId: string) => ({ type: 'model_change', id, provider: 'p', modelId });
+  const entries = [model('a', 'm'), level('b', 'low'), user('c'), model('d', 'm'), level('e', 'low'), user('f'), model('g', 'n'), level('h', 'high')]
+    .map((e, i, all) => ({ ...e, parentId: all[i - 1]?.id ?? null, timestamp: '2026-12-16T17:33:00.000Z' })) as unknown as SessionEntry[];
+  assert.deepEqual(fromEntries(entries, 'h').items.flatMap((i) => (i.kind === 'notice' ? [i.data['model'] ?? i.data['level']] : [])), ['n', 'high']);
+});
+
+test('the chat keeps one line about MCP servers that do not work', () => {
+  const failed = (name: string): PiEvent => ({ type: 'extension_ui_request', id: name, method: 'notify', message: `MCP servers need attention:\n  ${name}: failed: x`, notifyType: 'warning' }) as unknown as PiEvent;
+  let t = applyEvent(emptyTranscript(), failed('one'), 1);
+  t = applyEvent(t, { type: 'extension_ui_request', id: 'n', method: 'notify', message: 'another note' } as unknown as PiEvent, 2);
+  t = { ...t, replyAt: 2 };
+  t = applyEvent(t, failed('two'), 3);
+  assert.deepEqual(t.items.map((i) => (i.kind === 'notice' ? String(i.data['message']).split('\n').at(-1) : i.kind)), ['another note', '  two: failed: x']);
+  assert.equal(t.replyAt, 1, 'the reply still begins after the note');
+});
+
 const pickerModel = (provider: string, id: string, name: string): ModelInfo => ({
   ref: `${provider}/${id}`, id, name, provider, api: 'openai-completions', reasoning: false, effortLevels: ['off'], defaultEffort: null,
   contextWindow: 1, maxTokens: 1, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, free: false,
@@ -627,7 +685,8 @@ test('a session opened in the middle of a turn shows the calls of its last messa
   assert.deepEqual(shape(fromEntries(entries, 'b', undefined, true).items), ['tool:bash:cancelled', 'tool:bash:running']);
   assert.deepEqual(shape(fromEntries(entries, 'b').items), ['tool:bash:cancelled', 'tool:bash:cancelled']);
   const failed = [reply('a', null, { ...call('c1'), stopReason: 'error' })];
-  assert.equal(shape(fromEntries(failed, 'a', undefined, true).items)[0], 'tool:bash:cancelled', 'a failed reply runs nothing');
+  assert.deepEqual(shape(fromEntries(failed, 'a', undefined, true).items), [], 'a failed reply runs nothing, and another try follows');
+  assert.equal(shape(fromEntries(failed, 'a').items)[0], 'tool:bash:cancelled');
 });
 
 test('a tool call is there from its first piece, even when the provider names it later; a failed reply ends its calls', () => {
@@ -776,6 +835,7 @@ test('failed tries: only the last one stays, live and rebuilt; a refused key and
   const entry = (id: string, parentId: string | null, message: object) => ({ type: 'message', id, parentId, timestamp: '2026-01-01T00:00:00Z', message }) as unknown as SessionEntry;
   const saved = [entry('a', null, { role: 'user', content: 'go' }), entry('b', 'a', failed(1)), entry('c', 'b', failed(2))];
   assert.deepEqual(shown(fromEntries(saved, 'c', live)), ['user', 'ext-notify', 'half 2', 'error'], 'what only the live chat had stays');
+  assert.deepEqual(shown(fromEntries(saved, 'c', undefined, true)), ['user'], 'while the agent works another try follows');
   assert.deepEqual(shown(fromEntries([...saved, entry('d', 'c', { role: 'user', content: 'again' }), entry('e', 'd', failed(3))], 'e')), ['user', 'half 2', 'error', 'user', 'half 3', 'error'], 'a try the user made stays');
 
   const code = (message: AssistantMessage) => { const last = replay([start(9), { type: 'message_end', message }]).items.at(-1)!; return last.kind === 'error' ? last.error.code : last.kind === 'notice' ? last.code : last.kind; };

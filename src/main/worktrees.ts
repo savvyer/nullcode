@@ -13,7 +13,7 @@ import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AppFailure, errorMessage } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
-import type { SessionSummary } from '../shared/api.ts';
+import type { SessionSummary, WorktreeLoss } from '../shared/api.ts';
 import { WORKTREE_BRANCH_PREFIX, worktreeName, type GitInfo, type SessionWorktree } from '../shared/worktrees.ts';
 import { hostPath } from './sandbox/guest-path.ts';
 import { isPathInside, pathKey, samePath, writeFileAtomic } from './fs-util.ts';
@@ -202,7 +202,30 @@ export class WorktreeStore {
     if (failed.length > 0) console.error(`nullcode: removing worktree ${ref.root}: ${failed.join('; ')}`);
   }
 
-  /** git for removing a worktree, and whether its folder is still one of the repository's worktrees. */
+  /**
+   * What `remove` would destroy: uncommitted files, and commits that no branch or tag which stays has.
+   * @param going The worktrees removed together, whose branches go too.
+   */
+  async loss(ref: WorktreeRef, going: readonly WorktreeRef[]): Promise<WorktreeLoss> {
+    const there = existsSync(ref.root);
+    try {
+      const { run, registered } = await this.#repository(ref);
+      const inside = (args: string[]) => (this.#sandbox ? this.#sandbox.git(ref.root, args) : git(ref.root, args, READ_ENV));
+      const [status, commits] = await Promise.all([
+        // In full, whatever the user or the repository has `git status` leave out.
+        registered ? inside([...READ_FLAGS, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']) : '',
+        // The agent may have deleted its branch, or left it for no branch at all.
+        (registered ? inside : run)(['rev-list', '--ignore-missing', '--max-count=1', ...(registered ? ['HEAD'] : []), `refs/heads/${ref.branch}`,
+          '--not', ...going.map((g) => `--exclude=${g.branch}`), '--branches', '--tags', '--remotes', '--']),
+      ]);
+      return { files: status.trim() !== '', commits: commits.trim() !== '', unknown: there && !registered };
+    } catch (error) {
+      // A sandbox that cannot run now: `remove` takes the branch at a later start, also of a folder that is gone.
+      return { files: false, commits: false, unknown: there || error instanceof AppFailure };
+    }
+  }
+
+  /** git for a worktree's repository, and whether its folder is still one of the repository's worktrees. */
   async #repository(ref: WorktreeRef): Promise<{ run: (args: string[]) => Promise<string>; registered: boolean }> {
     const sandbox = this.#sandbox;
     const there = existsSync(ref.root);
@@ -243,6 +266,8 @@ export const git = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): P
 
 /** For reading: a missing object is not fetched, which would run programs the repository's config names. */
 export const READ_ENV = { GIT_NO_LAZY_FETCH: '1' };
+/** Also for reading. `fsmonitor` names a program a repository's config could start at every read. */
+export const READ_FLAGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
 export const gitOrNull = (cwd: string, args: string[]) => git(cwd, args, READ_ENV).catch(() => null);
 
 /** @param read git in the repository; null for a command that failed. */

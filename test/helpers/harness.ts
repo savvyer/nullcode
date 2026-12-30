@@ -3,7 +3,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from '../../scripts/build.mjs';
-import { isAddedProvider, OPENCODE_GO, parseModelRef, storedKeyEnv, type ModelInfo } from '../../src/shared/api.ts';
+import { isAddedProvider, OPENCODE_GO, parseModelRef, storedKeyEnv, type CatalogState, type ModelInfo } from '../../src/shared/api.ts';
 import { Emitter } from '../../src/shared/emitter.ts';
 import { AppFailure } from '../../src/shared/errors.ts';
 import type { CatalogEvents } from '../../src/main/catalog/catalog.ts';
@@ -103,7 +103,7 @@ export async function startHarness(options: HarnessOptions): Promise<Harness> {
   });
   const mcp = new McpStore(paths.mcpServersFile, fakeCrypto());
   await mcp.load();
-  const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo });
+  const catalog = Object.assign(new Emitter<CatalogEvents>(), { find: (ref: string) => ({ ref, ...parseModelRef(ref) }) as ModelInfo, state: { models: [] as ModelInfo[] } as CatalogState });
   const { piEntry, piPackage, piPackageDir } = appResources({ outDir, resourcesDir: path.join(options.root, 'resources') });
   const sandbox: SessionServiceDeps['sandbox'] & { git?: SandboxGit } = options.sandbox?.({ host, paths, resources: { piEntry, piPackage, piPackageDir } }) ?? noSandbox;
   const service = new SessionService({

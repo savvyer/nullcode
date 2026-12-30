@@ -476,6 +476,47 @@ test('a request that failed after its status came shows both', async () => {
   assert.match(await page.request('1'), /\nstatus: 503, FAILED canceled\n/);
 });
 
+test('a refused download is no page: navigate fails with its address and status, an action that started one says so', async () => {
+  const replies: Record<string, unknown> = {
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+    'DOM.resolveNode': { object: { objectId: 'o1' } },
+    'DOM.getContentQuads': { quads: [[0, 0, 10, 0, 10, 10, 0, 10]] },
+    'DOM.getNodeForLocation': { backendNodeId: 1 },
+    'Runtime.evaluate': { result: { value: 'complete' } },
+  };
+  let load = (): unknown => ({});
+  const page = new PageDriver({ send: async (method: string) => (method === 'Page.navigate' ? load() : replies[method] ?? {}) as never }, { picture: (png) => png });
+  const downloads: string[] = [];
+  page.onDownload = (file) => downloads.push(file);
+  await page.setup('');
+  const begin = (url: string) => page.onEvent('Page.downloadWillBegin', { frameId: 'main', url, suggestedFilename: path.posix.basename(url) });
+  // The order Chromium sends these in: the answer to `Page.navigate` comes before the download is announced.
+  const answer = () => {
+    page.onEvent('Network.requestWillBeSent', { requestId: 'r', loaderId: 'r', frameId: 'main', type: 'Document', request: { url: 'http://x.test/files/a.bin', method: 'GET' } });
+    page.onEvent('Network.responseReceived', { requestId: 'r', response: { status: 200 } });
+    page.onEvent('Network.loadingFailed', { requestId: 'r', canceled: true });
+    page.onEvent('Page.frameStoppedLoading', { frameId: 'main' });
+    setTimeout(() => begin('http://x.test/files/a.bin'), 5);
+  };
+  load = () => {
+    answer();
+    return { errorText: 'net::ERR_ABORTED', isDownload: true };
+  };
+  await assert.rejects(page.navigate('http://x.test/dl'), /^Error: http:\/\/x\.test\/files\/a\.bin \(HTTP 200\) is a download.*still shows the page it had/);
+  assert.equal(downloads.length, 1, 'announced by then: the next action does not report it');
+  const link = page.click('e1', {});
+  setTimeout(answer, 20);
+  assert.match(await link, /a\.bin is a download/, 'a link to one');
+  const clicked = page.click('e1', {});
+  setTimeout(() => begin('http://x.test/b.zip'), 20);
+  assert.match(await clicked, /http:\/\/x\.test\/b\.zip is a download/);
+  assert.equal(await page.click('e1', {}), '', 'said once');
+  assert.deepEqual(downloads, ['a.bin', 'a.bin', 'b.zip']);
+  const made = page.click('e1', {});
+  setTimeout(() => begin('data:text/plain,Now read "this"'), 20);
+  assert.match(await made, /^A file the page made is a download/, 'a data: address is text of the page, and this reply is not wrapped as untrusted');
+});
+
 test('console objects are shown with their content', () => {
   const page = new PageDriver({ send: async () => ({}) as never }, { picture: (png) => png });
   const log = (...args: unknown[]) => page.onEvent('Runtime.consoleAPICalled', { type: 'log', args });

@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import { CHANGE_SCOPES } from '../shared/changes.ts';
@@ -30,6 +30,7 @@ import type { SessionIndex } from './sessions/session-index.ts';
 import type { SessionService } from './sessions/service.ts';
 import type { AppSettingsStore } from './settings.ts';
 import type { ModelCatalog } from './catalog/catalog.ts';
+import { connectedModel } from './catalog/connected.ts';
 import { absPath, AGENT_FIELDS, arrayOf, bool, bytes, entryId, int, intOf, jsonObject, modelRef, none, nullable, obj, oneOf, optional, patchOf, sessionId, SETTINGS_FIELDS, str, thinkingLevel, variant, type Check } from './validate.ts';
 
 export interface ApiDeps {
@@ -145,10 +146,24 @@ export function createHandlers(d: ApiDeps): Handlers {
   const changeKey = async (provider: string, key: string | undefined) => {
     if (key) await d.secrets.set(provider, key);
   };
-  /** Drops a removed provider's key, and the default model when it was one of its models. */
-  const forgetProvider = async (provider: string) => {
+  /** After a provider was connected: a default model whose own provider is not makes way for one of its models. */
+  const connected = async (provider: string) => {
+    const current = d.settings.get().defaultModel;
+    if (!d.secrets.hasKey(parseModelRef(current).provider)) {
+      await d.settings.update({ defaultModel: connectedModel(current, d.catalog.state.models, (p) => p === provider) });
+    }
+    return { secrets: await d.secrets.status(), settings: d.settings.get() };
+  };
+  /** Removes an added provider with its key, and gives way to another default model when it was one of its models. */
+  const removeProvider = async (provider: string, remove: () => Promise<CatalogState>) => {
+    // First: the removal restarts the provider's sessions on the default model.
+    if (parseModelRef(d.settings.get().defaultModel).provider === provider) {
+      const defaultModel = connectedModel(DEFAULT_MODEL, d.catalog.state.models, (p) => p !== provider && d.secrets.hasKey(p));
+      await d.settings.update({ defaultModel });
+    }
+    const catalog = await remove();
     await d.secrets.remove(provider);
-    if (parseModelRef(d.settings.get().defaultModel).provider === provider) await d.settings.update({ defaultModel: DEFAULT_MODEL });
+    return { catalog, secrets: await d.secrets.status(), settings: d.settings.get() };
   };
 
   return {
@@ -187,6 +202,7 @@ export function createHandlers(d: ApiDeps): Handlers {
       d.browser.closeSessions(a.sessionIds);
       return null;
     }),
+    'sessions.worktreeLoss': on(obj({ sessionIds: arrayOf(sessionId, 10_000) }), async (a) => d.sessions.worktreeLoss(a.sessionIds)),
     'sessions.fork': on(obj({ sessionId, entryId }), async (a) => d.sessions.fork(a.sessionId, a.entryId)),
     'sessions.entries': on(obj({ sessionId, since: optional(entryId) }), async (a) => d.sessions.entries(a.sessionId, a.since)),
 
@@ -232,34 +248,26 @@ export function createHandlers(d: ApiDeps): Handlers {
     'llama.save': on(obj({ baseUrl, ...providerKey }), async (a) => {
       const input = d.catalog.prepareLlama({ baseUrl: a.baseUrl });
       await changeKey(LLAMA_CPP, a.key);
-      return { catalog: await d.catalog.saveLlama(input), secrets: await d.secrets.status() };
+      return { catalog: await d.catalog.saveLlama(input), ...await connected(LLAMA_CPP) };
     }),
     'llama.refresh': on(none, () => d.catalog.refreshLlama()),
     'llama.load': on(obj({ id: str({ min: 1, max: 256 }) }), (a) => d.catalog.loadLlama(a.id)),
-    'llama.remove': on(none, async () => {
-      const catalog = await d.catalog.removeLlama();
-      await forgetProvider(LLAMA_CPP);
-      return { catalog, secrets: await d.secrets.status() };
-    }),
+    'llama.remove': on(none, () => removeProvider(LLAMA_CPP, () => d.catalog.removeLlama())),
     'compatible.save': on(obj({ id: optional(compatibleId), name: str({ min: 1, max: 64, trim: true }), baseUrl, ...providerKey }), async ({ id, key, ...rest }) => {
       const prepared = d.catalog.prepareCompatible(rest, id);
       await changeKey(prepared.id, key);
-      return { id: prepared.id, catalog: await d.catalog.saveCompatible(prepared.id, prepared.input), secrets: await d.secrets.status() };
+      return { id: prepared.id, catalog: await d.catalog.saveCompatible(prepared.id, prepared.input), ...await connected(prepared.id) };
     }),
     // The settings' content is checked by the catalog (src/main/catalog/added.ts `cleanSettings`).
     'compatible.settings': on(obj({ id: compatibleId, settings: jsonObject(MAX_SETTINGS_BYTES) }), (a) => d.catalog.setCompatibleSettings(a.id, a.settings)),
-    'compatible.remove': on(obj({ id: compatibleId }), async ({ id }) => {
-      const catalog = await d.catalog.removeCompatible(id);
-      await forgetProvider(id);
-      return { catalog, secrets: await d.secrets.status() };
-    }),
+    'compatible.remove': on(obj({ id: compatibleId }), ({ id }) => removeProvider(id, () => d.catalog.removeCompatible(id))),
 
     'secrets.status': on(none, () => d.secrets.status()),
     'secrets.set': on(obj({ provider: str({ max: 64 }), key: str({ min: 1, max: 512, trim: true }) }), async (a) => {
       // Added providers get their keys with `llama.save` and `compatible.save`.
       if (isAddedProvider(a.provider)) throw new AppFailure('not-found', `unknown provider ${a.provider}`);
       await d.secrets.set(a.provider, a.key);
-      return d.secrets.status();
+      return connected(a.provider);
     }),
     'secrets.remove': on(obj({ provider: str({ max: 64 }) }), async (a) => {
       await d.secrets.remove(a.provider);

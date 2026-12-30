@@ -13,7 +13,7 @@ import { AppFailure } from '../shared/errors.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import { isBinary, isPathInside, pathKey } from './fs-util.ts';
 import { hostPath } from './sandbox/guest-path.ts';
-import { gitBranches, type GitRunner } from './worktrees.ts';
+import { gitBranches, READ_FLAGS, type GitRunner } from './worktrees.ts';
 
 /** Larger files are listed without a diff. */
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -40,8 +40,7 @@ export interface ChangesDeps {
   checkpoints: Pick<CheckpointService, 'list' | 'content'>;
 }
 
-/** `fsmonitor` names a program a repository's config could start at every read. */
-const GIT = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.quotePath=false', '-c', 'core.fsmonitor=false'];
+const GIT = [...READ_FLAGS, '--literal-pathspecs', '-c', 'core.quotePath=false'];
 /** The user's diff settings would change the format; git treats a file above the threshold as binary. */
 const DIFF = [...GIT, '-c', 'diff.suppressBlankEmpty=false', '-c', `core.bigFileThreshold=${MAX_FILE_BYTES}`,
   'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--submodule=short', '--ignore-submodules=dirty', '-M'];
@@ -297,17 +296,20 @@ export class ChangesService {
   async #untracked(repo: Repository): Promise<FileChange[]> {
     const out: FileChange[] = [];
     let bytes = 0;
-    for (const name of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
+    for (const listed of (await repo.git([...GIT, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0')) {
+      if (!listed) continue;
       // A folder with a repository of its own ends with `/`; git shows nothing of what is in it.
-      if (!name || name.endsWith('/')) continue;
+      const nested = listed.endsWith('/');
+      // Without it, as a diff names a submodule: `git rm --cached` makes one deleted and untracked at once.
+      const name = nested ? listed.slice(0, -1) : listed;
       const abs = path.join(repo.root, name);
-      const content = bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
+      const content = nested ? noText('repository') : bytes > MAX_UNTRACKED_BYTES || out.length >= MAX_FILES ? noText('too-large') : await currentText(abs, repo.folder.confined, false);
       // Deleted since it was listed.
       if (!exists(content)) continue;
       bytes += content.text?.length ?? 0;
       out.push(withHunks({
         id: name, path: relative(repo.folder.cwd, abs), file: abs, oldPath: null, status: 'added', note: content.note, checkpoint: null,
-      }, content.text === null ? [] : toHunks(lineDiff(null, content.text))));
+      }, content.text === null ? [] : toHunks(lineDiff(null, content.text, true))));
     }
     return out;
   }
@@ -338,7 +340,7 @@ export class ChangesService {
     const [now, old] = await Promise.all([currentText(file, folder.confined, true), this.#before(sessionId, cp)]);
     if (!cp.existed && !exists(now)) return null;
     const note = old.note ?? now.note;
-    const hunks = note ? [] : toHunks(lineDiff(old.text, now.text));
+    const hunks = note ? [] : toHunks(lineDiff(old.text, now.text, true));
     if (!note && cp.existed && exists(now) && hunks.length === 0) return null;
     return withHunks({
       id: cp.path, path: relative(folder.cwd, file), file, oldPath: null, status: !cp.existed ? 'added' : exists(now) ? 'modified' : 'deleted',
@@ -347,7 +349,7 @@ export class ChangesService {
   }
 
   async #before(sessionId: string, cp: CheckpointInfo): Promise<Content> {
-    // The blobs of a branch go with the session it was made from.
+    // A branch of nullcode 0.12 and older may have lost its blobs with the session it was made from.
     const before = cp.skipped ? null : await this.#d.checkpoints.content(sessionId, cp.id).catch(() => null);
     if (!before) return noText('no-snapshot');
     if (!before.existed) return ABSENT;

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { until } from './helpers/until.ts';
 
 const FOLDER = path.resolve('project');
 const state = { isStreaming: false, isCompacting: false, model: null };
 const handlers = new Map<string, (arg: any) => unknown>();
+const listeners = new Map<string, Array<(payload: any) => void>>();
+const emit = (name: string, payload: unknown) => { for (const listener of listeners.get(name) ?? []) listener(payload); };
 const calls: Array<[string, any]> = [];
 const saved: any[] = [];
 let projects: any[] = [];
@@ -15,7 +18,10 @@ Object.assign(globalThis, {
   window: {
     addEventListener() {},
     nullcode: {
-      on: () => () => {},
+      on(name: string, listener: (payload: any) => void) {
+        listeners.set(name, [...listeners.get(name) ?? [], listener]);
+        return () => {};
+      },
       async call(name: string, arg: unknown) {
         calls.push([name, arg]);
         return { ok: true, value: await handlers.get(name)?.(arg) ?? null };
@@ -32,6 +38,7 @@ handlers.set('sessions.list', () => ({ sessions: [...saved], projects }));
 handlers.set('sessions.createNoFolder', opened);
 handlers.set('sessions.create', opened);
 handlers.set('turn.commands', () => []);
+handlers.set('turn.dequeue', () => ({ removed: true, error: null }));
 handlers.set('turn.prompt', () => ({ disposition: 'started' }));
 
 // By URL: the renderer's modules need the DOM types, which the tests are checked without.
@@ -39,17 +46,42 @@ const load = (file: string): Promise<any> => import(pathToFileURL(path.join(impo
 const { CTX } = await load('ctx.ts');
 const { sessionLog } = await load('features/sessions.ts');
 const { agentLoop } = await load('features/agent.ts');
+const { attachments } = await load('features/attachments.ts');
 const { projectTrust } = await load('features/project-trust.ts');
+const { messageActions } = await load('features/message-actions.ts');
 const { trustAsk } = await load('ui/modals.ts');
 
-CTX.provide('app', { settings: { value: { defaultModel: 'p/m' } }, keyFor: () => true });
-for (const feature of [sessionLog, agentLoop, projectTrust]) feature(CTX);
+// The clock of the messages would keep the test running.
+const every = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms: number) => every(fn, ms).unref()) as typeof setInterval;
+
+const connected = new Set(['p']);
+CTX.provide('app', {
+  settings: { value: { defaultModel: 'p/m', defaultEffort: 'high' } },
+  setSettings: (patch: unknown) => assert.fail(`a session changed the settings: ${JSON.stringify(patch)}`),
+  keyFor: (provider: string) => connected.has(provider),
+  model: (ref: string) => (connected.has(ref.split('/')[0]!) && ref !== 'p/unlisted' ? { ref } : undefined),
+  load: async () => {},
+});
+for (const feature of [sessionLog, agentLoop, projectTrust, attachments, messageActions]) feature(CTX);
 const sessions = CTX.need('sessions');
 const agent = CTX.need('agent');
+const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+const user = (id: string, content: string, timestamp: number, parentId: string | null = null) => ({ id, parentId, timestamp: '', type: 'message', message: { role: 'user', content, timestamp } });
+/** The chip of an attached file in the text pi gets. */
+const block = '<file name="a.txt">\nA\n</file>\n';
+/** pi's queue changes. */
+async function queue(v: any, ...steering: string[]): Promise<void> {
+  emit('pi.event', { sessionId: v.id, event: { type: 'queue_update', steering, followUp: [] } });
+  await tick();
+}
+
+await sessions.init();
 
 test.beforeEach(async () => {
   sessions.newDraft(null);
   sessions.draft.draft.value = '';
+  sessions.draft.choice.value = {};
   saved.length = 0;
   await sessions.refresh();
   calls.length = 0;
@@ -130,4 +162,240 @@ test('choosing a folder in the draft asks for its trust at once', async () => {
   assert.equal(trustAsk.value, null, 'the folder is not known yet');
   await sessions.refresh();
   assert.equal(trustAsk.value?.path, FOLDER);
+});
+
+test('"Branch from here" pressed again while the branch is being made makes no second one', async () => {
+  const other = await sessions.startIn(null);
+  const v = await sessions.startIn(null);
+  handlers.set('sessions.fork', () => ({ ...opened(), prefill: null }));
+  const release = hold('sessions.fork');
+  const { run } = CTX.registry('ui.messageActions').get('fork');
+  const item = { kind: 'text', entryId: 'e1' };
+  const forks = () => calls.filter(([name]) => name === 'sessions.fork').length;
+  run(v, item);
+  run(v, item);
+  assert.equal(forks(), 1);
+  run(other, item);
+  assert.equal(forks(), 2, 'another session does not wait for it');
+  release();
+  await until(() => sessions.activeId.value !== v.id, 'the branch');
+  run(sessions.active.value, item);
+  assert.equal(forks(), 3, 'a later one is another branch');
+});
+
+test('a queued message is kept until the session has it, and comes back whole by Edit or when pi ends', async () => {
+  handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
+  const v = await sessions.startIn(null);
+  CTX.need('attachments').pick(v, 'a.md');
+  await agent.send(v, 'look at @a.md', [file], ['a.md']);
+  await agent.send(v, 'look at @a.md', [], ['a.md']);
+  await queue(v, `${block}look at a.md`, 'look at a.md');
+
+  await agent.dequeue(v, v.t.value.queued[1]);
+  assert.deepEqual([v.draft.value, v.attachments.value], ['look at @a.md', []], 'of two alike the one that was taken');
+  v.draft.value = '';
+  await queue(v, `${block}look at a.md`);
+  emit('session.status', { sessionId: v.id, status: 'stopped' });
+  assert.deepEqual([v.draft.value, v.attachments.value.map((a: any) => a.token), v.sent.value], ['look at @a.md', ['t'], []]);
+
+  v.draft.value = '';
+  v.attachments.value = [];
+  await agent.send(v, 'go on', [file], []);
+  handlers.set('sessions.entries', () => ({ entries: [user('e1', `${block}go on`, Date.now())], leafId: 'e1' }));
+  calls.length = 0;
+  await sessions.rebuild(v);
+  assert.deepEqual(v.sent.value, []);
+  assert.deepEqual(calls.filter(([name]) => name === 'files.discardAttachment').map(([, arg]) => arg.token), ['t']);
+  handlers.set('turn.prompt', () => ({ disposition: 'started' }));
+});
+
+test('of two queued messages with the same text, each keeps its own attachments', async () => {
+  handlers.set('turn.prompt', () => ({ disposition: 'queued' }));
+  const v = await sessions.startIn(null);
+  await agent.send(v, 'look', [], []);
+  await agent.send(v, 'look', [file], []);
+  await queue(v, 'look', `${block}look`);
+  await agent.dequeue(v, v.t.value.queued[1]);
+  assert.deepEqual(v.attachments.value.map((a: any) => a.token), ['t']);
+
+  v.draft.value = '';
+  v.attachments.value = [];
+  await agent.send(v, 'look', [file], []);
+  // The model got the first; the second still waits after a stop.
+  await queue(v, `${block}look`);
+  handlers.set('sessions.entries', () => ({ entries: [user('e1', 'look', Date.now())], leafId: 'e1' }));
+  await sessions.rebuild(v);
+  assert.deepEqual(v.sent.value.map((m: any) => m.attachments.length), [1]);
+  handlers.set('turn.prompt', () => ({ disposition: 'started' }));
+});
+
+const createdWith = () => calls.filter(([name]) => name.startsWith('sessions.create')).map(([, arg]) => arg);
+const running = (id: string) => ({ ...state, model: { provider: 'p', id }, thinkingLevel: 'high' });
+
+test('a model and an effort picked before the first message start that session only', async () => {
+  await agent.setModel(sessions.draft, 'p/other');
+  await agent.setEffort(sessions.draft, 'low');
+  const other = await sessions.startIn(FOLDER);
+  assert.deepEqual(createdWith(), [{ projectPath: FOLDER, model: 'p/other', effort: 'low' }]);
+  other.draft.value = 'unsent';
+  // Away before the first message and back: the empty chat keeps what is picked in it.
+  sessions.newDraft(null);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/m', 'the next new session has the default');
+  await agent.setModel(sessions.draft, 'p/third');
+  sessions.select(other.id);
+  sessions.newDraft(null);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/third');
+  calls.length = 0;
+  await agent.send(sessions.draft, 'hi', [], []);
+  sessions.newDraft(null);
+  await agent.send(sessions.draft, 'hi', [], []);
+  assert.deepEqual(createdWith(), [{ model: 'p/third' }, {}]);
+});
+
+test('an empty session moved to another folder keeps its picked model; a session with messages hands on nothing', async () => {
+  handlers.set('turn.setModel', ({ model }) => running(model.slice(2)));
+  handlers.set('turn.setEffort', () => running('other'));
+  const v = await sessions.startIn(null);
+  await agent.setModel(v, 'p/other');
+  await agent.setEffort(v, 'low');
+  calls.length = 0;
+  const moved = await sessions.startIn(FOLDER);
+  assert.deepEqual(createdWith(), [{ projectPath: FOLDER, model: 'p/other', effort: 'low' }]);
+  saved.find((s) => s.id === moved.id).persisted = true;
+  await sessions.refresh();
+  calls.length = 0;
+  await sessions.startIn(null);
+  assert.deepEqual(createdWith(), [{}]);
+});
+
+test('a model and an effort picked while pi starts are the new session\'s, before its first message', async () => {
+  handlers.set('turn.setModel', ({ model }) => running(model.slice(2)));
+  handlers.set('turn.setEffort', () => running('late'));
+  await agent.setModel(sessions.draft, 'p/other');
+  const release = hold('sessions.createNoFolder');
+  const sent = agent.send(sessions.draft, 'hi', [], []);
+  await agent.setModel(sessions.draft, 'p/late');
+  await agent.setEffort(sessions.draft, 'low');
+  release();
+  assert.equal(await sent, true);
+  const turns = calls.filter(([name]) => ['turn.setModel', 'turn.setEffort', 'turn.prompt'].includes(name));
+  assert.deepEqual(turns.map(([name, arg]) => [name, arg.model ?? arg.level ?? arg.text]), [['turn.setModel', 'p/late'], ['turn.setEffort', 'low'], ['turn.prompt', 'hi']]);
+  assert.equal(agent.effectiveModel(sessions.active.value), 'p/late');
+  assert.deepEqual(sessions.draft.choice.value, {}, 'the next new session has the defaults');
+
+  sessions.newDraft(null);
+  const releaseNext = hold('sessions.createNoFolder');
+  const next = agent.send(sessions.draft, 'hi', [], []);
+  sessions.newDraft(null);
+  await agent.setModel(sessions.draft, 'p/other');
+  calls.length = 0;
+  releaseNext();
+  assert.equal(await next, true);
+  assert.equal(calls.some(([name]) => name === 'turn.setModel'), false, 'picked for another new session');
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/other');
+});
+
+test('a session that could not start keeps the picked model', async () => {
+  const answer = handlers.get('sessions.createNoFolder')!;
+  handlers.set('sessions.createNoFolder', () => { throw new Error('no'); });
+  await agent.setModel(sessions.draft, 'p/other');
+  assert.equal(await agent.send(sessions.draft, 'hi', [], []), false);
+  handlers.set('sessions.createNoFolder', answer);
+  assert.equal(agent.effectiveModel(sessions.draft), 'p/other');
+});
+
+test('a session whose model is gone says so until another one is picked', async () => {
+  connected.add('gone');
+  handlers.set('turn.setModel', ({ model }) => ({ ...running('m'), model: { provider: model.split('/')[0], id: model.split('/')[1] } }));
+  const v = await sessions.startIn(null);
+  await agent.setModel(v, 'gone/x');
+  await agent.setModel(sessions.draft, 'gone/x');
+  assert.equal(agent.lostModel(v), null);
+  connected.delete('gone');
+  assert.equal(agent.lostModel(v), null, 'it still runs on it');
+  v.status.value = 'stopped';
+  assert.equal(agent.lostModel(v), 'gone/x', 'its pi stopped when idle and cannot start on it again');
+  assert.equal(await agent.send(v, 'hi', [], []), false);
+  assert.equal(v.t.value.items.at(-1).error.code, 'model-not-found');
+  v.state.value = running('unlisted');
+  v.choice.value = { model: 'p/unlisted' };
+  assert.equal(await agent.send(v, 'hi', [], []), true, 'its provider is there: the main process decides');
+  v.choice.value = { model: 'gone/x' };
+  v.status.value = 'idle';
+  v.state.value = running('m');
+  assert.equal(agent.lostModel(v), 'gone/x');
+  const answers = await sessions.startIn(FOLDER);
+  assert.equal(createdWith().at(-1).model, 'p/m', 'moved to another folder, it keeps the model that answers');
+  assert.equal(agent.lostModel(answers), null);
+  await agent.setModel(v, 'p/m');
+  assert.equal(agent.lostModel(v), null);
+
+  assert.equal(agent.lostModel(sessions.draft), 'gone/x');
+  calls.length = 0;
+  sessions.newDraft(null);
+  assert.equal(await agent.send(sessions.draft, 'hi', [], []), false);
+  assert.deepEqual([createdWith(), sessions.draft.t.value.items.at(-1).error.code, sessions.draft.draft.value], [[], 'model-not-found', 'hi']);
+
+  // A saved session: its file names the model.
+  const old = await sessions.startIn(null);
+  saved.find((s) => s.id === old.id).model = { provider: 'gone', id: 'x' };
+  await sessions.refresh();
+  assert.equal(agent.lostModel(old), null, 'not known before pi runs');
+  old.state.value = running('m');
+  assert.equal(agent.lostModel(old), 'gone/x');
+});
+
+test('a session whose stand-in model is gone too names the one that answered last', async () => {
+  const answer = (id: string, parentId: string, provider: string) => ({ id, parentId, timestamp: '', type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], provider, model: 'x', stopReason: 'stop' } });
+  const picked = { id: 'm1', parentId: null, timestamp: '', type: 'model_change', provider: 'gone', modelId: 'x' };
+  const entries: any[] = [picked, answer('a1', 'm1', 'gone'), answer('a2', 'a1', 'next')];
+  const v = await sessions.startIn(null);
+  handlers.set('sessions.entries', () => ({ entries, leafId: entries.at(-1).id }));
+  await sessions.rebuild(v);
+  saved.find((s) => s.id === v.id).model = { provider: 'gone', id: 'x' };
+  await sessions.refresh();
+  v.state.value = running('m');
+  assert.equal(agent.lostModel(v), 'next/x');
+  connected.add('next');
+  v.state.value = { ...running('m'), model: { provider: 'next', id: 'x' } };
+  assert.equal(agent.lostModel(v), 'gone/x', 'the stand-in is there');
+  connected.delete('next');
+  assert.equal(agent.lostModel(v), 'gone/x', 'it still runs on it');
+
+  connected.add('third');
+  entries.push(answer('a3', 'a2', 'third'));
+  await sessions.rebuild(v);
+  v.state.value = { ...running('m'), model: { provider: 'third', id: 'x' } };
+  assert.equal(agent.lostModel(v), 'next/x', 'another one answered since');
+
+  // Picked after the last answer.
+  connected.add('late');
+  handlers.set('turn.setModel', () => running('m'));
+  await agent.setModel(v, 'late/x');
+  connected.delete('late');
+  assert.equal(agent.lostModel(v), 'late/x');
+  entries.push({ ...picked, id: 'm2', parentId: 'a3', provider: 'late' });
+  await sessions.rebuild(v);
+  assert.equal(agent.lostModel(v), 'late/x');
+  handlers.delete('sessions.entries');
+});
+
+test('a background result that the session\'s entries brought before its event stands in the chat once', async () => {
+  const v = await sessions.startIn(null);
+  const result = (timestamp: number, id = 'sa-1') => ({ role: 'custom', customType: 'nc-subagent-result', content: 'done', display: true, details: { id }, timestamp });
+  const event = async (message: unknown) => {
+    emit('pi.event', { sessionId: v.id, event: { type: 'message_end', message } });
+    await tick();
+  };
+  const { role: _, timestamp: __, ...fields } = result(1000);
+  handlers.set('sessions.entries', () => ({ entries: [{ ...fields, id: 'c1', parentId: null, type: 'custom_message', timestamp: new Date(1001).toISOString() }], leafId: 'c1' }));
+  await sessions.rebuild(v);
+  handlers.delete('sessions.entries');
+  const shown = () => v.t.value.items.filter((i: any) => i.kind === 'custom').length;
+  await event(result(1000));
+  assert.equal(shown(), 1);
+  await event(result(1000, 'sa-2'));
+  assert.equal(shown(), 2, 'another subagent');
+  await event(result(2000));
+  assert.equal(shown(), 3, 'the same subagent answered again');
 });

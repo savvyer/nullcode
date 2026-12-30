@@ -1,6 +1,6 @@
 /** Restarts, moves and compactions of sessions against the real pi, at the moments they could lose something. */
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { FileService } from '../src/main/files.ts';
@@ -10,7 +10,8 @@ import { messageText } from '../src/shared/pi-types.ts';
 import { messagesOf } from './helpers/entries.ts';
 import { fakeModelsJson, startFakeOpenAI, type FakeServer } from './helpers/fake-openai.ts';
 import { makeRepo } from './helpers/git.ts';
-import { settledTurn, startHarness, type Harness } from './helpers/harness.ts';
+import { INTERRUPTED_ENTRY } from '../src/shared/session-data.ts';
+import { killPi, settledTurn, startHarness, type Harness } from './helpers/harness.ts';
 import { tempDir } from './helpers/temp.ts';
 import { until } from './helpers/until.ts';
 
@@ -36,6 +37,8 @@ before(async () => {
     const summary = req.tools.length === 0;
     asked.push(summary ? null : last);
     if (summary && holdSummaries) await reply.hold();
+    if (last === 'COMMAND') return reply.call('bash', { command: 'sleep 30' });
+    if (last === 'SHORT COMMAND') return reply.call('bash', { command: 'sleep 1' });
     if (last === 'BACKGROUND') return reply.call('bash', { command: 'echo start; sleep 2; echo done', background: true });
     reply.text(summary ? '## Goal\nsummary' : 'word '.repeat(50));
   });
@@ -188,6 +191,53 @@ test('/compact refuses branching, and holds back the results of background work'
   assert.equal(asked.slice(mark).filter((text) => text?.includes('<background_result')).length, 1);
 });
 
+test('a message sent during /compact waits in the queue and is answered after it, unless the user stops the compaction', async () => {
+  const { service, settings } = harness;
+  await settings.updateAgent({ keepRecentTokens: 10 });
+  for (const stopped of [false, true]) {
+    const { sessionId } = await service.create(project);
+    await turn(sessionId, 'aaa '.repeat(200));
+    await turn(sessionId, 'bbb '.repeat(200));
+    const proc = service.processOf(sessionId)!;
+    const mark = asked.length;
+    const compacted = whileCompacting(sessionId, () => service.compact(sessionId), async () => {
+      for (const text of ['meanwhile', 'and more']) assert.equal((await service.prompt(sessionId, text, [])).disposition, 'queued');
+      assert.deepEqual(proc.queued, { steering: ['meanwhile', 'and more'], followUp: [] });
+      if (stopped) await service.abort(sessionId);
+    });
+    if (stopped) await assert.rejects(compacted, /cancelled/);
+    else await compacted;
+    if (stopped) {
+      await until(() => service.status(sessionId) === 'idle', 'the stopped session');
+      assert.deepEqual(proc.queued, { steering: ['meanwhile', 'and more'], followUp: [] }, 'they go with the next message, as after a stopped turn');
+      assert.equal(asked.slice(mark).filter((text) => text !== null).length, 0);
+      await turn(sessionId, 'next');
+    }
+    await until(async () => service.status(sessionId) === 'idle' && proc.queued.steering.length === 0 && messagesOf((await service.entries(sessionId)).entries).at(-1)?.role === 'assistant', 'the answer');
+    const users = messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user').map((m) => messageText(m.content));
+    assert.deepEqual(users.slice(2).toSorted(), stopped ? ['and more', 'meanwhile', 'next'] : ['and more', 'meanwhile']);
+  }
+  await settings.updateAgent(null);
+});
+
+test('/compact during a command leaves a queued message out of the stopped turn and answers it afterwards', async () => {
+  const { service, settings } = harness;
+  await settings.updateAgent({ keepRecentTokens: 10 });
+  const { sessionId } = await service.create(project);
+  await turn(sessionId, 'aaa '.repeat(200));
+  await turn(sessionId, 'bbb '.repeat(200));
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  assert.equal((await service.prompt(sessionId, 'waits', [])).disposition, 'queued');
+  await whileCompacting(sessionId, () => service.compact(sessionId), async () => {
+    assert.deepEqual(service.processOf(sessionId)!.queued, { steering: ['waits'], followUp: [] });
+  });
+  await until(async () => service.status(sessionId) === 'idle' && messagesOf((await service.entries(sessionId)).entries).at(-1)?.role === 'assistant' && asked.at(-1) === 'waits', 'the answer');
+  assert.deepEqual((await userEntries(sessionId)).map((e) => messageText(messagesOf([e])[0]!.content)).slice(2), ['COMMAND', 'waits']);
+  await settings.updateAgent(null);
+});
+
 test('a prompt waits for the compaction pi makes before it', async () => {
   const { service, settings } = harness;
   await settings.updateAgent({ compactionEnabled: false, keepRecentTokens: 10 });
@@ -208,6 +258,80 @@ test('a prompt waits for the compaction pi makes before it', async () => {
   const users = messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user');
   assert.equal(messageText(users.at(-1)!.content), 'third');
   await settings.updateAgent(null);
+});
+
+test('stopping a command, or quitting during it, leaves a queued message unsent', async () => {
+  const { service, host } = harness;
+  for (const quit of [false, true]) {
+    const { sessionId } = await service.create(project);
+    const users = async () => messagesOf((await service.entries(sessionId)).entries).filter((m) => m.role === 'user').map((m) => messageText(m.content));
+    const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+    await service.prompt(sessionId, 'COMMAND', []);
+    await running;
+    assert.equal((await service.prompt(sessionId, 'waits', [])).disposition, 'queued');
+    const proc = service.processOf(sessionId)!;
+    if (quit) await host.stop(proc);
+    else await service.abort(sessionId);
+    assert.deepEqual(proc.queued, { steering: ['waits'], followUp: [] });
+    await harness.index.refresh();
+    assert.deepEqual(await users(), ['COMMAND']);
+    const last = messagesOf((await service.entries(sessionId)).entries).at(-1) as { stopReason?: string };
+    assert.equal(last.stopReason, 'aborted');
+    if (quit) continue;
+    await turn(sessionId, 'next');
+    assert.deepEqual((await users()).toSorted(), ['COMMAND', 'next', 'waits']);
+  }
+});
+
+test('queued messages with the same text keep their own pictures when the turn is stopped', async () => {
+  const { service } = harness;
+  const { sessionId } = await service.create(project);
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  const pictures = ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='];
+  for (const picture of pictures) {
+    // Pasted screenshots all have one name.
+    await writeFile(path.join(project, 'image.png'), Buffer.from(picture, 'base64'));
+    assert.equal((await service.prompt(sessionId, '', [{ kind: 'file', path: 'image.png' }])).disposition, 'queued');
+  }
+  await service.abort(sessionId);
+  await turn(sessionId, 'next');
+  const images = messagesOf((await service.entries(sessionId)).entries).flatMap((m) => (m.role === 'user' && Array.isArray(m.content) ? m.content : [])).flatMap((c) => (c.type === 'image' ? [c.data] : []));
+  assert.deepEqual(images, pictures);
+  await rm(path.join(project, 'image.png'));
+});
+
+test('a turn cut off by a crash is marked once when its session starts again', async () => {
+  const { service } = harness;
+  const marks = async (id: string) => (await service.open(id)).entries.filter((e) => e.type === 'custom' && e['customType'] === INTERRUPTED_ENTRY).length;
+  const { sessionId } = await service.create(project);
+  await turn(sessionId, 'hello');
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 0, 'an answered turn is whole');
+  const running = service.waitFor('pi.event', (p) => p.sessionId === sessionId && p.event.type === 'tool_execution_start', 30_000);
+  await service.prompt(sessionId, 'COMMAND', []);
+  await running;
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 1);
+  await killPi(harness, sessionId);
+  assert.equal(await marks(sessionId), 1);
+});
+
+test('a branch that ends inside a turn of its parent is not marked as cut off', async () => {
+  const { service } = harness;
+  const { sessionId: parent } = await service.create(project);
+  const running = service.waitFor('pi.event', (p) => p.sessionId === parent && p.event.type === 'tool_execution_start', 30_000);
+  const settled = service.waitFor('pi.event', (p) => p.sessionId === parent && p.event.type === 'agent_settled', 30_000);
+  await service.prompt(parent, 'SHORT COMMAND', []);
+  await running;
+  assert.equal((await service.prompt(parent, 'steered', [])).disposition, 'queued');
+  await settled;
+  const { sessionId: branch } = await service.fork(parent, (await userEntries(parent))[1]!.id);
+  await killPi(harness, branch);
+  const { entries } = await service.open(branch);
+  assert.equal(messagesOf(entries).at(-1)?.role, 'toolResult');
+  assert.equal(entries.some((e) => e.type === 'custom' && e['customType'] === INTERRUPTED_ENTRY), false);
 });
 
 test('uploads are given up only once pi has the prompt', async (t) => {
