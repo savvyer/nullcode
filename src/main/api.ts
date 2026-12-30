@@ -4,7 +4,7 @@
  * follows from the stores' change events in `SessionService`. Electron-only actions (dialogs,
  * revealing a folder) are injected, so this module has no `electron` import.
  */
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo, type UpdateCheck } from '../shared/api.ts';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, AGENT_DEFAULTS, CLIPBOARD_MAX_CHARS, DEFAULT_MODEL, isAddedProvider, LLAMA_CPP, MAX_SETTINGS_BYTES, parseModelRef, type CallName, type CallResult, type CatalogState, type SystemInfo } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail, ok, type Result } from '../shared/errors.ts';
 import { COLOR_SCHEMES, CPU_RATES, isWebUrl, MAX_VIEWPORT, MIN_VIEWPORT, NETWORKS, type BrowserState, type Emulation, type Rect } from '../shared/browser.ts';
 import { CHANGE_SCOPES } from '../shared/changes.ts';
@@ -16,6 +16,7 @@ import { PROCESS_ID } from '../shared/processes.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
 import { DETECTED_LANGUAGES, MAX_SPEECH_PUSH_BYTES } from '../shared/speech.ts';
 import type { SpeechService } from './speech/service.ts';
+import type { UpdateService } from './updates.ts';
 import { parseTaskList } from '../shared/tasks.ts';
 import { taskListFile } from './session-paths.ts';
 import type { FileService } from './files.ts';
@@ -52,7 +53,7 @@ export interface ApiDeps {
   processes: ProcessService;
   speech: Pick<SpeechService, 'start' | 'push' | 'finish' | 'cancel'>;
   systemInfo: () => SystemInfo;
-  checkForUpdate: () => Promise<UpdateCheck>;
+  updates: Pick<UpdateService, 'state' | 'check' | 'cancel' | 'install'>;
   /** null when cancelled. */
   pickFolder: () => Promise<string | null>;
   /** [] when cancelled. */
@@ -187,7 +188,19 @@ export function createHandlers(d: ApiDeps): Handlers {
       await d.openExternal(new URL(url).href);
       return null;
     }),
-    'updates.check': on(none, () => d.checkForUpdate()),
+    'updates.state': on(none, async () => d.updates.state),
+    'updates.check': on(none, async () => {
+      await d.updates.check();
+      return null;
+    }),
+    'updates.cancel': on(none, async () => {
+      d.updates.cancel();
+      return null;
+    }),
+    'updates.install': on(none, async () => {
+      await d.updates.install();
+      return null;
+    }),
     'clipboard.writeText': on(obj({ text: str({ max: CLIPBOARD_MAX_CHARS }) }), async ({ text }) => {
       await d.writeClipboard(text);
       return null;

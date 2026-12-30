@@ -1,8 +1,8 @@
 import { html } from 'htm/preact';
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme, type UpdateCheck } from '../../shared/api.ts';
-import type { AppError, Result } from '../../shared/errors.ts';
+import { DEFAULT_IDLE_STOP_MINUTES, IDLE_STOP_CHOICES, LANGUAGES, LATEST_RELEASE_PAGE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type Language, type Theme } from '../../shared/api.ts';
+import type { AppError } from '../../shared/errors.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../../shared/pi-types.ts';
 import { MAX_SUBAGENT_DEPTH } from '../../shared/subagents.ts';
 import { call } from '../bridge.ts';
@@ -16,34 +16,40 @@ import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
 import { VoiceSettings } from './voice.ts';
 
-/** Update check by button only (one request to GitHub); a new version is downloaded by hand. */
-function UpdateCheckRow({ current }: { current: string }): VNode {
-  const [busy, setBusy] = useState(false);
-  const [r, setR] = useState<Result<UpdateCheck> | null>(null);
-  async function check() {
-    setBusy(true);
-    setR(await call('updates.check'));
-    setBusy(false);
-  }
-  const found = r?.ok ? r.value : null;
+/** Everything here happens on a button only; the state lives in the main process, so a download goes on when Settings close. */
+function UpdateRow({ current, platform }: { current: string; platform: string }): VNode {
+  const st = svc('app').updates.value;
+  const { step, failed } = st;
+  const found = st.release;
+  const newer = found?.newer ? found : null;
+  const mb = (bytes: number) => Math.round(bytes / 1048576);
   const openPage = async () => {
     const opened = await call('system.openExternal', { url: LATEST_RELEASE_PAGE });
     if (!opened.ok) toast(opened.error);
   };
+  const main = step === 'checking' ? html`<${Button} small icon=${IC.refresh} disabled>${L('Проверяю…', 'Checking…')}<//>`
+    : step === 'downloading' ? html`<${Button} small onClick=${() => void call('updates.cancel')}>${L('Отменить загрузку', 'Cancel the download')}<//>`
+    : step === 'installing' ? html`<${Button} small disabled>${L('Устанавливаю…', 'Installing…')}<//>`
+    : newer?.installable ? html`<${Button} small kind="primary" onClick=${() => void call('updates.install')}>${L('Обновить', 'Update')}<//>`
+    : html`<${Button} small icon=${IC.refresh} onClick=${() => void call('updates.check')}>${L('Проверить обновления', 'Check for updates')}<//>`;
+  const failure = { check: L('Не удалось проверить обновления', 'Could not check for updates'), download: L('Не удалось скачать обновление', 'Could not download the update'), install: L('Не удалось установить обновление', 'Could not install the update') };
   return html`<div class="upd">
     <div class="row">
-      <${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => void check()}>${busy ? L('Проверяю…', 'Checking…') : L('Проверить обновления', 'Check for updates')}<//>
-      <${Button} small kind=${found?.newer ? 'primary' : undefined} icon=${IC.external} onClick=${() => void openPage()}>${found?.newer ? L('Открыть страницу релиза', 'Open the release page') : L('Релизы на GitHub', 'Releases on GitHub')}<//>
+      ${main}
+      <${Button} small kind=${newer && !newer.installable ? 'primary' : undefined} icon=${IC.external} onClick=${() => void openPage()}>${newer ? L('Открыть страницу релиза', 'Open the release page') : L('Релизы на GitHub', 'Releases on GitHub')}<//>
     </div>
-    ${found?.newer && html`<div class="p-note">
-      <b>${L(`Доступна версия ${found.latest}`, `Version ${found.latest} is available`)}</b>${found.publishedAt ? ` · ${new Date(found.publishedAt).toLocaleDateString(locale.value)}` : ''}.
-      ${found.assets.length > 0 ? html`${L(' Скачайте ', ' Download ')}${found.assets.map((name, i) => html`${i > 0 ? L(' или ', ' or ') : ''}<code>${name}</code>`)}${L(' со страницы релиза и установите поверх текущей версии.', ' from the release page and install it over this version.')}`
+    ${newer && html`<div class="p-note">
+      <b>${L(`Доступна версия ${newer.latest}`, `Version ${newer.latest} is available`)}</b>${newer.publishedAt ? ` · ${new Date(newer.publishedAt).toLocaleDateString(locale.value)}` : ''}.
+      ${step === 'downloading' ? L(` Скачано ${mb(st.received)} из ${mb(st.total)} МБ.`, ` Downloaded ${mb(st.received)} of ${mb(st.total)} MB.`)
+        : newer.installable ? ''
+        : newer.assets.length > 0 ? html`${L(' Скачайте ', ' Download ')}${newer.assets.map((name, i) => html`${i > 0 ? L(' или ', ' or ') : ''}<code>${name}</code>`)}${L(' со страницы релиза и установите поверх текущей версии.', ' from the release page and install it over this version.')}`
         : L(' Для этой системы в релизе нет файла.', ' The release has no file for this system.')}
-      ${L(' Сессии, ключи и настройки останутся: они хранятся в папке данных.', ' Sessions, keys and settings stay: they live in the data folder.')}
+      ${newer.installable && step !== 'installing' && html`${platform === 'linux' ? L(' После загрузки система спросит пароль.', ' After the download the system asks for your password.') : ''}${L(' Приложение перезапустится само, и работа агентов прервётся.', ' The app restarts by itself, which stops working agents.')}`}
+      ${L(' Сессии, ключи и настройки останутся.', ' Sessions, keys and settings stay.')}
     </div>`}
-    ${found && !found.newer && html`<div class="p-note">${L(`Установлена последняя версия (${current}).`, `This is the latest version (${current}).`)}</div>`}
-    <${InlineError} error=${r && !r.ok ? r.error : null} title=${L('Не удалось проверить обновления', 'Could not check for updates')} />
-    <div class="p-note">${L('Приложение не проверяет обновления само: только эта кнопка, один запрос к api.github.com.', 'The app never checks for updates on its own: only this button, one request to api.github.com.')}</div>
+    ${found && !newer && step === 'idle' && !failed && html`<div class="p-note">${L(`Установлена последняя версия (${current}).`, `This is the latest version (${current}).`)}</div>`}
+    <${InlineError} error=${failed && failed.error.code !== 'cancelled' ? failed.error : null} title=${failed ? failure[failed.during] : ''} />
+    <div class="p-note">${L('Приложение не проверяет и не скачивает обновления само: только по кнопке, с GitHub.', 'The app never checks for or downloads updates on its own: only on a button, from GitHub.')}</div>
   </div>`;
 }
 
@@ -80,7 +86,7 @@ export function GeneralSettings(): VNode {
         ${(!sys.tools.fd || !sys.tools.rg) && html`<li class="warn-t">${L('Нет встроенных fd или rg: список файлов «@» и быстрый поиск недоступны (pnpm fetch-tools).', 'The bundled fd or rg is missing: the "@" file list and fast search are unavailable (pnpm fetch-tools).')}</li>`}
       </ul>
       <div class="row"><${Button} small icon=${IC.folder} onClick=${() => void call('system.revealDataFolder')}>${L('Показать папку данных', 'Show the data folder')}<//></div>
-      <${UpdateCheckRow} current=${sys.appVersion} />
+      <${UpdateRow} current=${sys.appVersion} platform=${sys.platform} />
       ${sys.gitBash.status === 'missing' && html`<${ErrorCard} error=${{ code: 'git-bash-missing', message: '', detail: { installUrl: sys.gitBash.installUrl } }} />`}
     </section>`}`;
 }

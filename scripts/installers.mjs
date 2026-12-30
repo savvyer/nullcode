@@ -177,6 +177,14 @@ Name: "{autodesktop}\\${NAME}"; Filename: "{app}\\${NAME}.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\\${NAME}.exe"; Description: "{cm:LaunchProgram,${NAME}}"; Flags: nowait postinstall skipifsilent
+; The app's own update (src/main/update-plan.ts) installs silently and wants to be started again.
+Filename: "{app}\\${NAME}.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
 `;
   await inTempDir(os.tmpdir(), async (stage) => {
     const file = path.join(stage, `${NAME}.iss`);
@@ -328,10 +336,10 @@ mv "${root}/opt" "${root}/usr" %{buildroot}/
 
 /**
  * @param {ReleaseInput} input
- * @param {{ strict: boolean }} options
+ * @param {{ strict: boolean, only?: string | undefined }} options `only`: build this file type alone.
  * @returns {Promise<string[]>}
  */
-export async function buildReleaseFiles(input, { strict }) {
+export async function buildReleaseFiles(input, { strict, only }) {
   const { dir, distDir, platform, arch, manifest, iconDir } = input;
   checkManifest(manifest);
   /** @type {string[]} */
@@ -359,6 +367,10 @@ export async function buildReleaseFiles(input, { strict }) {
       unavailable: () => (process.platform === 'darwin' ? null : 'macOS images are made on macOS only (hdiutil)'),
       build: (file) => buildDmg(dir, file),
     },
+    zip: {
+      unavailable: () => (process.platform === 'darwin' ? null : 'the macOS archive is made on macOS only (ditto)'),
+      build: async (file) => run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', path.join(dir, `${NAME}.app`), file]),
+    },
     exe: {
       unavailable: () => (isccPath() ? null : 'the installer is built on Windows with Inno Setup 6 (ISCC.exe) only'),
       build: (file) => buildWindowsInstaller(/** @type {string} */ (isccPath()), dir, file, manifest, path.join(iconDir, 'icon.ico')),
@@ -384,6 +396,7 @@ export async function buildReleaseFiles(input, { strict }) {
   const stageParent = path.join(distDir, 'stage-release');
   await inTempDir(stageParent, async (stage) => {
     for (const ext of RELEASE_EXTS[platform] ?? []) {
+      if (only && ext !== only) continue;
       const builder = builders[ext];
       if (!builder) throw new Error(`no builder for .${ext}`);
       const reason = builder.unavailable();

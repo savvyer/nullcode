@@ -20,7 +20,10 @@ export const CALL_NAMES = [
   'system.info',
   'system.revealDataFolder',
   'system.openExternal',
+  'updates.state',
   'updates.check',
+  'updates.cancel',
+  'updates.install',
   'clipboard.writeText',
   'sessions.list',
   'sessions.search',
@@ -116,7 +119,7 @@ export const CALL_NAMES = [
 type MissingCalls = Exclude<CallName, (typeof CALL_NAMES)[number]>;
 export const CALL_NAMES_COMPLETE: [MissingCalls] extends [never] ? true : MissingCalls = true;
 
-export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated', 'browser.state', 'browser.picked', 'browser.download'] as const satisfies readonly EventName[];
+export const EVENT_NAMES = ['pi.event', 'session.status', 'session.state', 'session.stats', 'session.replaced', 'pi.crashed', 'sessions.changed', 'catalog.updated', 'updates.state', 'browser.state', 'browser.picked', 'browser.download'] as const satisfies readonly EventName[];
 type MissingEvents = Exclude<EventName, (typeof EVENT_NAMES)[number]>;
 export const EVENT_NAMES_COMPLETE: [MissingEvents] extends [never] ? true : MissingEvents = true;
 

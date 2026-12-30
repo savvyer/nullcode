@@ -277,8 +277,21 @@ export interface UpdateCheck {
   latest: string;
   newer: boolean;
   publishedAt: string | null;
-  /** This platform's files in that release (src/shared/release.ts), the one to suggest first; [] when it has none. */
+  /** This platform's files to install by hand (src/shared/release.ts), the one to suggest first; [] when it has none. */
   assets: string[];
+  /** The app can install it itself; otherwise the user takes a file from the release page. */
+  installable: boolean;
+}
+
+export interface UpdateState {
+  /** `ready`: downloaded, but installing it failed; it can be tried again. */
+  step: 'idle' | 'checking' | 'downloading' | 'ready' | 'installing';
+  /** The last check's answer. */
+  release: UpdateCheck | null;
+  /** Bytes, while downloading. */
+  received: number;
+  total: number;
+  failed: { during: 'check' | 'download' | 'install'; error: AppError } | null;
 }
 
 /** What deleting worktrees destroys for good. */
@@ -516,7 +529,12 @@ export interface CallMap {
   /** Opens an http(s) URL with a host and no credentials in the default browser; any other URL is rejected. */
   'system.openExternal': { arg: { url: string }; result: null };
   /** Asks GitHub for the latest release (the app's only update request; never automatic). */
-  'updates.check': { arg: undefined; result: UpdateCheck };
+  'updates.state': { arg: undefined; result: UpdateState };
+  /** These answer once done; how it went is in the state (event `updates.state`). */
+  'updates.check': { arg: undefined; result: null };
+  'updates.cancel': { arg: undefined; result: null };
+  /** Downloads the update and installs it; the app quits and starts again. */
+  'updates.install': { arg: undefined; result: null };
   /** Writes text to the system clipboard (the renderer has no clipboard permission). */
   'clipboard.writeText': { arg: { text: string }; result: null };
 
@@ -700,6 +718,7 @@ export interface EventMap {
   /** Session files changed on disk (new session, turn ended, rename, fork): reload `sessions.list`. */
   'sessions.changed': Record<string, never>;
   'catalog.updated': CatalogState;
+  'updates.state': UpdateState;
   /** A session's browser changed; `agentOpened`: the agent opened a tab (the panel may open itself). */
   'browser.state': { sessionId: string; state: BrowserState; agentOpened: boolean };
   'browser.picked': { sessionId: string; element: PickedElement };

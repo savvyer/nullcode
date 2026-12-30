@@ -11,6 +11,7 @@ import { startBackend, type Backend } from './backend.ts';
 import { isBrowserContents } from './browser/service.ts';
 import { DIALOG_SCHEME, isOpenableUrl } from '../shared/browser.ts';
 import { dataPaths } from './paths.ts';
+import type { ReleaseSource } from './updates.ts';
 import { loadWindowState, MIN_SIZE, restoreState, saveWindowState } from './window-state.ts';
 import { HARDENED_PREFERENCES, lockDownSession } from './web-security.ts';
 
@@ -51,6 +52,8 @@ export interface RunMode {
   pickFolder: (() => Promise<string | null>) | null;
   /** Provider keys from the environment, e2e runs only (the app never reads keys from its environment). */
   fixedKeys: Record<string, string>;
+  /** Test builds: a local release instead of GitHub's. */
+  releases: ReleaseSource | null;
   check: CheckRun | null;
 }
 
@@ -72,6 +75,7 @@ export function defaultMode(env: NodeJS.ProcessEnv): RunMode {
     devReload: env['NULLCODE_DEV'] === '1',
     pickFolder: null,
     fixedKeys: {},
+    releases: null,
     check: null,
   };
 }
@@ -342,7 +346,7 @@ export function startApp(mode: RunMode): void {
       const check = MODE.check;
       if (check) setTimeout(() => finishCheck(check, false, check.deadlineMessage), check.deadlineMs).unref();
       // The window opens while the backend loads; bridge calls wait for it.
-      backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, shellEnv: MODE.shellEnv, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder, fixedKeys: MODE.fixedKeys });
+      backend = startBackend({ outDir: OUT_DIR, window: () => mainWindow, assertTrustedSender, fetchCatalogAtStart: MODE.fetchCatalogAtStart, shellEnv: MODE.shellEnv, allowLoopbackHttp: MODE.allowLoopbackHttp, pickFolder: MODE.pickFolder, fixedKeys: MODE.fixedKeys, releases: MODE.releases });
       backend.ready.catch((error: unknown) => reportFailure(`backend failed to start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`));
       createWindow();
     });
