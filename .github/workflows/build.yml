@@ -135,16 +135,32 @@ jobs:
           codesign --verify --deep "$mnt/nullcode.app"
           NULLCODE_SMOKE=1 "$mnt/nullcode.app/Contents/MacOS/nullcode"
           hdiutil detach "$mnt"
-      - name: Install the .deb, smoke it, remove it; check the .rpm
+      # The three update steps let the installed test build update itself to a newer one from a local release.
+      # An ad-hoc signed app cannot (no certificate in pull requests from forks).
+      - name: Update the app from inside
+        if: runner.os == 'macOS' && env.NULLCODE_SIGN_IDENTITY != ''
+        run: |
+          node scripts/package.mjs --target ${{ matrix.target }} --strict --test --as 99.0.0 --only zip
+          node scripts/update-check.mjs --app "${{ steps.app.outputs.exe }}"
+      - name: Install the .deb, smoke it; check the .rpm
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y ./dist/test/nullcode-*.deb
           ls -l /opt/nullcode/chrome-sandbox | grep -q '^-rwsr-xr-x.* root root '
           NULLCODE_SMOKE=1 xvfb-run -a nullcode
+          rpm -qplv dist/test/nullcode-*.rpm | grep -q '^-rwsr-xr-x .* root *root .*/opt/nullcode/chrome-sandbox$'
+      - name: Update the app from inside, remove it
+        if: runner.os == 'Linux'
+        # Nobody answers pkexec's password dialog here.
+        run: |
+          node scripts/package.mjs --target ${{ matrix.target }} --strict --test --as 99.0.0 --only deb
+          printf '#!/bin/sh\nexec sudo "$@"\n' > "$RUNNER_TEMP/pkexec"
+          sudo install -m 755 "$RUNNER_TEMP/pkexec" /usr/bin/pkexec
+          xvfb-run -a node scripts/update-check.mjs --app /opt/nullcode/nullcode
+          test "$(dpkg-query -W -f '${Version}' nullcode)" = 99.0.0
           sudo apt-get remove -y nullcode
           test ! -e /opt/nullcode
-          rpm -qplv dist/test/nullcode-*.rpm | grep -q '^-rwsr-xr-x .* root *root .*/opt/nullcode/chrome-sandbox$'
-      - name: Install with the .exe, smoke it, uninstall it
+      - name: Install with the .exe, smoke it, update it from inside, uninstall it
         if: runner.os == 'Windows'
         # Git Bash would turn the installer's /SWITCHES into paths.
         env:
@@ -153,6 +169,8 @@ jobs:
           dist/test/nullcode-*.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
           app="$LOCALAPPDATA/Programs/nullcode"
           NULLCODE_SMOKE=1 "$app/nullcode.exe"
+          node scripts/package.mjs --target ${{ matrix.target }} --strict --test --as 99.0.0 --only exe
+          node scripts/update-check.mjs --app "$app/nullcode.exe"
           "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           # The uninstaller re-runs itself from a temp copy and returns at once.
           for _ in $(seq 30); do [ -e "$app/nullcode.exe" ] || exit 0; sleep 2; done
@@ -174,6 +192,7 @@ jobs:
           name: nullcode-${{ matrix.target }}
           path: |
             dist/nullcode-*.dmg
+            dist/nullcode-*.zip
             dist/nullcode-*.exe
             dist/nullcode-*.deb
             dist/nullcode-*.rpm

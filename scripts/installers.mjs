@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_NAME as NAME, RELEASE_EXTS, releaseFileName, REPO_URL } from '../src/shared/release.ts';
+import { APP_NAME as NAME, LINUX_APP_DIR, RELEASE_EXTS, releaseFileName, REPO_URL } from '../src/shared/release.ts';
 
 /** Inno Setup AppId: identifies the installed app across versions; never change it. */
 const WINDOWS_APP_ID = 'AE1DCCF0-D519-4B72-83D0-B9A66F0CACDD';
@@ -118,8 +118,9 @@ function isccPath() {
  * @param {string} out
  * @param {Manifest} manifest
  * @param {string} icon icon.ico.
+ * @param {boolean} fast
  */
-async function buildWindowsInstaller(iscc, dir, out, manifest, icon) {
+async function buildWindowsInstaller(iscc, dir, out, manifest, icon, fast) {
   // Inno Setup strings are not escaped (the manifest is checked in buildReleaseFiles).
   for (const value of [dir, out, icon]) {
     if (value.includes('"')) throw new Error(`a double quote in ${value}`);
@@ -148,7 +149,7 @@ SetupIconFile=${icon}
 UninstallDisplayIcon={app}\\${NAME}.exe
 UninstallDisplayName=${NAME}
 ; One solid LZMA2 stream compressed in parallel blocks: minutes faster than one thread for a few percent of size.
-Compression=lzma2
+Compression=${fast ? 'lzma2/fast' : 'lzma2'}
 SolidCompression=yes
 LZMANumBlockThreads=4
 LZMAUseSeparateProcess=yes
@@ -177,6 +178,37 @@ Name: "{autodesktop}\\${NAME}"; Filename: "{app}\\${NAME}.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\\${NAME}.exe"; Description: "{cm:LaunchProgram,${NAME}}"; Flags: nowait postinstall skipifsilent
+; The app's own update (src/main/update-installer.ts) installs silently and wants to be started again.
+Filename: "{app}\\${NAME}.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
+
+{ The updating app starts the installer as it quits, with /NOCLOSEAPPLICATIONS (see
+  src/main/update-installer.ts), so its processes have to be gone before the files are replaced. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Running: Boolean;
+  Tries: Integer;
+begin
+  Result := '';
+  Running := Relaunch;
+  Tries := 0;
+  while Running and (Tries < 300) do begin
+    try
+      { A program that runs cannot be opened for writing. }
+      TFileStream.Create(ExpandConstant('{app}\\${NAME}.exe'), fmOpenReadWrite or fmShareDenyNone).Free;
+      Running := False;
+    except
+      Sleep(100);
+      Tries := Tries + 1;
+    end;
+  end;
+  if Running then Result := '${NAME} is still running.';
+end;
 `;
   await inTempDir(os.tmpdir(), async (stage) => {
     const file = path.join(stage, `${NAME}.iss`);
@@ -217,7 +249,7 @@ const LINUX_LIBS = [
  * @param {string} iconPng 512×512 icon.
  */
 async function linuxTree(dir, root, manifest, iconPng) {
-  const app = path.join(root, 'opt', NAME);
+  const app = path.join(root, LINUX_APP_DIR);
   await mkdir(path.dirname(app), { recursive: true });
   run('cp', ['-al', dir, app]);
   const sandbox = path.join(app, 'chrome-sandbox');
@@ -225,7 +257,7 @@ async function linuxTree(dir, root, manifest, iconPng) {
   await cp(path.join(dir, 'chrome-sandbox'), sandbox);
   await chmod(sandbox, 0o4755);
   await mkdir(path.join(root, 'usr', 'bin'), { recursive: true });
-  await symlink(`/opt/${NAME}/${NAME}`, path.join(root, 'usr', 'bin', NAME));
+  await symlink(`${LINUX_APP_DIR}/${NAME}`, path.join(root, 'usr', 'bin', NAME));
   const icons = path.join(root, 'usr', 'share', 'icons', 'hicolor', '512x512', 'apps');
   await mkdir(icons, { recursive: true });
   await cp(iconPng, path.join(icons, `${NAME}.png`));
@@ -235,7 +267,7 @@ async function linuxTree(dir, root, manifest, iconPng) {
 Type=Application
 Name=${NAME}
 Comment=${manifest.description}
-Exec=/opt/${NAME}/${NAME} %U
+Exec=${LINUX_APP_DIR}/${NAME} %U
 Icon=${NAME}
 Terminal=false
 Categories=Development;
@@ -248,8 +280,9 @@ StartupWMClass=${NAME}
  * @param {string} out
  * @param {'amd64' | 'arm64'} arch
  * @param {Manifest} manifest
+ * @param {boolean} fast
  */
-async function buildDeb(root, out, arch, manifest) {
+async function buildDeb(root, out, arch, manifest, fast) {
   const control = path.join(root, 'DEBIAN');
   await mkdir(control);
   await writeFile(path.join(control, 'control'), `Package: ${NAME}
@@ -264,7 +297,7 @@ Homepage: ${REPO_URL}
 Description: ${manifest.description}
 `);
   // --root-owner-group: every file root:root in the package, so chrome-sandbox is setuid root.
-  run('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', root, out]);
+  run('dpkg-deb', ['--root-owner-group', '-Zxz', ...(fast ? ['-z1'] : []), '--build', root, out]);
   await rm(control, { recursive: true });
 }
 
@@ -305,7 +338,7 @@ mv "${root}/opt" "${root}/usr" %{buildroot}/
 %files
 # The tree's own modes (chrome-sandbox 4755), every file owned by root.
 %defattr(-, root, root, -)
-/opt/${NAME}
+${LINUX_APP_DIR}
 /usr/bin/${NAME}
 /usr/share/applications/${NAME}.desktop
 /usr/share/icons/hicolor/512x512/apps/${NAME}.png
@@ -328,10 +361,10 @@ mv "${root}/opt" "${root}/usr" %{buildroot}/
 
 /**
  * @param {ReleaseInput} input
- * @param {{ strict: boolean }} options
+ * @param {{ strict: boolean, only?: string | undefined, fast?: boolean | undefined }} options `only`: build this file type alone. `fast`: compress less, for a package that is thrown away.
  * @returns {Promise<string[]>}
  */
-export async function buildReleaseFiles(input, { strict }) {
+export async function buildReleaseFiles(input, { strict, only, fast = false }) {
   const { dir, distDir, platform, arch, manifest, iconDir } = input;
   checkManifest(manifest);
   /** @type {string[]} */
@@ -359,13 +392,17 @@ export async function buildReleaseFiles(input, { strict }) {
       unavailable: () => (process.platform === 'darwin' ? null : 'macOS images are made on macOS only (hdiutil)'),
       build: (file) => buildDmg(dir, file),
     },
+    zip: {
+      unavailable: () => (process.platform === 'darwin' ? null : 'the macOS archive is made on macOS only (ditto)'),
+      build: async (file) => run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', path.join(dir, `${NAME}.app`), file]),
+    },
     exe: {
       unavailable: () => (isccPath() ? null : 'the installer is built on Windows with Inno Setup 6 (ISCC.exe) only'),
-      build: (file) => buildWindowsInstaller(/** @type {string} */ (isccPath()), dir, file, manifest, path.join(iconDir, 'icon.ico')),
+      build: (file) => buildWindowsInstaller(/** @type {string} */ (isccPath()), dir, file, manifest, path.join(iconDir, 'icon.ico'), fast),
     },
     deb: {
       unavailable: () => (!linuxArch ? `no Debian architecture for ${arch}` : linuxHost && hasTool('dpkg-deb') ? null : 'it is built on Linux with dpkg-deb only'),
-      build: async (file, stage) => buildDeb(await ensureTree(stage), file, linuxArch.deb, manifest),
+      build: async (file, stage) => buildDeb(await ensureTree(stage), file, linuxArch.deb, manifest, fast),
     },
     rpm: {
       unavailable: () => (!linuxArch ? `no RPM architecture for ${arch}` : linuxHost && hasTool('rpmbuild') ? null : 'it is built on Linux with rpmbuild only'),
@@ -384,6 +421,7 @@ export async function buildReleaseFiles(input, { strict }) {
   const stageParent = path.join(distDir, 'stage-release');
   await inTempDir(stageParent, async (stage) => {
     for (const ext of RELEASE_EXTS[platform] ?? []) {
+      if (only && ext !== only) continue;
       const builder = builders[ext];
       if (!builder) throw new Error(`no builder for .${ext}`);
       const reason = builder.unavailable();

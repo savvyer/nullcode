@@ -41,7 +41,9 @@ import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
 import { SpeechService } from './speech/service.ts';
 import { launchSpeech } from './speech/utility.ts';
-import { checkForUpdate } from './updates.ts';
+import { electronHost } from './update-host.ts';
+import { updateInstaller } from './update-installer.ts';
+import { GITHUB_RELEASES, UpdateService, type ReleaseSource } from './updates.ts';
 import { gitRaw, READ_ENV, renameLegacyRecords, type GitRunner } from './worktrees.ts';
 
 export interface BackendOptions {
@@ -60,6 +62,8 @@ export interface BackendOptions {
   pickFolder: (() => Promise<string | null>) | null;
   /** Provider keys by variable that an e2e run hands in; empty otherwise (`SecretStore`). */
   fixedKeys: Record<string, string>;
+  /** Where releases come from instead of GitHub (the update check of a test build); null otherwise. */
+  releases: ReleaseSource | null;
 }
 
 export interface Backend {
@@ -237,6 +241,17 @@ async function startServices(options: BackendOptions): Promise<Services> {
     tools: { fd: fdPath !== null, rg: rgPresent },
   });
 
+  const updates = new UpdateService({
+    fetch: (url, init) => net.fetch(url, init),
+    source: options.releases ?? GITHUB_RELEASES,
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    dir: paths.updatesDir,
+    installer: () => (app.isPackaged ? updateInstaller(process.platform, process.execPath, electronHost) : Promise.resolve(null)),
+  });
+  void updates.clean();
+
   const pick = async (properties: NonNullable<Electron.OpenDialogOptions['properties']>) => {
     const win = options.window();
     const result = win ? await dialog.showOpenDialog(win, { properties }) : await dialog.showOpenDialog({ properties });
@@ -259,10 +274,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     processes,
     speech,
     systemInfo,
-    checkForUpdate: () => {
-      const s = systemInfo();
-      return checkForUpdate({ fetch: (url, init) => net.fetch(url, init), currentVersion: s.appVersion, platform: s.platform, arch: s.arch });
-    },
+    updates,
     pickFolder: options.pickFolder ?? (async () => (await pick(['openDirectory', 'createDirectory']))[0] ?? null),
     pickFiles: () => pick(['openFile', 'multiSelections']),
     revealDataFolder: async () => {
@@ -282,10 +294,11 @@ async function startServices(options: BackendOptions): Promise<Services> {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.event, { name, payload });
   };
   for (const name of EVENT_NAMES) {
-    if (name === 'catalog.updated' || name === 'browser.state' || name === 'browser.picked' || name === 'browser.download') continue;
+    if (name === 'catalog.updated' || name === 'updates.state' || name === 'browser.state' || name === 'browser.picked' || name === 'browser.download') continue;
     sessions.on(name, (payload) => send(name, payload as EventMap[typeof name]));
   }
   catalog.on('updated', (state) => send('catalog.updated', state));
+  updates.on('state', (state) => send('updates.state', state));
   browser.on('state', (payload) => send('browser.state', payload));
   browser.on('picked', (payload) => send('browser.picked', payload));
   browser.on('download', (payload) => send('browser.download', payload));

@@ -2,13 +2,13 @@
  * A prompt replays the recorded pi turn (recorded-session.json, made by scripts/record-mock-session.ts).
  *
  * URL switches: `?nokey` (no provider key: first-run state), `?empty` (no sessions), `?lang=en`, `?theme=light|dark`,
- * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release),
+ * `?nobash` (Windows without Git Bash), `?offline` (model list from cache with a network error, failing update check), `?uptodate` (update check finds no newer release), `?manualupdate` (a copy that cannot update itself),
  * `?nodocker` (Docker is not running),
  * `?conflict` (the first revert reports a conflict), `?speed=2` (replay speed).
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, NO_UPDATE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type UpdateState } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -496,6 +496,12 @@ function browserUpdate(sessionId: string, change: (b: BrowserState) => void): Re
   return ok(copy);
 }
 
+let updates = NO_UPDATE;
+function setUpdates(patch: Partial<UpdateState>): void {
+  updates = { ...updates, ...patch };
+  emit('updates.state', updates);
+}
+
 const handlers: { [K in CallName]: Handler<K> } = {
   'system.info': () => ok({
     platform: 'darwin', arch: 'arm64', appVersion: '0.0.0 (mock)', piVersion: '1.6.0', versions: { electron: '45.5.0', chrome: '—', node: '—' }, dataDir: '/home/demo/.nullcode',
@@ -506,11 +512,31 @@ const handlers: { [K in CallName]: Handler<K> } = {
     console.log(`[mock] open ${url}`);
     return ok(null);
   },
+  'updates.state': () => ok(updates),
   'updates.check': async () => {
+    setUpdates({ step: 'checking', failed: null });
     await sleep(500);
-    if (params.has('offline')) return fail('network', 'net::ERR_INTERNET_DISCONNECTED');
-    if (params.has('uptodate')) return ok({ latest: '0.2.0', newer: false, publishedAt: '2026-11-29T03:59:47Z', assets: ['nullcode-0.2.0-mac-arm64.dmg'] });
-    return ok({ latest: '0.4.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', assets: ['nullcode-0.4.0-mac-arm64.dmg'] });
+    if (params.has('offline')) setUpdates({ step: 'idle', failed: { during: 'check', error: { code: 'network', message: 'net::ERR_INTERNET_DISCONNECTED' } } });
+    else if (params.has('uptodate')) setUpdates({ step: 'idle', release: { latest: '0.2.0', newer: false, publishedAt: '2026-11-29T03:59:47Z', assets: ['nullcode-0.2.0-mac-arm64.dmg'], installable: false } });
+    else setUpdates({ step: 'idle', release: { latest: '0.4.0', newer: true, publishedAt: '2026-12-01T10:00:00Z', assets: ['nullcode-0.4.0-mac-arm64.dmg'], installable: !params.has('manualupdate') } });
+    return ok(null);
+  },
+  'updates.install': async () => {
+    const total = 166_747_599;
+    setUpdates({ step: 'downloading', received: 0, total, failed: null });
+    for (let part = 1; part <= 20; part++) {
+      await sleep(200);
+      if (updates.step !== 'downloading') return ok(null);
+      setUpdates({ received: Math.round((total * part) / 20) });
+    }
+    setUpdates({ step: 'installing' });
+    await sleep(1000);
+    setUpdates({ step: 'idle', failed: { during: 'install', error: { code: 'internal', message: 'the mock cannot restart' } } });
+    return ok(null);
+  },
+  'updates.cancel': () => {
+    setUpdates({ step: 'idle' });
+    return ok(null);
   },
   'clipboard.writeText': async ({ text }) => {
     try {

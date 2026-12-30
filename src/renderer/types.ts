@@ -4,7 +4,7 @@ import type { ProcessSnapshot } from '../shared/processes.ts';
 import type { Task } from '../shared/tasks.ts';
 import type { ReadonlySignal, Signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
-import type { AppSettings, CatalogState, ModelChoice, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo } from '../shared/api.ts';
+import type { AppSettings, CatalogState, ModelChoice, ModelInfo, OpenedSession, ProjectInfo, SecretsStatus, SessionRunStatus, SessionSummary, SettingsPatch, SystemInfo, UpdateState } from '../shared/api.ts';
 import type { BrowserState } from '../shared/browser.ts';
 import type { AppError, Result } from '../shared/errors.ts';
 import type { PiEvent, PiSessionStats, PiSlashCommand, PiState, QueueMode, ThinkingLevel } from '../shared/pi-types.ts';
@@ -73,6 +73,7 @@ export interface AppService {
   settings: Signal<AppSettings | null>;
   secrets: Signal<SecretsStatus | null>;
   catalog: Signal<CatalogState | null>;
+  updates: Signal<UpdateState>;
   system: Signal<SystemInfo | null>;
   /** Some provider can answer: it has a key (saved or in the environment) or the user added it. */
   hasKey: ReadonlySignal<boolean>;

@@ -222,7 +222,7 @@ test('handlers validate before touching services and only accept known projects'
     processes: stub as never,
     speech: stub as never,
     systemInfo: () => { throw new Error('unused'); },
-    checkForUpdate: () => { throw new Error('unused'); },
+    updates: null as never,
     pickFolder: async () => null,
     pickFiles: async () => [],
     revealDataFolder: async () => {},

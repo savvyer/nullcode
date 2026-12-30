@@ -10,7 +10,8 @@
  *
  * `--test` packages a test build (scripts/build.mjs `test`) into dist/test/ instead: the same
  * package, fuses and signature, whose main process adds the smoke and e2e modes. CI checks that one
- * and publishes the release build, which holds no check code.
+ * and publishes the release build, which holds no check code. `--as <version>` gives the package
+ * another version and `--only <ext>` one release file: the newer one scripts/update-check.mjs updates to.
  *
  * On macOS the bundle is signed ad-hoc (`codesign --sign -`), since arm64 macOS runs no unsigned
  * code and the bundle changes invalidate Electron's signature; not notarized. With
@@ -72,7 +73,9 @@ const RCEDIT = {
   sha256: '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a',
 };
 
-/** @returns {Promise<{ version: string, name: string, productName: string, description: string, license: string, author: string }>} */
+/** @typedef {{ version: string, name: string, productName: string, description: string, license: string, author: string }} AppManifest */
+
+/** @returns {Promise<AppManifest>} */
 async function appManifest() {
   return JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
 }
@@ -102,11 +105,11 @@ async function cachedDownload(name, url, sha256, elsewhere = []) {
 }
 
 /**
+ * @param {AppManifest} manifest
  * @param {{ test: boolean }} options
  * @returns {Promise<string>}
  */
-async function stageApp({ test }) {
-  const manifest = await appManifest();
+async function stageApp(manifest, { test }) {
   const app = path.join(STAGE, 'app');
   await rm(STAGE, { recursive: true, force: true });
   await build({ outDir: path.join(app, 'out'), sourcemap: false, test });
@@ -260,12 +263,12 @@ async function rebrandWindowsExe(exe, { version, productName, author }) {
 /**
  * @param {string} target
  * @param {string} app
- * @param {{ strict: boolean, dist?: string }} options `dist`: where the package and its release files go.
+ * @param {AppManifest} manifest
+ * @param {{ strict: boolean, dist?: string, only?: string | undefined, fast?: boolean | undefined }} options `dist`: where the package and its release files go.
  * @returns {Promise<{ dir: string, files: string[] }>}
  */
-export async function packageTarget(target, app, { strict, dist = DIST }) {
+export async function packageTarget(target, app, manifest, { strict, dist = DIST, only, fast }) {
   if (!TARGETS.includes(target)) throw new Error(`unsupported target ${target}; known: ${TARGETS.join(', ')}`);
-  const manifest = await appManifest();
   const { version } = manifest;
   const zip = await electronZip(await electronVersion(), target);
   const base = `${NAME}-${version}-${target}`;
@@ -311,19 +314,20 @@ export async function packageTarget(target, app, { strict, dist = DIST }) {
       const owner = process.platform === 'linux' ? ['--owner=0', '--group=0', '--numeric-owner'] : ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'];
       run(process.platform === 'win32' ? WINDOWS_TAR : 'tar', [...owner, '-czf', out, '-C', dist, folder], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     },
-  }, { strict });
+  }, { strict, only, fast });
   return { dir, files };
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { target: { type: 'string', multiple: true }, all: { type: 'boolean' }, strict: { type: 'boolean' }, test: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { target: { type: 'string', multiple: true }, all: { type: 'boolean' }, strict: { type: 'boolean' }, test: { type: 'boolean' }, as: { type: 'string' }, only: { type: 'string' } } });
   const wanted = values.all ? TARGETS : (values.target ?? [currentTarget()]);
   const test = values.test === true;
   try {
-    const app = await stageApp({ test });
+    const manifest = { ...await appManifest(), ...(values.as ? { version: values.as } : {}) };
+    const app = await stageApp(manifest, { test });
     console.log(`package: app ${(await sizeOf(app) / 1048576).toFixed(1)} MB (out/ + pi's runtime files)`);
     for (const target of wanted) {
-      const { dir, files } = await packageTarget(target, app, { strict: values.strict === true, dist: test ? path.join(DIST, 'test') : DIST });
+      const { dir, files } = await packageTarget(target, app, manifest, { strict: values.strict === true, dist: test ? path.join(DIST, 'test') : DIST, only: values.only, fast: values.as !== undefined });
       const sizes = await Promise.all(files.map(async (file) => `, ${path.relative(ROOT, file)} ${(await sizeOf(file) / 1048576).toFixed(0)} MB`));
       console.log(`package: ${target} → ${path.relative(ROOT, dir)} ${(await sizeOf(dir) / 1048576).toFixed(0)} MB${sizes.join('')}`);
     }
