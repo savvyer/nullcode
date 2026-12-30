@@ -22,7 +22,7 @@ const EXTENSION_ENTRIES = MANIFEST.pi.extensions.map((file) => path.join('pi-pac
  * @param {{ sourcemap?: boolean, test?: boolean }} [options] `sourcemap`: off for the package, nothing
  *   there reads the maps. `test`: the main process starts from test/app/main.ts, which adds the smoke
  *   and e2e modes; a release build (the default) holds none of their code.
- * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
+ * @returns {{ main: esbuild.BuildOptions, piBridge: esbuild.BuildOptions, speech: esbuild.BuildOptions, preload: esbuild.BuildOptions, renderer: esbuild.BuildOptions, microphone: esbuild.BuildOptions, extensions: esbuild.BuildOptions }}
  */
 export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
   /** @type {esbuild.BuildOptions} */
@@ -51,6 +51,14 @@ export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
       format: 'esm',
       target: 'node24',
     },
+    speech: {
+      ...common,
+      entryPoints: ['src/main/speech/process.ts'],
+      outfile: path.join(outDir, 'main', 'speech.js'),
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
+    },
     preload: {
       ...common,
       entryPoints: ['src/preload/index.ts'],
@@ -66,6 +74,15 @@ export function bundleOptions(outDir, { sourcemap = true, test = false } = {}) {
       ...common,
       entryPoints: ['src/renderer/index.ts'],
       outfile: path.join(outDir, 'renderer', 'index.js'),
+      platform: 'browser',
+      format: 'esm',
+      target: 'es2024',
+    },
+    /** The audio thread's script: an AudioWorklet module is a file of its own. */
+    microphone: {
+      ...common,
+      entryPoints: ['src/renderer/microphone-worklet.ts'],
+      outfile: path.join(outDir, 'renderer', 'microphone.js'),
       platform: 'browser',
       format: 'esm',
       target: 'es2024',
@@ -122,8 +139,10 @@ export async function build({ outDir = DEFAULT_OUT_DIR, sourcemap = true, test =
   await Promise.all([
     esbuild.build(options.main),
     esbuild.build(options.piBridge),
+    esbuild.build(options.speech),
     esbuild.build(options.preload),
     esbuild.build(options.renderer),
+    esbuild.build(options.microphone),
     esbuild.build(options.extensions),
     copyRendererStatic(path.join(outDir, 'renderer')),
     copyIcon(outDir),

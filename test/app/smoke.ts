@@ -33,6 +33,8 @@ interface PageProbe {
     /** `clipboard.writeText` through the bridge (the page itself has no clipboard permission). */
     clipboard: { ok: boolean; error?: string };
     openRejected: string | null;
+    /** The packaged speech model, on a second of silence. */
+    speech: { text?: string; error?: string };
   };
 }
 
@@ -65,6 +67,9 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
   const noFolder = await nc.call('sessions.createNoFolder', {});
   const clip = await nc.call('clipboard.writeText', { text: ${JSON.stringify(clipText)} });
   const open = await nc.call('system.openExternal', { url: 'javascript:alert(1)' });
+  const started = await nc.call('speech.start', { guess: 'en' });
+  const pushed = started.ok ? await nc.call('speech.push', { audio: new Uint8Array(64000) }) : started;
+  const heard = pushed.ok ? await nc.call('speech.finish') : pushed;
   let prompt = null;
   if (${promptCheck} && noFolder.ok) {
     const r = await nc.call('turn.prompt', { sessionId: noFolder.value.sessionId, text: 'hello' });
@@ -80,6 +85,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
     prompt,
     clipboard: clip.ok ? { ok: true } : { ok: false, error: err(clip) },
     openRejected: open.ok ? null : open.error.code,
+    speech: heard.ok ? { text: heard.value.text } : { error: err(heard) },
   };
   return {
     ui,
@@ -124,6 +130,7 @@ export async function runSmokeChecks(contents: WebContents, payload: ReadyPayloa
   if (!calls.clipboard.ok) failures.push(`clipboard.writeText failed: ${calls.clipboard.error}`);
   else if (copied !== marker) failures.push(`the clipboard holds "${copied.slice(0, 40)}" after clipboard.writeText`);
   if (calls.openRejected !== 'invalid-argument') failures.push(`openExternal of a javascript: URL gave ${calls.openRejected ?? 'success'}`);
+  if (calls.speech.text !== '') failures.push(`voice input gave ${calls.speech.error ?? `"${calls.speech.text}" for silence`}`);
   if (probe.inlineScriptRan) failures.push('CSP allowed an inline script');
   if (!probe.windowOpenBlocked) failures.push('window.open was allowed');
   if (!payload.heading.includes(info.name)) failures.push(`ready heading "${payload.heading}" lacks the app name`);

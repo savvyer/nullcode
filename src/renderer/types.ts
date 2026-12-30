@@ -247,11 +247,23 @@ export interface PanelDef {
 }
 /** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
 export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
-/** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input; `below`: the pickers row. */
+/** A composer control (`ui.composer`). `above`: over the input box (status of the session); `inside`: beside the input, from order 60 on its right; `below`: the pickers row. */
 export interface ComposerSlot { place: 'above' | 'inside' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
 export interface ComposerSlotProps { s: SessionView; api: ComposerApi }
+export interface VoiceState { view: SessionView; phase: 'starting' | 'listening' | 'finishing' }
+/** Dictation into a draft: one recording at a time. */
+export interface VoiceService {
+  /** The recording; null when there is none. */
+  state: ReadonlySignal<VoiceState | null>;
+  /** Starts or ends a recording. The text grows in the view's draft at the caret; an edit of the draft ends the recording. */
+  toggle(view: SessionView): void;
+  /** Resolves when the draft holds the final text. */
+  stop(): Promise<void>;
+}
 export interface ComposerApi {
   insert(text: string): void;
+  /** Where the caret is in the draft. */
+  caret(): number;
   attach(a: ComposerAttachment): void;
   focus(): void;
 }
@@ -317,6 +329,7 @@ declare module './kernel.ts' {
     browser: BrowserViewService;
     attachments: AttachmentsService;
     seen: SeenService;
+    voice: VoiceService;
   }
   interface RegistryMap {
     commands: CommandDef;

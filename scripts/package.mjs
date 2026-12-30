@@ -26,7 +26,7 @@ import { parseArgs } from 'node:util';
 import { errorMessage } from '../src/shared/errors.ts';
 import { APP_NAME } from '../src/shared/release.ts';
 import { build, ICON_DIR, ROOT } from './build.mjs';
-import { BIN_ROOT, currentTarget, downloadVerified, fetchTarget, sha256Hex } from './fetch-tools.mjs';
+import { BIN_ROOT, currentTarget, downloadVerified, fetchSpeech, fetchTarget, sha256Hex, SPEECH_DIR } from './fetch-tools.mjs';
 import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs';
 import { writeAsar } from './asar.mjs';
 import { copyPiRuntime, PI_ENTRY } from '../src/main/pi/runtime.ts';
@@ -197,7 +197,7 @@ async function setAsarIntegrity(file, hash) {
 export async function brandMacBundle(contents, plist) {
   await rm(path.join(contents, 'Resources', 'electron.icns'), { force: true });
   await cp(path.join(ICON_DIR, 'icon.icns'), path.join(contents, 'Resources', `${NAME}.icns`));
-  await setPlist(path.join(contents, 'Info.plist'), { CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIconFile: `${NAME}.icns`, ...plist });
+  await setPlist(path.join(contents, 'Info.plist'), { CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIconFile: `${NAME}.icns`, NSMicrophoneUsageDescription: 'nullcode turns your speech into text on this Mac while you record a message.', ...plist });
 }
 
 /**
@@ -293,6 +293,8 @@ export async function packageTarget(target, app, { strict, dist = DIST }) {
   await setFuses(fuseBinary(executable, platform), fusesFor(platform));
   await fetchTarget(target);
   await cp(path.join(BIN_ROOT, target), path.join(resources, 'bin', target), { recursive: true, filter: (src) => path.basename(src) !== '.tools.json' });
+  await fetchSpeech();
+  await cp(SPEECH_DIR, path.join(resources, 'speech'), { recursive: true });
 
   if (platform === 'darwin' && process.platform === 'darwin') {
     run('codesign', ['--force', '--deep', '--sign', process.env['NULLCODE_SIGN_IDENTITY'] || '-', path.join(dir, `${NAME}.app`)]);

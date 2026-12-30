@@ -14,6 +14,8 @@ import type { SubagentService } from './subagents.ts';
 import type { ProcessService } from './processes.ts';
 import { PROCESS_ID } from '../shared/processes.ts';
 import { SUBAGENT_ID } from '../shared/subagents.ts';
+import { DETECTED_LANGUAGES, MAX_SPEECH_PUSH_BYTES } from '../shared/speech.ts';
+import type { SpeechService } from './speech/service.ts';
 import { parseTaskList } from '../shared/tasks.ts';
 import { taskListFile } from './session-paths.ts';
 import type { FileService } from './files.ts';
@@ -48,6 +50,7 @@ export interface ApiDeps {
   changes: ChangesService;
   subagents: SubagentService;
   processes: ProcessService;
+  speech: Pick<SpeechService, 'start' | 'push' | 'finish' | 'cancel'>;
   systemInfo: () => SystemInfo;
   checkForUpdate: () => Promise<UpdateCheck>;
   /** null when cancelled. */
@@ -107,6 +110,12 @@ const attachment = variant('kind', {
   chat: obj({ kind: oneOf(['chat'] as const), sessionId }),
   element: obj({ kind: oneOf(['element'] as const), token }),
 });
+
+const samples: Check<Uint8Array> = (value, name) => {
+  const data = bytes(MAX_SPEECH_PUSH_BYTES)(value, name);
+  if (data.byteLength % 4 !== 0) throw new AppFailure('invalid-argument', `${name} must be 32-bit floats`);
+  return data;
+};
 
 const baseUrl = str({ min: 1, max: 2048, trim: true });
 const link = str({ min: 1, max: 8192 });
@@ -323,6 +332,17 @@ export function createHandlers(d: ApiDeps): Handlers {
     'files.addAttachments': on(obj({ files: arrayOf(obj({ name: str({ max: 1024 }), data: bytes(MAX_ATTACHMENT_BYTES) }), MAX_ATTACHMENTS) }), async (a) => d.files.add(a.files)),
     'files.discardAttachment': on(obj({ token: str({ max: 64 }) }), async (a) => {
       d.files.discard(a.token);
+      return null;
+    }),
+
+    'speech.start': on(obj({ guess: oneOf(DETECTED_LANGUAGES) }), async (a) => {
+      await d.speech.start(a.guess);
+      return null;
+    }),
+    'speech.push': on(obj({ audio: samples }), (a) => d.speech.push(a.audio)),
+    'speech.finish': on(none, () => d.speech.finish()),
+    'speech.cancel': on(none, async () => {
+      await d.speech.cancel();
       return null;
     }),
 

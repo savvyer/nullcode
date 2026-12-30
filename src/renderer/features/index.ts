@@ -20,6 +20,7 @@ import { processes } from './processes.ts';
 import { background } from './background.ts';
 import { tasks } from './tasks.ts';
 import { transcriptCards } from './transcript-cards.ts';
+import { voice } from './voice.ts';
 import { worktrees } from './worktrees.ts';
 import { sandbox } from './sandbox.ts';
 
@@ -49,6 +50,7 @@ export const FEATURES: Feature[] = [
   sessionSidebar,
   messageActions,
   attachments,
+  voice,
   modelFavorites,
   panels,
 ];

@@ -51,7 +51,7 @@ jobs:
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "tag $GITHUB_REF_NAME, package.json $version"; exit 1; fi
       - name: Install (frozen lockfile, 3-day release-age gate from pnpm-workspace.yaml)
         run: pnpm install --frozen-lockfile
-      - name: Fetch fd and rg for the target (pinned SHA256)
+      - name: Fetch fd, rg and the voice input model for the target (pinned SHA256)
         run: node scripts/fetch-tools.mjs --target ${{ matrix.target }}
       - name: Linux display and sandbox prerequisites
         if: runner.os == 'Linux'

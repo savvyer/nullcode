@@ -15,6 +15,7 @@ import { errorMessage } from '../src/shared/errors.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const BIN_ROOT = path.join(ROOT, 'resources', 'bin');
+export const SPEECH_DIR = path.join(ROOT, 'resources', 'speech');
 const FD_VERSION = '10.5.2';
 const RG_VERSION = '15.2.0';
 const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -42,6 +43,22 @@ const SHA256 = {
   'ripgrep-15.2.0-aarch64-unknown-linux-musl.tar.gz': '800b1e7206afe799dfb5a6901f23147cfaabe0e52210538100f61e86e1740915',
   'ripgrep-15.2.0-x86_64-pc-windows-msvc.zip': '71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5',
 };
+
+const TINYASR = 'https://raw.githubusercontent.com/dkaraush/tinyasr/ded454fb883c967cbb970a866170ada4b7f85fc9';
+/**
+ * Voice input, the same files on every platform: tinyasr's WebAssembly, its English, Russian and
+ * Ukrainian model, Silero VAD and the language detector. Never an older commit: up to this one they
+ * were under the GPL. Neither project publishes checksums: pinned on first download (2026-12-29).
+ * @type {{ name: string, url: string, sha256: string }[]}
+ */
+const SPEECH = [
+  { name: 'tinyasr-relaxed.wasm', url: `${TINYASR}/web/tinyasr-relaxed.wasm`, sha256: '02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d' },
+  { name: 'en-ru-uk.tzf.gz', url: `${TINYASR}/models/en-ru-uk.tzf.gz`, sha256: '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53' },
+  { name: 'silero_vad.onnx.gz', url: `${TINYASR}/models/silero_vad.onnx.gz`, sha256: '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13' },
+  { name: 'tinylid.bin.gz', url: `${TINYASR}/models/tinylid.bin.gz`, sha256: '3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79' },
+  { name: 'LICENSE-tinyasr', url: `${TINYASR}/LICENSE`, sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30' },
+  { name: 'LICENSE-silero-vad', url: 'https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/LICENSE', sha256: '2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b' },
+];
 
 const LICENSE_FILES = new Set(['LICENSE-MIT', 'LICENSE-APACHE', 'UNLICENSE', 'COPYING']);
 
@@ -243,6 +260,23 @@ export async function fetchTarget(target, { force = false, binRoot = BIN_ROOT } 
   return 'fetched';
 }
 
+/**
+ * @param {{ force?: boolean, dir?: string }} [options]
+ * @returns {Promise<'fetched' | 'up-to-date'>}
+ */
+export async function fetchSpeech({ force = false, dir = SPEECH_DIR } = {}) {
+  await mkdir(dir, { recursive: true });
+  let fetched = false;
+  for (const { name, url, sha256 } of SPEECH) {
+    const file = path.join(dir, name);
+    const present = force ? null : await readFile(file).catch(() => null);
+    if (present && sha256Hex(present) === sha256) continue;
+    await writeFile(file, await downloadVerified(url, sha256));
+    fetched = true;
+  }
+  return fetched ? 'fetched' : 'up-to-date';
+}
+
 /** @returns {string} */
 export function currentTarget() {
   return `${process.platform}-${process.arch}`;
@@ -257,6 +291,7 @@ if (import.meta.main) {
       const result = await fetchTarget(target, { force });
       console.log(`fetch-tools: ${target} ${result} (fd ${FD_VERSION}, ripgrep ${RG_VERSION}) -> ${path.relative(ROOT, path.join(BIN_ROOT, target))}`);
     }
+    console.log(`fetch-tools: speech model ${await fetchSpeech({ force })} -> ${path.relative(ROOT, SPEECH_DIR)}`);
   } catch (error) {
     console.error(`fetch-tools: ${errorMessage(error)}`);
     process.exitCode = 1;

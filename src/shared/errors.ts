@@ -31,7 +31,7 @@ export type AppErrorCode =
   | 'sandbox-moved'
   /** Access to GitHub was asked for, but `gh` is missing or not logged in. */
   | 'github-login'
-  /** A bundled tool (fd, rg) is missing; run scripts/fetch-tools.mjs. */
+  /** A bundled tool (fd, rg) or the speech model is missing; run scripts/fetch-tools.mjs. */
   | 'tool-missing'
   | 'too-large'
   | 'unsupported-file'
