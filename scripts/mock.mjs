@@ -13,11 +13,11 @@ const port = Number(values.port);
 const outDir = path.join(ROOT, 'out-mock');
 await copyRendererStatic(outDir);
 
-const renderer = bundleOptions(DEFAULT_OUT_DIR).renderer;
+const { renderer } = bundleOptions(DEFAULT_OUT_DIR);
 const ctx = await esbuild.context({
   ...renderer,
-  entryPoints: ['src/renderer/mock/main.ts'],
-  outfile: path.join(outDir, 'index.js'),
+  entryPoints: { index: 'src/renderer/mock/main.ts', microphone: 'src/renderer/microphone-worklet.ts' },
+  outdir: outDir,
   plugins: [{
     name: 'static',
     setup(build) {

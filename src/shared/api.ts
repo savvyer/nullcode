@@ -4,6 +4,7 @@ import type { ChangeRefs, ChangeScope, ChangeSet } from './changes.ts';
 import type { AppError, Result } from './errors.ts';
 import type { PiEvent, PiQueue, PiSessionStats, PiSlashCommand, PiState, QueueMode, SessionEntry, ThinkingLevel } from './pi-types.ts';
 import { REPO_URL } from './release.ts';
+import type { DetectedLanguage, MicrophoneChoice, SpeechLanguageChoice, SpeechText } from './speech.ts';
 import { DEFAULT_SUBAGENT_DEPTH, type SubagentSnapshot } from './subagents.ts';
 import type { Task } from './tasks.ts';
 import type { ProcessOutput, ProcessSnapshot } from './processes.ts';
@@ -404,9 +405,14 @@ export interface AppSettings {
   trust: Record<string, 'trusted' | 'denied'>;
   /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */
   idleStopMinutes: number;
+  /** Of voice input. */
+  speechLanguage: SpeechLanguageChoice;
+  /** null: the system's default. */
+  microphone: MicrophoneChoice | null;
+  dictationKey: string;
 }
 
-export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes'>>;
+export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes' | 'speechLanguage' | 'microphone' | 'dictationKey'>>;
 
 /** pi settings of the Agent section (written to `<agent dir>/settings.json`). */
 export interface AgentSettings {
@@ -611,6 +617,13 @@ export interface CallMap {
   /** Files pasted or dropped into the composer: their content, never a path. */
   'files.addAttachments': { arg: { files: Array<{ name: string; data: Uint8Array }> }; result: { attachments: AttachmentInfo[]; rejected: RejectedFile[] } };
   'files.discardAttachment': { arg: { token: string }; result: null };
+
+  /** Starts a voice recording; a running one is dropped. `guess`: the language a sentence is heard in until its own is found. */
+  'speech.start': { arg: { guess: DetectedLanguage }; result: null };
+  /** Its next audio (`SAMPLE_RATE`, src/shared/speech.ts), after the previous push has answered. */
+  'speech.push': { arg: { audio: Uint8Array }; result: SpeechText };
+  'speech.finish': { arg: undefined; result: SpeechText };
+  'speech.cancel': { arg: undefined; result: null };
 
   /**
    * Puts files back to what they were before a checkpoint of each. `conflicts`: those left alone, because

@@ -39,6 +39,8 @@ import { Places } from './sandbox/places.ts';
 import { SandboxService } from './sandbox/service.ts';
 import { SessionService } from './sessions/service.ts';
 import { AppSettingsStore } from './settings.ts';
+import { SpeechService } from './speech/service.ts';
+import { launchSpeech } from './speech/utility.ts';
 import { checkForUpdate } from './updates.ts';
 import { gitRaw, READ_ENV, renameLegacyRecords, type GitRunner } from './worktrees.ts';
 
@@ -74,6 +76,7 @@ interface Services {
   sessions: SessionService;
   browser: BrowserService;
   sandbox: SandboxService;
+  speech: SpeechService;
 }
 
 export function startBackend(options: BackendOptions): Backend {
@@ -98,6 +101,7 @@ export function startBackend(options: BackendOptions): Backend {
       if (!services) return;
       services.index.close();
       services.browser.shutdown();
+      services.speech.shutdown();
       await services.sessions.shutdown();
       services.sandbox.shutdown();
     },
@@ -216,6 +220,12 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const subagents = new SubagentService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id), (id) => sessions.ensure(id));
   const processes = new ProcessService(() => places.all().map((p) => p.sessionsDir), (id) => sessions.processOf(id));
 
+  const { speechDir } = resources;
+  const speech = new SpeechService({
+    launch: speechDir ? () => launchSpeech(resources.speechEntry, speechDir) : null,
+    language: () => settings.get().speechLanguage,
+  });
+
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
     arch: process.arch,
@@ -247,6 +257,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     changes,
     subagents,
     processes,
+    speech,
     systemInfo,
     checkForUpdate: () => {
       const s = systemInfo();
@@ -298,7 +309,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
   // Last resort if the process exits without the async shutdown (crash in main, app.exit).
   process.on('exit', () => host.killAllSync());
 
-  return { handlers, secrets, index, sessions, browser, sandbox };
+  return { handlers, secrets, index, sessions, browser, sandbox, speech };
 }
 
 function readPiVersion(packageDir: string): string {

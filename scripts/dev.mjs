@@ -103,20 +103,17 @@ async function shutdown(code) {
 
 await rm(outDir, { recursive: true, force: true });
 const options = bundleOptions(outDir);
+/** @type {Record<keyof typeof options, ReturnType<typeof notify>>} One per bundle: the type check finds a missing one. */
 const watchers = {
   main: notify('main', scheduleRestart),
   piBridge: notify('pi-bridge', scheduleRestart),
+  speech: notify('speech', scheduleRestart),
   preload: notify('preload', scheduleRestart),
   extensions: notify('pi-package', scheduleRestart),
   renderer: notify('renderer', async () => { await copyRendererStatic(rendererDir); reloadWindow(); }),
 };
-const contexts = await Promise.all([
-  esbuild.context({ ...options.main, plugins: [watchers.main.plugin] }),
-  esbuild.context({ ...options.piBridge, plugins: [watchers.piBridge.plugin] }),
-  esbuild.context({ ...options.preload, plugins: [watchers.preload.plugin] }),
-  esbuild.context({ ...options.renderer, plugins: [watchers.renderer.plugin] }),
-  esbuild.context({ ...options.extensions, plugins: [watchers.extensions.plugin] }),
-]);
+const contexts = await Promise.all(Object.entries(watchers).map(([name, { plugin }]) =>
+  esbuild.context({ ...options[/** @type {keyof typeof options} */ (name)], plugins: [plugin] })));
 await Promise.all([copyRendererStatic(rendererDir), copyIcon(outDir), copyPiPackage(outDir)]);
 // watch() starts with a full build; Electron starts once all first builds succeed.
 await Promise.all(contexts.map((ctx) => ctx.watch()));

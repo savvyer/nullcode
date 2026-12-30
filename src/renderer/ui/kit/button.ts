@@ -19,8 +19,8 @@ export function IconButton({ icon, label, tip = label, small, mini, cls = '', ch
 }
 
 /**
- * Copies text through the main process (`clipboard.writeText`): the app denies every permission
- * request, so the async clipboard API is refused in the window, and `execCommand('copy')` was not
+ * Copies text through the main process (`clipboard.writeText`): the app denies the page
+ * every permission but the microphone, so the async clipboard API is refused in the window, and `execCommand('copy')` was not
  * reliable there. Outside Electron (the browser mock) the mock bridge uses the browser clipboard.
  */
 export async function copyText(text: string): Promise<boolean> {

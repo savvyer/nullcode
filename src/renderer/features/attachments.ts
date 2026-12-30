@@ -52,6 +52,6 @@ export function attachments(ctx: Context): void {
       return out;
     },
   };
-  ctx.register('ui.composer', 'attach', { place: 'inside', order: 10, component: AttachButton });
+  ctx.register('ui.composer', 'attach', { place: 'left', component: AttachButton });
   ctx.register('ui.completers', '@', completer);
 }

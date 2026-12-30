@@ -8,6 +8,7 @@
  * change the owner restarts idle pi processes and restarts busy ones once they settle.
  */
 import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
+import { defaultDictationKey } from '../shared/speech.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
 import { AGENT_FIELDS, SETTINGS_FIELDS, validFields } from './validate.ts';
@@ -28,7 +29,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   constructor(file: string, language: Language) {
     super();
     this.#file = file;
-    this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, agent: {} };
+    this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, speechLanguage: 'auto', microphone: null, dictationKey: defaultDictationKey(process.platform), agent: {} };
   }
 
   /** Invalid fields keep their defaults. */
@@ -46,8 +47,8 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   }
 
   get(): AppSettings {
-    const { language, theme, defaultModel, defaultEffort, trust, idleStopMinutes } = this.#data;
-    return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes };
+    const { language, theme, defaultModel, defaultEffort, trust, idleStopMinutes, speechLanguage, microphone, dictationKey } = this.#data;
+    return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes, speechLanguage, microphone, dictationKey };
   }
 
   agent(): AgentSettings {

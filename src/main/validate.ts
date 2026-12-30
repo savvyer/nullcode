@@ -8,6 +8,7 @@ import { IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, ty
 import { AppFailure, type AppError } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
+import { DICTATION_KEY, SPEECH_LANGUAGE_CHOICES } from '../shared/speech.ts';
 import { MAX_SUBAGENT_DEPTH } from '../shared/subagents.ts';
 
 export type Check<T> = (value: unknown, name: string) => T;
@@ -177,6 +178,9 @@ export const SETTINGS_FIELDS: FieldChecks<SettingsPatch> = {
   defaultModel: modelRef,
   defaultEffort: thinkingLevel,
   idleStopMinutes: intOf(IDLE_STOP_CHOICES),
+  speechLanguage: oneOf(SPEECH_LANGUAGE_CHOICES),
+  microphone: nullable(obj({ id: str({ min: 1, max: 256 }), name: str({ max: 256 }) })),
+  dictationKey: (value, name) => (value === '' ? '' : str({ max: 16, pattern: DICTATION_KEY })(value, name)),
 };
 
 export const AGENT_FIELDS: FieldChecks<AgentSettings> = {

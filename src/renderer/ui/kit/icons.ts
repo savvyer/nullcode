@@ -27,6 +27,7 @@ export const IC = {
   fork: circ(6, 5, 2) + circ(18, 5, 2) + circ(12, 19, 2) + 'M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5',
   up: 'M12 19V5M6 11l6-6 6 6',
   stop: rect(7, 7, 10, 10),
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21',
   chev: 'M9 6l6 6-6 6',
   chevDown: 'M6 9l6 6 6-6',
   check: 'M5 12.5l4.5 4.5L19 7.5',

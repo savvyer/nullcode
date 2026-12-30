@@ -19,7 +19,7 @@ const read = (file: string) => readFile(path.join(outDir, file), 'utf8');
 
 test('build writes the bundles, the pi extensions and the renderer static files', async () => {
   const files = (await readdir(outDir, { recursive: true })).map((f) => f.split(path.sep).join('/')).sort();
-  for (const file of ['main/index.js', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js', 'renderer/styles.css', 'pi-package/package.json', 'pi-package/extensions/checkpoints.js', 'pi-package/extensions/runtime-env.js', 'pi-package/extensions/tasks.js', 'pi-package/prompts/code-review.md']) {
+  for (const file of ['main/index.js', 'main/speech.js', 'renderer/microphone.js', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js', 'renderer/styles.css', 'pi-package/package.json', 'pi-package/extensions/checkpoints.js', 'pi-package/extensions/runtime-env.js', 'pi-package/extensions/tasks.js', 'pi-package/prompts/code-review.md']) {
     assert.ok(files.includes(file), `missing ${file}; got ${files.join(', ')}`);
   }
 });

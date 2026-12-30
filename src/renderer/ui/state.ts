@@ -76,8 +76,10 @@ export async function copyOrToast(text: string): Promise<void> {
 /** The mounted composer, for parts of the app outside it. */
 export const composer: { api: ComposerApi | null } = { api: null };
 
+export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
 /** Platform shortcut label of ⌘K / Ctrl K. */
-export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
+export const MOD = MAC ? '⌘' : 'Ctrl ';
 
 /** How a shortcut of `ui.keys` is written on this platform: `mod+shift+d` is ⌘⇧D or Ctrl Shift D. */
-export const comboLabel = (combo: string): string => combo.split('+').map((k) => (k === 'mod' ? MOD : k === 'shift' ? (MOD === '⌘' ? '⇧' : 'Shift ') : k.toUpperCase())).join('');
+export const comboLabel = (combo: string): string => combo.split('+').map((k) => (k === 'mod' ? MOD : k === 'shift' ? (MAC ? '⇧' : 'Shift ') : k.toUpperCase())).join('');

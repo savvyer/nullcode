@@ -1,5 +1,5 @@
 /** The main process; its entry picks the run mode (scripts/build.mjs `test`). */
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, session, systemPreferences, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -327,7 +327,11 @@ export function startApp(mode: RunMode): void {
     });
     deferQuitUntilShutdown();
     void app.whenReady().then(() => {
-      lockDownSession(session.defaultSession);
+      lockDownSession(session.defaultSession, {
+        pageUrl: isAppUrl,
+        // macOS gives an app it has not asked about silence, not an error.
+        askSystem: async () => process.platform !== 'darwin' || MODE.background || systemPreferences.askForMediaAccess('microphone'),
+      });
       registerAppProtocol();
       // The About panel reads the bundle's Info.plist, which in checkout runs is Electron's own
       // (version 45.x); package.json's version is the app's.

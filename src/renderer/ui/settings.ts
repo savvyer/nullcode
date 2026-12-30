@@ -14,6 +14,7 @@ import type { ViewProps } from '../types.ts';
 import { Button, Field, IC, InlineError, NumIn, Seg, Toggle } from './kit/index.ts';
 import { EFFORT_LABEL, ErrorCard } from './items.ts';
 import { toast } from './state.ts';
+import { VoiceSettings } from './voice.ts';
 
 /** Update check by button only (one request to GitHub); a new version is downloaded by hand. */
 function UpdateCheckRow({ current }: { current: string }): VNode {
@@ -64,6 +65,7 @@ export function GeneralSettings(): VNode {
       <${Seg} label=${L('Тема', 'Theme')} value=${app.settings.value?.theme ?? 'system'} options=${THEMES.map((v) => [v, tx(THEME_NAMES[v])] as const)} onChange=${(v: Theme) => void app.setSettings({ theme: v })} />
       <div class="p-note">${L('Системная следует за оформлением ОС и меняется вместе с ним.', 'System follows the OS appearance and changes with it.')}</div>
     </section>
+    <${VoiceSettings} />
     <section class="set-sec"><h4 class="set-h">${L('Процессы pi', 'pi processes')}</h4>
       <${Field} id="idle-stop" label=${L('Останавливать простаивающий pi через', 'Stop idle pi after')}
         hint=${L('Каждая открытая сессия держит свой процесс pi (около 45 МБ). Остановленный pi снова запускается из файла сессии при следующем действии; идущий ход не прерывается.', 'Every open session keeps its own pi process (about 45 MB). A stopped pi starts again from the session file on the next action; a running turn is never interrupted.')}>

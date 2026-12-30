@@ -220,6 +220,7 @@ test('handlers validate before touching services and only accept known projects'
     changes: stub as never,
     subagents: stub as never,
     processes: stub as never,
+    speech: stub as never,
     systemInfo: () => { throw new Error('unused'); },
     checkForUpdate: () => { throw new Error('unused'); },
     pickFolder: async () => null,

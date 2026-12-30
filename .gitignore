@@ -3,6 +3,7 @@ out/
 out-mock/
 dist/
 resources/bin/
+resources/speech/
 # Electron userData when NULLCODE_USER_DATA points inside the checkout, and stray logs
 .userdata/
 *.log

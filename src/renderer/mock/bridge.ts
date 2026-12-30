@@ -143,7 +143,10 @@ let mcpServers: McpServerInfo[] = [
   { name: 'filesystem', enabled: true, command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '~/Documents'], env: [], headers: [] },
   { name: 'github', enabled: false, url: 'https://api.githubcopilot.com/mcp/', description: 'Issues, pull requests and code search', env: [], headers: ['Authorization'] },
 ];
-let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES };
+let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, speechLanguage: 'auto', microphone: null, dictationKey: 'metaright' };
+/** Bytes of the mock recording: three words a second of a fixed text, whatever is said. */
+let spoken = 0;
+const speechSoFar = () => ({ text: 'Добавь тест для страницы входа, потом запусти сборку и исправь ошибки.'.split(' ').slice(0, Math.floor(spoken / 64_000 * 3)).join(' '), detected: null });
 /** Stands in for main's nativeTheme.themeSource, which the browser lacks. */
 const applyTheme = () => { document.documentElement.style.colorScheme = settings.theme === 'system' ? '' : settings.theme; };
 applyTheme();
@@ -791,6 +794,17 @@ const handlers: { [K in CallName]: Handler<K> } = {
   }),
   'files.addAttachments': ({ files }) => ok({ attachments: files.map((f) => ({ token: crypto.randomUUID(), name: f.name, size: f.data.byteLength, kind: /\.(png|jpe?g|gif|webp)$/i.test(f.name) ? 'image' as const : 'text' as const, mimeType: '' })), rejected: [] }),
   'files.discardAttachment': () => ok(null),
+  'speech.start': () => {
+    spoken = 0;
+    return ok(null);
+  },
+  'speech.push': async ({ audio }) => {
+    await sleep(150);
+    spoken += audio.byteLength;
+    return ok(speechSoFar());
+  },
+  'speech.finish': () => ok(speechSoFar()),
+  'speech.cancel': () => ok(null),
   'checkpoints.revert': ({ sessionId, checkpointIds, force }) => {
     const s = need(sessionId);
     if (!s) return fail('not-found', 'nothing to revert');

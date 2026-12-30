@@ -67,6 +67,10 @@ export interface AppResources {
   piPackage: string;
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
+  /** Built from src/main/speech/process.ts. */
+  speechEntry: string;
+  /** `resources/speech` with the voice input model, or null when it was not fetched. */
+  speechDir: string | null;
 }
 
 /**
@@ -84,12 +88,15 @@ export function resolvePiEntry(): string {
 export function appResources(options: { outDir: string; resourcesDir: string; platform?: NodeJS.Platform; arch?: string }): AppResources {
   const piEntry = resolvePiEntry();
   const binDir = path.join(options.resourcesDir, 'bin', `${options.platform ?? process.platform}-${options.arch ?? process.arch}`);
+  const speechDir = path.join(options.resourcesDir, 'speech');
   return {
     piEntry,
     piBridge: path.join(options.outDir, 'main', 'pi-bridge.js'),
     piPackageDir: path.resolve(path.dirname(piEntry), '..', '..'),
     piPackage: path.join(options.outDir, 'pi-package'),
     binDir: existsSync(binDir) ? binDir : null,
+    speechEntry: path.join(options.outDir, 'main', 'speech.js'),
+    speechDir: existsSync(speechDir) ? speechDir : null,
   };
 }
 
