@@ -264,7 +264,8 @@ export interface ComposerApi {
   insert(text: string): void;
   caret(): number;
   attach(a: ComposerAttachment): void;
-  focus(): void;
+  /** `at`: also moves the caret there. */
+  focus(at?: number): void;
 }
 export interface Completion {
   key: string;

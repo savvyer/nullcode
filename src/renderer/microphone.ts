@@ -10,7 +10,7 @@ const SILENCE = { seconds: 2, peak: 0.001 };
  * give sound with the browser's processing: after silence it is opened once more that way.
  * @param deviceId null: the system's default. A missing one rejects with `OverconstrainedError`.
  * @param onAudio Gets `SAMPLE_RATE` mono pieces of 40 ms.
- * @param onProblem It stays silent, or cannot be opened again.
+ * @param onProblem `SilentError`: no sound so far, though it stays open. Any other: it is gone.
  */
 export async function openMicrophone(deviceId: string | null, onAudio: (piece: Float32Array) => void, onProblem: (error: unknown) => void): Promise<Microphone> {
   let closed = false;
@@ -26,13 +26,13 @@ export async function openMicrophone(deviceId: string | null, onAudio: (piece: F
       if (left !== 0) return;
       if (!raw) return onProblem(new DOMException('the microphone is silent', 'SilentError'));
       current.close();
-      capture(deviceId, false, listen(false)).then((next) => {
+      capture(deviceId, false, listen(false), onProblem).then((next) => {
         if (closed) next.close();
         else current = next;
       }, onProblem);
     };
   };
-  current = await capture(deviceId, true, listen(true));
+  current = await capture(deviceId, true, listen(true), onProblem);
   return {
     close() {
       closed = true;
@@ -41,12 +41,14 @@ export async function openMicrophone(deviceId: string | null, onAudio: (piece: F
   };
 }
 
-async function capture(deviceId: string | null, raw: boolean, onPiece: (piece: Float32Array) => void): Promise<Microphone> {
+async function capture(deviceId: string | null, raw: boolean, onPiece: (piece: Float32Array) => void, onProblem: (error: unknown) => void): Promise<Microphone> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { ...(deviceId !== null && { deviceId: { exact: deviceId } }), ...(raw && { echoCancellation: false, noiseSuppression: false, autoGainControl: false }) },
   });
   // At the device's own rate: a context at another one gives silence with some devices.
   const context = new AudioContext();
+  // Not sent for a track that was stopped here.
+  for (const track of stream.getTracks()) track.addEventListener('ended', () => onProblem(new DOMException('the microphone is gone', 'DisconnectedError')));
   const close = () => {
     for (const track of stream.getTracks()) track.stop();
     void context.close();

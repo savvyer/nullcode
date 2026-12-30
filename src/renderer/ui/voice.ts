@@ -18,13 +18,13 @@ function keyLabel(combo: string): string {
   return modifier.side === 'right' ? L(`правый ${sign}`, `right ${sign}`) : L(`левый ${sign}`, `left ${sign}`);
 }
 
-export function VoiceButton({ s, api }: ComposerSlotProps): VNode {
+export function VoiceButton({ s }: ComposerSlotProps): VNode {
   const voice = svc('voice');
   const state = voice.state.value;
   const phase = state?.view === s ? state.phase : null;
   const on = phase === 'starting' || phase === 'listening';
   const key = svc('app').settings.value?.dictationKey;
-  useEscape(() => void voice.stop().then(api.focus), on);
+  useEscape(() => voice.toggle(s), on);
   // Another chat: the text stays in the one it was said in.
   useEffect(() => () => { if (voice.state.peek()?.view === s) void voice.stop(); }, [s]);
   const label = on ? L('Закончить запись', 'Stop recording') : L('Голосовой ввод', 'Voice input');

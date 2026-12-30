@@ -95,7 +95,7 @@ export function Composer({ s }: ViewProps): VNode {
       requestAnimationFrame(() => ta.current?.focus());
     },
     // A full-screen panel that hides it may close with the same click.
-    focus: () => requestAnimationFrame(() => ta.current?.focus()),
+    focus: (at) => { if (at === undefined) requestAnimationFrame(() => ta.current?.focus()); else place(at); },
   }), [s]);
   useEffect(() => {
     composer.api = api;

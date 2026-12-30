@@ -34,6 +34,9 @@ process.parentPort.on('message', ({ data }: { data: SpeechRequest }) => {
   try {
     reply = { id: data.id, value: answer(data) };
   } catch (error) {
+    // After a crash inside the WebAssembly its memory cannot be trusted: the next recording loads it anew.
+    engine = null;
+    dictation = null;
     reply = { id: data.id, value: null, error: errorMessage(error) };
   }
   process.parentPort.postMessage(reply);

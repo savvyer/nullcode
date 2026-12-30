@@ -98,7 +98,12 @@ export function voice(ctx: Context): void {
     const r: Recording = { view, before: draft.slice(0, caret), after: draft.slice(caret), written: draft, microphone: null, pieces: [], samples: 0, pushing: null, stopping: null };
     current = r;
     state.value = { view, phase: 'starting' };
-    const problem = (error: unknown) => fail(r, microphoneProblem(error));
+    const problem = (error: unknown) => {
+      if (current !== r || r.stopping) return;
+      toast(microphoneProblem(error));
+      // Silence may only be a pause before the first word.
+      if (!(error instanceof DOMException) || error.name !== 'SilentError') void stop();
+    };
     // The model loads while the user already speaks: the pieces wait for it.
     r.pushing = call('speech.start', { guess: lastLanguage() }).then((result) => {
       r.pushing = null;
@@ -125,7 +130,7 @@ export function voice(ctx: Context): void {
       r.microphone = microphone;
       state.value = { view, phase: 'listening' };
     } catch (error) {
-      problem(error);
+      fail(r, microphoneProblem(error));
     }
   };
 
@@ -137,7 +142,11 @@ export function voice(ctx: Context): void {
   };
   const begin = (view: SessionView) => { if (!state.peek()) void start(view, composer.api?.caret() ?? view.draft.peek().length); };
   const recording = (view: SessionView) => state.peek()?.view === view && state.peek()?.phase !== 'finishing';
-  const end = () => void stop().then(() => composer.api?.focus());
+  /** The caret goes behind the dictated text: writing the draft moved it to the end. */
+  const end = () => {
+    const r = current;
+    void stop().then(() => composer.api?.focus(r && r.view.draft.peek() === r.written ? r.written.length - r.after.length : undefined));
+  };
 
   ctx.provide('voice', {
     state,
@@ -171,6 +180,7 @@ export function voice(ctx: Context): void {
 function microphoneProblem(error: unknown): string {
   switch (error instanceof DOMException ? error.name : '') {
     case 'NotAllowedError': return L('Нет доступа к микрофону. Разрешите его для nullcode в настройках системы.', 'No access to the microphone. Allow it for nullcode in the system settings.');
+    case 'DisconnectedError': return L('Микрофон отключился, запись остановлена', 'The microphone was disconnected, recording stopped');
     case 'NotFoundError': return L('Микрофон не найден', 'No microphone found');
     case 'SilentError': return L('Микрофон не передаёт звук: проверьте, что он включён, или выберите другой в настройках', 'The microphone gives no sound: check that it is on, or choose another in Settings');
     default: return L('Не удалось включить микрофон: ', 'Could not open the microphone: ') + errorMessage(error);

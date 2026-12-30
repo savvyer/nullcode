@@ -139,6 +139,26 @@ test('the bundled model loads and hears nothing in silence', async () => {
   assert.equal(likely.every((l) => ['en', 'ru', 'other'].includes(l)), true, `only what is looked for: ${likely.join()}`);
 });
 
+test('the speech process recovers from a failed call', async () => {
+  let ask: (e: { data: SpeechRequest }) => void = () => {};
+  const replies: SpeechReply[] = [];
+  Object.defineProperty(process, 'parentPort', { configurable: true, value: { on: (_: string, l: typeof ask) => { ask = l; }, postMessage: (r: SpeechReply) => { replies.push(r); } } });
+  const argv = process.argv[2];
+  process.argv[2] = SPEECH_DIR;
+  await import('../src/main/speech/process.ts');
+  const start: SpeechRequest = { id: 1, op: 'start', language: null, guess: 'en' };
+  ask({ data: start });
+  // Not whole floats: stands in for a crash of the engine.
+  ask({ data: { id: 2, op: 'push', audio: new Uint8Array(3) } });
+  ask({ data: { id: 3, op: 'finish' } });
+  ask({ data: { ...start, id: 4 } });
+  ask({ data: { id: 5, op: 'push', audio: new Uint8Array(6400) } });
+  ask({ data: { id: 6, op: 'finish' } });
+  if (argv !== undefined) process.argv[2] = argv;
+  assert.deepEqual(replies.map((r) => r.error === undefined), [true, false, false, true, true, true]);
+  assert.deepEqual(replies.at(-1)?.value, { text: '', detected: null });
+});
+
 function child() {
   const sent: SpeechRequest[] = [];
   let reply: (r: SpeechReply) => void = () => {};
