@@ -186,6 +186,29 @@ function Relaunch: Boolean;
 begin
   Result := ExpandConstant('{param:relaunch|0}') = '1';
 end;
+
+{ The updating app starts the installer as it quits, with /NOCLOSEAPPLICATIONS (see
+  src/main/update-installer.ts), so its processes have to be gone before the files are replaced. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Running: Boolean;
+  Tries: Integer;
+begin
+  Result := '';
+  Running := Relaunch;
+  Tries := 0;
+  while Running and (Tries < 300) do begin
+    try
+      { A program that runs cannot be opened for writing. }
+      TFileStream.Create(ExpandConstant('{app}\\${NAME}.exe'), fmOpenReadWrite or fmShareDenyNone).Free;
+      Running := False;
+    except
+      Sleep(100);
+      Tries := Tries + 1;
+    end;
+  end;
+  if Running then Result := '${NAME} is still running.';
+end;
 `;
   await inTempDir(os.tmpdir(), async (stage) => {
     const file = path.join(stage, `${NAME}.iss`);

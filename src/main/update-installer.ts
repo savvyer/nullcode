@@ -45,8 +45,9 @@ export async function updateInstaller(platform: string, execPath: string, host: 
     if (!host.exists(path.win32.join(path.win32.dirname(execPath), 'unins000.exe'))) return null;
     return {
       ext: 'exe',
-      // /relaunch=1 is the installer's own switch (scripts/installers.mjs).
-      install: async (file) => host.quitAndRun(file, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/FORCECLOSEAPPLICATIONS', '/relaunch=1']),
+      // /relaunch=1 is the installer's own switch (scripts/installers.mjs); with it the installer waits for the app to
+      // quit. Closing it through Windows' Restart Manager instead took down GitHub's runner too, most of the time.
+      install: async (file) => host.quitAndRun(file, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/NOCLOSEAPPLICATIONS', '/relaunch=1']),
     };
   }
   if (platform !== 'linux' || execPath !== LINUX_APP || !host.exists('/usr/bin/pkexec')) return null;

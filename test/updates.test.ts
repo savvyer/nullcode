@@ -177,7 +177,7 @@ test('Windows updates an installed copy with its installer and leaves an unpacke
   const i = await updateInstaller('win32', exe, m.q);
   await i!.install('C:\\u\\n.exe', file);
   assert.equal(i!.ext, 'exe');
-  assert.match(m.quit[0]!, /^C:\\u\\n\.exe \/SILENT .*\/relaunch=1$/);
+  assert.match(m.quit[0]!, /^C:\\u\\n\.exe \/SILENT .*\/NOCLOSEAPPLICATIONS \/relaunch=1$/);
   assert.equal(await updateInstaller('win32', 'D:\\nullcode\\nullcode.exe', m.q), null);
 });
 
