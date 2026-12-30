@@ -16,7 +16,12 @@ export const electronHost: InstallerHost = {
   }),
   quitAndRun: (command, args) => {
     // At `quit` pi and everything else has been stopped (src/main/app.ts, before-quit).
-    app.once('quit', () => spawn(command, args, { detached: true, stdio: 'ignore', cwd: path.parse(process.execPath).root }).unref());
+    app.once('quit', () => {
+      const child = spawn(command, args, { detached: true, stdio: 'ignore', cwd: path.parse(process.execPath).root });
+      child.on('error', (error) => console.error(`nullcode: ${command} did not start: ${error.message}`));
+      if (child.pid === undefined) app.relaunch();
+      child.unref();
+    });
     app.quit();
   },
   /**

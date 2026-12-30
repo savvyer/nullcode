@@ -4,6 +4,7 @@
  * GitHub lists and hands it to the platform's installer (src/main/update-installer.ts). No check at start, no polling.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { NO_UPDATE, type UpdateCheck, type UpdateState } from '../shared/api.ts';
@@ -195,6 +196,7 @@ export class UpdateService extends Emitter<{ state: UpdateState }> {
   async install(): Promise<void> {
     const update = this.#update;
     if (this.#state.step !== 'idle' || !update || !this.#installer) return;
+    if (this.#file && !existsSync(this.#file)) this.#file = null;
     this.#file ??= await this.#fetchUpdate(update);
     if (!this.#file) return;
     this.#set({ step: 'installing', failed: null });

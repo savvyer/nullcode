@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
 import { LATEST_RELEASE_PAGE } from '../src/shared/api.ts';
@@ -117,11 +118,12 @@ test('a stalled download fails, a cancelled one is cancelled', async () => {
 
 test('the service checks, then downloads and installs in one go; a failure leaves the step it can be tried again from', async () => {
   const installed: string[] = [];
+  const dir = path.join(await tempDir('nullcode-updates-test-'), 'updates');
   let refuse = true;
   const installer: UpdateInstaller = { ext: 'zip', install: async (f) => { if (refuse) throw new Error('refused'); installed.push(path.basename(f)); } };
   let data = 'broken';
   const fetch: FetchLike = async (url) => new Response(url === GITHUB_RELEASES.latestUrl ? JSON.stringify(release('v0.4.0')) : data);
-  const s = new UpdateService({ fetch, source: GITHUB_RELEASES, currentVersion: '0.3.0', platform: 'darwin', arch: 'arm64', dir: await tempDir('nullcode-updates-test-'), installer: async () => installer });
+  const s = new UpdateService({ fetch, source: GITHUB_RELEASES, currentVersion: '0.3.0', platform: 'darwin', arch: 'arm64', dir, installer: async () => installer });
   const steps: string[] = [];
   s.on('state', (state) => { if (steps.at(-1) !== state.step) steps.push(state.step); });
   const at = () => [s.state.step, s.state.failed?.during ?? null];
@@ -134,10 +136,14 @@ test('the service checks, then downloads and installs in one go; a failure leave
   await s.install();
   assert.deepEqual(at(), ['idle', 'install']);
   data = 'not downloaded again';
+  await s.install();
+  assert.deepEqual(at(), ['idle', 'install']);
+  await rm(dir, { recursive: true });
+  data = DATA;
   refuse = false;
   await s.install();
   assert.deepEqual(at(), ['installing', null]);
-  assert.deepEqual(steps, ['checking', 'idle', 'downloading', 'idle', 'downloading', 'installing', 'idle', 'installing']);
+  assert.deepEqual(steps, ['checking', 'idle', 'downloading', 'idle', 'downloading', 'installing', 'idle', 'installing', 'idle', 'downloading', 'installing']);
   assert.deepEqual(installed, ['nullcode-0.4.0-mac-arm64.zip']);
 });
 
@@ -180,16 +186,17 @@ test('Linux updates through the package manager that owns the app, and restarts 
   const deb = ['/usr/bin/pkexec', '/usr/bin/dpkg-query', '/usr/bin/apt-get'];
   const rpm = ['/usr/bin/pkexec', '/usr/bin/rpm'];
   const cases = [
-    [deb, '/usr/bin/dpkg-query', 'deb', 'pkexec /usr/bin/apt-get install -y /u/f'],
-    [[...rpm, '/usr/bin/dnf'], '/usr/bin/rpm', 'rpm', 'pkexec /usr/bin/dnf install -y /u/f'],
-    [[...rpm, '/usr/bin/zypper'], '/usr/bin/rpm', 'rpm', 'pkexec /usr/bin/zypper --non-interactive install --allow-unsigned-rpm /u/f'],
+    [deb, '/usr/bin/dpkg-query', 'deb', ['/usr/bin/apt-get', 'install', '-y']],
+    [[...rpm, '/usr/bin/dnf'], '/usr/bin/rpm', 'rpm', ['/usr/bin/dnf', 'install', '-y']],
+    [[...rpm, '/usr/bin/zypper'], '/usr/bin/rpm', 'rpm', ['/usr/bin/zypper', '--non-interactive', 'install', '--allow-unsigned-rpm']],
   ] as const;
   for (const [files, owner, ext, command] of cases) {
     const m = machine([...files], { [owner]: 0, pkexec: 0 });
     const i = await updateInstaller('linux', app, m.q);
     assert.equal(i?.ext, ext);
     await i!.install('/u/f', file);
-    assert.equal(m.ran.at(-1), command);
+    assert.ok(m.ran.at(-1)!.startsWith('pkexec /bin/sh -c '));
+    assert.ok(m.ran.at(-1)!.endsWith(` sh /u/f ${SHA} ${command.join(' ')}`));
     assert.equal(m.quit.length, 1);
     for (const [code, expected] of [[126, 'cancelled'], [100, undefined]] as const) {
       const bad = machine([...files], { [owner]: 0, pkexec: code });
@@ -201,6 +208,31 @@ test('Linux updates through the package manager that owns the app, and restarts 
   assert.equal(await updateInstaller('linux', '/home/me/nullcode/nullcode', machine(deb, { '/usr/bin/dpkg-query': 0 }).q), null, 'the .tar.gz');
   assert.equal(await updateInstaller('linux', app, machine(deb).q), null, 'no package owns it');
   assert.equal(await updateInstaller('linux', app, machine(deb.slice(1), { '/usr/bin/dpkg-query': 0 }).q), null, 'no pkexec');
+});
+
+test('root installs its own copy of the package, and only the one that was downloaded', { skip: process.platform !== 'linux' && 'needs sha256sum' }, async () => {
+  const dir = await tempDir('nullcode-updates-test-');
+  const pkg = path.join(dir, 'n 1.deb');
+  const log = path.join(dir, 'log');
+  const manager = path.join(dir, 'manager');
+  await writeFile(pkg, DATA);
+  await writeFile(manager, `#!/bin/sh\necho "$1 $(cat "$2")" >> '${log}'\necho output\nexit $(cat '${dir}/code')\n`);
+  await chmod(manager, 0o755);
+  // pkexec's arguments, run without it and with this manager instead of apt-get.
+  let args: string[] = [];
+  const m = machine(['/usr/bin/pkexec', '/usr/bin/dpkg-query', '/usr/bin/apt-get'], { '/usr/bin/dpkg-query': 0, pkexec: 0 });
+  const i = await updateInstaller('linux', '/opt/nullcode/nullcode', { ...m.q, run: async (command, a) => { args = a; return m.q.run(command, a); } });
+  await i!.install(pkg, file);
+  const [shell = '', ...rest] = args.slice(0, args.indexOf('/usr/bin/apt-get'));
+  const run = () => new Promise<[number, string]>((resolve) => { execFile(shell, [...rest, manager, 'install'], (error, out, err) => resolve([Number(error?.code ?? 0), out + err])); });
+  await writeFile(path.join(dir, 'code'), '0');
+  assert.deepEqual(await run(), [0, '']);
+  await writeFile(path.join(dir, 'code'), '100');
+  assert.deepEqual(await run(), [100, 'output\n']);
+  assert.equal(await readFile(log, 'utf8'), `install ${DATA}\n`.repeat(2));
+  await writeFile(pkg, 'swapped');
+  assert.deepEqual(await run(), [1, 'the package changed after its download\n']);
+  assert.equal(await readFile(log, 'utf8'), `install ${DATA}\n`.repeat(2));
 });
 
 test('the latest release page is a GitHub releases URL', () => {

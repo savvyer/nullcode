@@ -8,13 +8,27 @@ export interface InstallerHost {
   exists(file: string): boolean;
   /** `code` null: it could not be started. */
   run(command: string, args: string[]): Promise<{ code: number | null; output: string }>;
-  /** Quits the app and starts the program on the way out. */
+  /** Quits the app and starts the program on the way out, or the app again when that fails. */
   quitAndRun(command: string, args: string[]): void;
   /** macOS; rejects when the update is refused, otherwise the app quits. */
   squirrel(file: string, update: UpdateFile): Promise<never>;
 }
 
 const LINUX_APP = `${LINUX_APP_DIR}/${APP_NAME}`;
+/**
+ * Run by root with the package, its SHA-256 and the install command. It installs a copy of its own:
+ * the user's programs can replace the downloaded file while the password dialog is open. The output
+ * goes to a file first, because a pipe would break, and the install with it, when the app quits.
+ */
+const INSTALL_AS_ROOT = `set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+chmod 755 "$dir"
+file="$dir/\${1##*/}"
+cp "$1" "$file"
+echo "$2  $file" | sha256sum -c --status || { echo 'the package changed after its download' >&2; exit 1; }
+shift 2
+"$@" "$file" > "$dir/log" 2>&1 || { code=$?; cat "$dir/log" >&2; exit $code; }`;
 /** pkexec's exit code when the user dismisses the password dialog. */
 const PKEXEC_DISMISSED = 126;
 
@@ -39,8 +53,8 @@ export async function updateInstaller(platform: string, execPath: string, host: 
   const owns = async (command: string, args: string[]) => host.exists(command) && (await host.run(command, args)).code === 0;
   const install = (ext: string, manager: string, args: string[]): UpdateInstaller => ({
     ext,
-    install: async (file) => {
-      const { code, output } = await host.run('pkexec', [manager, ...args, file]);
+    install: async (file, { sha256 }) => {
+      const { code, output } = await host.run('pkexec', ['/bin/sh', '-c', INSTALL_AS_ROOT, 'sh', file, sha256, manager, ...args]);
       if (code === PKEXEC_DISMISSED) throw new AppFailure('cancelled', 'the password dialog was dismissed');
       if (code !== 0) throw new Error(`${path.posix.basename(manager)} failed (${code ?? 'not started'}): ${output.slice(-1000)}`);
       // Not app.relaunch(): it starts from the running executable, which the package has just replaced.
