@@ -16,15 +16,14 @@ export async function openMicrophone(deviceId: string | null, onAudio: (piece: F
   let closed = false;
   let current: Microphone;
   const listen = (raw: boolean) => {
-    let heard = 0;
-    let loud = false;
+    /** Samples it may still stay silent. */
+    let left = SILENCE.seconds * SAMPLE_RATE;
     return (piece: Float32Array) => {
       if (closed) return;
       onAudio(piece);
-      if (loud || heard > SILENCE.seconds * SAMPLE_RATE) return;
-      heard += piece.length;
-      loud = piece.some((v) => Math.abs(v) >= SILENCE.peak);
-      if (loud || heard <= SILENCE.seconds * SAMPLE_RATE) return;
+      if (left <= 0) return;
+      left = piece.some((v) => Math.abs(v) >= SILENCE.peak) ? -1 : Math.max(0, left - piece.length);
+      if (left !== 0) return;
       if (!raw) return onProblem(new DOMException('the microphone is silent', 'SilentError'));
       current.close();
       capture(deviceId, false, listen(false)).then((next) => {

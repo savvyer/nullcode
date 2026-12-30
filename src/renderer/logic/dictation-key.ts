@@ -1,4 +1,4 @@
-import { matchesCombo, type KeyPress } from './keys.ts';
+import { loneModifier, matchesCombo, modifiersDown, type KeyPress } from './keys.ts';
 
 /** Held at least this long, the key records until it is let go; a shorter press turns the recording on or off. */
 export const HOLD_MS = 300;
@@ -11,7 +11,6 @@ export interface DictationKeyDeps {
   stop(): void;
   /** Ends the recording and takes its text back. */
   cancel(): void;
-  now(): number;
   /** Calls `run` later; returns what stops it. */
   after(ms: number, run: () => void): () => void;
 }
@@ -19,16 +18,12 @@ export interface DictationKeyDeps {
 interface Held {
   /** `KeyboardEvent.code` of a modifier on its own, null for a shortcut. */
   modifier: string | null;
-  since: number;
-  /** This press started the recording. */
-  started: boolean;
-  /** The recording was on already: letting go ends it. */
+  /** The modifier went down during a recording: letting go ends it. */
   ends: boolean;
+  /** Down for `HOLD_MS`: the recording lasts as long as the press. */
+  holding: boolean;
   stopTimer: () => void;
 }
-
-const MODIFIER = /^(?:meta|alt|control)(?:left|right)$/;
-export const isModifierKey = (combo: string): boolean => MODIFIER.test(combo);
 
 /**
  * The dictation key's presses. A modifier on its own may turn out to belong to another shortcut or a
@@ -46,20 +41,19 @@ export class DictationKey {
   down(e: KeyPress & { repeat: boolean }): boolean {
     const combo = this.#d.combo();
     if (!combo) return false;
-    if (isModifierKey(combo)) {
-      if (e.code.toLowerCase() !== combo) {
-        if (!e.repeat) this.other(e.key);
-      } else if (!this.#held && !e.repeat && [e.metaKey, e.ctrlKey, e.altKey, e.shiftKey].filter(Boolean).length <= 1) {
-        this.#pressModifier(e.code);
-      }
+    if (loneModifier(combo)) {
+      if (e.repeat) return false;
+      if (e.code.toLowerCase() !== combo) this.other(e.key);
+      else if (!this.#held && modifiersDown(e) <= 1) this.#hold(e.code, this.#d.recording());
       return false;
     }
     if (!matchesCombo(combo, e)) return false;
     if (e.repeat || this.#held) return true;
-    const started = !this.#d.recording();
-    this.#held = { modifier: null, since: this.#d.now(), started, ends: false, stopTimer: () => {} };
-    if (started) this.#d.start();
-    else this.#d.stop();
+    if (this.#d.recording()) this.#d.stop();
+    else {
+      this.#d.start();
+      this.#hold(null, false);
+    }
     return true;
   }
 
@@ -68,10 +62,8 @@ export class DictationKey {
     const held = this.#held;
     if (!held || (held.modifier !== null && held.modifier !== e.code)) return;
     this.#letGo();
-    if (held.modifier === null) {
-      if (held.started && this.#d.now() - held.since >= HOLD_MS) this.#d.stop();
-    } else if (held.started || held.ends) this.#d.stop();
-    else this.#d.start();
+    if (held.holding || held.ends) this.#d.stop();
+    else if (held.modifier !== null) this.#d.start();
   }
 
   /** Another key or a mouse button went down: a held modifier belongs to it. */
@@ -80,24 +72,23 @@ export class DictationKey {
     if (!held || held.modifier === null) return;
     this.#letGo();
     // Esc ends a recording by itself, and keeps the text.
-    if (held.started && key !== 'Escape') this.#d.cancel();
+    if (held.holding && key !== 'Escape') this.#d.cancel();
   }
 
   /** The window lost the keyboard, so the release will not come. */
   blur(): void {
     const held = this.#held;
-    if (!held) return;
     this.#letGo();
-    if (held.started && (held.modifier !== null || this.#d.now() - held.since >= HOLD_MS)) this.#d.stop();
+    if (held?.holding) this.#d.stop();
   }
 
-  #pressModifier(code: string): void {
-    const held: Held = { modifier: code, since: this.#d.now(), started: false, ends: this.#d.recording(), stopTimer: () => {} };
+  #hold(modifier: string | null, ends: boolean): void {
+    const held: Held = { modifier, ends, holding: false, stopTimer: () => {} };
     this.#held = held;
-    if (held.ends) return;
+    if (ends) return;
     held.stopTimer = this.#d.after(HOLD_MS, () => {
-      held.started = true;
-      this.#d.start();
+      held.holding = true;
+      if (modifier !== null) this.#d.start();
     });
   }
 

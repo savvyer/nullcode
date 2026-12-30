@@ -202,7 +202,6 @@ export function Composer({ s }: ViewProps): VNode {
   const track = (e: Event) => setCaret((e.target as HTMLTextAreaElement).selectionStart);
   const slots = (where: ComposerSlot['place']) => sorted(reg('ui.composer')).filter(([, t]) => t.place === where);
   const slot = ([k, t]: [string, ComposerSlot]) => html`<${t.component} key=${k} s=${s} api=${api} />`;
-  const inside = slots('inside');
   const below = slots('below');
   const hints = [completers.some(([, c]) => c.prefix === '/') && L('/ — команды', '/ for commands'), completers.some(([, c]) => c.prefix === '@') && L('@ — файлы и чаты', '@ for files and chats')].filter(Boolean).join(',  ');
   let section: string | undefined;
@@ -224,10 +223,10 @@ export function Composer({ s }: ViewProps): VNode {
       <button class="att-x" aria-label=${L('Убрать ', 'Remove ') + a.name} onClick=${() => removeAtt(a)}><${I} d=${IC.x} /></button>
     </span>`)}</div>`}
     <div class="c-line">
-      ${inside.filter(([, t]) => (t.order ?? 50) < 60).map(slot)}
+      ${slots('left').map(slot)}
       <textarea id="prompt" ref=${ta} rows="1" aria-label=${L('Сообщение агенту', 'Message to the agent')} placeholder=${L('Опишите задачу', 'Describe the task') + (hints ? '.  ' + hints : '')}
         value=${val} onInput=${(e: Event) => { setText((e.target as HTMLTextAreaElement).value); track(e); setDismissed(null); }} onPaste=${onPaste} onKeyDown=${onKey} onKeyUp=${track} onClick=${track}></textarea>
-      ${inside.filter(([, t]) => (t.order ?? 50) >= 60).map(slot)}
+      ${slots('right').map(slot)}
       ${busy && empty && isLive(s)
         ? html`<button class="send stop" onClick=${() => agent.abort(s)} data-tip=${L('Остановить (Esc)', 'Stop (Esc)')} aria-label=${L('Остановить', 'Stop')}><${I} d=${IC.stop} /></button>`
         : html`<button class="send" onClick=${() => void submit()} disabled=${empty || s.sending.value} aria-label=${busy ? L('Добавить в очередь', 'Queue') : L('Отправить', 'Send')} data-tip=${busy ? L('Агент получит сообщение после текущего шага', 'The agent gets it after the current step') : L('Отправить (Enter)', 'Send (Enter)')}><${I} d=${IC.up} /></button>`}

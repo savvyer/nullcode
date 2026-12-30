@@ -1,4 +1,4 @@
-import { DETECTED_LANGUAGES, SAMPLE_RATE, type DetectedLanguage, type SpeechLanguage, type SpeechText } from '../../shared/speech.ts';
+import { DETECTED_LANGUAGES, joinSamples, SAMPLE_RATE, type DetectedLanguage, type SpeechLanguage, type SpeechText } from '../../shared/speech.ts';
 
 /** `join`: continues the previous word without a space. */
 interface Word { text: string; join?: boolean }
@@ -41,11 +41,12 @@ function join(words: readonly Word[]): string {
 /** One recording. A session hears one language, so with detection each sentence gets its own. */
 export class Dictation {
   readonly #recognizer: Recognizer;
-  /** The language of the last sentence. */
-  #guess: DetectedLanguage;
+  /** The language to begin with. */
+  readonly #guess: DetectedLanguage;
   #sentence: Sentence;
-  /** The sentences before `#sentence`. */
-  #said: string[] = [];
+  /** The text of the sentences before `#sentence`. */
+  #said = '';
+  /** The last language found in them. */
   #detected: DetectedLanguage | null = null;
 
   /** @param language null finds it, starting with `guess`. */
@@ -58,33 +59,26 @@ export class Dictation {
   /** The end of the text may still change with the next push. */
   push(pcm: Float32Array): SpeechText {
     for (let at = 0; at < pcm.length; at += STEP) {
-      const ended = this.#sentence.push(pcm.slice(at, at + STEP));
-      this.#detected = this.#sentence.detected ?? this.#detected;
-      if (!ended) continue;
-      this.#end();
-      this.#sentence = new Sentence(this.#recognizer, null, this.#guess);
+      if (!this.#sentence.push(pcm.slice(at, at + STEP))) continue;
+      const { text, detected } = this.finish();
+      this.#said = text;
+      this.#detected = detected;
+      this.#sentence = new Sentence(this.#recognizer, null, detected ?? this.#guess);
     }
-    return this.#text(this.#sentence.text);
+    return this.#text();
   }
 
   finish(): SpeechText {
-    this.#end();
-    return this.#text('');
+    this.#sentence.finish();
+    return this.#text();
   }
 
   close(): void {
     this.#sentence.close();
   }
 
-  #end(): void {
-    const { text, detected } = this.#sentence.finish();
-    this.#detected = detected ?? this.#detected;
-    this.#guess = detected ?? this.#guess;
-    if (text) this.#said.push(text);
-  }
-
-  #text(current: string): SpeechText {
-    return { text: [...this.#said, current].filter(Boolean).join(' '), detected: this.#detected };
+  #text(): SpeechText {
+    return { text: [this.#said, this.#sentence.text].filter(Boolean).join(' '), detected: this.#sentence.detected ?? this.#detected };
   }
 }
 
@@ -130,11 +124,10 @@ class Sentence {
     return events.some((e) => e.type === 'eou' && e.p > SENTENCE_ENDS);
   }
 
-  finish(): { text: string; detected: DetectedLanguage | null } {
+  finish(): void {
     if (this.#detects && !this.#detected) this.#lookOnceMore();
     this.#take(this.#recognizer.finish(this.#session));
     this.close();
-    return { text: this.text, detected: this.#detected };
   }
 
   close(): void {
@@ -144,13 +137,7 @@ class Sentence {
   }
 
   #speech(): Float32Array {
-    const all = new Float32Array(this.#samples);
-    let at = 0;
-    for (const part of this.#audio) {
-      all.set(part, at);
-      at += part.length;
-    }
-    return this.#recognizer.speechOf(all);
+    return this.#recognizer.speechOf(joinSamples(this.#audio));
   }
 
   #look(): void {
@@ -158,6 +145,11 @@ class Sentence {
     if (!check || this.#samples < this.#checkAt) return;
     const speech = this.#speech();
     const wanted = check.seconds * SAMPLE_RATE;
+    if (speech.length === 0) {
+      // Only silence so far, which no other check or language needs to hear again: a long pause would
+      // cost more with every check. The last second stays, for a beginning the VAD does not hear yet.
+      while (this.#audio[0] && this.#samples - this.#audio[0].length >= SAMPLE_RATE) this.#samples -= this.#audio.shift()!.length;
+    }
     if (speech.length < wanted) {
       this.#checkAt = this.#samples + Math.max(wanted - speech.length, SAMPLE_RATE / 4);
       return;
@@ -176,18 +168,11 @@ class Sentence {
     const seconds = speech.length / SAMPLE_RATE;
     if (seconds < FINAL.minSeconds || seconds > FINAL.maxSeconds) return;
     const heard = this.#recognizer.languagesOf(speech);
-    const [top] = heard;
-    if (!top) return;
-    if (top.p >= FINAL.sure) {
-      const language = known(top);
-      if (!language) return;
-      this.#detected = language;
-      this.#switchTo(language);
-      return;
-    }
-    const likeliest = heard.find((h) => known(h));
-    const language = known(likeliest);
-    if (language && likeliest && likeliest.p >= FINAL.likeliest) this.#switchTo(language);
+    const sure = (heard[0]?.p ?? 0) >= FINAL.sure;
+    const language = known(sure ? heard[0] : heard.find((h) => known(h) && h.p >= FINAL.likeliest));
+    if (!language) return;
+    if (sure) this.#detected = language;
+    this.#switchTo(language);
   }
 
   #switchTo(language: SpeechLanguage): void {

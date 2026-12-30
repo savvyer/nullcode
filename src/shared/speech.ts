@@ -24,6 +24,16 @@ export const MAX_SPEECH_SECONDS = 300;
 /** Most audio in one `speech.push`. */
 export const MAX_SPEECH_PUSH_BYTES = 10 * SAMPLE_RATE * 4;
 
+export function joinSamples(parts: readonly Float32Array[]): Float32Array<ArrayBuffer> {
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
+
 /** A microphone as the page's `enumerateDevices` tells it; the id means nothing outside this profile. */
 export interface MicrophoneChoice { id: string; name: string }
 

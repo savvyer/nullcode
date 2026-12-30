@@ -36,7 +36,6 @@ test('dictation takes no typed text and no shortcut in use', () => {
   for (const combo of ['a', 'shift+a', ' ', 'enter', 'mod+alt+a', 'mod+,', 'f13', '']) assert.equal(checkDictationKey(combo, [], true), 'unusable', combo);
   assert.equal(checkDictationKey('mod+k', ['mod+k'], true), 'taken');
   assert.equal(checkDictationKey('mod+c', [], true), 'taken');
-  assert.ok(!matchesCombo('', { key: 'a', code: 'KeyA', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }), 'none set');
 });
 
 test('modifiers on their own are taken where they do nothing else', () => {
@@ -60,7 +59,6 @@ function dictation(combo: string) {
     start: () => { on = true; log.push('start'); },
     stop: () => { on = false; log.push('stop'); },
     cancel: () => { on = false; log.push('cancel'); },
-    now: () => time,
     after: (ms, run) => {
       timer = { at: time + ms, run };
       return () => { timer = null; };

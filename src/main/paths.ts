@@ -67,7 +67,7 @@ export interface AppResources {
   piPackage: string;
   /** `resources/bin/<platform>-<arch>` with fd and rg, or null when it was not fetched. */
   binDir: string | null;
-  /** Entry of the speech process (src/main/speech/process.ts). */
+  /** Built from src/main/speech/process.ts. */
   speechEntry: string;
   /** `resources/speech` with the voice input model, or null when it was not fetched. */
   speechDir: string | null;

@@ -261,14 +261,14 @@ export async function fetchTarget(target, { force = false, binRoot = BIN_ROOT } 
 }
 
 /**
- * @param {{ force?: boolean, dir?: string }} [options]
+ * @param {{ force?: boolean }} [options]
  * @returns {Promise<'fetched' | 'up-to-date'>}
  */
-export async function fetchSpeech({ force = false, dir = SPEECH_DIR } = {}) {
-  await mkdir(dir, { recursive: true });
+export async function fetchSpeech({ force = false } = {}) {
+  await mkdir(SPEECH_DIR, { recursive: true });
   let fetched = false;
   for (const { name, url, sha256 } of SPEECH) {
-    const file = path.join(dir, name);
+    const file = path.join(SPEECH_DIR, name);
     const present = force ? null : await readFile(file).catch(() => null);
     if (present && sha256Hex(present) === sha256) continue;
     await writeFile(file, await downloadVerified(url, sha256));

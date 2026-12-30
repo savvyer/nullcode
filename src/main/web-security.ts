@@ -14,13 +14,13 @@ export const HARDENED_PREFERENCES = {
   spellcheck: false,
 } as const satisfies WebPreferences;
 
-/** Refuses every permission, except the ones `allow` grants. */
-export function lockDownSession(ses: Session, allow?: { microphone: { pageUrl: (url: string) => boolean; askSystem: () => Promise<boolean> } }): void {
-  const trusted = (url: string | undefined) => allow?.microphone.pageUrl(url ?? '') === true;
+/** Refuses every permission, except the microphone to the pages `microphone` trusts. */
+export function lockDownSession(ses: Session, microphone?: { pageUrl: (url: string) => boolean; askSystem: () => Promise<boolean> }): void {
+  const trusted = (url: string | undefined) => microphone?.pageUrl(url ?? '') === true;
   ses.setPermissionRequestHandler((_contents, permission, callback, details) => {
     const types = 'mediaTypes' in details ? details.mediaTypes : undefined;
-    if (!allow || permission !== 'media' || types?.join() !== 'audio' || !details.isMainFrame || !trusted(details.requestingUrl)) return callback(false);
-    allow.microphone.askSystem().then(callback, () => callback(false));
+    if (!microphone || permission !== 'media' || types?.join() !== 'audio' || !details.isMainFrame || !trusted(details.requestingUrl)) return callback(false);
+    microphone.askSystem().then(callback, () => callback(false));
   });
   ses.setPermissionCheckHandler((_contents, permission, _origin, details) => permission === 'media' && details.mediaType === 'audio' && details.isMainFrame && trusted(details.requestingUrl));
   ses.setDevicePermissionHandler(() => false);

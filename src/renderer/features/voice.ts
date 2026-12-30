@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { AppError } from '../../shared/errors.ts';
+import { errorMessage, type AppError } from '../../shared/errors.ts';
 import { DETECTED_LANGUAGES, MAX_SPEECH_PUSH_BYTES, MAX_SPEECH_SECONDS, SAMPLE_RATE, type DetectedLanguage, type SpeechText } from '../../shared/speech.ts';
 import { call } from '../bridge.ts';
 import { L, locale } from '../i18n.ts';
@@ -56,7 +56,7 @@ export function voice(ctx: Context): void {
   };
 
   const show = (r: Recording, { text, detected }: SpeechText) => {
-    if (detected) store.set(LAST_LANGUAGE, detected);
+    if (detected && detected !== lastLanguage()) store.set(LAST_LANGUAGE, detected);
     if (current !== r) return;
     if (r.view.draft.peek() !== r.written) return drop(r);
     r.written = placeText(r.before, text, r.after);
@@ -94,7 +94,6 @@ export function voice(ctx: Context): void {
   };
 
   const start = async (view: SessionView, caret: number) => {
-    await stop();
     const draft = view.draft.peek();
     const r: Recording = { view, before: draft.slice(0, caret), after: draft.slice(caret), written: draft, microphone: null, pieces: [], samples: 0, pushing: null, stopping: null };
     current = r;
@@ -112,7 +111,7 @@ export function voice(ctx: Context): void {
         r.pieces.push(piece);
         r.samples += piece.length;
         pump(r);
-        if (r.samples >= MAX_SPEECH_SECONDS * SAMPLE_RATE && !r.stopping) {
+        if (r.samples >= MAX_SPEECH_SECONDS * SAMPLE_RATE) {
           void stop();
           toast(L(`Запись остановлена: не больше ${MAX_SPEECH_SECONDS / 60} минут за раз`, `Recording stopped: at most ${MAX_SPEECH_SECONDS / 60} minutes at a time`));
         }
@@ -130,33 +129,28 @@ export function voice(ctx: Context): void {
     }
   };
 
-  /** Ends the recording and takes its text back. */
   const cancel = () => {
     const r = current;
     if (!r) return;
     drop(r);
     if (r.view.draft.peek() === r.written) r.view.draft.value = r.before + r.after;
   };
-  const begin = (view: SessionView) => void start(view, composer.api?.caret() ?? view.draft.peek().length);
+  const begin = (view: SessionView) => { if (!state.peek()) void start(view, composer.api?.caret() ?? view.draft.peek().length); };
   const recording = (view: SessionView) => state.peek()?.view === view && state.peek()?.phase !== 'finishing';
   const end = () => void stop().then(() => composer.api?.focus());
 
   ctx.provide('voice', {
     state,
-    toggle: (view) => {
-      if (recording(view)) end();
-      else if (!state.peek()) begin(view);
-    },
+    toggle: (view) => (recording(view) ? end() : begin(view)),
     stop,
   });
 
   const key = new DictationKey({
     combo: () => app.settings.peek()?.dictationKey ?? '',
     recording: () => recording(sessions.active.peek()),
-    start: () => { if (!state.peek()) begin(sessions.active.peek()); },
+    start: () => begin(sessions.active.peek()),
     stop: end,
     cancel,
-    now: () => performance.now(),
     after: (ms, run) => {
       const timer = setTimeout(run, ms);
       return () => clearTimeout(timer);
@@ -171,7 +165,7 @@ export function voice(ctx: Context): void {
   window.addEventListener('keyup', (e) => key.up(e), true);
   window.addEventListener('pointerdown', () => key.other(), true);
   window.addEventListener('blur', () => key.blur());
-  ctx.register('ui.composer', 'voice', { place: 'inside', order: 80, component: VoiceButton });
+  ctx.register('ui.composer', 'voice', { place: 'right', component: VoiceButton });
 }
 
 function microphoneProblem(error: unknown): string {
@@ -179,6 +173,6 @@ function microphoneProblem(error: unknown): string {
     case 'NotAllowedError': return L('Нет доступа к микрофону. Разрешите его для nullcode в настройках системы.', 'No access to the microphone. Allow it for nullcode in the system settings.');
     case 'NotFoundError': return L('Микрофон не найден', 'No microphone found');
     case 'SilentError': return L('Микрофон не передаёт звук: проверьте, что он включён, или выберите другой в настройках', 'The microphone gives no sound: check that it is on, or choose another in Settings');
-    default: return L('Не удалось включить микрофон: ', 'Could not open the microphone: ') + (error instanceof Error ? error.message : String(error));
+    default: return L('Не удалось включить микрофон: ', 'Could not open the microphone: ') + errorMessage(error);
   }
 }

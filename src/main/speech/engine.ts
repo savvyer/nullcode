@@ -3,10 +3,13 @@
  * scripts/fetch-tools.mjs). Every call is synchronous and takes a while, so only the speech process
  * (process.ts) and tests load this.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { DETECTED_LANGUAGES, SAMPLE_RATE, type SpeechLanguage } from '../../shared/speech.ts';
 import type { Heard, Recognizer, SpeechEvent } from './dictation.ts';
 
-export interface SpeechFiles {
+interface SpeechFiles {
   wasm: Uint8Array;
   /** The recognizer (.tzf), Silero VAD (.onnx) and the language detector (tinylid.bin), all uncompressed. */
   model: Uint8Array;
@@ -42,6 +45,7 @@ interface Exports {
 const ERR_LEN = 512;
 /** Greedy, as tinyasr's own web page: beam search can return nothing for long fast speech (dkaraush/tinyasr#91). */
 const BEAM = 1;
+
 export class SpeechEngine implements Recognizer {
   readonly #x: Exports;
   readonly #models: number;
@@ -132,3 +136,10 @@ export class SpeechEngine implements Recognizer {
 }
 
 const cString = (text: string) => new TextEncoder().encode(`${text}\0`);
+
+/** @param dir `resources/speech/`, with the files as scripts/fetch-tools.mjs names them. */
+export function loadEngine(dir: string): SpeechEngine {
+  const read = (name: string) => readFileSync(path.join(dir, name));
+  const unpack = (name: string) => gunzipSync(read(`${name}.gz`));
+  return new SpeechEngine({ wasm: read('tinyasr-relaxed.wasm'), model: unpack('en-ru-uk.tzf'), vad: unpack('silero_vad.onnx'), lid: unpack('tinylid.bin') });
+}

@@ -1,9 +1,6 @@
 import { AppFailure } from '../../shared/errors.ts';
 import type { DetectedLanguage, SpeechLanguage, SpeechLanguageChoice, SpeechText } from '../../shared/speech.ts';
 
-/** In `resources/speech/` (scripts/fetch-tools.mjs). */
-export const SPEECH_FILES = { wasm: 'tinyasr-relaxed.wasm', model: 'en-ru-uk.tzf.gz', vad: 'silero_vad.onnx.gz', lid: 'tinylid.bin.gz' } as const;
-
 type Op =
   | { op: 'start'; language: SpeechLanguage | null; guess: DetectedLanguage }
   | { op: 'push'; audio: Uint8Array }

@@ -328,11 +328,9 @@ export function startApp(mode: RunMode): void {
     deferQuitUntilShutdown();
     void app.whenReady().then(() => {
       lockDownSession(session.defaultSession, {
-        microphone: {
-          pageUrl: isAppUrl,
-          // macOS gives an app it has not asked about silence, not an error.
-          askSystem: async () => process.platform !== 'darwin' || MODE.background || systemPreferences.askForMediaAccess('microphone'),
-        },
+        pageUrl: isAppUrl,
+        // macOS gives an app it has not asked about silence, not an error.
+        askSystem: async () => process.platform !== 'darwin' || MODE.background || systemPreferences.askForMediaAccess('microphone'),
       });
       registerAppProtocol();
       // The About panel reads the bundle's Info.plist, which in checkout runs is Electron's own

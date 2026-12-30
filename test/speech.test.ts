@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { gunzipSync } from 'node:zlib';
 import type { Session } from 'electron';
 import { SPEECH_DIR } from '../scripts/fetch-tools.mjs';
 import { createHandlers, dispatch } from '../src/main/api.ts';
 import { Dictation, type Heard, type Recognizer } from '../src/main/speech/dictation.ts';
-import { SpeechEngine } from '../src/main/speech/engine.ts';
-import { SPEECH_FILES, SpeechService, type SpeechChild, type SpeechReply, type SpeechRequest } from '../src/main/speech/service.ts';
+import { loadEngine } from '../src/main/speech/engine.ts';
+import { SpeechService, type SpeechChild, type SpeechReply, type SpeechRequest } from '../src/main/speech/service.ts';
 import { AppSettingsStore } from '../src/main/settings.ts';
 import { lockDownSession } from '../src/main/web-security.ts';
 import { placeText, takePieces } from '../src/renderer/logic/voice.ts';
@@ -103,6 +102,25 @@ test('a pause inside a sentence does not end it', () => {
   assert.equal(opened, 1);
 });
 
+test('a long silence is neither analysed nor heard again', () => {
+  const { fake } = recognizer(() => [{ language: 'ru', p: 0.95 }]);
+  let silent = true;
+  let longest = 0;
+  let replayed = 0;
+  const d = new Dictation({
+    ...fake,
+    speechOf: (pcm) => { longest = Math.max(longest, pcm.length); return silent ? new Float32Array() : pcm; },
+    open: (l) => { replayed = 0; return fake.open(l); },
+    push: (id, pcm) => { replayed += pcm.length; return fake.push(id, pcm); },
+  }, null, 'en');
+  for (let i = 0; i < 60; i++) d.push(second());
+  assert.ok(longest <= 3 * SAMPLE_RATE, `${longest / SAMPLE_RATE} s analysed at once`);
+  silent = false;
+  d.push(second());
+  assert.equal(d.finish().detected, 'ru');
+  assert.ok(replayed <= 3 * SAMPLE_RATE, `${replayed / SAMPLE_RATE} s heard again`);
+});
+
 test('a set language is never looked for', () => {
   const { fake } = recognizer(() => assert.fail('detected'));
   const d = new Dictation(fake, 'uk', 'en');
@@ -111,11 +129,8 @@ test('a set language is never looked for', () => {
 });
 
 test('the bundled model loads and hears nothing in silence', async () => {
-  const read = async (name: string) => {
-    const data = await readFile(path.join(SPEECH_DIR, name)).catch(() => assert.fail(`${name} is missing: run pnpm fetch-tools`));
-    return name.endsWith('.gz') ? gunzipSync(data) : data;
-  };
-  const engine = new SpeechEngine({ wasm: await read(SPEECH_FILES.wasm), model: await read(SPEECH_FILES.model), vad: await read(SPEECH_FILES.vad), lid: await read(SPEECH_FILES.lid) });
+  assert.ok(existsSync(SPEECH_DIR), 'the speech model is missing: run pnpm fetch-tools');
+  const engine = loadEngine(SPEECH_DIR);
   const d = new Dictation(engine, null, 'en');
   for (let i = 0; i < 3; i++) d.push(second());
   assert.deepEqual(d.finish(), { text: '', detected: null });
@@ -173,17 +188,17 @@ test('speech.push takes whole floats up to its limit', async () => {
 test('only the app page gets a permission, and only the microphone', async () => {
   type Request = (contents: unknown, permission: string, callback: (ok: boolean) => void, details: object) => void;
   type Check = (contents: unknown, permission: string, origin: string, details: object) => boolean;
-  const handlers = (allow?: Parameters<typeof lockDownSession>[1]) => {
+  const handlers = (microphone?: Parameters<typeof lockDownSession>[1]) => {
     let request: Request = () => {};
     let check: Check = () => true;
-    lockDownSession({ setPermissionRequestHandler: (h: Request) => { request = h; }, setPermissionCheckHandler: (h: Check) => { check = h; }, setDevicePermissionHandler: () => {}, on: () => {} } as unknown as Session, allow);
+    lockDownSession({ setPermissionRequestHandler: (h: Request) => { request = h; }, setPermissionCheckHandler: (h: Check) => { check = h; }, setDevicePermissionHandler: () => {}, on: () => {} } as unknown as Session, microphone);
     return {
       request: (permission: string, details: object) => new Promise<boolean>((resolve) => request(null, permission, resolve, details)),
       check: (permission: string, details: object) => check(null, permission, '', details),
     };
   };
   const page = { requestingUrl: 'nullcode://app/index.html', isMainFrame: true };
-  const app = handlers({ microphone: { pageUrl: (url) => url === page.requestingUrl, askSystem: async () => true } });
+  const app = handlers({ pageUrl: (url) => url === page.requestingUrl, askSystem: async () => true });
   assert.equal(await app.request('media', { ...page, mediaTypes: ['audio'] }), true);
   assert.equal(app.check('media', { ...page, mediaType: 'audio' }), true);
   for (const [permission, details] of [
@@ -194,7 +209,7 @@ test('only the app page gets a permission, and only the microphone', async () =>
     ['geolocation', page],
   ] as const) assert.equal(await app.request(permission, details), false, JSON.stringify([permission, details]));
   assert.equal(app.check('media', { ...page, mediaType: 'video' }), false);
-  const refused = handlers({ microphone: { pageUrl: () => true, askSystem: async () => false } });
+  const refused = handlers({ pageUrl: () => true, askSystem: async () => false });
   assert.equal(await refused.request('media', { ...page, mediaTypes: ['audio'] }), false);
   const browser = handlers();
   assert.equal(await browser.request('media', { ...page, mediaTypes: ['audio'] }), false, 'the built-in browser grants nothing');
