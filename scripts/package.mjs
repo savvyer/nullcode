@@ -32,6 +32,7 @@ import { buildReleaseFiles, numericVersion, run, sizeOf } from './installers.mjs
 import { writeAsar } from './asar.mjs';
 import { copyPiRuntime, PI_ENTRY } from '../src/main/pi/runtime.ts';
 import { fuseBinary, setFuses } from './fuses.mjs';
+import { brandMacBundle, setPlist } from './mac-bundle.mjs';
 
 export const TARGETS = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64'];
 const NAME = APP_NAME;
@@ -154,23 +155,6 @@ function unzip(zip, dir) {
 }
 
 /**
- * @param {string} file
- * @param {Record<string, string>} values
- */
-async function setPlist(file, values) {
-  let text = await readFile(file, 'utf8');
-  for (const [key, value] of Object.entries(values)) {
-    const pattern = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
-    if (pattern.test(text)) text = text.replace(pattern, `$1${value}$2`);
-    else {
-      const end = text.lastIndexOf('</dict>');
-      text = `${text.slice(0, end)}\t<key>${key}</key>\n\t<string>${value}</string>\n${text.slice(end)}`;
-    }
-  }
-  await writeFile(file, text);
-}
-
-/**
  * Puts the app.asar header hash where Electron reads it on macOS (shell/common/asar/archive_mac.mm),
  * in place of the release's entry for default_app.asar.
  * @param {string} file Info.plist.
@@ -191,16 +175,6 @@ async function setAsarIntegrity(file, hash) {
   const pattern = /<key>ElectronAsarIntegrity<\/key>\s*<dict>\s*<key>[^<]*<\/key>\s*<dict>[\s\S]*?<\/dict>\s*<\/dict>/;
   if (!pattern.test(text)) throw new Error(`${file} has no ElectronAsarIntegrity entry to replace`);
   await writeFile(file, text.replace(pattern, entry));
-}
-
-/**
- * @param {string} contents
- * @param {Record<string, string>} plist Further Info.plist keys (the bundle id at least).
- */
-export async function brandMacBundle(contents, plist) {
-  await rm(path.join(contents, 'Resources', 'electron.icns'), { force: true });
-  await cp(path.join(ICON_DIR, 'icon.icns'), path.join(contents, 'Resources', `${NAME}.icns`));
-  await setPlist(path.join(contents, 'Info.plist'), { CFBundleName: NAME, CFBundleDisplayName: NAME, CFBundleIconFile: `${NAME}.icns`, NSMicrophoneUsageDescription: 'nullcode turns your speech into text on this Mac while you record a message.', ...plist });
 }
 
 /**
