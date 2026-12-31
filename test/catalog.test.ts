@@ -207,6 +207,23 @@ test('catalog: a key added while a round runs still gets the list, and a removed
   assert.equal(catalog.state.error, null);
 });
 
+test('catalog: refreshing one provider asks only that one for its list', async () => {
+  const dir = await mkdtemp(path.join(tmp, 'o-'));
+  const body = await readFile(FIXTURE, 'utf8');
+  const net = fakeFetch(async (url) => new Response(url.startsWith('http://local.test/') ? '{"data":[{"id":"m"}]}' : body));
+  const addedFile = path.join(dir, 'providers.json');
+  await writeFile(addedFile, JSON.stringify({ version: 1, llama: null, compatible: [{ id: 'custom-0a1b2c3d', name: 'Local', baseUrl: 'http://local.test/v1' }] }));
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile, modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: null, fetch: net.fetch });
+  await catalog.init();
+  const local = await catalog.refreshProvider('custom-0a1b2c3d');
+  assert.deepEqual(net.calls.map((c) => c.url), ['http://local.test/v1/models']);
+  assert.ok(local.models.some((m) => m.ref === 'custom-0a1b2c3d/m'));
+  const go = await catalog.refreshProvider('opencode-go');
+  assert.deepEqual(net.calls.slice(1).map((c) => c.url), ['https://opencode.ai/inference/go/v1/models']);
+  assert.equal(go.source, 'live');
+  await assert.rejects(catalog.refreshProvider('custom-ffffffff'), /unknown provider/);
+});
+
 test('catalog: every offered provider has bundled models, and pi\'s default model of each exists', async () => {
   const dir = await mkdtemp(path.join(tmp, 'p-'));
   const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null, fetch: fakeFetch(async () => new Response('{}')).fetch });

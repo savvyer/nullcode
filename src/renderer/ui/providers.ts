@@ -202,6 +202,7 @@ function CompatibleRow({ provider }: { provider: CompatibleProvider }): VNode {
     ${mode === 'edit' && html`<${CompatibleForm} provider=${provider} onDone=${() => setMode('view')} />`}
     ${mode === 'models' && html`<${SettingsEditor} provider=${provider} onDone=${() => setMode('view')} />`}
     <${Status} provider=${provider.id} info=${provider} />
+    ${mode === 'view' && html`<div class="row"><${RefreshList} provider=${provider.id} /></div>`}
     <${InlineError} error=${error} />
   </div>`;
 }
@@ -218,24 +219,29 @@ function NewCompatibleRow({ onClose }: { onClose: () => void }): VNode {
 const COMPATIBLE_NAME = 'OpenAI Compatible';
 const NEW_COMPATIBLE = 'new-compatible';
 
-/** OpenCode Go's list is fetched, unlike the lists pi bundles: how many it has, and the button that reads it again. */
-function GoModels(): VNode {
+/** Reads one provider's model list again. Why the list could not be read is in the catalog and shown from there. */
+function RefreshList({ provider }: { provider: string }): VNode {
   const app = svc('app');
-  const catalog = app.catalog.value;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
-  const count = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const refresh = async () => {
     setBusy(true);
-    const failed = await app.refreshModels();
-    // A failed fetch is in the catalog too, and shown from there.
-    setError(failed?.code === 'network' ? null : failed);
+    const r = await call('models.refreshProvider', { provider });
+    if (r.ok) app.catalog.value = r.value;
+    setError(r.ok ? null : r.error);
     setBusy(false);
   };
-  return html`<div class="row"><span class="p-note">${L('Моделей OpenCode Go: ', 'OpenCode Go models: ')}${count}</span>
-      <${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => void refresh()}>${L('Обновить список', 'Refresh the list')}<//></div>
-    ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
+  return html`<${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => void refresh()}>${L('Обновить список', 'Refresh the list')}<//>
     <${InlineError} error=${error} />`;
+}
+
+/** OpenCode Go's list is fetched, unlike the lists pi bundles: how many it has, and the button that reads it again. */
+function GoModels(): VNode {
+  const catalog = svc('app').catalog.value;
+  const count = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
+  return html`<div class="row"><span class="p-note">${L('Моделей OpenCode Go: ', 'OpenCode Go models: ')}${count}</span>
+      <${RefreshList} provider=${OPENCODE_GO} /></div>
+    ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}`;
 }
 
 /** A pi provider's key: the key form while editing, its state otherwise. */
