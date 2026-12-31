@@ -223,7 +223,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       press(document.activeElement, 'Escape');
       await until(() => !$('.modal'), 'the search dialog to close');
       click($('.side-settings'), 'Settings');
-      click(await until(() => byText('.set-nav button', /Браузер/), 'the Browser section'), 'the Browser section');
+      click(await until(() => byText('.set-nav button', /Агент/), 'the Agent section'), 'the Agent section');
       click(await until(() => $('button#browser-clear'), 'the Clear button'), 'the Clear button');
       await until(() => $('.modal.confirm'), 'the confirmation');
       press(document.activeElement, 'Escape');
@@ -254,14 +254,9 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       const modal = await until(() => $('.modal.settings'), 'the settings dialog');
       await until(() => $('#key-opencode-go', modal), 'the OpenCode Go key field');
       return true;`);
-    await page('General has the idle pi setting (default 15 min) and saving it reaches the app settings', `
+    await page('Settings has a General section', `
       click(byText('.set-nav button', /Общие|General/), 'the General section');
-      const select = await until(() => $('#idle-stop'), 'the idle setting');
-      if (select.value !== '15') throw new Error('default is ' + select.value);
-      if (![...select.options].map((o) => o.value).join(',').startsWith('5,15,30,60,0')) throw new Error('options ' + [...select.options].map((o) => o.value));
-      select.value = '30';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      await until(async () => { const r = await window.nullcode.call('settings.get'); return r.ok && r.value.idleStopMinutes === 30; }, 'the saved setting');
+      await until(() => byText('.seg button', /Тёмная|Dark/), 'the theme buttons');
       return true;`);
     await page('switching the theme recolors the UI at once and is saved', `
       const bg = () => getComputedStyle(document.body).backgroundColor;
@@ -274,9 +269,10 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => bg() === (matchMedia('(prefers-color-scheme: dark)').matches ? '${rgb(PAGE_BG.dark)}' : '${rgb(PAGE_BG.light)}'), 'the system colors');
       return true;`);
     await page('switching the language changes the UI at once', `
-      click(byText('.seg button', /English/), 'English');
+      const pick = (value) => { const el = $('#ui-language'); el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); };
+      pick('en');
       await until(() => text($('.side-acts')).includes('New session'), 'English UI');
-      click(byText('.seg button', /Русский/), 'Русский');
+      pick('ru');
       await until(() => text($('.side-acts')).includes('Новая сессия'), 'Russian UI');
       press(window, 'Escape');
       await until(() => !$('.modal.settings'), 'the dialog to close');

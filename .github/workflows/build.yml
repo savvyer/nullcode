@@ -76,6 +76,8 @@ jobs:
       # The same code signing certificate as local builds (base64 .p12 in MACOS_CERT_P12), so the
       # Keychain's "Always Allow" for the app's safe storage key survives updates. Without the
       # secret the app is signed ad-hoc. The certificate goes into a throwaway keychain.
+      # Keep the secret: an update signed by another certificate does not install itself, so losing
+      # it costs every user one update by hand.
       - name: Import the code signing certificate
         if: runner.os == 'macOS'
         env:

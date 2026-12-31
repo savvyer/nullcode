@@ -4,7 +4,7 @@
  */
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
-import { IDLE_STOP_CHOICES, LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
+import { LANGUAGES, MODEL_REF, THEMES, type AgentSettings, type SettingsPatch } from '../shared/api.ts';
 import { AppFailure, type AppError } from '../shared/errors.ts';
 import { isRecord } from '../shared/guards.ts';
 import { THINKING_LEVELS, type ThinkingLevel } from '../shared/pi-types.ts';
@@ -177,7 +177,6 @@ export const SETTINGS_FIELDS: FieldChecks<SettingsPatch> = {
   theme: oneOf(THEMES),
   defaultModel: modelRef,
   defaultEffort: thinkingLevel,
-  idleStopMinutes: intOf(IDLE_STOP_CHOICES),
   speechLanguage: oneOf(SPEECH_LANGUAGE_CHOICES),
   microphone: nullable(obj({ id: str({ min: 1, max: 256 }), name: str({ max: 256 }) })),
   dictationKey: (value, name) => (value === '' ? '' : str({ max: 16, pattern: DICTATION_KEY })(value, name)),

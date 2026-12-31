@@ -1,6 +1,6 @@
 /**
  * One pi process per open session, without a limit on their number. A process that is not busy
- * stops after the idle timeout of the app settings (src/main/sessions/idle.ts) and is "parked": the
+ * stops after the idle timeout (src/main/sessions/idle.ts) and is "parked": the
  * next call on its session starts pi again from the session file (or, for a session without a
  * file yet, with the same `--session-id`), so the renderer keeps its view and only sees the
  * status go `stopped` → `starting` → `idle`. A busy process is never stopped.
@@ -48,7 +48,7 @@ import { piSettingsPatch, writePiSettings, type AppSettingsStore } from '../sett
 import { canWorktree } from '../../shared/worktrees.ts';
 import { gitInfo, newWorktreeName, unusedWorktrees, type WorktreeRef } from '../worktrees.ts';
 import type { McpLaunchServer } from '../../shared/mcp.ts';
-import { idleExpired, idleTimeoutMs, nextIdleCheck } from './idle.ts';
+import { IDLE_STOP_MS, idleExpired, nextIdleCheck } from './idle.ts';
 import { readEntries } from './parse.ts';
 import type { SessionIndex } from './session-index.ts';
 
@@ -186,7 +186,6 @@ export class SessionService extends Emitter<EventMap> {
       // only matters for pi's own new sessions, so running sessions keep their --model.
       if (parts.includes('agent') || parts.includes('trust')) this.#reconfigure();
       else if (parts.includes('defaultModel')) void this.syncPiSettings().catch((error: unknown) => console.error(`nullcode: pi settings sync failed: ${errorMessage(error)}`));
-      if (parts.includes('idleStopMinutes')) this.armIdle();
     });
     deps.secrets.on('changed', () => this.#reconfigure());
     deps.mcp.on('changed', () => this.#reconfigure());
@@ -609,15 +608,14 @@ export class SessionService extends Emitter<EventMap> {
 
   /**
    * Applies the idle policy now: stops every process that is not busy and has been inactive for
-   * the timeout of the app settings, and parks its session. The idle timer calls it; tests too.
+   * the idle timeout, and parks its session. The idle timer calls it; tests too.
    * @returns Resolves when the stopped processes have exited.
    */
   async sweepIdle(): Promise<void> {
     if (this.#sweeping) return this.#sweeping;
     this.#sweeping = (async () => {
-      const timeout = idleTimeoutMs(this.#d.settings.get().idleStopMinutes);
       const now = this.#clock.now();
-      const expired = idleExpired(this.#candidates(), now, timeout);
+      const expired = idleExpired(this.#candidates(), now, IDLE_STOP_MS);
       await Promise.all(expired.map(async ({ proc }) => {
         this.#retire(proc, true);
         await this.#d.host.stop(proc);
@@ -629,11 +627,11 @@ export class SessionService extends Emitter<EventMap> {
     return this.#sweeping;
   }
 
-  /** Re-arms the idle timer (after a process started or settled, or the timeout setting changed). */
+  /** Re-arms the idle timer (after a process started or settled). */
   armIdle(): void {
     this.#cancelIdleTimer?.();
     this.#cancelIdleTimer = null;
-    const wait = nextIdleCheck(this.#candidates(), this.#clock.now(), idleTimeoutMs(this.#d.settings.get().idleStopMinutes));
+    const wait = nextIdleCheck(this.#candidates(), this.#clock.now(), IDLE_STOP_MS);
     if (wait !== null) this.#cancelIdleTimer = this.#clock.setTimeout(() => void this.sweepIdle(), wait);
   }
 

@@ -163,6 +163,20 @@ test('catalog: built-ins without cache, live fetch writes cache and models.json,
   assert.equal((await broken.refresh()).state.error?.code, 'network');
 });
 
+test('catalog: without an OpenCode key its list is not asked for', async () => {
+  const dir = await mkdtemp(path.join(tmp, 'k-'));
+  const body = await readFile(FIXTURE, 'utf8');
+  const net = fakeFetch(async () => new Response(body));
+  let key = false;
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: null, fetch: net.fetch, goKey: () => key });
+  await catalog.init();
+  assert.equal((await catalog.refresh()).state.error, null);
+  assert.equal(net.calls.length, 0);
+  key = true;
+  assert.equal((await catalog.refresh()).state.source, 'live');
+  assert.equal(net.calls.length, 1);
+});
+
 test('catalog: every offered provider has bundled models, and pi\'s default model of each exists', async () => {
   const dir = await mkdtemp(path.join(tmp, 'p-'));
   const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile: path.join(dir, 'providers.json'), modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: BUILTINS_FILE ? path.dirname(BUILTINS_FILE) : null, fetch: fakeFetch(async () => new Response('{}')).fetch });

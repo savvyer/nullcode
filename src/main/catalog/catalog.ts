@@ -1,5 +1,5 @@
 /**
- * OpenCode Go's list is fetched at app start and on demand only (no polling), cached in userData,
+ * OpenCode Go's list is fetched at app start, when its key is added and on demand only (no polling), and only with a key, cached in userData,
  * mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache, then to pi's
  * bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is (pi-ai
  * `providers/data/<id>.json`, no network).
@@ -45,6 +45,8 @@ export interface CatalogOptions {
   allowLoopbackHttp?: boolean;
   /** Added providers and their last fetched lists (`<userData>/providers.json`). */
   addedFile: string;
+  /** Whether OpenCode Go has a key; without one its list is not asked for. */
+  goKey?: () => boolean;
   /** An added provider's key, for its model list request. */
   keyOf?: (provider: string) => Promise<string | null>;
   /** pi's llama.cpp models at an address (llama.ts). */
@@ -141,6 +143,7 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
   }
 
   async #refreshGo(): Promise<void> {
+    if (this.#options.goKey?.() === false) return;
     let list: OpenCodeModel[];
     try {
       list = await this.#download();

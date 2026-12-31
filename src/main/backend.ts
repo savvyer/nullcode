@@ -6,7 +6,7 @@ import { app, clipboard, dialog, ipcMain, nativeTheme, net, powerSaveBlocker, sa
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
+import { OPENCODE_GO, type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
 import { BROWSER_REPLY_COMMAND, type BrowserReply } from '../shared/browser.ts';
@@ -152,6 +152,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
+    goKey: () => secrets.hasKey(OPENCODE_GO),
     listLlama: llamaLister(lister),
   });
   const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
@@ -317,7 +318,11 @@ async function startServices(options: BackendOptions): Promise<Services> {
   });
 
   // A changed models.json restarts pi processes through the catalog's `modelsJsonChanged` event.
-  if (options.fetchCatalogAtStart) void catalog.refresh();
+  if (options.fetchCatalogAtStart) {
+    void catalog.refresh();
+    // A key added later: the list was not asked for at start.
+    secrets.on('changed', () => { if (secrets.hasKey(OPENCODE_GO) && catalog.state.source !== 'live') void catalog.refresh(); });
+  }
 
   // Last resort if the process exits without the async shutdown (crash in main, app.exit).
   process.on('exit', () => host.killAllSync());

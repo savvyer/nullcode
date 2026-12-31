@@ -39,8 +39,7 @@ export function VoiceSettings(): VNode {
   const settings = app.settings.value;
   return html`<section class="set-sec"><h4 class="set-h">${L('Голосовой ввод', 'Voice input')}</h4>
     <${MicrophonePicker} chosen=${settings?.microphone ?? null} onChange=${(microphone: MicrophoneChoice | null) => void app.setSettings({ microphone })} />
-    <${Field} id="speech-language" label=${L('Язык речи', 'Spoken language')}
-      hint=${L('Авто различает русский и английский в каждом предложении. Украинский нужно выбрать здесь. Речь распознаётся на этом компьютере.', 'Auto tells English and Russian apart in every sentence. Ukrainian has to be chosen here. Speech is recognized on this computer.')}>
+    <${Field} id="speech-language" label=${L('Язык диктовки', 'Dictation language')}>
       <select id="speech-language" class="sel" value=${settings?.speechLanguage ?? 'auto'} onChange=${(e: Event) => void app.setSettings({ speechLanguage: (e.target as HTMLSelectElement).value as SpeechLanguageChoice })}>
         ${SPEECH_LANGUAGE_CHOICES.map((l) => html`<option value=${l}>${tx(LANGUAGE_NAMES[l])}</option>`)}
       </select><//>
@@ -59,7 +58,7 @@ function MicrophonePicker({ chosen, onChange }: { chosen: MicrophoneChoice | nul
   // The names are empty where the system hides them from an app without access to the microphone.
   const named = (list ?? []).map((m, i) => ({ id: m.id, name: m.name || L(`Микрофон ${i + 1}`, `Microphone ${i + 1}`) }));
   const missing = chosen && !named.some((m) => m.id === chosen.id) ? chosen : null;
-  return html`<${Field} id="microphone" label=${L('Микрофон', 'Microphone')} hint=${L('Если выбранный не подключён, запись идёт с системного.', 'When the chosen one is not connected, the system\'s default records.')}>
+  return html`<${Field} id="microphone" label=${L('Микрофон', 'Microphone')}>
     <select id="microphone" class="sel mic-sel" value=${chosen?.id ?? ''} onChange=${(e: Event) => onChange(named.find((m) => m.id === (e.target as HTMLSelectElement).value) ?? null)}>
       <option value="">${L('Системный', 'System default')}</option>
       ${missing && html`<option value=${missing.id}>${missing.name}${list && L(' (не подключён)', ' (not connected)')}</option>`}
@@ -114,7 +113,7 @@ function KeyPicker({ combo, onChange }: { combo: string; onChange: (combo: strin
   }, [waiting]);
   const hint = refused ?? (waiting && MAC
     ? L('Например, правый ⌘. F1–F12 нажимайте вместе с fn: без неё Mac посылает яркость, диктовку и другие свои клавиши.', 'For example the right ⌘. Press F1–F12 together with fn: without it the Mac sends brightness, dictation and other keys of its own.')
-    : L('Нажмите, чтобы начать запись, и ещё раз, чтобы закончить. Или держите, пока говорите. Работает, когда окно nullcode активно.', 'Press it to start recording and again to stop, or hold it while you speak. Works while the nullcode window is in front.'));
+    : L('Нажмите для начала и конца записи или держите, пока говорите.', 'Press to start and stop, or hold while you speak.'));
   return html`<${Field} id="dictation-key" label=${L('Клавиша диктовки', 'Dictation key')} hint=${hint}>
     <${Button} id="dictation-key" small aria-live="polite" onClick=${() => (waiting ? finish() : setWaiting(true))} onBlur=${finish}>${waiting ? L('Нажмите клавиши…', 'Press the keys…') : combo ? keyLabel(combo) : L('Задать', 'Set')}<//>
     ${combo && html`<${IconButton} small icon=${IC.x} label=${L('Убрать клавишу', 'Remove the key')} onClick=${() => onChange('')} />`}<//>`;
