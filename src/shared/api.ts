@@ -568,6 +568,8 @@ export interface CallMap {
 
   'models.list': { arg: undefined; result: CatalogState };
   'models.refresh': { arg: undefined; result: CatalogState };
+  /** One list: OpenCode Go's or an OpenAI-compatible provider's. */
+  'models.refreshProvider': { arg: { provider: string }; result: CatalogState };
   /** Connects llama.cpp or changes its address (and `key`, when given), then fetches its model list. */
   'llama.save': { arg: LlamaInput & { key?: string }; result: { catalog: CatalogState; secrets: SecretsStatus; settings: AppSettings } };
   /** Fetches llama.cpp's list alone, as pi's `/model` does each time it opens. */

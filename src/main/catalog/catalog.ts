@@ -135,6 +135,19 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
     return this.#inflight;
   }
 
+  /** Fetches one list again: OpenCode Go's or an OpenAI-compatible provider's. */
+  async refreshProvider(id: string): Promise<CatalogState> {
+    // A round in progress would write its older answer over this one.
+    await this.#inflight?.catch(() => undefined);
+    if (id === OPENCODE_GO) await this.#refreshGo();
+    else {
+      const stored = this.#compatible.find((p) => p.id === id);
+      if (!stored) throw new AppFailure('not-found', `unknown provider ${id}`);
+      await this.#fetchList(stored);
+    }
+    return this.#commit();
+  }
+
   /** Fetches OpenCode Go's list if its key came after the last round, and drops the list's error if the key is gone. */
   async keysChanged(): Promise<void> {
     // A round that started before the key skipped the list, and `refresh` would only join it.

@@ -702,6 +702,10 @@ const handlers: { [K in CallName]: Handler<K> } = {
     await sleep(500);
     return ok(catalog);
   },
+  'models.refreshProvider': async () => {
+    await sleep(500);
+    return ok(catalog);
+  },
   'llama.refresh': () => ok(catalog),
   'llama.load': () => ok(catalog),
   'llama.save': async ({ key, ...input }) => {

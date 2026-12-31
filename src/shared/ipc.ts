@@ -50,6 +50,7 @@ export const CALL_NAMES = [
   'turn.respondUi',
   'models.list',
   'models.refresh',
+  'models.refreshProvider',
   'llama.save',
   'llama.refresh',
   'llama.load',

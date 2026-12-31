@@ -45,7 +45,7 @@ export interface ApiDeps {
   secrets: SecretStore;
   mcp: Pick<McpStore, 'list' | 'import' | 'setEnabled' | 'remove' | 'launchServer'>;
   checkMcp: ReturnType<typeof mcpChecker>;
-  catalog: Pick<ModelCatalog, 'refreshLlama' | 'loadLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
+  catalog: Pick<ModelCatalog, 'refreshLlama' | 'refreshProvider' | 'loadLlama' | 'state' | 'refresh' | 'prepareLlama' | 'saveLlama' | 'removeLlama' | 'prepareCompatible' | 'saveCompatible' | 'setCompatibleSettings' | 'removeCompatible'>;
   files: FileService;
   checkpoints: CheckpointService;
   changes: ChangesService;
@@ -266,6 +266,7 @@ export function createHandlers(d: ApiDeps): Handlers {
 
     'models.list': on(none, async () => d.catalog.state),
     'models.refresh': on(none, async () => (await d.catalog.refresh()).state),
+    'models.refreshProvider': on(obj({ provider: str({ min: 1, max: 64 }) }), (a) => d.catalog.refreshProvider(a.provider)),
 
     'llama.save': on(obj({ baseUrl, ...providerKey }), async (a) => {
       const input = d.catalog.prepareLlama({ baseUrl: a.baseUrl });
