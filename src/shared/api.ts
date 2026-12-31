@@ -250,7 +250,6 @@ export const PAGE_BG = { light: '#faf6f2', dark: '#1b1917' } as const;
 /** `--fg` of each theme: the window buttons over the page, where Electron draws them. */
 export const PAGE_FG = { light: '#201c17', dark: '#e9e7e5' } as const;
 
-
 export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
 
 export type GitBashStatus =
@@ -260,12 +259,7 @@ export type GitBashStatus =
 
 export interface SystemInfo {
   platform: string;
-  arch: string;
   appVersion: string;
-  piVersion: string;
-  versions: { electron: string; chrome: string; node: string };
-  /** userData: every file the app writes lives here. */
-  dataDir: string;
   gitBash: GitBashStatus;
   tools: { fd: boolean; rg: boolean };
 }

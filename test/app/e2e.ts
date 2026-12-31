@@ -215,6 +215,17 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       press(document.activeElement, 'Escape');
       await until(() => !$('.menu') && document.activeElement === button, 'Esc to close the menu and give the focus back');
       return true;`);
+    await page('hiding and showing the sidebar moves the focus to the button that undoes it', `
+      if (innerWidth <= 760) throw new Error('the window is too narrow for this: ' + innerWidth);
+      const go = async (from, to) => {
+        $(from).focus();
+        $(from).click();
+        await until(() => document.activeElement === $(to), () => 'the focus on ' + to + '; it is on ' + document.activeElement.className);
+      };
+      await go('.side-hide', '.side-show');
+      if ($('.side').checkVisibility({ visibilityProperty: true })) throw new Error('the sidebar is still shown');
+      await go('.side-show', '.side-hide');
+      return true;`);
     await page('a dialog closes the popover under it, and Esc closes only the top dialog', `
       click($('.mp > button'), 'the model button');
       await until(() => $('.mp-pop'), 'the model popover');

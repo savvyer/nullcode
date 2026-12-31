@@ -1,8 +1,8 @@
 /**
- * OpenCode Go's list is fetched at app start, when its key is added and on demand only (no polling), and only with a key, cached in userData,
- * mapped to pi's `<agent dir>/models.json`; offline it falls back to the cache, then to pi's
- * bundled list. Every other provider in `PROVIDERS` uses pi's bundled list as is (pi-ai
- * `providers/data/<id>.json`, no network).
+ * OpenCode Go's list is fetched only with its key: at app start, when the key is added and on
+ * demand (no polling). It is cached in userData and mapped to pi's `<agent dir>/models.json`;
+ * offline it falls back to the cache, then to pi's bundled list. Every other provider in
+ * `PROVIDERS` uses pi's bundled list as is (pi-ai `providers/data/<id>.json`, no network).
  *
  * Added providers (llama.cpp, OpenAI-compatible) are kept with their last fetched lists in
  * `addedFile` and written for pi to `<agent dir>/ADDED_PROVIDERS_FILE` (added.ts); their lists are
@@ -133,6 +133,17 @@ export class ModelCatalog extends Emitter<CatalogEvents> {
       this.#inflight = null;
     });
     return this.#inflight;
+  }
+
+  /** Fetches OpenCode Go's list if its key came after the last round, and drops the list's error if the key is gone. */
+  async keysChanged(): Promise<void> {
+    // A round that started before the key skipped the list, and `refresh` would only join it.
+    await this.#inflight?.catch(() => undefined);
+    if (this.#options.goKey?.() === false) {
+      if (!this.#go.error) return;
+      this.#go.error = null;
+      await this.#publish();
+    } else if (this.#go.source !== 'live') await this.refresh();
   }
 
   async #refresh(): Promise<{ state: CatalogState; changed: boolean }> {

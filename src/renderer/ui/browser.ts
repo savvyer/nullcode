@@ -117,7 +117,7 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
   openMenu(e, L('Устройство', 'Device'), items);
 }
 
-/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Browser). */
+/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Agent). */
 export function askClearBrowserData(): void {
   confirmAsk.value = {
     title: L('Очистить данные браузера?', 'Clear browser data?'),

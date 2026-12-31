@@ -14,7 +14,7 @@ import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
 import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
-import { Button, I, IC, IconButton, openMenu, refocus, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
+import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { hiddenTool, Steps } from './steps.ts';
@@ -169,9 +169,13 @@ const NARROW = '(max-width: 760px)';
 /** The same button in the sidebar's top strip and, while the sidebar is away, in the top bar: the focus follows it. */
 function SidebarToggle({ show }: { show?: boolean }): VNode {
   const toggle = () => {
-    if (matchMedia(NARROW).matches) sidebarOpen.value = !!show;
-    else sidebarHidden.value = !show;
-    refocus(show ? '.side-hide' : '.side-show');
+    if (matchMedia(NARROW).matches) {
+      sidebarOpen.value = !!show; // Sidebar moves the focus.
+      return;
+    }
+    sidebarHidden.value = !show;
+    // Not `refocus`: this button stays in the page and keeps the focus until the next layout.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(show ? '.side-hide' : '.side-show')?.focus());
   };
   return html`<${IconButton} cls=${show ? 'side-show' : 'side-hide'} icon=${IC.sidebar} label=${show ? L('Показать боковую панель', 'Show sidebar') : L('Скрыть боковую панель', 'Hide sidebar')} onClick=${toggle} />`;
 }
@@ -207,10 +211,10 @@ function Sidebar(): VNode {
     const before = document.activeElement as HTMLElement | null;
     (el.querySelector<HTMLElement>('.sess.on') ?? el.querySelector<HTMLElement>('.side-act'))?.focus();
     // In a wider window it covers nothing (styles.css).
-    const wide = matchMedia('(min-width: 761px)');
-    wide.addEventListener('change', closeOver);
+    const narrow = matchMedia(NARROW);
+    narrow.addEventListener('change', closeOver);
     return () => {
-      wide.removeEventListener('change', closeOver);
+      narrow.removeEventListener('change', closeOver);
       if (el.contains(document.activeElement)) before?.focus();
     };
   }, [sidebarOpen.value]);

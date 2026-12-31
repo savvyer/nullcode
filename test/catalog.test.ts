@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -121,9 +121,9 @@ test('buildCatalog overrides built-ins with data only and adds new ids in full',
   assert.equal(models.length, new Set(models.map((m) => m.id)).size);
 });
 
-function fakeFetch(response: () => Promise<Response>) {
+function fakeFetch(response: (url: string) => Promise<Response>) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
-  return { calls, fetch: async (url: string, init: RequestInit) => { calls.push({ url, init }); return response(); } };
+  return { calls, fetch: async (url: string, init: RequestInit) => { calls.push({ url, init }); return response(url); } };
 }
 
 test('catalog: built-ins without cache, live fetch writes cache and models.json, failure keeps the cache', async () => {
@@ -175,6 +175,36 @@ test('catalog: without an OpenCode key its list is not asked for', async () => {
   key = true;
   assert.equal((await catalog.refresh()).state.source, 'live');
   assert.equal(net.calls.length, 1);
+});
+
+test('catalog: a key added while a round runs still gets the list, and a removed one takes the error along', async () => {
+  const dir = await mkdtemp(path.join(tmp, 'k-'));
+  const body = await readFile(FIXTURE, 'utf8');
+  let release = () => {};
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  let online = true;
+  const net = fakeFetch(async (url) => {
+    if (!url.startsWith('http://slow.test/')) return online ? new Response(body) : Promise.reject(new Error('offline'));
+    await slow;
+    return new Response('{"data":[{"id":"m"}]}');
+  });
+  let key = false;
+  const addedFile = path.join(dir, 'providers.json');
+  await writeFile(addedFile, JSON.stringify({ version: 1, llama: null, compatible: [{ id: 'custom-0a1b2c3d', name: 'Slow', baseUrl: 'http://slow.test/v1' }] }));
+  const catalog = new ModelCatalog({ cacheFile: path.join(dir, 'catalog.json'), addedFile, modelsJsonFile: path.join(dir, 'models.json'), builtinsDir: null, fetch: net.fetch, goKey: () => key });
+  await catalog.init();
+  const started = catalog.refresh();
+  key = true;
+  const changed = catalog.keysChanged();
+  release();
+  await Promise.all([started, changed]);
+  assert.equal(catalog.state.source, 'live');
+
+  online = false;
+  assert.equal((await catalog.refresh()).state.error?.code, 'network');
+  key = false;
+  await catalog.keysChanged();
+  assert.equal(catalog.state.error, null);
 });
 
 test('catalog: every offered provider has bundled models, and pi\'s default model of each exists', async () => {

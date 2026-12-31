@@ -504,7 +504,7 @@ function setUpdates(patch: Partial<UpdateState>): void {
 
 const handlers: { [K in CallName]: Handler<K> } = {
   'system.info': () => ok({
-    platform: 'darwin', arch: 'arm64', appVersion: '0.0.0 (mock)', piVersion: '1.6.0', versions: { electron: '45.5.0', chrome: '—', node: '—' }, dataDir: '/home/demo/.nullcode',
+    platform: 'darwin', appVersion: '0.0.0 (mock)',
     gitBash: params.has('nobash') ? { status: 'missing', installUrl: GIT_FOR_WINDOWS_URL, searched: [] } : { status: 'not-needed' }, tools: { fd: true, rg: true },
   }),
   'system.revealDataFolder': () => ok(null),

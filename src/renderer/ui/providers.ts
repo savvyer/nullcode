@@ -218,7 +218,6 @@ function NewCompatibleRow({ onClose }: { onClose: () => void }): VNode {
 const COMPATIBLE_NAME = 'OpenAI Compatible';
 const NEW_COMPATIBLE = 'new-compatible';
 
-/** A pi provider's key: the key form while editing, its state otherwise. */
 /** OpenCode Go's list is fetched, unlike the lists pi bundles: how many it has, and the button that reads it again. */
 function GoModels(): VNode {
   const app = svc('app');
@@ -228,7 +227,9 @@ function GoModels(): VNode {
   const count = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
   const refresh = async () => {
     setBusy(true);
-    setError(await app.refreshModels());
+    const failed = await app.refreshModels();
+    // A failed fetch is in the catalog too, and shown from there.
+    setError(failed?.code === 'network' ? null : failed);
     setBusy(false);
   };
   return html`<div class="row"><span class="p-note">${L('Моделей OpenCode Go: ', 'OpenCode Go models: ')}${count}</span>
@@ -237,6 +238,7 @@ function GoModels(): VNode {
     <${InlineError} error=${error} />`;
 }
 
+/** A pi provider's key: the key form while editing, its state otherwise. */
 function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }): VNode {
   const app = svc('app');
   const [editing, setEditing] = useState(!p.configured);

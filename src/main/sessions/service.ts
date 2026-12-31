@@ -55,7 +55,7 @@ import type { SessionIndex } from './session-index.ts';
 export interface SessionServiceDeps {
   host: PiHost;
   index: SessionIndex;
-  /** App and Agent settings; their `changed` events drive settings sync, restarts and the idle timer. */
+  /** App and Agent settings; their `changed` events drive settings sync and restarts. */
   settings: AppSettingsStore;
   files: FileService;
   /** Keys for pi's environment and whether one exists; `changed` restarts pi processes. */

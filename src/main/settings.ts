@@ -19,7 +19,7 @@ interface StoredSettings extends AppSettings {
   agent: Partial<AgentSettings>;
 }
 
-/** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart, idle timer). */
+/** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart). */
 export type SettingsPart = keyof SettingsPatch | 'agent' | 'trust';
 
 export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[] } }> {
