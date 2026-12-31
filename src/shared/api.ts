@@ -250,10 +250,6 @@ export const PAGE_BG = { light: '#faf6f2', dark: '#1b1917' } as const;
 /** `--fg` of each theme: the window buttons over the page, where Electron draws them. */
 export const PAGE_FG = { light: '#201c17', dark: '#e9e7e5' } as const;
 
-/** Idle-stop choices of Settings → General, in minutes; 0 means never (src/main/sessions/idle.ts). */
-export const IDLE_STOP_CHOICES = [5, 15, 30, 60, 0] as const;
-export const DEFAULT_IDLE_STOP_MINUTES = 15;
-
 export const CLIPBOARD_MAX_CHARS = 4 * 1024 * 1024;
 
 export type GitBashStatus =
@@ -263,12 +259,7 @@ export type GitBashStatus =
 
 export interface SystemInfo {
   platform: string;
-  arch: string;
   appVersion: string;
-  piVersion: string;
-  versions: { electron: string; chrome: string; node: string };
-  /** userData: every file the app writes lives here. */
-  dataDir: string;
   gitBash: GitBashStatus;
   tools: { fd: boolean; rg: boolean };
 }
@@ -417,8 +408,6 @@ export interface AppSettings {
   defaultModel: string;
   defaultEffort: ThinkingLevel;
   trust: Record<string, 'trusted' | 'denied'>;
-  /** Stop a pi process after this many idle minutes (one of `IDLE_STOP_CHOICES`); 0 = never. */
-  idleStopMinutes: number;
   /** Of voice input. */
   speechLanguage: SpeechLanguageChoice;
   /** null: the system's default. */
@@ -426,7 +415,7 @@ export interface AppSettings {
   dictationKey: string;
 }
 
-export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'idleStopMinutes' | 'speechLanguage' | 'microphone' | 'dictationKey'>>;
+export type SettingsPatch = Partial<Pick<AppSettings, 'language' | 'theme' | 'defaultModel' | 'defaultEffort' | 'speechLanguage' | 'microphone' | 'dictationKey'>>;
 
 /** pi settings of the Agent section (written to `<agent dir>/settings.json`). */
 export interface AgentSettings {

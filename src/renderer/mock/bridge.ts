@@ -8,7 +8,7 @@
  * Prompt words: `fail` (provider error), `crash` (pi exits), `dialog` (an extension asks first), `prefill` (a server that reports reading the prompt, with its cache lost).
  */
 import { WORKTREE_BRANCH_PREFIX, canWorktree, worktreeName, type GitInfo } from '../../shared/worktrees.ts';
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, NO_UPDATE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type UpdateState } from '../../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_MODEL, GIT_FOR_WINDOWS_URL, isAddedProvider, KEY_OWNERS, keyName, keyOwner, keyTail, LLAMA_CPP, modelRef, NO_UPDATE, OPENCODE_GO, parseModelRef, THEMES, type AgentSettings, type AppSettings, type CallArg, type CallName, type CallResult, type CatalogState, type EventMap, type ModelChoice, type ModelInfo, type ProjectInfo, type SecretsStatus, type SessionSummary, type UpdateState } from '../../shared/api.ts';
 import { chatBlock, fileBlock } from '../../shared/attachment-blocks.ts';
 import { DEFAULT_EMULATION, EMPTY_BROWSER_STATE, isHistoryTarget, normalizeAddress, type BrowserState, type BrowserTabState } from '../../shared/browser.ts';
 import type { CheckpointInfo } from '../../shared/checkpoints.ts';
@@ -110,7 +110,7 @@ const LLAMA_LIST: PiModelEntry[] = [
   { id: 'qwen4-35b-vision-96k', name: 'qwen4-35b-vision-96k', api: 'openai-completions', baseUrl: 'http://192.168.1.20:9931/v1', reasoning: false, input: ['text', 'image'], contextWindow: 98304, maxTokens: 98304, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
 ];
 const COMPATIBLE_LIST = parseCompatibleList({ data: [
-  { id: 'gemini-4-carbon', context_length: 1000000, model_spec: { maxCompletionTokens: 65536, capabilities: { supportsReasoning: true, reasoningEffortOptions: ['low', 'medium', 'high'], supportsVision: true } } },
+  { id: 'gpt-oss-120b', context_length: 1000000, model_spec: { maxCompletionTokens: 65536, capabilities: { supportsReasoning: true, reasoningEffortOptions: ['low', 'medium', 'high'], supportsVision: true } } },
   { id: 'llama-4-maverick', object: 'model' },
 ] });
 const listed = new Map<string, ListedModel[]>(params.has('nokey') ? [] : [['custom-0a1b2c3d', COMPATIBLE_LIST]]);
@@ -119,7 +119,7 @@ let catalog: CatalogState = {
     ? { models: catalogModels, source: 'cache', fetchedAt: iso(60 * 26), error: { code: 'network', message: 'fetch failed: getaddrinfo ENOTFOUND opencode.ai' } }
     : { models: catalogModels, source: 'live', fetchedAt: iso(1), error: null }),
   llama: params.has('nokey') ? null : { baseUrl: 'http://192.168.1.20:9931', fetchedAt: iso(2), error: null },
-  compatible: params.has('nokey') ? [] : [{ id: 'custom-0a1b2c3d', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', settings: { models: { 'llama-4-maverick': { contextWindow: 256000 } } }, fetchedAt: iso(2), error: null }],
+  compatible: params.has('nokey') ? [] : [{ id: 'custom-0a1b2c3d', name: 'LM Studio', baseUrl: 'http://localhost:1234/v1', settings: { models: { 'llama-4-maverick': { contextWindow: 256000 } } }, fetchedAt: iso(2), error: null }],
 };
 /** The catalog with the added providers' models rebuilt, as main's `ModelCatalog` does. */
 function withAdded(next: Omit<CatalogState, 'models'>): CatalogState {
@@ -143,7 +143,7 @@ let mcpServers: McpServerInfo[] = [
   { name: 'filesystem', enabled: true, command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '~/Documents'], env: [], headers: [] },
   { name: 'github', enabled: false, url: 'https://api.githubcopilot.com/mcp/', description: 'Issues, pull requests and code search', env: [], headers: ['Authorization'] },
 ];
-let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, speechLanguage: 'auto', microphone: null, dictationKey: 'metaright' };
+let settings: AppSettings = { language: params.get('lang') === 'en' ? 'en' : 'ru', theme: THEMES.find((t) => t === params.get('theme')) ?? 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, speechLanguage: 'auto', microphone: null, dictationKey: 'metaright' };
 /** Bytes of the mock recording: three words a second of a fixed text, whatever is said. */
 let spoken = 0;
 const speechSoFar = () => ({ text: 'Добавь тест для страницы входа, потом запусти сборку и исправь ошибки.'.split(' ').slice(0, Math.floor(spoken / 64_000 * 3)).join(' '), detected: null });
@@ -504,7 +504,7 @@ function setUpdates(patch: Partial<UpdateState>): void {
 
 const handlers: { [K in CallName]: Handler<K> } = {
   'system.info': () => ok({
-    platform: 'darwin', arch: 'arm64', appVersion: '0.0.0 (mock)', piVersion: '1.6.0', versions: { electron: '45.5.0', chrome: '—', node: '—' }, dataDir: '/home/demo/.nullcode',
+    platform: 'darwin', appVersion: '0.0.0 (mock)',
     gitBash: params.has('nobash') ? { status: 'missing', installUrl: GIT_FOR_WINDOWS_URL, searched: [] } : { status: 'not-needed' }, tools: { fd: true, rg: true },
   }),
   'system.revealDataFolder': () => ok(null),

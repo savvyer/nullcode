@@ -287,7 +287,6 @@ test('the index lists the saved session with its title and finds its text', asyn
 });
 
 test('an idle pi stops after the timeout and restarts transparently from its file; entries can be fetched incrementally', async () => {
-  assert.equal(settings.get().idleStopMinutes, 15, 'default timeout');
   const first = service.processOf(editId)!;
   const before = await service.entries(editId);
   const crashes = events.filter((e) => e.name === 'pi.crashed').length;
@@ -493,12 +492,6 @@ test('the idle policy never stops a running turn, parks unsaved sessions, and ca
 
   const state = await service.state(fresh.sessionId);
   assert.equal(state.sessionId, fresh.sessionId, 'the unsaved session restarts with its id');
-  await settings.update({ idleStopMinutes: 0 });
-  service.armIdle();
-  clock.advance(24 * 60 * 60_000);
-  await service.sweepIdle();
-  assert.equal(service.status(fresh.sessionId), 'idle', 'never stops with the timeout off');
-  await settings.update({ idleStopMinutes: 15 });
   await service.close(fresh.sessionId);
   assert.equal(service.list().some((s) => s.id === fresh.sessionId), false, 'closing forgets an unsaved session');
 });

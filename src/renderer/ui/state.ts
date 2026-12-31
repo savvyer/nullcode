@@ -27,6 +27,8 @@ export const panelOpen = signal<boolean>(store.get('nc.panelOpen', false) && (ty
 export const panelMax = signal(false);
 /** Narrow windows: the sidebar slides over the transcript. */
 export const sidebarOpen = signal(false);
+/** Wide windows: the user hid the sidebar. */
+export const sidebarHidden = signal<boolean>(store.get('nc.sideHidden', false));
 export const sideW = signal<number>(store.get('nc.sideW', SIDE_W.def));
 export const panelW = signal<number>(store.get('nc.panelW', PANEL_W.def));
 /** Open settings section ('' = first), or null when closed. */
@@ -45,6 +47,7 @@ export const toasts = signal<Array<{ id: number; text: string | AppError }>>([])
 persist(panel, 'nc.panel');
 persist(panelOpen, 'nc.panelOpen');
 persist(sideW, 'nc.sideW');
+persist(sidebarHidden, 'nc.sideHidden');
 persist(panelW, 'nc.panelW');
 persist(collapsed, 'nc.collapsed', (set) => [...set]);
 persist(collapsedGroups, 'nc.collapsedGroups', (set) => [...set]);

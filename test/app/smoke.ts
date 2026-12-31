@@ -54,7 +54,7 @@ const probeSource = (promptCheck: boolean, clipText: string) => `(async () => {
     send: !!document.querySelector('.composer .send'),
     pickers: document.querySelectorAll('.c-below .pick, .c-below .ctx').length,
     firstRun: !!document.querySelector('.empty .first-run'),
-    settingsLink: /Настройки|Settings/.test(text('.side-foot .link')),
+    settingsLink: !!document.querySelector('.side-top .side-settings'),
   };
   const nc = window.nullcode;
   const err = (r) => (r.ok ? undefined : r.error.code + ': ' + r.error.message);

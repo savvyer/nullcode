@@ -4,7 +4,7 @@ import { call, onEvent } from '../bridge.ts';
 import { viewState } from '../ctx.ts';
 import { L, T } from '../i18n.ts';
 import { isLive } from '../types.ts';
-import { agentLabel, BrowserPanel, BrowserSettings, closePage, openPage, selectPage, tabTitle } from '../ui/browser.ts';
+import { agentLabel, BrowserPanel, closePage, openPage, selectPage, tabTitle } from '../ui/browser.ts';
 import { attachmentId } from '../ui/composer.ts';
 import { IC } from '../ui/kit/index.ts';
 import { announceTab, isShown, showPanel } from '../ui/panels.ts';
@@ -37,7 +37,6 @@ export function browser(ctx: Context): void {
     fetched(view).done = true;
     void call('browser.state', { sessionId: view.id }).then((r) => { if (r.ok) states(view).value = r.value; });
   });
-  ctx.register('ui.settings', 'browser', { order: 19, label: T('Браузер', 'Browser'), component: BrowserSettings });
   ctx.register('ui.panels', 'browser', {
     label: T('Браузер', 'Browser'),
     icon: IC.globe,

@@ -246,8 +246,8 @@ export interface PanelDef {
   /** Controls in the sidebar's head while the panel is shown. */
   actions?: ComponentType<ViewProps>;
 }
-/** A sidebar link (`ui.sidebar`): `top` next to "New session", otherwise in the footer. */
-export interface SidebarLink { label: Tx; icon: string; order?: number; place?: 'top' | 'foot'; hint?: string; run(): void }
+/** A sidebar link (`ui.sidebar`): `top` is a row under "New session", `head` an icon in the sidebar's top strip. */
+export interface SidebarLink { label: Tx; icon: string; order?: number; place: 'top' | 'head'; hint?: string; run(): void }
 /** A composer control (`ui.composer`). `above`: over the input box (status of the session); `left`, `right`: beside the input; `below`: the pickers row. */
 export interface ComposerSlot { place: 'above' | 'left' | 'right' | 'below'; order?: number; component: ComponentType<ComposerSlotProps> }
 export interface ComposerSlotProps { s: SessionView; api: ComposerApi }

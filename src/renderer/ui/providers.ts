@@ -16,7 +16,7 @@ import { errorText } from '../logic/errors.ts';
 import { providerHit, type ProviderHay } from '../logic/models.ts';
 import { jsonProblem, jsonTokens, linePaths, modelIds, withModel, withoutModel } from '../logic/json.ts';
 import { fieldHint } from '../logic/model-hints.ts';
-import { Button, InlineError, SearchField, StableLabel } from './kit/index.ts';
+import { Button, IC, InlineError, SearchField, StableLabel } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { settingsFocus } from './state.ts';
 
@@ -41,7 +41,7 @@ function Status({ provider, info }: { provider: string; info: FetchStatus & { ba
   const app = svc('app');
   const key = app.secrets.value?.added[provider];
   const count = app.catalog.value?.models.filter((m) => m.provider === provider).length ?? 0;
-  return html`<div class="p-note"><code>${info.baseUrl}</code> · ${modelCount(count)} · ${key ? html`${L('ключ', 'key')} <code class="key-mask">••••${key.last4}</code>` : L('без ключа', 'no key')}${info.fetchedAt ? ` · ${L('список получен ', 'list fetched ')}${new Date(info.fetchedAt).toLocaleString(locale.value)}` : ''}</div>
+  return html`<div class="p-note"><code>${info.baseUrl}</code> · ${modelCount(count)} · ${key ? html`${L('ключ', 'key')} <code class="key-mask">••••${key.last4}</code>` : L('без ключа', 'no key')}</div>
     ${info.error && html`<div class="p-note warn">${L('Список моделей не получен', 'Could not get the model list')}: ${info.error.message}</div>`}
     ${!!info.skipped && html`<div class="p-note warn">${L('Пропущено при чтении списка: ', 'Left out of the list: ')}${modelCount(info.skipped)}${L(' без пригодного id (пустой, длиннее 200 символов или с управляющими символами)', ' without a usable id (empty, longer than 200 characters or with control characters)')}</div>`}`;
 }
@@ -139,7 +139,7 @@ function LlamaRow({ onClose }: { onClose?: () => void }): VNode {
       <${KeyLine} label=${L('API-ключ llama.cpp', 'llama.cpp API key')} placeholder=${addedKeyPlaceholder(saved)} value=${key} onInput=${setKey} onSubmit=${() => void save()} disabled=${busy} action=${llama ? 'save' : 'add'} />
     </div>`}
     ${llama ? html`<${Status} provider=${LLAMA_CPP} info=${llama} />`
-      : html`<div class="p-note">${L('Сервер llama.cpp в режиме router. Модели и их контекст он сообщает сам.', 'A llama.cpp server in router mode. It reports its models and their context itself.')}</div>`}
+      : html`<div class="p-note">${L('Нужен llama.cpp в режиме router.', 'Needs llama.cpp in router mode.')}</div>`}
     <${InlineError} error=${error} />
   </div>`;
 }
@@ -211,12 +211,32 @@ function NewCompatibleRow({ onClose }: { onClose: () => void }): VNode {
   return html`<div class="key-row">
     <div class="key-top"><b>${COMPATIBLE_NAME}</b><span class="st off">${L('новый', 'new')}</span><span class="grow"></span><${Button} small onClick=${onClose}>${L('Отмена', 'Cancel')}<//></div>
     <${CompatibleForm} provider=${null} onDone=${onClose} />
-    <div class="p-note">${L('Любой сервер с API OpenAI: Ollama, LM Studio, vLLM, Venice, RunPod… Можно добавить сколько угодно; тонкие настройки моделей — после добавления.', 'Any server with OpenAI\'s API: Ollama, LM Studio, vLLM, Venice, RunPod… Add as many as you like; fine-tune the models once added.')}</div>
+    <div class="p-note">${L('Ollama, LM Studio, vLLM и другие серверы с API OpenAI.', 'Ollama, LM Studio, vLLM and other servers with OpenAI\'s API.')}</div>
   </div>`;
 }
 
 const COMPATIBLE_NAME = 'OpenAI Compatible';
 const NEW_COMPATIBLE = 'new-compatible';
+
+/** OpenCode Go's list is fetched, unlike the lists pi bundles: how many it has, and the button that reads it again. */
+function GoModels(): VNode {
+  const app = svc('app');
+  const catalog = app.catalog.value;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+  const count = catalog?.models.filter((m) => m.provider === OPENCODE_GO).length ?? 0;
+  const refresh = async () => {
+    setBusy(true);
+    const failed = await app.refreshModels();
+    // A failed fetch is in the catalog too, and shown from there.
+    setError(failed?.code === 'network' ? null : failed);
+    setBusy(false);
+  };
+  return html`<div class="row"><span class="p-note">${L('Моделей OpenCode Go: ', 'OpenCode Go models: ')}${count}</span>
+      <${Button} small icon=${IC.refresh} disabled=${busy} onClick=${() => void refresh()}>${L('Обновить список', 'Refresh the list')}<//></div>
+    ${catalog?.error && html`<div class="p-note warn">${tx(errorText(catalog.error).hint)}</div>`}
+    <${InlineError} error=${error} />`;
+}
 
 /** A pi provider's key: the key form while editing, its state otherwise. */
 function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }): VNode {
@@ -270,6 +290,7 @@ function KeyRow({ p, onClose }: { p: ProviderKeyStatus; onClose?: () => void }):
         onSubmit=${() => void save()} action=${saved ? 'save' : 'add'} disabled=${!val.trim() || busy} />
     </div>`}
     <${InlineError} error=${error} />
+    ${saved && p.id === keyOwner(OPENCODE_GO) && html`<${GoModels} />`}
   </div>`;
 }
 
@@ -400,12 +421,11 @@ export function KeysSettings(): VNode {
       ${(available.length > 0 || compatibleHit || nothing) && html`<h4 class="set-h prov-h">${L('Добавить провайдера', 'Add a provider')}</h4>`}
       ${available.map((e) => (open === e.id || !e.pick ? e.row(close)
         : html`<${PickRow} key=${e.id} name=${e.name} note=${e.pick.note} count=${e.pick.count} matches=${hits.get(e.id)!.models} action=${e.pick.action} onOpen=${() => setPicked(e.id)} />`))}
-      ${nothing && html`<div class="p-note">${L(`Среди провайдеров pi нет «${query.trim()}». Любой сервер с API OpenAI можно добавить сам:`, `pi has no provider matching "${query.trim()}". Any server with OpenAI's API can be added:`)}</div>`}
+      ${nothing && html`<div class="p-note">${L(`Провайдера «${query.trim()}» нет. Сервер с API OpenAI можно добавить вручную:`, `No provider matching "${query.trim()}". A server with OpenAI's API can be added by hand:`)}</div>`}
       ${(compatibleHit || nothing) && (open === NEW_COMPATIBLE ? html`<${NewCompatibleRow} onClose=${close} />`
         : html`<${PickRow} name=${COMPATIBLE_NAME} note=${L('Ollama, LM Studio, vLLM, Venice…', 'Ollama, LM Studio, vLLM, Venice…')} count=${null} matches=${[]} action=${L('Добавить', 'Add')} onOpen=${() => setPicked(NEW_COMPATIBLE)} />`)}
       ${searching && unsupported.length > 0 && html`<h4 class="set-h prov-h">${L('Пока недоступны', 'Not available yet')}</h4>
         <ul class="set-list">${unsupported.map((p) => html`<li><b>${p.name}</b> — ${tx(UNSUPPORTED_TEXT[p.reason])}</li>`)}</ul>`}
-      ${!searching && html`<div class="p-note">${L('Ещё есть в pi, но пока не здесь: ', 'Also in pi, not here yet: ')}${UNSUPPORTED_PROVIDERS.filter((p) => p.reason !== 'no-chat').map((p) => p.name).join(', ')}.</div>`}
     </section>`;
 }
 
@@ -515,7 +535,7 @@ function SettingsEditor({ provider, onDone }: { provider: CompatibleProvider; on
   };
   return html`<div class="json-box">
     ${listed.length > 0 && html`<div class="json-models">
-      <span class="p-note">${L('Модели провайдера — нажмите, чтобы добавить в настройки или убрать:', 'The provider\'s models — click to add to the settings or remove:')}</span>
+      <span class="p-note">${L('Нажмите на модель, чтобы добавить или убрать:', 'Click a model to add or remove it:')}</span>
       <div class="row">${listed.map((m) => html`<${Button} small kind=${own.has(m.id) ? 'primary' : undefined} disabled=${problem !== null} aria-pressed=${own.has(m.id)}
         data-tip=${`${L('контекст', 'context')} ${m.contextWindow} · ${L('ответ', 'reply')} ${m.maxTokens}`} onClick=${() => toggle(m.id)}>${own.has(m.id) ? '✓ ' : '+ '}${m.id}<//>`)}</div>
     </div>`}

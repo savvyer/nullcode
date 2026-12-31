@@ -1,5 +1,5 @@
 /**
- * App settings (`<userData>/settings.json`: language, theme, defaults, trust, idle timeout of pi processes) and the pi settings writer (`<agent dir>/settings.json`).
+ * App settings (`<userData>/settings.json`: language, theme, defaults, trust) and the pi settings writer (`<agent dir>/settings.json`).
  *
  * The app file is the source of truth for everything the UI edits, including the Agent section.
  * `piSettingsPatch` renders the pi keys nullcode manages; `writePiSettings` merges them into pi's
@@ -7,7 +7,7 @@
  * created (startup, new_session, switch_session, fork, clone), so after a
  * change the owner restarts idle pi processes and restarts busy ones once they settle.
  */
-import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_IDLE_STOP_MINUTES, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
+import { AGENT_DEFAULTS, DEFAULT_EFFORT, DEFAULT_MODEL, modelRef, OPENCODE_GO, parseModelRef, type AgentSettings, type AppSettings, type Language, type SettingsPatch } from '../shared/api.ts';
 import { defaultDictationKey } from '../shared/speech.ts';
 import { Emitter } from '../shared/emitter.ts';
 import { isRecord, pathKey, readJson, writeFileAtomic } from './fs-util.ts';
@@ -19,7 +19,7 @@ interface StoredSettings extends AppSettings {
   agent: Partial<AgentSettings>;
 }
 
-/** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart, idle timer). */
+/** A part of the settings that changed; `SessionService` decides what each part needs (sync, restart). */
 export type SettingsPart = keyof SettingsPatch | 'agent' | 'trust';
 
 export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[] } }> {
@@ -29,7 +29,7 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   constructor(file: string, language: Language) {
     super();
     this.#file = file;
-    this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, idleStopMinutes: DEFAULT_IDLE_STOP_MINUTES, speechLanguage: 'auto', microphone: null, dictationKey: defaultDictationKey(process.platform), agent: {} };
+    this.#data = { version: 1, language, theme: 'system', defaultModel: DEFAULT_MODEL, defaultEffort: DEFAULT_EFFORT, trust: {}, speechLanguage: 'auto', microphone: null, dictationKey: defaultDictationKey(process.platform), agent: {} };
   }
 
   /** Invalid fields keep their defaults. */
@@ -47,8 +47,8 @@ export class AppSettingsStore extends Emitter<{ changed: { parts: SettingsPart[]
   }
 
   get(): AppSettings {
-    const { language, theme, defaultModel, defaultEffort, trust, idleStopMinutes, speechLanguage, microphone, dictationKey } = this.#data;
-    return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, idleStopMinutes, speechLanguage, microphone, dictationKey };
+    const { language, theme, defaultModel, defaultEffort, trust, speechLanguage, microphone, dictationKey } = this.#data;
+    return { language, theme, defaultModel, defaultEffort, trust: { ...trust }, speechLanguage, microphone, dictationKey };
   }
 
   agent(): AgentSettings {

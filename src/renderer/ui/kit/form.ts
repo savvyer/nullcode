@@ -29,9 +29,9 @@ export function InlineError({ error, title }: { error: AppError | null; title?: 
   return html`<div class="p-note err" ref=${ref} role="alert">${title ?? tx(errorText(error).title)}${error.message ? `: ${error.message}` : ''}</div>`;
 }
 
-export function Field({ id, label, hint, setting, children }: { id: string; label: string; hint?: string; setting?: string; children?: unknown }): VNode {
+export function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children?: unknown }): VNode {
   return html`<div class="set-row">
-    <label class="set-l" for=${id}><span>${label}</span>${setting && html`<code class="set-key">${setting}</code>`}${hint && html`<small>${hint}</small>`}</label>
+    <label class="set-l" for=${id}><span>${label}</span>${hint && html`<small>${hint}</small>`}</label>
     <div class="set-c">${children}</div>
   </div>`;
 }

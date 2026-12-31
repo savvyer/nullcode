@@ -3,10 +3,10 @@
  * the stores load (independent loads run concurrently).
  */
 import { app, clipboard, dialog, ipcMain, nativeTheme, net, powerSaveBlocker, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
+import { OPENCODE_GO, type EventMap, type EventName, type GitBashStatus, type SystemInfo } from '../shared/api.ts';
 import { AppFailure, errorMessage, fail } from '../shared/errors.ts';
 import { CALL_NAMES, callChannel, EVENT_NAMES, IPC } from '../shared/ipc.ts';
 import { BROWSER_REPLY_COMMAND, type BrowserReply } from '../shared/browser.ts';
@@ -126,7 +126,6 @@ async function startServices(options: BackendOptions): Promise<Services> {
   const exe = process.platform === 'win32' ? '.exe' : '';
   const fdPath = resources.binDir && existsSync(path.join(resources.binDir, `fd${exe}`)) ? path.join(resources.binDir, `fd${exe}`) : null;
   const rgPresent = !!resources.binDir && existsSync(path.join(resources.binDir, `rg${exe}`));
-  const piVersion = readPiVersion(resources.piPackageDir);
 
   const settings = new AppSettingsStore(paths.appSettingsFile, app.getLocale().toLowerCase().startsWith('ru') ? 'ru' : 'en');
   const crypto: SecretCrypto = {
@@ -152,6 +151,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
     allowLoopbackHttp: options.allowLoopbackHttp,
     addedFile: paths.addedProvidersFile,
     keyOf: (provider) => secrets.addedKey(provider),
+    goKey: () => secrets.hasKey(OPENCODE_GO),
     listLlama: llamaLister(lister),
   });
   const places = new Places(paths, (place, cwd, args) => sandbox.git(place, cwd, args));
@@ -232,11 +232,7 @@ async function startServices(options: BackendOptions): Promise<Services> {
 
   const systemInfo = (): SystemInfo => ({
     platform: process.platform,
-    arch: process.arch,
     appVersion: app.getVersion(),
-    piVersion,
-    versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
-    dataDir: paths.userData,
     gitBash: gitBash(),
     tools: { fd: fdPath !== null, rg: rgPresent },
   });
@@ -317,22 +313,15 @@ async function startServices(options: BackendOptions): Promise<Services> {
   });
 
   // A changed models.json restarts pi processes through the catalog's `modelsJsonChanged` event.
-  if (options.fetchCatalogAtStart) void catalog.refresh();
+  if (options.fetchCatalogAtStart) {
+    void catalog.refresh();
+    secrets.on('changed', () => void catalog.keysChanged());
+  }
 
   // Last resort if the process exits without the async shutdown (crash in main, app.exit).
   process.on('exit', () => host.killAllSync());
 
   return { handlers, secrets, index, sessions, browser, sandbox, speech };
-}
-
-function readPiVersion(packageDir: string): string {
-  try {
-    const value = JSON.parse(readFileSync(path.join(packageDir, 'package.json'), 'utf8')) as { version?: unknown };
-    return typeof value.version === 'string' ? value.version : 'unknown';
-  } catch {
-    // Unusual install layout: the version is informational only.
-    return 'unknown';
-  }
 }
 
 /** The folder of pi-ai's bundled model data, found through its OpenCode Go file. */

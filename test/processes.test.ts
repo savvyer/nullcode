@@ -146,7 +146,6 @@ test('a running process keeps its pi from the idle stop; the user stops it and t
   const running = reported(sessionId, (p) => p.status === 'running' && p.command.includes('listening'));
   await turn(sessionId, 'PR_SERVER');
   const { id } = await running;
-  await harness.settings.update({ idleStopMinutes: 5 });
   const proc = harness.service.processOf(sessionId)!;
   assert.ok(proc.held && !proc.busy, 'held, not busy');
   await harness.service.sweepIdle();

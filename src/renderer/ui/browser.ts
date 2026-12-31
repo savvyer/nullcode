@@ -17,7 +17,7 @@ import { call } from '../bridge.ts';
 import { svc } from '../ctx.ts';
 import { L, ruCount, T } from '../i18n.ts';
 import { isLive, type LiveView, type SessionView, type ViewProps } from '../types.ts';
-import { Button, Field, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, refocus, Toggle, useEscape } from './kit/index.ts';
+import { Button, I, IC, IconButton, type MenuItem, openMenu, PickButton, Popover, refocus, useEscape } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { showPanel } from './panels.ts';
 import { comboLabel, toast } from './state.ts';
@@ -117,7 +117,7 @@ function deviceMenu(e: MouseEvent, view: LiveView, tab: BrowserTabState, em: Emu
   openMenu(e, L('Устройство', 'Device'), items);
 }
 
-/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Browser). */
+/** Asks, then deletes cookies, cache and storage of every tab (the panel's "…" menu and Settings → Agent). */
 export function askClearBrowserData(): void {
   confirmAsk.value = {
     title: L('Очистить данные браузера?', 'Clear browser data?'),
@@ -128,21 +128,6 @@ export function askClearBrowserData(): void {
       toast(r.ok ? L('Данные браузера удалены', 'Browser data cleared') : r.error);
     },
   };
-}
-
-export function BrowserSettings(): VNode {
-  const [on, setOn] = useState<boolean | null>(null);
-  useEffect(() => { void call('agentSettings.get').then((r) => (r.ok ? setOn(r.value.values.browserTools) : toast(r.error))); }, []);
-  const set = async (v: boolean) => {
-    const r = await call('agentSettings.set', { browserTools: v });
-    if (r.ok) setOn(r.value.values.browserTools);
-    else toast(r.error);
-  };
-  return html`
-    <section class="set-sec">
-      <${Field} id="browser" label=${L('Инструменты агента', 'Agent tools')} hint=${L('Инструмент browser: агент открывает страницы во вкладках правой панели, кликает, заполняет формы, читает консоль и сеть. Страницы грузятся с вашего компьютера; профиль отдельный и живёт в памяти до выхода.', 'The browser tool: the agent opens pages in tabs of the right panel, clicks, fills forms, reads the console and network. Pages load from your computer; the profile is separate and lives in memory until you quit.')}><${Toggle} id="browser" label=${L('Инструменты агента', 'Agent tools')} on=${!!on} disabled=${on === null} onChange=${(v: boolean) => void set(v)} /><//>
-      <${Field} id="browser-clear" label=${L('Данные браузера', 'Browser data')} hint=${L('Cookies, кэш и хранилище всех вкладок во всех сессиях; открытые страницы перезагрузятся.', 'Cookies, cache and storage of every tab in every session; open pages reload.')}><${Button} id="browser-clear" small onClick=${askClearBrowserData}>${L('Очистить', 'Clear')}<//><//>
-    </section>`;
 }
 
 function CustomSize({ view, tab, em, close }: { view: LiveView; tab: BrowserTabState; em: Emulation; close: () => void }): VNode {

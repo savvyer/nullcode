@@ -86,7 +86,7 @@ function ServerRow({ server, fresh, onChange }: { server: McpServerInfo; fresh: 
     <code class="mcp-target">${target}</code>
     ${status !== null && status !== 'checking' && status.state === 'failed' && html`<div class="p-note err mcp-err">${status.error}</div>`}
     ${status !== null && status !== 'checking' && status.state === 'needs-auth' && html`<div class="p-note">${L('Серверу нужен вход через браузер (OAuth), его приложение пока не умеет.', 'The server needs a sign-in in the browser (OAuth), which the app does not support yet.')}</div>`}
-    ${secrets.length > 0 && html`<div class="p-note">${L('В хранилище секретов: ', 'In the secret store: ')}${secrets.join(', ')}</div>`}
+    ${secrets.length > 0 && html`<div class="p-note">${L('Секреты: ', 'Secrets: ')}${secrets.join(', ')}</div>`}
     <${InlineError} error=${error} />
   </div>`;
 }
@@ -110,7 +110,7 @@ function ImportForm({ onImported }: { onImported: (result: McpImportResult) => v
   }
   return html`<div class="key-row">
     <div class="key-top"><b>${L('Импорт JSON', 'Import JSON')}</b></div>
-    <div class="p-note">${L('Вставьте блок «mcpServers» из инструкции сервера или из настроек Claude Desktop, Claude Code, Cursor или VS Code. Значения env и headers сохраняются в системном хранилище секретов.', 'Paste an "mcpServers" block from a server\'s instructions or from the settings of Claude Desktop, Claude Code, Cursor or VS Code. The values of env and headers are kept in the OS secret store.')}</div>
+    <div class="p-note">${L('Вставьте блок «mcpServers» из инструкции сервера.', 'Paste the "mcpServers" block from the server\'s instructions.')}</div>
     <${JsonArea} value=${text} onInput=${setText} label=${L('Конфигурация MCP-серверов', 'MCP server configuration')} placeholder=${EXAMPLE} />
     ${problem && html`<div class="p-note warn">${L('Строка ', 'Line ')}${problem.line}: ${problem.message}</div>`}
     <div class="row"><${Button} small kind="primary" disabled=${busy || !text.trim() || !!problem} onClick=${() => void submit()}>${L('Импортировать', 'Import')}<//></div>
@@ -134,7 +134,6 @@ export function McpSettings(): VNode {
   };
   return html`
     <section class="set-sec prov">
-      <div class="p-note">${L('Агент получает инструменты подключённых серверов. Изменения перезапускают процессы pi.', 'The agent gets the tools of the connected servers. Changes restart the pi processes.')}</div>
       <${InlineError} error=${error} />
       ${servers?.map((s) => html`<${ServerRow} key=${s.name} server=${s} fresh=${last && (last.added.includes(s.name) || last.replaced.includes(s.name)) ? last : null} onChange=${changed} />`)}
       ${servers && servers.length === 0 && html`<div class="p-note">${L('Серверов пока нет.', 'No servers yet.')}</div>`}
