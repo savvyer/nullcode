@@ -61,7 +61,7 @@ export function settings(ctx: Context): void {
   // However Settings closes, what it was opened for does not outlive it.
   effect(() => { if (settingsOpen.value === null) settingsFocus.value = null; });
   ctx.register('ui.overlays', 'settings', { order: 10, component: SettingsModal });
-  ctx.register('ui.sidebar', 'settings', { label: T('Настройки', 'Settings'), icon: IC.gear, order: 30, run: () => { settingsOpen.value = ''; } });
+  ctx.register('ui.sidebar', 'settings', { label: T('Настройки', 'Settings'), icon: IC.gear, place: 'head', order: 30, run: () => { settingsOpen.value = ''; } });
   ctx.register('ui.keys', 'settings', {
     combo: 'mod+,',
     run: (e) => {

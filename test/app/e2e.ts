@@ -222,7 +222,7 @@ export async function runE2e(contents: WebContents, options: E2eOptions): Promis
       await until(() => $('.modal input') && !$('.mp-pop'), 'the search dialog without the popover');
       press(document.activeElement, 'Escape');
       await until(() => !$('.modal'), 'the search dialog to close');
-      click($('.side-foot .link'), 'Settings');
+      click($('.side-settings'), 'Settings');
       click(await until(() => byText('.set-nav button', /Браузер/), 'the Browser section'), 'the Browser section');
       click(await until(() => $('button#browser-clear'), 'the Clear button'), 'the Clear button');
       await until(() => $('.modal.confirm'), 'the confirmation');

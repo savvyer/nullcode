@@ -14,11 +14,11 @@ import type { ItemProps, MessageAction, SessionView, ViewProps } from '../types.
 import { Doing, Working } from './activity.ts';
 import { Composer } from './composer.ts';
 import { ErrorCard, FallbackItemView, Queued, UserItemView } from './items.ts';
-import { Button, I, IC, IconButton, openMenu, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
+import { Button, I, IC, IconButton, openMenu, refocus, Resizer, showInStuck, useEscape, useStickToBottom } from './kit/index.ts';
 import { confirmAsk } from './modals.ts';
 import { Panel, PanelToggle } from './panels.ts';
 import { hiddenTool, Steps } from './steps.ts';
-import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarOpen } from './state.ts';
+import { collapsed, collapsedGroups, panelOpen, panelW, SIDE_W, sideW, sidebarHidden, sidebarOpen } from './state.ts';
 
 /** The actions under a message; while the agent works only their place, so the chat does not move when that flips (re-renders alone then). */
 function MessageActs({ it, s, acts }: ItemProps & { acts: Array<[string, MessageAction]> }): VNode {
@@ -163,6 +163,19 @@ function RenameField({ id, title, done }: { id: string; title: string; done: () 
     onBlur=${() => { if (document.hasFocus()) finish(true); }} />`;
 }
 
+/** As in styles.css: the sidebar lies over the chat instead of beside it. */
+const NARROW = '(max-width: 760px)';
+
+/** The same button in the sidebar's top strip and, while the sidebar is away, in the top bar: the focus follows it. */
+function SidebarToggle({ show }: { show?: boolean }): VNode {
+  const toggle = () => {
+    if (matchMedia(NARROW).matches) sidebarOpen.value = !!show;
+    else sidebarHidden.value = !show;
+    refocus(show ? '.side-hide' : '.side-show');
+  };
+  return html`<${IconButton} cls=${show ? 'side-show' : 'side-hide'} icon=${IC.sidebar} label=${show ? L('Показать боковую панель', 'Show sidebar') : L('Скрыть боковую панель', 'Hide sidebar')} onClick=${toggle} />`;
+}
+
 /** The question before a deletion comes after this long at the latest, whether the worktrees could be checked or not. */
 const LOSS_WAIT_MS = 5000;
 
@@ -282,7 +295,10 @@ function Sidebar(): VNode {
   };
   const links = sorted(reg('ui.sidebar'));
   return html`<aside class="side" ref=${side}>
-    <div class="side-top"></div>
+    <div class="side-top">
+      <${SidebarToggle} />
+      ${links.filter(([, l]) => l.place === 'head').map(([k, l]) => html`<${IconButton} key=${k} cls=${'side-' + k} icon=${l.icon} label=${tx(l.label)} onClick=${l.run} />`)}
+    </div>
     <${Resizer} side="r" sig=${sideW} lim=${SIDE_W} label=${L('Ширина боковой панели', 'Sidebar width')} />
     <div class="side-acts">
       <button class="side-act" onClick=${() => sessions.newDraft(null)} data-tip=${L('Пустой чат: папку и модель можно выбрать под полем ввода', 'An empty chat: pick the folder and model under the input')}><${I} d=${IC.plus} />${L('Новая сессия', 'New session')}</button>
@@ -292,7 +308,6 @@ function Sidebar(): VNode {
       ${groups.map(group)}
       ${groups.length === 0 && html`<div class="side-empty">${L('Сессий пока нет.', 'No sessions yet.')}</div>`}
     </nav>
-    <div class="side-foot">${links.filter(([, l]) => l.place !== 'top').map(([k, l]) => html`<button key=${k} class="link" onClick=${l.run}><${I} d=${l.icon} /> ${tx(l.label)}</button>`)}</div>
   </aside>`;
 }
 
@@ -315,7 +330,7 @@ function Crumbs({ s }: ViewProps): VNode {
 
 function TopBar({ s }: ViewProps): VNode {
   return html`<header class="top">
-    <${IconButton} cls="menu-btn" icon=${IC.menu} label=${L('Сессии', 'Sessions')} onClick=${() => { sidebarOpen.value = true; }} />
+    <${SidebarToggle} show />
     <div class="top-title"><${Crumbs} s=${s} /></div>
     ${!panelOpen.value && html`<${PanelToggle} s=${s} />`}
   </header>`;
@@ -324,7 +339,7 @@ function TopBar({ s }: ViewProps): VNode {
 export function App(): VNode {
   const sessions = svc('sessions');
   const s = sessions.active.value;
-  return html`<div class=${'shell' + (panelOpen.value ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
+  return html`<div class=${'shell' + (panelOpen.value ? ' with-panel' : '') + (sidebarOpen.value ? ' side-open' : '') + (sidebarHidden.value ? ' side-hidden' : '')} style=${{ '--side-w': `${sideW.value}px`, '--panel-w': `${panelW.value}px` }}>
     <${Sidebar} />
     <main class="main"><${TopBar} s=${s} /><${Transcript} s=${s} /><${Composer} s=${s} /></main>
     ${panelOpen.value && html`<${Panel} s=${s} />`}
