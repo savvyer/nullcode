@@ -12,11 +12,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build, ICON_DIR, ROOT } from './build.mjs';
 import { sha256Hex } from './fetch-tools.mjs';
-import { brandMacBundle, electronVersion } from './package.mjs';
+import { brandMacBundle } from './mac-bundle.mjs';
+import { electronVersion } from './package.mjs';
 
 const require = createRequire(import.meta.url);
 /** A separate id from the packaged app, so Launch Services keeps the two apart. */
-const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev' };
+const DEV_PLIST = { CFBundleIdentifier: 'io.github.savvyer.nullcode.dev', CFBundleExecutable: 'Electron' };
 const STALE_WORK_MS = 10 * 60_000;
 
 /** @returns {Promise<string>} */
@@ -28,7 +29,7 @@ export async function devElectron() {
   const identity = process.env['NULLCODE_SIGN_IDENTITY'] || '-';
   // The copy's folder is named after every input, so a change builds a new copy beside the old
   // one instead of replacing a copy that may be running.
-  const inputs = [await electronVersion(), identity, JSON.stringify(DEV_PLIST), brandMacBundle.toString()].join('\n');
+  const inputs = [await electronVersion(), identity, JSON.stringify(DEV_PLIST), await readFile(path.join(import.meta.dirname, 'mac-bundle.mjs'), 'utf8')].join('\n');
   const key = sha256Hex(Buffer.concat([Buffer.from(inputs), await readFile(path.join(ICON_DIR, 'icon.icns'))])).slice(0, 16);
   const parent = path.join(ROOT, 'dist', 'dev');
   const target = path.join(parent, key);
